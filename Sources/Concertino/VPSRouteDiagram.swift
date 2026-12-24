@@ -1,5 +1,6 @@
 import SwiftUI
 import ConcertinoCore
+import UniformTypeIdentifiers
 
 // Preserve occupied rows when another app arrives or leaves. Only paths are
 // remembered. Rates always come from the latest poll, including zero deltas.
@@ -194,7 +195,11 @@ struct VPSRouteDiagram: View {
                     }
                     device("VPS", detail: lang.text("Relay") + " · " + server.name + "\n" + server.id,
                            center: graph.vps, width: graph.labelWidth, scale: arrivalScale(at: .vps, test: frame, live: liveFrames)) {
-                        Image(systemName: "server.rack").font(.system(size: 17, weight: .medium)).foregroundStyle(.teal)
+                        if let rack = Self.rack {
+                            Image(nsImage: rack).resizable().interpolation(.high).scaledToFit().frame(width: 22, height: 22)
+                        } else {
+                            Image(systemName: "server.rack").font(.system(size: 17)).foregroundStyle(.secondary)
+                        }
                     }
                     if testing {
                         Group {
@@ -237,6 +242,7 @@ struct VPSRouteDiagram: View {
     }
 
     private static let computer = NSImage(named: NSImage.computerName)
+    private static let rack = UTType("com.apple.xserve").map { NSWorkspace.shared.icon(for: $0) }
 
     private var nodeBorder: Color {
         colorScheme == .dark ? Color.primary.opacity(0.24) : Surface.rule
@@ -311,7 +317,7 @@ private struct RouteLayout {
     }
 }
 
-private struct RouteEdge {
+struct RouteEdge {
     let path: Path
     private let samples: [(distance: CGFloat, point: CGPoint)]
     let length: CGFloat
@@ -398,7 +404,7 @@ private struct RouteTrack {
                 // Keep one glyph in flight and change it while hidden at the next node.
                 let hops = Int(age / cycle) * segments.count + step
                 let first: ScoreMark.Note = forward ? .eighth : .half
-                let notes = ScoreMark.Note.allCases
+                let notes = RouteNote.sequence
                 let note = notes[(first.rawValue + hops) % notes.count]
                 return Frame(point: edge.point(at: forward ? t : 1 - t), note: note, opacity: opacity * fade)
             }
@@ -416,13 +422,17 @@ private struct RouteTrack {
 }
 
 @MainActor
-private enum AppIconCache {
-    private static var cache: [String: NSImage] = [:]
+enum AppIconCache {
+    private static let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 64
+        return cache
+    }()
 
     static func icon(for bundlePath: String) -> NSImage {
-        if let cached = cache[bundlePath] { return cached }
+        if let cached = cache.object(forKey: bundlePath as NSString) { return cached }
         let image = NSWorkspace.shared.icon(forFile: bundlePath)
-        cache[bundlePath] = image
+        cache.setObject(image, forKey: bundlePath as NSString)
         return image
     }
 }
@@ -525,9 +535,6 @@ private struct ApplicationOutletButton: View {
     private var title: String {
         URL(fileURLWithPath: app.bundlePath).deletingPathExtension().lastPathComponent
     }
-    private func rate(_ value: Double) -> String {
-        VPSByteRate.formatted(value, locale: lang.locale)
-    }
 
     var body: some View {
         Button { showing.toggle() } label: {
@@ -549,8 +556,10 @@ private struct ApplicationOutletButton: View {
         VStack(alignment: .leading, spacing: 7) {
             Text(lang.text("Apps using this VPS")).font(AppTypography.sectionTitle)
             Text(verbatim: title)
-            Text(verbatim: "↓ " + rate(app.rate.download) + "   ↑ " + rate(app.rate.upload))
-                .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                TransferSpeed(direction: .download, value: app.rate.download)
+                TransferSpeed(direction: .upload, value: app.rate.upload)
+            }.font(.caption)
         }.padding(12)
     }
 }
@@ -574,17 +583,48 @@ private struct LiveFrame: Identifiable {
     let frame: RouteTrack.Frame
 }
 
+struct TransferSpeed: View {
+    @Environment(\.appLanguage) private var lang
+    let direction: VPSTransferFlow.Direction
+    let value: Double?
+
+    var body: some View {
+        TransferReading(direction: direction, value: value.map { VPSByteRate.formatted($0, locale: lang.locale) })
+    }
+}
+
+struct TransferReading: View {
+    @Environment(\.appLanguage) private var lang
+    let direction: VPSTransferFlow.Direction
+    let value: String?
+
+    var body: some View {
+        let down = direction == .download
+        let title = lang.text(down ? "Download" : "Upload")
+        HStack(spacing: 4) {
+            Image(systemName: down ? "arrow.down" : "arrow.up")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(TransferColor(direction: direction))
+            Text(verbatim: value ?? "—").monospacedDigit().lineLimit(1).minimumScaleFactor(0.88)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(value ?? lang.text("Unavailable"))
+        .help(title)
+    }
+}
+
 struct TransferColor: ShapeStyle {
     let direction: VPSTransferFlow.Direction
 
     static func color(direction: VPSTransferFlow.Direction, dark: Bool) -> Color {
         switch direction {
         case .upload:
-            return dark ? Color(.sRGB, red: 0.32, green: 0.82, blue: 0.69)
-                        : Color(.sRGB, red: 0.025, green: 0.47, blue: 0.40)
+            return dark ? Color(.sRGB, red: 1.00, green: 0.56, blue: 0.44)
+                        : Color(.sRGB, red: 1.00, green: 0.33, blue: 0.22)
         case .download:
-            return dark ? Color(.sRGB, red: 0.48, green: 0.70, blue: 1)
-                        : Color(.sRGB, red: 0.18, green: 0.38, blue: 0.74)
+            return dark ? Color(.sRGB, red: 0.39, green: 0.70, blue: 1.00)
+                        : Color(.sRGB, red: 0.04, green: 0.39, blue: 0.88)
         }
     }
 
@@ -593,8 +633,9 @@ struct TransferColor: ShapeStyle {
     }
 }
 
-private enum RouteNote {
-    // Center each Bravura notehead on the route. All five share the same scale.
+enum RouteNote {
+    static let sequence: [ScoreMark.Note] = [.half, .quarter, .eighth, .sixteenth, .dottedQuarter]
+    // Center each Bravura notehead on the route.
     private static let glyphs = ScoreMark.Note.allCases.map { note in
         let scale: CGFloat = 0.13
         let head = ScoreMark.noteheadCenter
@@ -604,13 +645,17 @@ private enum RouteNote {
 
     static func draw(_ note: ScoreMark.Note, direction: VPSTransferFlow.Direction,
                      at point: CGPoint, opacity: Double, dark: Bool, in context: inout GraphicsContext) {
+        draw(note, color: TransferColor.color(direction: direction, dark: dark), at: point, opacity: opacity, in: &context)
+    }
+
+    static func draw(_ note: ScoreMark.Note, color: Color, at point: CGPoint, opacity: Double, in context: inout GraphicsContext) {
         guard opacity > 0.005 else { return }
         var layer = context
         layer.opacity = opacity
         layer.translateBy(x: point.x, y: point.y)
         let glyph = glyphs[note.rawValue]
         layer.stroke(glyph, with: .color(Surface.paper), lineWidth: 1.6)
-        layer.fill(glyph, with: .color(TransferColor.color(direction: direction, dark: dark)))
+        layer.fill(glyph, with: .color(color))
     }
 }
 

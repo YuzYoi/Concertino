@@ -34,6 +34,16 @@ public enum DesktopProjectConnection: Equatable, Sendable {
         statuses(paths: [path], revision: revision)[path] ?? .missing
     }
 
+    /// Match the same canonical folder and unambiguous original as the
+    /// conversation hook. A recovery copy is not the original project.
+    public static func original(for path: String) -> (path: String, id: String)? {
+        guard let root = IndexedPath.root(path) else { return nil }
+        switch status(path: root, revision: nil) {
+        case .available(let id), .offline(let id), .update(let id), .connected(let id): return (root, id)
+        case .missing, .conflict, .recoverable: return nil
+        }
+    }
+
     public static func statuses(paths: [String], revision: String?) -> [String: Self] {
         guard !paths.isEmpty else { return [:] }
         let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity")
@@ -91,24 +101,46 @@ public enum DesktopProjectConnection: Equatable, Sendable {
     }
 
     public static func setEnabled(_ enabled: Bool, path: String, id expected: String?, helper: URL) throws {
+        _ = try changeAuthorization(enabled, path: path, id: expected, helper: helper)
+    }
+
+    /// Only a first installation can supply a new-project default. A disabled
+    /// sidecar is still a previous installation. Treat unreadable state as old.
+    static func isFirstAuthorization(id: String, config: URL) -> Bool {
+        let file = config.appendingPathComponent("config.json")
+        do {
+            let data = try Data(contentsOf: file)
+            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+            guard let entries = object["sidecars"] else { return true }
+            guard let entries = entries as? [String: Any] else { return false }
+            return entries["concertino-" + id] == nil
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return true
+        } catch { return false }
+    }
+
+    /// Returns the newly granted project ID only after both installation and
+    /// the explicit project grant succeeded. Reconnects never change preferences.
+    public static func changeAuthorization(_ enabled: Bool, path: String, id expected: String?, helper: URL) throws -> String? {
         let id = try expected ?? status(path: path, revision: nil).connectionTarget()
         guard UUID(uuidString: id) != nil else { throw SourceError.unavailable("Invalid project ID.") }
         // Installation can keep reconciling the binding for several seconds. Finish it
         // before applying a disconnect from another Concertino process.
-        try SessionLinks.withLock(at: SessionLinks.supportDirectory.appendingPathComponent("ProjectConnections/" + id)) {
+        return try SessionLinks.withLock(at: SessionLinks.supportDirectory.appendingPathComponent("ProjectConnections/" + id)) {
             let current = status(path: path, revision: revision(of: helper))
-            if current == (enabled ? .connected(id) : .available(id)) { return }
+            if current == (enabled ? .connected(id) : .available(id)) { return nil }
             guard try current.connectionTarget() == id else {
                 throw SourceError.unavailable("The Antigravity project has changed.")
             }
+            let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/config")
             if enabled {
+                let first = current == .available(id) && isFirstAuthorization(id: id, config: config)
                 try install(path: path, id: id, helper: helper, restoreProject: current == .recoverable(id))
-                let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/config")
                 try ProjectMCPGrants.set(true, project: id, config: config)
-            } else {
-                let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/config")
-                try disable(id: id, in: config)
+                return first ? id : nil
             }
+            try disable(id: id, in: config)
+            return nil
         }
     }
 

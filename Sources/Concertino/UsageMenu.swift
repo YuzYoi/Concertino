@@ -10,6 +10,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
 
     private let store: AppStore
     private let network: NetworkProxy?
+    private var presentation = MenuPresentation()
     private let canNavigate: () -> Bool
     private let showWindow: () -> Void
     private let quit: @MainActor () -> Void
@@ -87,6 +88,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         let panel = UsageControlsPanel(menu: menu, button: button, screen: screen)
         panel.delegate = self
         self.panel = panel
+        presentation.isOpen = true
         return panel
     }
 
@@ -107,6 +109,8 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         if let outsideClick { NSEvent.removeMonitor(outsideClick) }
         localClick = nil
         outsideClick = nil
+        presentation.isOpen = false
+        presentation = MenuPresentation()
         self.panel = nil
         source?.highlight(false)
         source = nil
@@ -177,13 +181,16 @@ final class UsageMenu: NSObject, NSWindowDelegate {
             menu.addItem(item)
         }
         if !agents.isEmpty { menu.addItem(.separator()) }
-        if let network, store.workspace.showNetworkMenu {
-            menu.addItem(networkItem(network))
+        let visibleNetwork = store.workspace.showNetworkMenu ? network : nil
+        if let visibleNetwork {
+            menu.addItem(networkItem(visibleNetwork))
             menu.addItem(.separator())
         }
         let footer = NSMenuItem(title: lang.text("Open"), action: #selector(openWindow), keyEquivalent: "1")
         footer.target = self
-        let controls = MenuFooter(store: store, agents: agents,
+        let targets = MenuRefresh(agents: agents, network: visibleNetwork)
+        let shortcut = NSMenuItem(title: lang.text("Refresh"), action: #selector(refresh(_:)), keyEquivalent: "r")
+        let controls = MenuFooter(store: store, refresh: targets, refreshShortcut: shortcut,
                                   openWindow: { [weak self] in self?.openWindow() },
                                   quit: { [weak self] in self?.quitApplication() })
         let view = NSHostingView(rootView: controls)
@@ -193,12 +200,12 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         footer.view = view
         menu.addItem(footer)
         // The panel forwards keyboard shortcuts to these hidden menu items.
-        let shortcut = menu.addItem(withTitle: lang.text("Refresh"), action: #selector(refresh(_:)), keyEquivalent: "r")
         shortcut.target = self
-        shortcut.representedObject = agents
+        shortcut.representedObject = targets
         shortcut.isHidden = true
         shortcut.allowsKeyEquivalentWhenHidden = true
-        shortcut.isEnabled = !agents.isEmpty
+        shortcut.isEnabled = targets.canRefresh(in: store)
+        menu.addItem(shortcut)
         let quitKey = menu.addItem(withTitle: lang.text("Quit"), action: #selector(quitApplication), keyEquivalent: "q")
         quitKey.target = self
         quitKey.isHidden = true
@@ -212,7 +219,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
 
     private func networkItem(_ proxy: NetworkProxy) -> NSMenuItem {
         let item = NSMenuItem(title: store.language.text("Network"), action: nil, keyEquivalent: "")
-        let card = MenuNetworkCard(proxy: proxy, lang: store.language, resize: { [weak self, weak item] height in
+        let card = MenuNetworkCard(proxy: proxy, lang: store.language, presentation: presentation, resize: { [weak self, weak item] height in
             guard let item, let view = item.view, view.frame.height != height else { return }
             view.setFrameSize(NSSize(width: view.frame.width, height: height))
             item.menu?.itemChanged(item)
@@ -236,8 +243,14 @@ final class UsageMenu: NSObject, NSWindowDelegate {
     @objc private func openSettings() { perform(.settings) }
     @objc private func quitApplication() { perform(.quit) }
     @objc private func refresh(_ item: NSMenuItem) {
-        if let agents = item.representedObject as? [Agent] { store.refreshMenuQuotas(agents) }
+        (item.representedObject as? MenuRefresh)?.perform(in: store)
     }
+}
+
+/// A closed panel can be retained by AppKit while its child menu finishes
+/// tracking. End live readings immediately, even if that view is still alive.
+@MainActor @Observable final class MenuPresentation {
+    var isOpen = false
 }
 
 /// A status item should not activate Concertino or move the user's main
@@ -350,61 +363,98 @@ final class UsageMenuContent: NSView {
     }
 }
 
+/// Both the footer and ⌘R refresh only the sections present in this menu.
+/// Resolve the current subscription at click time, since the profile can change in place.
+@MainActor struct MenuRefresh {
+    let agents: [Agent]
+    let network: NetworkProxy?
+    static let subscriptionTimeout: Duration = .seconds(5)
+
+    func subscriptionID(in store: AppStore) -> UUID? {
+        guard store.workspace.showNetworkMenu, let profile = network?.current,
+              profile.subscription != nil else { return nil }
+        return profile.id
+    }
+
+    func hasTargets(in store: AppStore) -> Bool {
+        !agents.isEmpty || subscriptionID(in: store) != nil
+    }
+
+    func isRefreshing(in store: AppStore) -> Bool {
+        // A slow subscription must never own the footer while quotas are visible.
+        if !agents.isEmpty {
+            return (agents.contains(.codex) && store.codexRequest == .menu) ||
+                (agents.contains(.antigravity) && store.geminiRequest == .menu)
+        }
+        return subscriptionID(in: store) != nil && network?.refreshingUsage != nil
+    }
+
+    func canRefresh(in store: AppStore) -> Bool {
+        guard !isRefreshing(in: store) else { return false }
+        return !agents.isEmpty || (subscriptionID(in: store) != nil && network?.locked == false)
+    }
+
+    @discardableResult
+    func perform(in store: AppStore, readUsage: @escaping (URL) async throws -> ProxyQuota? = MihomoFiles.fetchUsage)
+        -> Task<Bool, Error>? {
+        guard canRefresh(in: store) else { return nil }
+        if !agents.isEmpty { store.refreshMenuQuotas(agents) }
+        guard let id = subscriptionID(in: store) else { return nil }
+        // NetworkProxy coalesces pending reads and skips locked profiles.
+        return network?.refreshUsage(id, timeout: Self.subscriptionTimeout, using: readUsage)
+    }
+}
+
 struct MenuFooter: View {
     @ObservedObject var store: AppStore
-    let agents: [Agent]
+    let refresh: MenuRefresh
+    weak var refreshShortcut: NSMenuItem?
     let openWindow: () -> Void
     let quit: () -> Void
 
     let height: CGFloat = 30
 
-    private func command(_ key: String, icon: String, shortcut: String,
-                         action: @escaping () -> Void) -> some View {
+    private func command<Icon: View>(_ key: String, shortcut: String, action: @escaping () -> Void,
+                                     @ViewBuilder icon: () -> Icon) -> some View {
         let title = store.language.text(key)
         return Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: icon).frame(width: 16).foregroundStyle(.secondary).accessibilityHidden(true)
+            HStack(spacing: 7) {
+                icon().frame(width: 16, height: 18, alignment: .trailing)
+                    .foregroundStyle(.secondary).accessibilityHidden(true)
                 Text(title).lineLimit(1).minimumScaleFactor(0.9)
             }
-            .padding(.horizontal, 10)
-            .frame(minHeight: 30)
+            .frame(maxWidth: .infinity, minHeight: height)
+            .contentShape(Rectangle())
         }
         .help(title + " (" + shortcut + ")")
     }
 
     var body: some View {
-        HStack(spacing: 7) {
-            command("Open", icon: "macwindow", shortcut: "⌘1", action: openWindow)
-            Spacer(minLength: 8)
+        HStack(spacing: 0) {
+            command("Open", shortcut: "⌘1", action: openWindow) { Image(systemName: "macwindow") }
+            Divider().frame(height: 13)
             refreshButton
             Divider().frame(height: 13)
-            command("Quit", icon: "power", shortcut: "⌘Q", action: quit)
-                .buttonStyle(TextActionStyle(color: .secondary, labelInset: 10))
+            command("Quit", shortcut: "⌘Q", action: quit) { Image(systemName: "power") }
         }
-        .buttonStyle(TextActionStyle(labelInset: 10))
-        .font(.system(size: 12.5))
-        .padding(.horizontal, MenuQuotaGroup.inset - 10)
+        .buttonStyle(TextActionStyle(labelInset: 9))
+        .font(.system(size: MenuRefreshSymbol.pointSize))
+        .padding(.horizontal, 4)
         .frame(height: height)
     }
 
     private var refreshButton: some View {
-        let refreshing = (agents.contains(.codex) && store.refreshingCodexQuota) ||
-            (agents.contains(.antigravity) && store.refreshingGeminiQuota)
-        let refresh = store.language.text("Refresh")
-        return Button { store.refreshMenuQuotas(agents) } label: {
-            Group {
-                if refreshing {
-                    ProgressView().controlSize(.small)
-                } else {
-                    RefreshGlyph(placement: .menu)
-                }
+        let enabled = refresh.canRefresh(in: store)
+        return command("Refresh", shortcut: "⌘R", action: { refresh.perform(in: store) }) {
+            if refresh.isRefreshing(in: store) {
+                ProgressView().controlSize(.small)
+            } else {
+                RefreshGlyph(placement: .menu)
             }
-            .frame(width: DesignTokens.iconButtonSize, height: DesignTokens.iconButtonSize)
         }
-        .buttonStyle(DetailIconStyle())
-        .disabled(agents.isEmpty || refreshing)
-        .accessibilityLabel(Text(refresh))
-        .help(refresh + " (⌘R)")
+        .disabled(!enabled)
+        .onChange(of: enabled) { _, value in refreshShortcut?.isEnabled = value }
+        .opacity(refresh.hasTargets(in: store) ? 1 : 0.45)
     }
 }
 
@@ -509,6 +559,7 @@ struct MenuQuotaGroup: Equatable {
 }
 
 private struct LiveMenuGroup: View {
+    @Environment(\.colorScheme) private var scheme
     @ObservedObject var store: AppStore
     let agent: Agent
     let modelColumn: Bool
@@ -524,7 +575,8 @@ private struct LiveMenuGroup: View {
     var body: some View {
         TimelineView(.everyMinute) { _ in
             let data = snapshot(at: Date())
-            MenuQuotaCard(data: data, tint: store.profileColor(for: agent), modelColumn: modelColumn, action: action)
+            MenuQuotaCard(data: data, tint: store.profileMark(for: .agent(agent), in: scheme),
+                          modelColumn: modelColumn, action: action)
                 .onChange(of: data, initial: true) { _, value in update(value) }
         }
     }
@@ -535,7 +587,6 @@ struct MenuQuotaCard: View {
     let tint: Color
     var modelColumn = true
     let action: () -> Void
-    @Environment(\.self) private var environment
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var hovering = false
 
@@ -579,7 +630,7 @@ struct MenuQuotaCard: View {
 
     private func quotaRow(_ row: MenuQuotaGroup.Row, showModel: Bool) -> some View {
         let low = row.fraction <= 0.1
-        let ink = row.lastKnown ? Color.secondary : low ? .red : tint.chartTint(in: environment)
+        let ink = row.lastKnown ? Color.secondary : low ? .red : tint
         return HStack(spacing: 0) {
             if modelColumn {
                 Text(verbatim: showModel ? row.id.model : "")
@@ -599,7 +650,7 @@ struct MenuQuotaCard: View {
             }
             .frame(height: 5)
             Text(verbatim: row.percentage)
-                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(row.lastKnown ? Color.secondary : low ? .red : .primary)
                 .frame(width: 44, alignment: .trailing)
             Image(systemName: "clock").font(.system(size: 10)).foregroundStyle(.secondary)

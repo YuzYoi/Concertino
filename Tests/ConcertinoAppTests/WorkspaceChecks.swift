@@ -16,6 +16,7 @@ import SystemConfiguration
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: home)
         }
+        try clientRows(home, defaults)
         try layout(defaults)
         try windowSurfaces()
         try expect(NetworkTab.sections == [.proxy, .ip, .vps] &&
@@ -23,12 +24,67 @@ import SystemConfiguration
                    NetworkTab.sections.allSatisfy { $0 == $0.section } &&
                    CardIcon.Kind.network.symbolName == NetworkTab.symbol,
                    "The single Network destination should open on proxy controls")
+        let marks = CardIcon.Kind.allCases.map(\.symbolName)
+        try expect(Set(marks).count == marks.count &&
+                   marks.allSatisfy { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil },
+                   "Give distinct destinations such as nodes and subagents their own native symbols")
+        let activity = ScoreMark.activity
+        let box = CGRect(x: 0, y: 0, width: 18, height: 18)
+        try expect(activity.opacity > 0 && activity.opacity < 1 &&
+                   [activity.foreground, activity.background].allSatisfy { !$0.isEmpty && box.contains($0.boundingBoxOfPath) },
+                   "Keep both layers of the Bravura activity mark inside the card heading")
         try navigation(defaults)
         try await agentSelection(home, defaults)
         try recoverPreferences(defaults)
         try foreground(defaults)
+        try allAppTime(home)
         try installedSources(home, defaults)
         try await vpn(home)
+    }
+
+    // Equal SwiftUI frames can hide different amounts of padding in the vector artwork.
+    private static func clientRows(_ home: URL, _ defaults: UserDefaults) throws {
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home), appInstallations: [:])
+        let layout = WorkspaceLayout(preferences: store.workspace, agents: Agent.allCases, hasProjects: true, hasServers: false)
+        let metrics = SettingsMetrics(tab: .layout, availableHeight: 500)
+        func ink(_ view: some View, width: Int, heading: Int = 0) throws -> [Bool] {
+            let renderer = ImageRenderer(content: view.frame(width: 455, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .modifier(AppEnvironment(store: store)).environment(\.displayScale, 2))
+            renderer.scale = 2
+            guard let image = renderer.cgImage else { throw AppCheckFailure("Missing client rows") }
+            let pixels = NSBitmapImageRep(cgImage: image)
+            return (heading * 2..<image.height).map { y in
+                (0..<width * 2).contains { x in (pixels.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.25 }
+            }
+        }
+        let reference = try ink(VStack(spacing: 0) {
+            ForEach(Agent.allCases, id: \.self) { agent in
+                RailGlyph(icon: .agent(agent)).frame(minHeight: metrics.rowHeight)
+            }
+        }, width: 18)
+        let colors = VStack(spacing: 0) {
+            ForEach(Agent.allCases, id: \.self) { agent in
+                ProfileAccentRow(target: .agent(agent), accent: .constant(ProfileAccent()), editingPalette: .constant(nil))
+                    .frame(minHeight: metrics.rowHeight)
+            }
+        }
+        let rows = try [
+            ink(LayoutSettings(layout: layout, metrics: metrics), width: 18, heading: 30),
+            ink(SourceSettings(metrics: metrics), width: 18, heading: 30),
+            ink(MCPSettingsSection(agents: Agent.allCases, metrics: metrics), width: 18, heading: 30),
+            ink(colors, width: 18)
+        ]
+        try expect(reference.contains(true) && rows.allSatisfy { $0.starts(with: reference) },
+                   "Both client marks should match the sidebar in every settings pane")
+
+        let capacity = EnsembleCapacity(budgets: [.codex: .init(percent: 100), .antigravity: .init(percent: 100)],
+                                        usesClaude: false, width: 342).frame(width: 321, height: 139)
+        let rings = try ink(capacity, width: 45)
+        let middle = rings.count / 2
+        try expect(rings.prefix(36).contains(true) && rings.suffix(36).contains(true) &&
+                   !rings[(middle - 16)..<(middle + 16)].contains(true),
+                   "Use the available height for two distinct quota rows in the paired Ensemble layout")
     }
 
     // The collapsed divider used to cross the native traffic lights at x = 54 pt.
@@ -189,7 +245,7 @@ import SystemConfiguration
         for agent in Agent.allCases {
             let one = presentation([agent])
             try expect(one.agents(on: .sidebar) == [agent] && one.shows(.activity, on: .overview) &&
-                       !one.shows(.handoffs, on: .overview) && !one.shows(.linked, on: .overview),
+                       one.items.allSatisfy { !["handoffs", "linked"].contains($0.key) },
                        "A single-agent library should not offer handoffs")
         }
         let owner = presentation(Agent.allCases, servers: true)
@@ -201,7 +257,7 @@ import SystemConfiguration
         try expect(WorkspaceItem.network.surfaces(in: prefs) == [.sidebar, .overview, .menu] &&
                    WorkspaceItem.agent(.codex).surfaces(in: prefs) == [.sidebar, .overview] &&
                    WorkspaceItem.insights.surfaces(in: prefs) == [.sidebar] && !owner.shows(.insights, on: .overview)
-                   && WorkspaceItem.linked.surfaces(in: prefs) == [.overview],
+                   && WorkspaceItem.activity.surfaces(in: prefs) == [.overview],
                    "Only offer locations supported by the item")
         var custom = prefs
         custom.set(.network, on: .menu, visible: false)
@@ -215,8 +271,12 @@ import SystemConfiguration
         custom.set(.network, on: .menu, visible: true)
         try expect(custom.showNetworkMenu && custom.choice(.network, on: .menu) == nil,
                    "Re-enabling the menu restores the default preference")
-        try expect(owner.shows(.network, on: .sidebar) && owner.shows(.handoffs, on: .overview),
-                   "Existing servers and handoffs disappeared")
+        try expect(owner.shows(.network, on: .sidebar) && owner.items.allSatisfy { !["handoffs", "linked"].contains($0.key) },
+                   "No retired Overview placement even with both assistants")
+        let retired = try JSONDecoder().decode(WorkspacePreferences.self, from: Data(
+            #"{"disabledAgents":[],"visibility":{"overview.handoffs":true,"overview.linked":false}}"#.utf8))
+        try expect(retired.isAutomaticLayout && retired.enabledAgents == Set(Agent.allCases),
+                   "Retired placements must not override defaults or change agents")
         prefs.set(.network, on: .sidebar, visible: false)
         prefs.set(.network, on: .overview, visible: true)
         prefs.set(.agent(.codex), on: .overview, visible: false)
@@ -354,7 +414,10 @@ import SystemConfiguration
 
     private static func agentSelection(_ home: URL, _ defaults: UserDefaults) async throws {
         let index = LocalIndex(home: home)
+        defaults.set("invalid", forKey: "activityChartStyle")
         let store = AppStore(defaults: defaults, localIndex: index)
+        try expect(store.activityChartStyle == .score, "Unsupported chart preference must fall back to sheet music")
+        store.activityChartStyle = .grid
         try expect(!store.appActivity.observing && store.workspace.recordedApps.isEmpty, "Recording must be opt-in")
         store.applyScannedLibrary(await index.scan())
         try expect(store.detectedAgents.isEmpty, "Missing data was treated as an installed agent")
@@ -408,6 +471,7 @@ import SystemConfiguration
         try expect(store.route == .overview && store.library.profiles.isEmpty && store.detectedAgents.isEmpty &&
                    store.combinedUsage.entries.isEmpty, "An obsolete scan returned after the source was disabled")
         let reopened = AppStore(defaults: defaults, localIndex: index)
+        try expect(reopened.activityChartStyle == .grid, "The chart style selected in Settings must survive a relaunch")
         try expect(reopened.workspace.enabledAgents.isEmpty && !reopened.appActivity.observing,
                    "Disabled sources were enabled on relaunch")
         store.workspace.disabledAgents.remove(.codex)
@@ -473,6 +537,25 @@ import SystemConfiguration
         try expect(TimeSuggestion.suggestion(for: week, recent: [:], now: end) == nil &&
                    TimeSuggestion.suggestion(for: month, recent: [:], now: end) == .planBreaks(days: 3),
                    "Daily totals should only suggest a routine for the selected dates")
+        let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: end)!
+        for lang in AppLanguage.allCases {
+            for tip in [TimeSuggestion.move(minutes: 55), .lookAway(minutes: 22), .planBreaks(days: 5)] {
+                let unit: Calendar.Component = tip == .planBreaks(days: 5) ? .day : .hour
+                var actions = Set<String>()
+                for offset in 0..<3 {
+                    let date = Calendar.current.date(byAdding: unit, value: offset, to: noon)!
+                    let value = tip.message(for: .month, at: date, in: lang)
+                    let next = tip.message(for: .week, at: date.addingTimeInterval(60), in: lang)
+                    try expect(value.action == next.action && !value.observation.contains("%@"),
+                               "The break suggestion should stay readable and steady across refreshes")
+                    if case .move = tip {
+                        try expect(value.action.contains("5-10"), "Use a simple hyphen for break durations")
+                    }
+                    actions.insert(value.action)
+                }
+                try expect(actions.count == 3, "Rotate different ways to take a break in each language")
+            }
+        }
     }
 
     private static func foreground(_ defaults: UserDefaults) throws {
@@ -597,6 +680,135 @@ import SystemConfiguration
         monitor.clear()
         try expect(AppActivityMonitor(defaults: defaults).history.isEmpty && defaults.data(forKey: "personalAppMinutes.v1") == nil,
                    "Cleared app totals survived relaunch")
+    }
+
+    private static func allAppTime(_ home: URL) throws {
+        let suite = "io.github.idealstarry.concertino.apps." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let id = "org.example.Reader"
+        let reader = PersonalApp.mac(id)
+        let all = ForegroundSelection(allApps: true)
+        let selected = ForegroundSelection(selected: [reader])
+        try expect(!WorkspacePreferences().recordAllApps && !ForegroundSelection().active &&
+                   selected.app(id, regular: true) == reader && selected.app("org.example.Other", regular: true) == nil &&
+                   all.app(id, regular: true) == reader && all.app(id, regular: false) == nil &&
+                   all.app("com.openai.chat", regular: true) == .chatGPT &&
+                   all.app("com.openai.codex", regular: true) == .chatGPT,
+                   "App selection must respect opt-in, activation policy and the shared ChatGPT host")
+        for invalid in [nil, "", "../window", "com.App\nTitle", String(repeating: "a", count: 256)] as [String?] {
+            try expect(all.app(invalid, regular: true) == nil, "Invalid app identity reached local history")
+        }
+        let legacy = try JSONDecoder().decode(WorkspacePreferences.self, from:
+            Data(#"{"recordedApps":["com.meta.endo","org.example.Reader"],"recordAllApps":"yes"}"#.utf8))
+        try expect(legacy.recordedApps == [.muse] && !legacy.recordAllApps,
+                   "Unknown legacy sources or invalid switches must not broaden consent")
+        var prefs = WorkspacePreferences()
+        prefs.recordAllApps = true
+        prefs.disabledAgents = Set(Agent.allCases)
+        let layout = WorkspaceLayout(preferences: prefs, agents: [], hasProjects: false, hasServers: false)
+        try expect(layout.items.contains(.insights) && layout.shows(.insights, on: .overview),
+                   "All-app time must not depend on an installed assistant")
+        prefs.recordedApps = [reader, .muse]
+        prefs.save(in: defaults)
+        let restored = WorkspacePreferences.load(from: defaults)
+        try expect(restored.recordAllApps && restored.recordedApps == prefs.recordedApps,
+                   "Changing scope lost the user's individual app choices")
+
+        // Replay foreground changes without reading the tester's real foreground application.
+        let now = Date(), start = now.addingTimeInterval(-30)
+        let day = AppActivityDay.key(start, calendar: .current)
+        let old = "[\"com.meta.endo\",{\"\(day)\":{\"seconds\":9,\"switches\":1}}]"
+        defaults.set(Data(old.utf8), forKey: "personalAppActivity.v1")
+        var foreground: (String?, Bool) = (nil, false)
+        let monitor = AppActivityMonitor(defaults: defaults, frontmost: { foreground })
+        monitor.configure([], allApps: true)
+        foreground = (id, true)
+        monitor.checkpoint(at: start)
+        let before = monitor.summary(for: .month, enabled: [reader])
+        foreground = ("org.example.Helper", false)
+        monitor.checkpoint(at: start.addingTimeInterval(12))
+        let recorded = monitor.summary(for: .month, enabled: [reader])
+        try expect(before.period.total().seconds == 0 && recorded.period.total().seconds == 12 &&
+                   recorded === monitor.summary(for: .month, enabled: [reader]),
+                   "A new foreground interval must replace the snapshot, and redraws must reuse it")
+        foreground = ("com.openai.chat", true)
+        monitor.checkpoint(at: start.addingTimeInterval(18))
+        foreground = ("com.openai.codex", true)
+        monitor.checkpoint(at: start.addingTimeInterval(22))
+        foreground = (nil, false)
+        monitor.checkpoint(at: start.addingTimeInterval(26))
+        monitor.configure([.muse])
+        foreground = (id, true)
+        monitor.checkpoint()
+        monitor.configure([])
+        let reloaded = AppActivityMonitor(defaults: defaults)
+        let period = AppActivityPeriod(reloaded.history, enabled: Set(reloaded.history.keys), range: .month, now: now)
+        try expect(!monitor.observing && !reloaded.observing && reloaded.recent == monitor.recent &&
+                   period.total() == .init(seconds: 29, switches: 1) && period.total(reader).seconds == 12 &&
+                   period.rankedApps == [reader, .muse, .chatGPT],
+                   "Switching tracking scope, a non-regular window or a restart changed recorded durations")
+        let enabled = Set(reloaded.history.keys)
+        let month = reloaded.summary(for: .month, enabled: enabled)
+        let hours = reloaded.summary(for: .hours, enabled: enabled)
+        let week = reloaded.summary(for: .week, enabled: enabled)
+        try expect(month === reloaded.summary(for: .month, enabled: enabled) &&
+                   hours.today == period.total(on: reloaded.today) && week.today == hours.today &&
+                   month.period.total() == period.total() && hours.period.dates.count == 30 &&
+                   week.period.dates.count == 7 && month.period.dates.count == 30,
+                   "Switching time ranges must reuse the correct chart and retain the full local day")
+        let restricted = reloaded.summary(for: .month, enabled: [.muse])
+        try expect(restricted.period.total().seconds == 9 && restricted.period.rankedApps == [.muse],
+                   "Hidden apps must leave the chart immediately when the tracking scope changes")
+        var otherZone = Calendar.current
+        otherZone.timeZone = TimeZone(secondsFromGMT: otherZone.timeZone.secondsFromGMT() > 0 ? -36000 : 36000)!
+        let shifted = reloaded.summary(for: .week, enabled: enabled, calendar: otherZone)
+        try expect(shifted !== week && shifted.period.end == otherZone.startOfDay(for: reloaded.now),
+                   "The same clock minute in another time zone needs new day boundaries")
+        reloaded.checkpoint(at: reloaded.now.addingTimeInterval(60))
+        let next = reloaded.summary(for: .hours, enabled: enabled)
+        try expect(next.period.end == hours.period.end.addingTimeInterval(60),
+                   "Advance rolling bars even if no new foreground app was recorded")
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: reloaded.today)!
+        reloaded.checkpoint(at: tomorrow)
+        try expect(reloaded.summary(for: .month, enabled: enabled).today == AppActivityDay(),
+                   "Yesterday's total must not survive midnight")
+        var many = reloaded.history
+        for index in 1...100 { many[.mac("org.example.App\(index)")] = [day: .init(seconds: Double(index))] }
+        let crowded = AppActivityPeriod(many, enabled: Set(many.keys), range: .month, now: now)
+        let segments = crowded.segments(on: Calendar.current.startOfDay(for: start))
+        let slots = Set(segments.compactMap { $0.id.flatMap(crowded.slot) })
+        try expect(segments.count == 7 && slots.count == 6 && segments.first?.id == nil &&
+                   crowded.rankedApps.count == many.count &&
+                   segments.reduce(0) { $0 + $1.seconds } == crowded.total(on: Calendar.current.startOfDay(for: start)).seconds,
+                   "A busy day must keep distinct leaders, every app in the list and every second in the chart")
+        let data = defaults.data(forKey: "personalAppActivity.v1")!
+        try expect(!String(decoding: data, as: UTF8.self).contains(id), "An extra app broke legacy history")
+        reloaded.clear()
+        try expect(AppTimeRange.allCases.allSatisfy {
+            reloaded.summary(for: $0, enabled: enabled).period.rankedApps.isEmpty
+        }, "Clearing time must also discard every cached range")
+        for key in ["personalAppActivity.v1", "personalAppMinutes.v1"] {
+            try expect(defaults.data(forKey: key) == nil && defaults.data(forKey: key + ".mac") == nil,
+                       "Clear activity left saved app data")
+        }
+
+        let url = home.appendingPathComponent("Example Reader.app")
+        let info = url.appendingPathComponent("Contents/Info.plist")
+        try FileManager.default.createDirectory(at: info.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try PropertyListEncoder().encode(["CFBundleIdentifier": id, "CFBundlePackageType": "APPL"]).write(to: info)
+        prefs.recordAllApps = false
+        prefs.recordedApps = []
+        prefs.save(in: defaults)
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home))
+        try expect(!store.addTimeSources([home]) && !store.recordsAppTime, "A folder enabled app tracking")
+        try expect(store.addTimeSources([url]) && store.recordingApps == [reader] && !store.workspace.recordAllApps,
+                   "Selecting a single local app did not scope recording to that app")
+        store.route = .insights
+        store.insightTab = .statistics
+        store.workspace.recordedApps = []
+        try expect(!store.appActivity.observing && store.route == .overview && !store.insightTabs.contains(.statistics),
+                   "Disabling the last time source left observers or an unavailable page open")
     }
 
     private static func installedSources(_ home: URL, _ defaults: UserDefaults) throws {

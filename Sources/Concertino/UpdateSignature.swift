@@ -22,7 +22,7 @@ struct UpdateSignature {
         guard size > 0, Self.hex(commit, length: 40), Self.hex(digest, length: 64),
               (1...1_048_576).contains(info.count),
               let plist = try? PropertyListSerialization.propertyList(from: info, format: nil) as? [String: Any],
-              plist["CFBundleIdentifier"] as? String == bundle,
+              plist["CFBundleIdentifier"] as? String == bundle, plist["ConcertinoPrerelease"] == nil,
               let key = plist["ConcertinoUpdatePublicKey"] as? String, Self.decode(key, length: 32) != nil,
               let version = plist["CFBundleShortVersionString"] as? String,
               version.utf8.count <= 29, tag == version || tag == "v" + version,

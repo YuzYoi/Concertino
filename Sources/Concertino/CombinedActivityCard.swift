@@ -114,17 +114,22 @@ struct CombinedUsage: Codable, Sendable {
 }
 
 struct CombinedActivityCard: View {
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
+    @Environment(\.pixelLength) private var pixel
     @EnvironmentObject private var store: AppStore
     @ViewState private var showEstimate = false
     let availableWidth: CGFloat
 
     var body: some View {
-        let width = min(availableWidth, DesignTokens.contentMaxWidth) - 2 * (DetailLayout.pageInset + DesignTokens.cardPadding)
+        let width = DetailLayout.cardContentWidth(in: availableWidth)
         let summary = store.combinedUsage
         // Put the totals beside the calendar only when all 52 weeks still fit.
-        let wide = width >= 970
-        let layout = wide ? AnyLayout(HStackLayout(spacing: 20))
+        let totalsWidth: CGFloat = 224
+        let gap: CGFloat = 20
+        let remaining = width - totalsWidth - gap * 2 - pixel
+        let wide = remaining >= ActivityGridLayout.minimumYearWidth
+        let layout = wide ? AnyLayout(HStackLayout(spacing: gap))
                           : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
         SectionCard {
             layout {
@@ -132,9 +137,9 @@ struct CombinedActivityCard: View {
                     VStack(alignment: .leading, spacing: 16) {
                         metric("Today", summary.today)
                         metric("Last 7 Days", summary.week)
-                        estimateButton(summary)
+                        estimateButton(summary, stacked: true)
                     }
-                    .frame(width: 224, alignment: .leading)
+                    .frame(width: totalsWidth, alignment: .leading)
                 } else {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 16) {
@@ -150,8 +155,9 @@ struct CombinedActivityCard: View {
                 }
                 if wide { Hairline(axis: .vertical) }
                 TokenActivityGrid(activity: store.combinedActivity ?? TokenActivity(asOf: store.library.refreshed),
-                                  tint: store.combinedActivityColor,
-                                  initialWidth: max(200, wide ? width - 265 : width),
+                                  tint: store.profileMark(for: .combinedActivity, in: scheme),
+                                  style: store.activityChartStyle,
+                                  initialWidth: max(200, wide ? remaining : width),
                                   title: summary.entries.count == 1 ? "Token activity" : "Combined activity")
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -168,7 +174,7 @@ struct CombinedActivityCard: View {
     private func metric(_ title: String, _ usage: WindowUsage) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(lang.text(title)).font(.subheadline).foregroundStyle(.secondary)
-            Text(verbatim: usage.compact(in: lang, includeUnit: true)).font(.body.weight(.medium)).monospacedDigit()
+            Text(verbatim: usage.compact(in: lang, includeUnit: true)).font(.body).monospacedDigit()
         }
         .help(usage.description(in: lang))
         .accessibilityElement(children: .ignore)
@@ -176,16 +182,32 @@ struct CombinedActivityCard: View {
         .accessibilityValue(usage.description(in: lang))
     }
 
-    private func estimateButton(_ usage: CombinedUsage) -> some View {
+    private func estimateButton(_ usage: CombinedUsage, stacked: Bool = false) -> some View {
         let coverage = usage.partial && usage.dollars != nil ? " · " + lang.text("Partial coverage") : ""
-        return Button { showEstimate.toggle() } label: {
-            HStack(spacing: 5) {
-                Text(lang.text("30 Days equivalent")).font(.callout).foregroundStyle(.secondary)
-                Text(verbatim: CombinedUsage.usd(usage.dollars)).font(.callout.weight(.medium)).monospacedDigit()
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+                             : AnyLayout(HStackLayout(spacing: 5))
+        let button = Button { showEstimate.toggle() } label: {
+            layout {
+                Text(lang.text("30 Days equivalent")).font(stacked ? .subheadline : .callout).foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text(verbatim: CombinedUsage.usd(usage.dollars))
+                        .font((stacked ? Font.body : .callout).weight(.medium)).monospacedDigit()
+                    if stacked {
+                        Image(systemName: "chevron.forward").font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
             .fixedSize()
+            .padding(.horizontal, stacked ? 6 : 0)
         }
-        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 11))
+        return Group {
+            if stacked {
+                button.buttonStyle(DetailRowStyle()).padding(.leading, -6)
+            } else {
+                button.buttonStyle(InlineActionStyle(inset: 11, minimumHeight: 30, presented: showEstimate))
+            }
+        }
         .help(lang.text("API estimate by model") + coverage)
         .accessibilityLabel(lang.text("30-day API equivalent"))
         .accessibilityValue(CombinedUsage.approximateUSD(usage.dollars) + coverage)

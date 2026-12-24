@@ -5,7 +5,7 @@ struct PersonalAppIcon: View {
     @EnvironmentObject private var store: AppStore
     let app: PersonalApp
     var body: some View {
-        if let path = store.appInstallations[app]?.path {
+        if let path = store.timeSource(app).url?.path {
             Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().scaledToFit()
         } else {
             Image(systemName: "app")
@@ -13,14 +13,18 @@ struct PersonalAppIcon: View {
     }
 }
 
-private extension PersonalApp {
-    var tint: Color {
-        switch self {
-        case .chatGPT: AppPalette.timeViolet
-        case .antigravity: AppPalette.timeCloud
-        case .muse: AppPalette.timeBerry
-        case .gemini: AppPalette.timeGreen
+private extension AppActivityPeriod {
+    static let tints: [Color] = [
+        AppPalette.timeViolet, AppPalette.timeCloud, AppPalette.timeBerry, AppPalette.timeGreen,
+        AppPalette.dynamic(light: (241, 171, 83), dark: (248, 188, 114)),
+        AppPalette.dynamic(light: (94, 127, 211), dark: (122, 153, 229))
+    ]
+
+    func tint(_ app: PersonalApp?) -> Color {
+        guard let app, let index = slot(for: app), Self.tints.indices.contains(index) else {
+            return .secondary.opacity(0.5)
         }
+        return Self.tints[index]
     }
 }
 
@@ -39,36 +43,36 @@ struct AppActivityView: View {
     @ViewState private var range: AppTimeRange = .month
 
     var body: some View {
-        let enabled = store.recordingApps
-        let days = AppActivityPeriod(monitor.history, enabled: enabled, range: range == .month && !compact ? .month : .week,
-                                     now: monitor.now)
+        let enabled = store.workspace.recordAllApps
+            ? Set(monitor.history.keys).union(monitor.recent.keys) : store.recordingApps
+        let summary = monitor.summary(for: compact ? .week : range, enabled: enabled)
         if compact {
-            overview(days)
+            overview(summary.period)
         } else {
-            let period = range == .hours
-                ? AppActivityPeriod(monitor.recent, enabled: enabled, range: .hours, now: monitor.now)
-                : days
-            TimeDetails(period: period, today: days.total(on: monitor.today), range: $range)
-            if let tip = TimeSuggestion.suggestion(for: period, recent: monitor.recent, now: monitor.now) {
-                TimeSuggestionView(tip: tip, range: range)
+            TimeDetails(period: summary.period, today: summary.today, range: $range)
+            if let tip = summary.tip {
+                TimeSuggestionView(tip: tip, range: range, now: monitor.now)
             }
         }
     }
 
     private func overview(_ period: AppActivityPeriod) -> some View {
         let today = period.total(on: monitor.today)
+        let icons = store.workspace.recordAllApps || period.apps.count > 4
+            ? period.ranked(on: monitor.today) : period.apps
         return Button(action: store.openAppTime) {
             SectionCard {
                 HStack(spacing: 10) {
-                    CardIcon(kind: .recent, color: AppPalette.iris)
+                    CardIcon(kind: .recent, color: .primary)
                     Text(lang.text("Time")).font(AppTypography.sectionTitle)
-                    ForEach(period.apps, id: \.self) { app in
+                    ForEach(icons.prefix(4), id: \.self) { app in
                         PersonalAppIcon(app: app).frame(width: 18, height: 18)
-                            .help(app.name + " · " + lang.duration(period.total(app, on: monitor.today).seconds))
+                            .help(store.timeSource(app).name + " · " + lang.duration(period.total(app, on: monitor.today).seconds))
                     }
                     Spacer(minLength: 4)
                     Text(lang.text("Today")).font(.callout).foregroundStyle(.secondary)
-                    Text(verbatim: lang.duration(today.seconds)).font(.body).monospacedDigit()
+                    Text(verbatim: lang.duration(today.seconds, compact: true)).font(.body).monospacedDigit()
+                        .accessibilityLabel(lang.duration(today.seconds))
                     Text(lang.text(today.switches == 1 ? "%@ switch" : "%@ switches", lang.number(today.switches))).font(.callout).foregroundStyle(.secondary)
                     Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.secondary)
                 }.lineLimit(1)
@@ -77,28 +81,47 @@ struct AppActivityView: View {
     }
 }
 
+extension TimeSuggestion {
+    func message(for range: AppTimeRange, at now: Date, in lang: AppLanguage) -> (symbol: String, observation: String, action: String) {
+        // Keep the tip steady across redraws, app switches and changes to the displayed range.
+        let calendar = Calendar.current
+        let day = calendar.ordinality(of: .day, in: .era, for: now) ?? 0
+        let hour = day + calendar.component(.hour, from: now)
+        switch self {
+        case .move(let minutes):
+            let action = switch hour % 3 {
+            case 0: lang.text("Step away from the screen for 5-10 minutes and stretch.")
+            case 1: lang.text("Take 5-10 minutes to get some water and walk around.")
+            default: lang.text("If you’ve been sitting, try walking for 5-10 minutes.")
+            }
+            return ("figure.walk", lang.text("%@ min in selected apps over the last hour.", lang.number(minutes)), action)
+        case .lookAway(let minutes):
+            let action = switch hour % 3 {
+            case 0: lang.text("Look 6 metres away for 20 seconds.")
+            case 1: lang.text("Look up from the screen and blink slowly a few times.")
+            default: lang.text("Rest your eyes on something in the distance for 20 seconds.")
+            }
+            return ("eye", lang.text("%@ min in selected apps over the last 25 minutes.", lang.number(minutes)), action)
+        case .planBreaks(let days):
+            let action = switch day % 3 {
+            case 0: lang.text("On busy days, pause for a few minutes each hour.")
+            case 1: lang.text("Between tasks, stand up and stretch your shoulders.")
+            default: lang.text("While waiting for a reply, look away from the screen for a moment.")
+            }
+            return ("clock", lang.text("At least an hour of app time on %@ of the last %@ days.",
+                                       lang.number(days), lang.number(range == .week ? 7 : 30)), action)
+        }
+    }
+}
+
 private struct TimeSuggestionView: View {
     @Environment(\.appLanguage) private var lang
     let tip: TimeSuggestion
     let range: AppTimeRange
-
-    private var message: (symbol: String, observation: String, action: String) {
-        switch tip {
-        case .move(let minutes):
-            ("figure.walk", lang.text("%@ min of foreground time in the past hour.", lang.number(minutes)),
-             lang.text("Take 5–10 minutes away from the screen to walk or stretch."))
-        case .lookAway(let minutes):
-            ("eye", lang.text("%@ min of foreground time in the past 25 minutes.", lang.number(minutes)),
-             lang.text("Look 6 metres away for 20 seconds."))
-        case .planBreaks(let days):
-            ("clock", lang.text("At least an hour of app time on %@ of the last %@ days.",
-                                lang.number(days), lang.number(range == .week ? 7 : 30)),
-             lang.text("On busy days, pause for a few minutes each hour."))
-        }
-    }
+    let now: Date
 
     var body: some View {
-        let value = message
+        let value = tip.message(for: range, at: now, in: lang)
         HStack(alignment: .firstTextBaseline, spacing: 9) {
             Image(systemName: value.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
@@ -125,7 +148,8 @@ struct AppTimeDuration: View {
     }
 }
 
-private struct TimeDetails: View {
+struct TimeDetails: View {
+    @Environment(\.detailLayout) private var pageLayout
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     let period: AppActivityPeriod
@@ -133,6 +157,7 @@ private struct TimeDetails: View {
     @Binding var range: AppTimeRange
     @ViewState private var selected: Int?
     @ViewState private var hovered: Int?
+    @ViewState private var expanded = false
 
     private var activeDay: Date? {
         guard let index = selected ?? hovered, period.dates.indices.contains(index) else { return nil }
@@ -188,7 +213,12 @@ private struct TimeDetails: View {
         HStack(spacing: 18) {
             metric("Today", today.seconds)
             Hairline(axis: .vertical).frame(height: 42)
-            metric(range.title, period.total().seconds)
+            // Choose the same header layout even when the month has a three-digit hour count.
+            ZStack(alignment: .leading) {
+                metric(AppTimeRange.month.title, TimeInterval(AppTimeRange.retentionDays * 86_400 - 60))
+                    .hidden().accessibilityHidden(true)
+                metric(range.title, period.total().seconds)
+            }
         }
     }
 
@@ -198,6 +228,7 @@ private struct TimeDetails: View {
             Text(lang.compactDuration(seconds))
                 .font(AppTypography.total(24))
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
+                .frame(minHeight: 30, alignment: .leading)
                 .accessibilityLabel(lang.duration(seconds))
         }
     }
@@ -211,26 +242,49 @@ private struct TimeDetails: View {
 
     private var breakdown: some View {
         let total = period.total(on: activeDay)
+        // Keep the order steady while exploring the chart. Pinning a bar focuses its apps.
+        let limit = AppActivityPeriod.visibleAppCount
+        let ranked = store.workspace.recordAllApps || period.apps.count > limit
+        let apps = selected == nil ? period.rankedApps : period.ranked(on: activeDay)
+        let rows = ranked ? apps : period.apps
         return SectionCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
-                    Text(verbatim: periodLabel(on: activeDay))
+                    Text(verbatim: periodLabel(on: activeDay)).lineLimit(1).truncationMode(.middle)
+                        .help(periodLabel(on: activeDay))
                     if selected != nil {
                         Button { reset() } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.plain).help(lang.text("Show full period"))
                             .accessibilityLabel(lang.text("Show full period"))
                     }
-                    Spacer()
+                    Spacer(minLength: 0)
                     if activeDay != nil {
                         Text(verbatim: lang.duration(total.seconds, compact: true)).monospacedDigit()
                     }
+                    if rows.count > limit {
+                        let title = expanded ? lang.text("Show less") : lang.text("Show all %@ apps", lang.number(rows.count))
+                        Button { expanded.toggle() } label: {
+                            ViewThatFits(in: .horizontal) {
+                                Text(title).fixedSize()
+                                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            }
+                        }
+                        .buttonStyle(InlineActionStyle(inset: 6, minimumHeight: 26))
+                        .help(title).accessibilityLabel(title)
+                    }
                     Button(lang.text("Data sources")) { store.openSettings(.sources) }
                         .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 26))
+                        .fixedSize()
                 }
                 .font(.callout).foregroundStyle(.secondary)
-                Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 10) {
-                    ForEach(period.apps, id: \.self) { app in
-                        appRow(app, total: total.seconds)
+                if rows.isEmpty {
+                    Text(lang.text("No app activity in this period."))
+                        .font(.callout).foregroundStyle(.secondary).frame(minHeight: 36)
+                } else {
+                    Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 10 + pageLayout.extra / 2) {
+                        ForEach(rows.prefix(expanded ? rows.count : limit), id: \.self) { app in
+                            appRow(app, total: total.seconds)
+                        }
                     }
                 }
             }
@@ -238,6 +292,7 @@ private struct TimeDetails: View {
     }
 
     private func appRow(_ app: PersonalApp, total: TimeInterval) -> some View {
+        let name = store.timeSource(app).name
         let sample = period.total(app, on: activeDay)
         let idle = sample.seconds == 0 && sample.switches == 0
         let fraction = total > 0 ? sample.seconds / total : 0
@@ -249,7 +304,7 @@ private struct TimeDetails: View {
         return GridRow {
             PersonalAppIcon(app: app).frame(width: 28, height: 28).frame(minHeight: 36)
             VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: app.name).foregroundStyle(idle ? .secondary : .primary)
+                Text(verbatim: name).foregroundStyle(idle ? .secondary : .primary)
                 if !idle {
                     Text(verbatim: detail).font(.callout).foregroundStyle(.secondary)
                         .minimumScaleFactor(0.9)
@@ -262,7 +317,7 @@ private struct TimeDetails: View {
                 Capsule().fill(.primary.opacity(0.065))
                     .overlay(alignment: .leading) {
                         if fraction > 0 {
-                            Capsule().fill(app.tint).frame(width: max(3, bounds.size.width * fraction))
+                            Capsule().fill(period.tint(app)).frame(width: max(3, bounds.size.width * fraction))
                         }
                     }
             }
@@ -273,9 +328,9 @@ private struct TimeDetails: View {
         }
         .lineLimit(1).monospacedDigit()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(app.name)
+        .accessibilityLabel(name)
         .accessibilityValue([lang.duration(sample.seconds), ratio, detail].joined(separator: ", "))
-        .help(detail)
+        .help(name + " · " + detail)
     }
 
     private func share(_ time: TimeInterval, of total: TimeInterval) -> String {
@@ -298,12 +353,15 @@ extension AppLanguage {
 }
 
 private struct TimePlot: View {
+    @Environment(\.detailLayout) private var pageLayout
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let period: AppActivityPeriod
     @Binding var selected: Int?
     @Binding var hovered: Int?
-    private var height: CGFloat { isWeek ? 117 : 128 }
+    // The weekly labels sit above the bars, inside the same plot area as the scale labels.
+    private var labelInset: CGFloat { isWeek ? 21 : 7 }
+    private var height: CGFloat { 135 + 8 * pageLayout.extra - labelInset }
     private var isWeek: Bool { period.range == .week }
 
     private var scale: TimeInterval {
@@ -346,7 +404,7 @@ private struct TimePlot: View {
             }
             .font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
         }
-        .frame(height: height + 26).padding(.top, isWeek ? 21 : 7)
+        .frame(height: height + 26).padding(.top, labelInset)
     }
 
     private var axis: some View {
@@ -370,7 +428,7 @@ private struct TimePlot: View {
         let day = period.total(on: date)
         let focus = selected ?? hovered
         let active = focus == index
-        let width = min(isWeek ? 22 : 16, stride * 0.68)
+        let width = min(isWeek ? 22 + 2 * pageLayout.extra : 16 + pageLayout.extra, stride * 0.68)
         let barHeight = max(2, height * day.seconds / limit)
         let label = period.range == .hours
             ? lang.clockInterval(date, date.addingTimeInterval(Double(AppTimeRange.binMinutes * 60)))
@@ -392,8 +450,8 @@ private struct TimePlot: View {
                             // A focused empty bin is still zero, never a full-height bar.
                             Color.primary.opacity(active ? 0.55 : 0.12).frame(height: 2)
                         } else {
-                            ForEach(period.apps.reversed(), id: \.self) { app in
-                                app.tint.frame(height: barHeight * period.total(app, on: date).seconds / day.seconds)
+                            ForEach(period.segments(on: date)) { segment in
+                                period.tint(segment.id).frame(height: barHeight * segment.seconds / day.seconds)
                             }
                         }
                     }

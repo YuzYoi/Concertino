@@ -17,10 +17,7 @@ struct LocalCommit: Equatable, Sendable {
     static func read(_ value: String, at path: String) async -> Self? {
         let prefix = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard accepts(prefix), path.hasPrefix("/"), !path.utf8.contains(0) else { return nil }
-        let args = ["-i", "PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
-                    "GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_OPTIONAL_LOCKS=0",
-                    "/usr/bin/git", "--no-pager", "--no-replace-objects", "-C", path, "--git-dir=.git", "--work-tree=.",
-                    "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false"]
+        let args = ProjectGit(path: path).arguments
         guard let ids = await VPSDiagnostics.readPrefix("/usr/bin/env", args + ["rev-parse", "--disambiguate=" + prefix],
                                                         timeout: 3, bytes: 128),
               ids.status == 0, !ids.truncated, !Task.isCancelled else { return nil }
@@ -74,19 +71,56 @@ struct WeeklySource: Sendable {
     }
 }
 
+@MainActor private final class WeeklyRevisionLinks: ObservableObject {
+    @Published private(set) var book: ProjectNotebook?
+    @Published private(set) var failure: String?
+    @Published private(set) var busy = false
+    @Published private(set) var needsReload = false
+
+    func load(_ path: String) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            book = try await Task.detached(priority: .userInitiated) { try ProjectNotebook.load(project: path) }.value
+            needsReload = false
+            failure = nil
+        } catch {
+            needsReload = true
+            failure = "Could not load linked commits."
+        }
+    }
+
+    func save(result: String, revision: String?) async {
+        guard let current = book, !busy, !needsReload else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            book = try await Task.detached(priority: .userInitiated) {
+                try current.saving(.commit(result: result, revision: revision))
+            }.value
+            failure = nil
+        } catch ProjectNotebook.Failure.conflict {
+            failure = "Linked commits have changed. Reload to continue."
+            needsReload = true
+        } catch ProjectNotebook.Failure.busy {
+            failure = "Commit links are being updated. Try again."
+        } catch { failure = "Could not save the commit link." }
+    }
+}
+
 struct WeeklySourcesPanel: View {
     let result: WeeklyResult
     let reviews: [String]
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var model = NotebookModel()
+    @StateObject private var model = WeeklyRevisionLinks()
     @ViewState private var source: WeeklySource?
     @ViewState private var revision = ""
     @ViewState private var commit: LocalCommit?
     @ViewState private var lookup: String?
     @ViewState private var failed = false
-    @FocusState private var editingHash: Bool
 
     private var canLookup: Bool {
         lookup == nil && LocalCommit.accepts(revision.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -227,7 +261,7 @@ struct WeeklySourcesPanel: View {
             Spacer()
             if saved != nil {
                 Button(lang.text("Unlink")) {
-                    Task { _ = await model.save(.commit(result: result.id, revision: nil)) }
+                    Task { await model.save(result: result.id, revision: nil) }
                 }.buttonStyle(TextActionStyle()).disabled(model.busy || model.needsReload).fixedSize()
             }
         }.font(.callout)
@@ -242,12 +276,9 @@ struct WeeklySourcesPanel: View {
         }
         HStack {
             TextField("", text: $revision, prompt: Text(lang.text("Commit hash")).foregroundColor(.secondary))
-                .focused($editingHash).accessibilityLabel(lang.text("Commit hash")).onSubmit(viewChanges)
+                .accessibilityLabel(lang.text("Commit hash")).onSubmit(viewChanges)
                 .textFieldStyle(.plain).padding(.horizontal, 10).frame(height: 30)
                 .background { FieldSurface() }
-                .overlay {
-                    if editingHash { Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5).allowsHitTesting(false) }
-                }
                 .onChange(of: revision) { lookup = nil; commit = nil; failed = false }
             if lookup != nil { ProgressView().controlSize(.small) }
             Button(lang.text("View changes"), action: viewChanges)
@@ -262,7 +293,7 @@ struct WeeklySourcesPanel: View {
                 Spacer()
                 if !commit.previewUnavailable && saved != commit.revision {
                     Button(lang.text(saved == nil ? "Link commit" : "Replace link")) {
-                        Task { _ = await model.save(.commit(result: result.id, revision: commit.revision)) }
+                        Task { await model.save(result: result.id, revision: commit.revision) }
                     }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
                         .disabled(model.busy || model.needsReload || model.book == nil).fixedSize()
                 }

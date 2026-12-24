@@ -52,8 +52,8 @@ public struct AutoHandoffs: Equatable, Sendable {
         guard let executable = Bundle.main.executableURL,
               (try? AntigravityWorkflow.connectedDesktopProject(for: path)) == setting.project,
               MCPRegistration(executable: executable).antigravityHookStatus() == .ready,
-              MCPConnection.activity(.antigravity) == .current else { return false }
-        switch MCPConnection.activity(.codex) {
+              MCPConnection.activity(.antigravity, projectToolsOnly: true) == .current else { return false }
+        switch MCPConnection.activity(.codex, projectToolsOnly: true) {
         case .otherBuild, .mixed: return false
         case .inactive, .current: break
         }

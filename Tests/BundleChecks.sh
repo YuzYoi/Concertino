@@ -14,10 +14,34 @@ if [[ -n "$(find "$app/Contents" \( -iname mihomo -o -iname 'mihomo-darwin-*' -o
     echo "Unexpected Mihomo core in app bundle" >&2
     exit 1
 fi
-if [[ ${CONCERTINO_PRIVATE:-true} == true ]]; then
-    test "$(plutil -extract CFBundleShortVersionString raw "$info")" = 0.1.0
-    test "$(plutil -extract ConcertinoPublicUpdates raw "$info")" = false
-fi
+# Check the same packaged metadata locally and on GitHub. Repository
+# visibility and the choice between a stable build and an alpha are independent.
+python3 -B - "$info" <<'PY'
+import datetime, os, plistlib, re, sys
+
+with open(sys.argv[1], "rb") as file:
+    info = plistlib.load(file)
+base = info["CFBundleShortVersionString"]
+suffix = info.get("ConcertinoPrerelease")
+notes = info["ConcertinoReleaseNotes"]
+updates = info["ConcertinoPublicUpdates"]
+date = info["ConcertinoReleaseDate"]
+if not isinstance(date, datetime.datetime) or date.time() != datetime.time():
+    sys.exit("ConcertinoReleaseDate must be midnight UTC")
+if type(updates) is not bool:
+    sys.exit("ConcertinoPublicUpdates must be a boolean")
+if suffix is not None:
+    prefix = re.escape(base) + r"-alpha\.([1-9][0-9]*)"
+    numbers = [int(match[1]) for version in notes if (match := re.fullmatch(prefix, version))]
+    if not numbers or suffix != f"alpha.{max(numbers)}" or updates:
+        sys.exit("Expected the latest alpha with public updates disabled")
+elif updates and (os.environ.get("CONCERTINO_PRIVATE") == "true" or tuple(map(int, base.split("."))) <= (0, 1, 0)):
+    sys.exit("Public updates require a public release newer than 0.1.0")
+key = base if suffix is None else f"{base}-{suffix}"
+if not isinstance(notes.get(key), list) or not notes[key]:
+    sys.exit(f"Missing ordered release notes for {key}")
+print(f"Verified packaged version {key} and {len(notes[key])} release notes.")
+PY
 
 cmp LICENSE "$resources/LICENSE.txt"
 cmp NOTICE "$resources/NOTICE.txt"
@@ -25,6 +49,15 @@ cmp Sources/CTOML/LICENSE "$resources/tomlc17-LICENSE.txt"
 cmp Sources/CZstd/LICENSE "$resources/zstd-LICENSE.txt"
 cmp Scripts/ConfigureSessionHooks.py "$resources/ConfigureSessionHooks.py"
 diff -r Sources/Concertino/Marks "$resources/Marks"
+diff -r Sources/Concertino/EnsembleApp "$resources/EnsembleApp"
+python3 -B - "$resources/MenuRefresh.png" <<'END_MASK'
+import struct, sys
+from pathlib import Path
+image = Path(sys.argv[1]).read_bytes()
+assert image.startswith(b"\x89PNG\r\n\x1a\n")
+assert struct.unpack(">IIBB", image[16:26]) == (56, 56, 8, 6), "Expected a 4x RGBA menu glyph"
+END_MASK
+diff -r Sources/Concertino/KaTeX "$resources/KaTeX"
 for script in Sources/Concertino/Probe/*.{py,rb}; do
     cmp "$script" "$resources/Probe/${script##*/}"
 done

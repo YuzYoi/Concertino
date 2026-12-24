@@ -18,6 +18,7 @@ private struct InsightsRequest: Equatable {
 }
 
 struct InsightsView: View {
+    @Environment(\.detailLayout) private var pageLayout
     static let symbol = "clock.arrow.circlepath"
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
@@ -46,12 +47,12 @@ struct InsightsView: View {
         VStack(spacing: 0) {
             // Keep the picker and keyboard focus alive when resetting the page scroll position.
             header(loading: current == nil || readingReplies)
-                .frame(maxWidth: DesignTokens.contentMaxWidth)
+                .frame(maxWidth: pageLayout.dashboardWidth)
                 .padding(.horizontal, DetailLayout.pageInset)
-                .padding(.top, DetailLayout.pageTopInset)
+                .padding(.top, pageLayout.topInset)
             ZStack(alignment: .top) {
                 DetailScrollView {
-                    VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
+                    VStack(alignment: .leading, spacing: pageLayout.gap) {
                         if tab == .statistics {
                             AppActivityView(monitor: store.appActivity)
                         } else {
@@ -60,17 +61,14 @@ struct InsightsView: View {
                                         hasServers: !vps.servers.isEmpty, readingReplies: current == nil || readingReplies)
                         }
                     }
-                    .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
+                    .frame(maxWidth: pageLayout.dashboardWidth, alignment: .leading)
                     .padding(.horizontal, DetailLayout.pageInset)
-                    .padding(.top, DetailLayout.pageSpacing).padding(.bottom, 28)
+                    .padding(.top, pageLayout.gap).padding(.bottom, 28)
                     .frame(maxWidth: .infinity)
                 }
                 .id(tab)
-                .transition(reduceMotion ? .identity : .asymmetric(
-                    insertion: .opacity.animation(AppMotion.pageIn), removal: .opacity.animation(AppMotion.pageOut)
-                ))
+                .transition(reduceMotion ? .identity : AppMotion.replacement)
             }
-            .animation(reduceMotion ? nil : AppMotion.page, value: tab)
         }
         .task(id: request) {
             guard request.visible else { return }
@@ -108,16 +106,17 @@ struct InsightsView: View {
 
     private func header(loading: Bool) -> some View {
         let tabs = store.insightTabs
-        return HStack {
-            DetailPageTitle(title: lang.text("Insights"), symbol: Self.symbol)
-            if loading, store.insightTab == .timeline { DetailLoadingIndicator() }
-            Spacer(minLength: 4)
+        return DetailPageHeader {
+            HStack(spacing: 8) {
+                DetailPageTitle(title: lang.text("Insights"), symbol: Self.symbol)
+                DetailLoadingIndicator(active: loading && store.insightTab == .timeline)
+            }
             if tabs.count > 1 {
                 DetailPageTabs(selection: $store.insightTab, modes: tabs, label: lang.text("Insights")) {
                     lang.text($0.rawValue)
                 }
             }
-        }.frame(height: DetailLayout.pageTitleHeight)
+        }
     }
 }
 
@@ -228,7 +227,7 @@ extension AppStore {
     }
 
     func openAppTime() {
-        guard !recordingApps.isEmpty else {
+        guard recordsAppTime else {
             openSettings(.sources)
             return
         }
@@ -474,5 +473,20 @@ private struct InsightEventRow: View {
         action.buttonStyle(DetailRowStyle())
             .padding(.horizontal, -8).padding(.vertical, -5)
             .padding(.bottom, last ? 0 : rowSpacing)
+    }
+}
+
+extension AgentLoopRecord.Phase {
+    func label(in lang: AppLanguage) -> String {
+        switch self {
+        case .running: lang.text("Running")
+        case .syncing: lang.text("Syncing")
+        case .awaitingRetry: lang.text("Awaiting retry")
+        case .endedWithoutReply: lang.text("Ended without reply")
+        case .completed: lang.text("Completed")
+        case .replied: lang.text("Replied")
+        case .failed: lang.text("Failed")
+        case .deliveryUnconfirmed: lang.text("Unconfirmed")
+        }
     }
 }

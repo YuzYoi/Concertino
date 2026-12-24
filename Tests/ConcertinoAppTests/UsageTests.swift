@@ -7,6 +7,15 @@ import SwiftUI
 
 enum UsageChecks {
     @MainActor static func menuReopen() throws {
+        var request = AppStore.QuotaRequest.idle
+        try expect(request.begin(fromMenu: false) && request == .checking,
+                   "An automatic check must leave the menu refresh button available")
+        try expect(!request.begin(fromMenu: true) && request == .menu,
+                   "A click joins the automatic request without fetching the same quota twice")
+        try expect(!request.begin(fromMenu: false) && !request.begin(fromMenu: true) && request == .menu,
+                   "A later automatic check cannot hide an ongoing manual refresh")
+        request = .idle
+        try expect(request.begin(fromMenu: true) && request == .menu, "Start a fresh check after completion")
         let event = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEReopenApplication),
                                            targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID),
                                            transactionID: AETransactionID(kAnyTransactionID))
@@ -339,7 +348,7 @@ enum UsageChecks {
         }
         for lang in AppLanguage.allCases {
             store.language = lang
-            let footer = MenuFooter(store: store, agents: [.codex, .antigravity],
+            let footer = MenuFooter(store: store, refresh: MenuRefresh(agents: [.codex, .antigravity], network: nil),
                                     openWindow: {}, quit: {})
             let size = NSHostingView(rootView: footer).fittingSize
             try expect(size.height == footer.height && size.width <= MenuQuotaGroup.width &&
@@ -667,7 +676,7 @@ enum UsageChecks {
             return NSHostingView(rootView: view).fittingSize.height
         }
 
-        for width in [DesignTokens.profileTwoColumnBreakpoint, DesignTokens.profileMaxWidth] {
+        for width in [DesignTokens.profileTwoColumnBreakpoint, DesignTokens.contentMaxWidth] {
             let heights = [nil, 0, 25, 85, 100].map { height(width: width, used: $0) }
                 + [height(width: width, used: 3, early: true, weeklyOnly: true), height(width: width, used: 3, early: true)]
             try expect(heights[0] > 0 && Set(heights).count == 1,
@@ -702,7 +711,18 @@ enum UsageChecks {
     @MainActor static func timeDurationLayout() throws {
         // The old 88 pt column clipped the last unit in “37小时54分钟”.
         let samples: [TimeInterval] = [0, 59, 3599, 37 * 3600 + 54 * 60, 719 * 3600 + 59 * 60]
+        let now = Date()
+        let today = AppActivityDay(seconds: 7 * 3600 + 20 * 60)
+        var days = ForegroundCounter.History()
+        for offset in 0..<30 {
+            let day = Calendar.current.date(byAdding: .day, value: -offset, to: now)!
+            days[.chatGPT, default: [:]][AppActivityDay.key(day, calendar: .current)] = today
+        }
+        let suite = "io.github.idealstarry.concertino.check." + UUID().uuidString
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let store = AppStore(defaults: UserDefaults(suiteName: suite)!)
         for lang in AppLanguage.allCases {
+            store.language = lang
             var widths = Set<CGFloat>()
             for seconds in samples {
                 let value = lang.duration(seconds, compact: true)
@@ -716,72 +736,61 @@ enum UsageChecks {
                 widths.insert(width)
             }
             try expect(widths.count == 1, "Switching between a day and the month shifted the bars in \(lang)")
+            // Exercise the two-line header breakpoint as well as the wide plot.
+            for width: CGFloat in [350, 430, 476, 795] {
+                let heights = AppTimeRange.allCases.map { range in
+                    let period = AppActivityPeriod(range == .hours ? [:] : days, enabled: [.chatGPT], range: range, now: now)
+                    let view = VStack { TimeDetails(period: period, today: today, range: .constant(range)) }
+                        .frame(width: width).modifier(AppEnvironment(store: store))
+                    return NSHostingView(rootView: view).fittingSize.height
+                }
+                try expect(Set(heights).count == 1, "Time range moved the next card at \(width) in \(lang): \(heights)")
+            }
+            // One more app adds an expansion control but still shows six rows.
+            // Crossing that threshold used to push the whole stack down one row.
+            let limit = AppActivityPeriod.visibleAppCount
+            let apps = (0...limit).map { PersonalApp.mac("test.foreground.\($0)") }
+            let active = AppActivityDay(seconds: 36, switches: 1)
+            let day = AppActivityDay.key(now, calendar: .current)
+            for size in [CGSize(width: 582, height: 880), CGSize(width: 1080, height: 1080)] {
+                let layout = DetailLayout(viewport: size)
+                let heights = AppTimeRange.allCases.map { range in
+                    let enabled = Set(apps.prefix(range == .month ? limit + 1 : limit))
+                    let key = range == .hours ? ForegroundCounter.minute(now) - 1 : day
+                    let history = Dictionary(uniqueKeysWithValues: enabled.map { ($0, [key: active]) })
+                    let period = AppActivityPeriod(history, enabled: enabled, range: range, now: now)
+                    let view = VStack(spacing: layout.gap) {
+                        TimeDetails(period: period, today: today, range: .constant(range))
+                    }
+                    .environment(\.detailLayout, layout)
+                    .frame(width: size.width).modifier(AppEnvironment(store: store))
+                    return NSHostingView(rootView: view).fittingSize.height
+                }
+                try expect(Set(heights).count == 1, "The all-apps control changed the card height at \(size) in \(lang)")
+            }
         }
     }
 
-    @MainActor static func handoffLayout() throws {
-        @MainActor func height(_ width: CGFloat, name: String = "Concertino", status: String = "Connected",
-                               auto: Bool? = false, expanded: Bool = false) -> CGFloat {
-            let row = HandoffProjectRow(label: name, path: "/Projects/Concertino", status: status,
-                                        ready: status == "Connected", automatic: auto.map { .constant($0) },
-                                        expanded: expanded, open: {})
-                .environment(\.appLanguage, .english)
-                .frame(width: width)
-            return NSHostingView(rootView: row).fittingSize.height
-        }
+    @MainActor static func projectLayout() throws {
         for lang in AppLanguage.allCases {
-            func width(on: Bool) -> CGFloat {
-                let row = HandoffProjectRow(label: "Concertino", path: "/Projects/Concertino", status: "Connected",
-                                            ready: true, automatic: .constant(on), open: {})
+            func size(_ value: Bool, online: Bool = true) -> NSSize {
+                let row = ProjectReviewSwitch(enabled: .constant(value), available: online)
                     .environment(\.appLanguage, lang)
-                return NSHostingView(rootView: row).fittingSize.width
+                return NSHostingView(rootView: row).fittingSize
             }
-            try expect(lang.text("Auto") != lang.text("Manual") && width(on: true) == width(on: false),
-                       "Switching review mode changed the project column in \(lang)")
+            let off = size(false)
+            try expect(off == size(true) && off == size(true, online: false) && off.width < 278 && off.height <= 34,
+                       "Review toggle must stay aligned, including offline and in narrow layouts: \(lang) \(off)")
+            let glyph = NSHostingView(rootView: ProjectFolderGlyph()).fittingSize
+            try expect(glyph == NSSize(width: RailGlyph.side, height: RailGlyph.side) &&
+                       glyph == NSHostingView(rootView: ProjectFolderGlyph(open: true)).fittingSize,
+                       "Project folder outline moved on expansion")
         }
-        let single = height(480, name: "JP", auto: nil)
-        try expect(height(662, expanded: true) < single && height(210, expanded: true) == single &&
-                   height(310, name: "/Projects/Research and Planning/Concertino", expanded: true) == single,
-                   "Expanded projects should share a line with their status only when both fit")
-        try expect((32...42).contains(single) && height(310) == single && height(310, auto: true) == single,
-                   "The project and its status should stay on two aligned lines with or without Auto")
-        try expect(height(210) == single && height(310, name: "/Projects/Research and Planning/Concertino") == single,
-                   "Long paths and narrow cards should keep a stable project height")
-        try expect(height(210, status: "Codex · Hook trust verification required") > height(210),
-                   "Long status messages should wrap without clipping")
-        for lang in AppLanguage.allCases {
-            let row = HandoffProjectRow(label: "A very long project name that should wrap",
-                                        path: "/Projects/Review", status: lang.text("Hook trust verification required"),
-                                        ready: false, automatic: .constant(false), compact: true, open: {})
-                .environment(\.appLanguage, lang).frame(width: 300)
-            let measured = NSHostingView(rootView: row).fittingSize.height
-            try expect(measured + 2 * LiveLoopsCard.compactSpacing + 0.5 + LiveLoopsCard.compactRowHeight <= OverviewDisclosure.previewHeight,
-                       "The project and handoff do not fit in the paired preview for \(lang)")
-        }
+        let columns = [260, 405, 560, 748, 1290, 2400].map { UsageOverview.projectColumns(in: CGFloat($0)) }
+        try expect(columns == [1, 2, 3, 4, 4, 4], "Overview must fit the pane and cap the project grid: \(columns)")
     }
 
     static func dashboardStates() throws {
-        let first = Project(path: "/first", agents: [.codex], sessions: [])
-        let shared = Project(path: "/shared", agents: [.codex, .antigravity], sessions: [])
-        func setup(_ connection: DesktopProjectConnection?, _ link: ProjectLinkStatus? = nil) -> HandoffSetup {
-            var connections: [String: DesktopProjectConnection] = [first.path: .missing, "/removed": .connected("old")]
-            connections[shared.path] = connection
-            var links: [String: ProjectLinkStatus] = ["/removed": .connected]
-            links[shared.path] = link
-            return HandoffSetup(projects: [first, shared], connections: connections, links: links)
-        }
-        try expect(setup(nil) == .checking && setup(.missing) == .needsSharedFolder,
-                   "Removed projects and folders without the other agent cannot be handoff targets")
-        try expect(setup(.available("project")) == .project(path: shared.path, reason: "Connect a project"),
-                   "The connection action must open the eligible project")
-        try expect(setup(.connected("project"), .hookIssue(.needsTrust)) ==
-                   .project(path: shared.path, reason: "Trust required", agent: .codex),
-                   "A project awaiting hook approval must explain which agent needs trust")
-        try expect(setup(.offline("project"), .connected) ==
-                   .project(path: shared.path, reason: "Offline", agent: .antigravity),
-                   "Old MCP state cannot mask a disconnected desktop project")
-        try expect(setup(.connected("project"), .connected) == .ready, "A fully connected project should be usable")
-
         let measured = VPSRouteReading(name: "one", kind: "AnyTLS", port: 9443, downloads: [], uploads: [9], attempts: 4)
         let failed = VPSRouteReading(name: "two", kind: "VLESS", port: 443, downloads: [], uploads: [], attempts: 4)
         var run = VPSSample(id: Date(), pingLoss: 100, tcpMilliseconds: [], downloadMbps: nil, uploadMbps: nil,
@@ -1038,8 +1047,131 @@ enum UsageChecks {
         }
     }
 
+    // Compare actual 2x pixels. A valid saved value and a readable palette
+    // alone did not catch the score applying a second luminance transform.
+    @MainActor private static func checkRenderedAccents(_ environment: EnvironmentValues) throws {
+        let scheme = environment.colorScheme
+        let tint = Color(profileRGB: 0x76D6FF)
+        var activity = TokenActivity(asOf: Date())
+        var seen = Set<String>()
+        activity.add([UsageEvent(date: activity.today, tokens: 1200, requestID: nil)], seen: &seen)
+        activity.remaining(through: nil)
+        for style in ActivityChartStyle.allCases {
+            for mode in ActivityMode.allCases {
+                let width: CGFloat = 700
+                let days = activity.dates.suffix(6).filter { $0 > activity.today }.count
+                let layout = ActivityGridLayout(width: width, style: style, mode: mode, futureDays: days)
+                let chart = ActivityCalendar(activity: activity.recentWeeks(layout.weeks), mode: mode, select: { _ in },
+                    tint: tint, title: "Token activity", environment: environment, layout: layout,
+                    page: 0, lastPage: 0, voiceOverEnabled: false, navigate: { _ in })
+                let sample = VStack(spacing: 0) {
+                    tint.frame(height: 4)
+                    chart
+                }.frame(width: width).environment(\.colorScheme, scheme).environment(\.displayScale, 2)
+                let renderer = ImageRenderer(content: sample)
+                renderer.scale = 2
+                guard let image = renderer.cgImage else { throw AppCheckFailure("Missing chart image") }
+                let pixels = NSBitmapImageRep(cgImage: image)
+                func read(_ x: Int, _ y: Int) throws -> NSColor {
+                    guard let pixel = pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else {
+                        throw AppCheckFailure("Missing chart pixel")
+                    }
+                    return pixel
+                }
+                let reference = try read(10, 2)
+                var matched = 0
+                var minimumBlue: CGFloat = 1
+                // Only today's column is populated. Ignore the antialiased edges of the glyph.
+                for x in (image.width - 40)..<image.width {
+                    for y in 78..<(image.height - 30) {
+                        let p = try read(x, y)
+                        if scheme == .light, style == .score, p.blueComponent - p.redComponent > 0.07 {
+                            // Composite over white. This swatch has full blue, so only the
+                            // 11% staff line may lower blue along an antialiased edge.
+                            minimumBlue = min(minimumBlue, 1 - (1 - p.blueComponent) * p.alphaComponent)
+                        }
+                        if p.alphaComponent > 0.98 && abs(p.redComponent - reference.redComponent) < 0.01 &&
+                            abs(p.greenComponent - reference.greenComponent) < 0.01 &&
+                            abs(p.blueComponent - reference.blueComponent) < 0.01 { matched += 1 }
+                    }
+                }
+                try expect(matched >= 6, "Missing swatch fill in \(style) \(mode) \(scheme) (\(matched) pixels)")
+                try expect(minimumBlue > 0.86, "A second stroke left a dark rim on a sky-blue note")
+                var ink = 0
+                for x in 0..<36 {
+                    for y in 8..<69 {
+                        let p = try read(x, y)
+                        guard p.alphaComponent > 0.5 else { continue }
+                        let channels = [p.redComponent, p.greenComponent, p.blueComponent]
+                        try expect(channels.allSatisfy { scheme == .dark ? $0 > 0.8 : $0 < 0.2 },
+                                   "The activity icon must stay monochrome in both appearances")
+                        ink += 1
+                    }
+                }
+                try expect(ink > 12, "The activity icon must remain visible")
+            }
+        }
+    }
+
     @MainActor static func activityColors() throws {
+        try expect(ScoreMark.shared.trebleClef?.boundingBoxOfPath.isEmpty == false,
+                   "The packaged Bravura font must supply the staff selector's treble clef")
+        for size in [ControlSize.mini, .small, .regular] {
+            let target = size == .mini ? NSSize(width: 28, height: 28) : NSSize(width: 40, height: 26)
+            for on in [false, true] {
+                let toggle = Toggle("", isOn: .constant(on)).toggleStyle(AppSwitchStyle()).controlSize(size)
+                try expect(NSHostingView(rootView: toggle).fittingSize == target,
+                           "The round thumb must preserve the switch hit area in both states")
+            }
+        }
+        for language in AppLanguage.allCases {
+            let appearance = SettingsModePicker(selection: .constant(AppAppearance.system),
+                modes: AppAppearance.allCases, label: language.text("Appearance"),
+                symbol: { .system($0.symbol) }, title: { language.text($0.rawValue) })
+            let expectedSize = NSHostingView(rootView: appearance).fittingSize
+            for style in ActivityChartStyle.allCases {
+                let chart = SettingsModePicker(selection: .constant(style), modes: ActivityChartStyle.allCases,
+                    label: language.text("Activity chart"), symbol: { .activity($0) },
+                    title: { language.text($0.rawValue) })
+                try expect(NSHostingView(rootView: chart).fittingSize == expectedSize &&
+                           expectedSize.width == SettingsMenuLabel.columnWidth &&
+                           expectedSize.height == SettingsMetrics.controlHeight,
+                           "Chart and appearance controls must stay aligned in every language")
+            }
+            for mode in ActivityMode.allCases {
+                func label(_ active: Bool) -> NSSize {
+                    let button = ChartModeButton(title: language.text(mode.title), selected: active, action: {})
+                    return NSHostingView(rootView: button.fixedSize()).fittingSize
+                }
+                try expect(label(true) == label(false), "Switching chart modes must not nudge neighboring labels")
+            }
+        }
         var environment = EnvironmentValues()
+        for scheme in [ColorScheme.light, .dark] {
+            environment.colorScheme = scheme
+            for rgb in ProfileAccent.Preset.allCases.compactMap(\.rgb) + [0xFFFFFF, 0x76D6FF, 0x0B1022, 0xFCFAEB] {
+                let swatch = Color(profileRGB: rgb)
+                let mark = swatch.chartTint(in: environment)
+                if [0x76D6FF, 0xA25BFF, 0x03BB9F].contains(rgb) {
+                    try expect(mark == swatch, "Keep visible client colors intact in both appearances")
+                }
+                let palette = ActivityNotePalette(tint: mark, environment: environment)
+                let tones = [0.0, 0.5, 1.0].map { palette.color(intensity: $0) }
+                let lightness = tones.map { $0.resolve(in: environment).chartLuminance }
+                let hover = palette.selected.resolve(in: environment).chartLuminance
+                let peak = lightness[2]
+                try expect(tones[2] == mark && lightness[0] != lightness[1] && lightness[1] != peak,
+                           "Daily intensity must reach the same swatch as weekly, cumulative and heatmap marks")
+                try expect((peak == 0 ? hover == 0 : hover < peak) && hover >= 0.60 * peak,
+                           "Hover may gently darken the mark, never crush a bright swatch into a dark one")
+                try expect(scheme == .dark ? hover > 0.09 : peak < 0.8 && lightness[0] < 0.86,
+                           "Keep the lighter end of the scale distinct from the background")
+            }
+            try checkRenderedAccents(environment)
+            let neutral = Color(profileRGB: scheme == .dark ? 0x010000 : 0xFFFFFE)
+                .chartTint(in: environment).resolve(in: environment)
+            try expect(abs(neutral.red - neutral.blue) < 0.012, "Contrast adjustment must keep near-grays neutral")
+        }
         environment.colorScheme = .dark
         try expect(Color.black.chartTint(in: environment).resolve(in: environment).chartLuminance >= 0.299 &&
                    Color.white.chartTint(in: environment) == Color.white, "Lift dark marks without changing bright colors")
@@ -1056,18 +1188,36 @@ enum UsageChecks {
         codex.save(for: .codex, in: defaults)
         antigravity.save(for: .antigravity, in: defaults)
         let store = AppStore(defaults: defaults)
-        try expect(store.combinedActivityColor == AppPalette.iris &&
+        try expect(store.combinedActivityColor == Color(profileRGB: 0x6266CE) &&
                    store.profileAccent(for: .combinedActivity).preset == .indigo,
-                   "Preserve the adaptive combined grid color on upgrade")
+                   "Preserve the saved indigo swatch across the combined grid and settings")
         var combined = store.profileAccent(for: .combinedActivity)
         combined.setCustom(0x018673)
         store.setProfileAccent(combined, for: .combinedActivity)
         try expect(store.combinedActivityColor == Color(profileRGB: 0x018673),
                    "The combined grid must immediately reflect a custom color")
+        try expect(store.profileColor(for: .codex) == Color(profileRGB: codex.rgb) &&
+                   store.profileColor(for: .antigravity) == Color(profileRGB: antigravity.rgb),
+                   "Reply labels must keep their own agent color after editing combined activity")
         for scheme in [ColorScheme.dark, .light] {
             environment.colorScheme = scheme
-            for rgb in [0x000000, 0xFFFFFF, 0x018673, 0x6266CE, 0xFCE729] {
+            for rgb in [0x000000, 0xFFFFFF, 0x018673, 0x6266CE, 0xFCE729, 0x77D7FF, 0x1379E8, codex.rgb, antigravity.rgb] {
                 let tint = Color(profileRGB: rgb)
+                let label = EffortTint(color: tint).resolve(in: environment)
+                let level = label.resolve(in: environment).chartLuminance
+                try expect(scheme == .dark ? level >= 0.239 : level <= 0.241,
+                           "A custom accent must remain legible as an effort label")
+                let original = tint.resolve(in: environment).chartLuminance
+                let background = MessageBubbleTint(color: tint).resolve(in: environment)
+                if original > 0.012 && original < 0.93 {
+                    try expect(background == tint.opacity(scheme == .light ? 0.095 : 0.16),
+                               "Bubbles use the saved hue at low opacity, independently of effort label contrast")
+                }
+                try expect(background.resolve(in: environment).opacity > 0 && background.resolve(in: environment).opacity <= 0.17,
+                           "Even black and white custom accents need subtle, visible outgoing bubbles")
+                if scheme == .light ? original <= 0.24 : original >= 0.24 {
+                    try expect(label == tint, "An already legible effort must retain the original color")
+                }
                 let badge = SidebarFooter.UpdateBadge(tint: tint) {}
                 let colors = badge.colors(in: environment)
                 let fill = colors.fill.resolve(in: environment)
@@ -1087,6 +1237,27 @@ enum UsageChecks {
         var restored = reopened.profileAccent(for: .combinedActivity)
         restored.select(.custom)
         try expect(restored.rgb == 0x018673, "The combined grid remembers its previous custom choice")
+        for (left, right) in [(0xA25BFF, 0x76D6FF), (0x76D6FF, 0x03BB9F), (0x000000, 0xFFFFFF)] {
+            codex.setCustom(left)
+            antigravity.setCustom(right)
+            reopened.setProfileAccent(codex, for: .agent(.codex))
+            reopened.setProfileAccent(antigravity, for: .agent(.antigravity))
+            let result = try EnsembleMCP.result(nil, handle: .init(request: UUID()), preferences: defaults)
+            let payload = result["structuredContent"] as? EnsembleMCP.Object
+            let saved = payload?["colors"] as? [String: String]
+            try expect(saved == ["codex": ProfileAccent.hex(left), "antigravity": ProfileAccent.hex(right)],
+                       "The embedded view must receive both current client colors, independent of combined activity")
+            for scheme in [ColorScheme.light, .dark] {
+                environment.colorScheme = scheme
+                let marks = (payload?[scheme == .dark ? "darkColors" : "lightColors"] as? [String: String]) ?? saved
+                for agent in Agent.allCases {
+                    let native = reopened.profileMark(for: .agent(agent), in: scheme)
+                    let rgb = native.resolve(in: environment).profileRGB
+                    try expect(marks?[agent.rawValue] == ProfileAccent.hex(rgb),
+                               "Embedded and native data marks must agree after each edit and theme change")
+                }
+            }
+        }
         defaults.set(Data("invalid".utf8), forKey: "profileAccent.combinedActivity")
         try expect(ProfileAccent.load(for: .combinedActivity, from: defaults).preset == .indigo,
                    "Invalid combined color data must fall back to indigo")

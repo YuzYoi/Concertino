@@ -115,6 +115,8 @@ import Security
         let resources = bundle.appendingPathComponent("Contents/Resources")
         try fm.createDirectory(at: resources, withIntermediateDirectories: true)
         try fm.copyItem(at: URL(fileURLWithPath: "Sources/Concertino/Marks"), to: resources.appendingPathComponent("Marks"))
+        try fm.copyItem(at: URL(fileURLWithPath: "Sources/Concertino/EnsembleApp"), to: resources.appendingPathComponent("EnsembleApp"))
+        try fm.copyItem(at: URL(fileURLWithPath: "Sources/Concertino/KaTeX"), to: resources.appendingPathComponent("KaTeX"))
         for name in ["LICENSE", "NOTICE"] {
             try fm.copyItem(at: URL(fileURLWithPath: name), to: resources.appendingPathComponent(name + ".txt"))
         }
@@ -133,12 +135,21 @@ import Security
         for folder in try fm.contentsOfDirectory(at: localization, includingPropertiesForKeys: nil) where folder.pathExtension == "lproj" {
             try fm.copyItem(at: folder, to: resources.appendingPathComponent(folder.lastPathComponent))
         }
-        try fm.copyItem(at: URL(fileURLWithPath: args[1]), to: bundle.appendingPathComponent("Contents/MacOS/Concertino"))
+        // Keep SwiftPM's original executable for symbolication. Only the
+        // packaged copy drops debug and local symbols, before code signing.
+        let strip = Process()
+        strip.executableURL = URL(fileURLWithPath: "/usr/bin/strip")
+        strip.arguments = ["-S", "-x", "-o", bundle.appendingPathComponent("Contents/MacOS/Concertino").path, args[1]]
+        try strip.run()
+        strip.waitUntilExit()
+        guard strip.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
         try fm.copyItem(at: URL(fileURLWithPath: args[2]), to: bundle.appendingPathComponent("Contents/Info.plist"))
         guard let mark = ScoreMark(fontURL: resources.appendingPathComponent("Marks/Bravura/Bravura.otf")) else {
             throw CocoaError(.fileReadCorruptFile)
         }
         try icon(at: resources.appendingPathComponent("AppIcon.icns"), mark: mark)
+        guard let refresh = MenuRefreshSymbol.templatePNG() else { throw CocoaError(.fileWriteUnknown) }
+        try refresh.write(to: resources.appendingPathComponent(MenuRefreshSymbol.fileName))
         // Repeated development builds can use the same existing Apple signing
         // identity. Never create a credential or change keychain trust here.
         let identity = ProcessInfo.processInfo.environment["CONCERTINO_SIGN_IDENTITY"] ?? "-"

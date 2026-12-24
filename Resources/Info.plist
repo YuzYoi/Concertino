@@ -11,12 +11,138 @@
     <key>NSHumanReadableCopyright</key><string>Copyright © 2026 YuzYoi. GPL-3.0-only.</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>78</string>
-    <key>ConcertinoPublicUpdates</key><false/>
+    <key>CFBundleShortVersionString</key><string>0.2.0</string>
+    <key>CFBundleVersion</key><string>96</string>
+    <key>ConcertinoPublicUpdates</key><true/>
     <key>ConcertinoUpdatePublicKey</key><string>pfHbBJwmAuphn1gy7TN21GX430JnrGEYCyyCVsubGRU=</string>
     <key>ConcertinoReleaseNotes</key>
     <dict>
+        <key>0.2.0</key>
+        <array>
+            <string>WhatsNew.ProjectDuet</string>
+            <string>WhatsNew.RoleAssignments</string>
+            <string>WhatsNew.ChatEntry</string>
+            <string>WhatsNew.ContinueSession</string>
+            <string>WhatsNew.ProjectOrganizing</string>
+            <string>WhatsNew.RichMessages</string>
+            <string>WhatsNew.ProjectGit</string>
+            <string>WhatsNew.UsageTimeline</string>
+            <string>WhatsNew.LocalAppTime</string>
+            <string>WhatsNew.TrafficRules</string>
+        </array>
+        <key>0.2.0-alpha.12</key>
+        <array>
+            <string>WhatsNew.ChatEntry</string>
+            <string>WhatsNew.FasterAppTime</string>
+            <string>WhatsNew.ProgressRefresh</string>
+            <string>WhatsNew.EstimateButton</string>
+        </array>
+        <key>0.2.0-alpha.11</key>
+        <array>
+            <string>WhatsNew.ClientPalette</string>
+            <string>WhatsNew.ActivityNotes</string>
+            <string>WhatsNew.LinkedList</string>
+        </array>
+        <key>0.2.0-alpha.10</key>
+        <array>
+            <string>WhatsNew.EnsembleContinuity</string>
+            <string>WhatsNew.EnsembleConsent</string>
+            <string>WhatsNew.EnsembleCommand</string>
+            <string>WhatsNew.TaskAlignment</string>
+            <string>WhatsNew.EnsembleResults</string>
+        </array>
+        <key>0.2.0-alpha.9</key>
+        <array>
+            <string>WhatsNew.ChatDesigner</string>
+            <string>WhatsNew.TaskFlow</string>
+            <string>WhatsNew.ProjectReview</string>
+            <string>WhatsNew.SimplerOverview</string>
+            <string>WhatsNew.SidebarFolders</string>
+            <string>WhatsNew.DesignerModel</string>
+            <string>WhatsNew.WideReader</string>
+            <string>WhatsNew.LocalCommands</string>
+        </array>
+        <key>0.2.0-alpha.8</key>
+        <array>
+            <string>WhatsNew.ProjectSidebar</string>
+            <string>WhatsNew.ProjectOrganizing</string>
+            <string>WhatsNew.CodexMove</string>
+            <string>WhatsNew.ProjectEnsemble</string>
+            <string>WhatsNew.EnsembleModels</string>
+            <string>WhatsNew.RuleControls</string>
+            <string>WhatsNew.NoteTips</string>
+            <string>WhatsNew.HourlyUsage</string>
+        </array>
+        <key>0.2.0-alpha.7</key>
+        <array>
+            <string>WhatsNew.Ensemble</string>
+            <string>WhatsNew.RoleAssignments</string>
+            <string>WhatsNew.LocalAppTime</string>
+            <string>WhatsNew.CumulativeWeeks</string>
+            <string>WhatsNew.SteadyInsights</string>
+            <string>WhatsNew.CompactReading</string>
+            <string>WhatsNew.NetworkControls</string>
+        </array>
+        <key>0.2.0-alpha.6</key>
+        <array>
+            <string>WhatsNew.ActivityViews</string>
+            <string>WhatsNew.ReadingNotes</string>
+            <string>WhatsNew.ProjectGit</string>
+            <string>WhatsNew.TrafficWeek</string>
+            <string>WhatsNew.RouteMenu</string>
+            <string>WhatsNew.SharedSpeed</string>
+            <string>WhatsNew.StableActivityTabs</string>
+        </array>
+        <key>0.2.0-alpha.5</key>
+        <array>
+            <string>WhatsNew.ReadingLine</string>
+            <string>WhatsNew.InlineMath</string>
+            <string>WhatsNew.SteadyPhotos</string>
+            <string>WhatsNew.BrowserProgress</string>
+            <string>WhatsNew.ReaderRefresh</string>
+            <string>WhatsNew.DividerTone</string>
+        </array>
+        <key>0.2.0-alpha.4</key>
+        <array>
+            <string>WhatsNew.SessionPanes</string>
+            <string>WhatsNew.TrafficChart</string>
+            <string>WhatsNew.IndependentRefresh</string>
+            <string>WhatsNew.ReadingResize</string>
+            <string>WhatsNew.MessageAttachments</string>
+            <string>WhatsNew.CodexSpeed</string>
+            <string>WhatsNew.EffortAccent</string>
+            <string>WhatsNew.AgentTasks</string>
+            <string>WhatsNew.DesktopStatus</string>
+            <string>WhatsNew.HandoffsOverview</string>
+            <string>WhatsNew.NotesRemoved</string>
+        </array>
+        <key>0.2.0-alpha.3</key>
+        <array>
+            <string>WhatsNew.ReplyPicker</string>
+            <string>WhatsNew.SessionDefaults</string>
+            <string>WhatsNew.Annotations</string>
+            <string>WhatsNew.ProjectNotes</string>
+            <string>WhatsNew.MenuQuotaRefresh</string>
+            <string>WhatsNew.NetworkReadings</string>
+        </array>
+        <key>0.2.0-alpha.2</key>
+        <array>
+            <string>WhatsNew.ReplyOptions</string>
+            <string>WhatsNew.LatestFirst</string>
+            <string>WhatsNew.MarkdownLayout</string>
+            <string>WhatsNew.MenuNetwork</string>
+            <string>WhatsNew.MenuControls</string>
+            <string>WhatsNew.SlimApp</string>
+        </array>
+        <key>0.2.0-alpha.1</key>
+        <array>
+            <string>WhatsNew.OriginalSession</string>
+            <string>WhatsNew.SendHandoff</string>
+            <string>WhatsNew.ReadConversation</string>
+            <string>WhatsNew.RichMessages</string>
+            <string>WhatsNew.Subagents</string>
+            <string>WhatsNew.MemoryNotes</string>
+        </array>
         <key>0.1.0</key>
         <array>
             <string>WhatsNew.TitleFilter</string>
@@ -27,7 +153,7 @@
             <string>WhatsNew.ConfirmQuit</string>
         </array>
     </dict>
-    <key>ConcertinoReleaseDate</key><date>2026-12-21T00:00:00Z</date>
+    <key>ConcertinoReleaseDate</key><date>2026-12-24T00:00:00Z</date>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key><true/>

@@ -6,6 +6,7 @@ struct AppRelease {
     let version: String
     let components: [Int]
     let buildNumber: Int
+    let isPrerelease: Bool
     let notes: [Note]
 
     func label(in language: AppLanguage) -> String { language.text("Version %@", version) }
@@ -23,7 +24,18 @@ struct AppRelease {
               let build = info["CFBundleVersion"] as? String,
               let number = Int(build), (1...999_999_999).contains(number),
               String(number) == build else { return nil }
-        version = base
+        // Keep the macOS bundle version numeric. An explicit suffix selects
+        // the local label and notes without redefining the public tag parser.
+        if let value = info["ConcertinoPrerelease"] {
+            guard let suffix = value as? String, suffix.hasPrefix("alpha."),
+                  let n = Int(suffix.dropFirst(6)), (1...999_999_999).contains(n),
+                  suffix == "alpha." + String(n), info["ConcertinoPublicUpdates"] as? Bool != true else { return nil }
+            version = base + "-" + suffix
+            isPrerelease = true
+        } else {
+            version = base
+            isPrerelease = false
+        }
         components = parts
         buildNumber = number
         let releases = info["ConcertinoReleaseNotes"] as? [String: Any]

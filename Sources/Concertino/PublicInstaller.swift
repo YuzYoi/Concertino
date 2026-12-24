@@ -114,7 +114,8 @@ enum PublicInstaller {
         let info = try await AppUpdate.read("contents/Resources/Info.plist?ref=" + commit,
                                             format: "application/vnd.github.raw+json", fetch: fetch)
         guard let plist = try PropertyListSerialization.propertyList(from: info, format: nil) as? [String: Any],
-              let revision = AppRelease(info: plist), ReleaseCheck.components(tag) == revision.components,
+              let revision = AppRelease(info: plist), !revision.isPrerelease,
+              ReleaseCheck.components(tag) == revision.components,
               !revision.components.lexicographicallyPrecedes(installed.components),
               revision.buildNumber > installed.buildNumber else { throw AppUpdate.Status.changed }
         let name = "Concertino-\(revision.version)-arm64.dmg"

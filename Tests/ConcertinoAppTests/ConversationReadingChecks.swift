@@ -1,0 +1,720 @@
+import AppKit
+import SwiftUI
+import WebKit
+@testable import ConcertinoCore
+#if !CONCERTINO_PORTABLE_TEST
+@testable import Concertino
+#endif
+
+@MainActor enum ConversationReadingChecks {
+    static func run() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try documents()
+        try tableLayout()
+        try transcriptLayout()
+        try scrollRouting()
+        try await previewVisibility()
+        try await attachments(in: home)
+        try files(in: home)
+        try positions()
+        try readingLine()
+        try await followingDuringResize()
+        try composerKeys()
+        try await delivery(in: home)
+        try await render()
+    }
+
+    private static func composerKeys() throws {
+        let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 280, height: 60))
+        var sends = 0
+        func handled(_ modifiers: EventModifiers = [], repeating: Bool = false, enabled: Bool = true) -> Bool {
+            let result = ComposerReturn.handle(in: editor, modifiers: modifiers, repeating: repeating,
+                                               enabled: enabled) { sends += 1 }
+            if case .handled = result { return true }
+            return false
+        }
+        editor.string = "a替换b"
+        editor.setSelectedRange(NSRange(location: 1, length: 2))
+        try expect(handled(.shift) && editor.string == "a\nb" && sends == 0,
+                   "Shift-Return inserts one newline at the selection")
+        try expect(handled() && handled(repeating: true) && handled(enabled: false) && sends == 1,
+                   "Only the initial enabled Return sends")
+        try expect(!handled(.command) && !handled(.option) && !handled(.control) && sends == 1,
+                   "Leave modified editor commands and the send shortcut to AppKit")
+        for candidate in ["拼音", "にほん"] {
+            editor.setMarkedText(candidate, selectedRange: NSRange(location: candidate.utf16.count, length: 0),
+                                 replacementRange: NSRange(location: NSNotFound, length: 0))
+            try expect(editor.hasMarkedText() && !handled() && !handled(.shift) && sends == 1,
+                       "A marked candidate must not be submitted or replaced by a newline")
+            editor.unmarkText()
+        }
+    }
+
+    private static func attachments(in home: URL) async throws {
+        guard let context = CGContext(data: nil, width: 1200, height: 500, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let bitmap = context.makeImage(),
+              let png = NSBitmapImageRep(cgImage: bitmap).representation(using: .png, properties: [:]) else {
+            throw AppCheckFailure("Prepare an embedded image")
+        }
+        let session = Session(agent: .codex, uuid: UUID().uuidString, title: "Attachments", roots: [],
+                              updated: Date(), archived: false, isChild: false, isSideChat: false, projectID: nil,
+                              sourceFile: home.appendingPathComponent("images.jsonl"))
+        let sources = ["data:image/png;base64," + png.base64EncodedString(), "data:image/png;base64,AQID"]
+        let parts = sources.map { ["type": "input_image", "image_url": $0] }
+        let data = try JSONSerialization.data(withJSONObject: ["type": "response_item", "payload": [
+            "type": "message", "role": "user", "content": parts
+        ]])
+        try data.write(to: session.sourceFile)
+        let snapshot = try TranscriptSnapshot.load(session)
+        guard let files = snapshot.messages.first?.annotations?.attachments, files.count == 2 else {
+            throw AppCheckFailure("Keep image-only messages and the order of their attachments")
+        }
+        let small = await TranscriptPictures.shared.load(files[0], preview: false)
+        let full = await TranscriptPictures.shared.load(files[0], preview: true)
+        let invalid = await TranscriptPictures.shared.load(files[1], preview: true)
+        try expect(small?.width == 600 && small?.height == 250 && full?.width == 1200 && full?.height == 500 &&
+                   invalid == nil, "Bound thumbnail resolution, preserve the enlarged image and reject invalid data")
+        let single = try JSONSerialization.data(withJSONObject: ["type": "response_item", "payload": [
+            "type": "message", "role": "user", "content": [parts[0]]
+        ]])
+        try single.write(to: session.sourceFile)
+        let refreshed = try TranscriptSnapshot.load(session, cached: snapshot)
+        let unchanged = try TranscriptSnapshot.load(session, cached: refreshed)
+        try expect(!refreshed.isSameRevision(as: snapshot) && unchanged.isSameRevision(as: refreshed),
+                   "Skip unchanged scans, never skip a replaced transcript")
+        let photo = refreshed.messages.first?.annotations?.attachments.first
+        try expect(photo?.imageSize?.width == 1200 && photo?.imageSize?.height == 500 &&
+                   files[0].imageSize == nil && files[0].imageData() == nil,
+                   "Reserve the exact screenshot size before decoding, retaining fixed grid cells and rejecting stale records")
+        try expect(MessageAttachment.Record.pngSize(sources[1]) == nil &&
+                   MessageAttachment.Record.pngSize("https://example.invalid/clipboard.png") == nil,
+                   "A malformed or remote image cannot supply a layout hint")
+    }
+
+    private static func documents() throws {
+        let document = MessageDocument("""
+        ## Reading
+
+        **Decision** and *evidence*
+        second line
+
+        > Quote
+
+        1. One
+        2. Two
+
+        | Entry | Count |
+        | --- | ---: |
+        | Atlas | 2 |
+
+        ```swift
+        print("Hello")
+        ```
+
+        ```html
+        <button>Go</button>
+        ```
+        """)
+        var headings = 0, quotes = 0, tables = 0, code = 0, previews = 0, softBreaks = 0
+        var markers: [String] = []
+        for block in document.blocks {
+            switch block {
+            case .paragraph(let paragraph):
+                if paragraph.heading == 2 { headings += 1 }
+                if paragraph.quotation { quotes += 1 }
+                if let marker = paragraph.marker { markers.append(marker) }
+                if String(paragraph.content.characters).contains("evidence\nsecond line") { softBreaks += 1 }
+            case .table(let table):
+                if table.rows.count == 2, table.columns.count == 2, String(table.rows[1][0].characters) == "Atlas" { tables += 1 }
+            case .code(let language, _, let preview):
+                if language == "swift" && !preview { code += 1 }
+                if language == "html" && preview { previews += 1 }
+            default: break
+            }
+        }
+        try expect(headings == 1 && quotes == 1 && markers == ["1.", "2."] && softBreaks == 1 &&
+                   tables == 1 && code == 1 && previews == 1, "Preserve Markdown block types, line breaks and code language")
+        let links = MessageDocument("[ok](https://example.org) [bad](file:///tmp/file) [app](concertino://host)")
+        guard case .paragraph(let paragraph) = links.blocks.first else { throw AppCheckFailure("Expected Markdown links") }
+        try expect(paragraph.content.runs.compactMap(\.link).map(\.absoluteString) == ["https://example.org"],
+                   "Only normal web links should be active in prose")
+        let oversized = String(repeating: "x", count: MessageDocument.maxBytes + 1)
+        guard case .literal(oversized) = MessageDocument(oversized).blocks.first else {
+            throw AppCheckFailure("Oversized prose should stay readable as plain text")
+        }
+        let marker = VisualizationFile.start + #"{"path":"/a.html"}"# + VisualizationFile.end
+        let text = "Before\n\(marker)\nAfter\n<oai-mem-citation>\nCitation\n</oai-mem-citation>"
+        let cache = MessageDocuments()
+        let agent = cache.document(text)
+        guard agent.blocks.count == 3, case .visualization(path: "/a.html") = agent.blocks[1],
+              case .paragraph(let tail) = agent.blocks.last, String(tail.content.characters) == "After" else {
+            throw AppCheckFailure("A Codex figure belongs in the prose at the original marker")
+        }
+        for doc in [cache.document(text, assistant: false), MessageDocument("```\n\(marker)\n```"), MessageDocument("`\(marker)`")] {
+            try expect(!doc.blocks.contains { if case .visualization = $0 { return true }; return false },
+                       "User text and literal code must never activate a figure")
+        }
+        let literalFigure = MessageDocument("```text\n\(marker)\n```")
+        guard case .code(_, let example, _) = literalFigure.blocks.first, example == marker || example == marker + "\n" else {
+            throw AppCheckFailure("Do not add empty lines to a literal example of a figure")
+        }
+        let joined = MessageDocument("$$x^2$$\n\n**Then**\n\nA $y$ value.")
+        try expect(joined.blocks.count == 1, "Use one renderer for a sequence of equations and prose")
+        let unfinished = String(repeating: #"\(open "#, count: 4000)
+        let next = MessageMath(unfinished + #"\(x\)"#)
+        try expect(next.markdown == unfinished + "\u{e360}0\u{e361}", "Recover at the next valid equation after incomplete math")
+        let matrix = #"\[\begin{pmatrix}1&2\\[4pt]3&4\end{pmatrix}\]"#
+        try expect(MessageMath(matrix).markdown.contains("\u{e360}"), "Row spacing is not a second equation opener")
+        let source = #"""
+        \[P=\begin{pmatrix}0.8&0.2\\0.3&0.7\end{pmatrix}\]
+
+        例如 \(P_{12}=0.2\)，**概率**为 20%。`$value$`
+
+        ```tex
+        $a$ and \[b\]
+        ```
+        """#
+        let math = MessageDocument(source)
+        guard case .typeset(let html, let original) = math.blocks.first,
+              case .code(_, let codeSource, false) = math.blocks.last else { throw AppCheckFailure("Missing inline math") }
+        try expect(html.contains(#"data-tex="display""#) && html.contains(#"data-tex="inline""#) &&
+                   html.contains("0.8&amp;0.2") && html.contains("<strong>概率</strong>") &&
+                   html.contains("<code>$value$</code>") && original.contains(#"\(P_{12}=0.2\)"#) &&
+                   codeSource.contains(#"$a$ and \[b\]"#), "Preserve TeX and leave code untouched")
+        let literal = MessageDocument(#"A $x < y$ and \(</span><img src=x>\)."#)
+        guard case .typeset(let escaped, _) = literal.blocks.first, !escaped.contains("<img"),
+              escaped.contains("&lt;") else { throw AppCheckFailure("Formulae may not insert HTML") }
+        let equation = #"\[\sum_{i=0}^n P_{i}\]"#
+        let long = MessageDocument(String(repeating: equation + "\n\n", count: 187))
+        let passages = long.blocks.compactMap { block -> String? in
+            if case .typeset(_, let original) = block { return original }
+            return nil
+        }
+        let counts = passages.map { $0.components(separatedBy: equation).count - 1 }
+        try expect(counts.reduce(0, +) == 187 && counts.allSatisfy { (1...8).contains($0) },
+                   "Break long derivations between whole equations without dropping any")
+    }
+
+    private static func tableLayout() throws {
+        _ = NSApplication.shared
+        let text = String(repeating: "保留这段跨行的**校验结果**，检查窄窗口中每一行的底部。", count: 4)
+        func height(_ rows: Int, _ width: CGFloat, window: CGFloat = 970) throws -> CGFloat {
+            let document = MessageDocument("| 文件 | 说明 | 修改 |\n|---|---|---|\n" +
+                String(repeating: "| **A.txt** | 正文 185 词 | \(text) |\n", count: rows))
+            guard case .table(let table) = document.blocks.first else { throw AppCheckFailure("Missing table") }
+            let view = NSHostingView(rootView: MessageTable(table: table, terms: [],
+                typography: TranscriptTypography(windowWidth: window))
+                .frame(width: width).fixedSize(horizontal: false, vertical: true))
+            return view.fittingSize.height
+        }
+        let narrow = try height(1, 320)
+        let threeRows = try height(3, 320)
+        let wide = try height(3, 720)
+        try expect(narrow > 85 && threeRows > 2 * narrow && threeRows > wide + 50,
+                   "Wrap at the final column width and reserve the full height of every row")
+        let desktop = try height(3, 720, window: 1920)
+        let expanded = try height(3, 1440, window: 1920)
+        try expect(desktop > wide && expanded < desktop,
+                   "Tables must follow the text size and wrap again as the reader widens")
+    }
+
+    private static func transcriptLayout() throws {
+        let documents = MessageDocuments()
+        let longReply = String(repeating: "A paragraph with **emphasis**, 中文和日本語の文章。", count: 28)
+        func reply(_ window: CGFloat) -> MessageBody {
+            MessageBody(text: longReply, terms: [], documents: documents,
+                        typography: TranscriptTypography(windowWidth: window), assistantSession: "reader")
+        }
+        func height(_ message: MessageBody, _ width: CGFloat) -> CGFloat {
+            NSHostingView(rootView: message.frame(width: width)
+                .fixedSize(horizontal: false, vertical: true)).fittingSize.height
+        }
+        let compact = reply(970)
+        let wide = reply(1920)
+        let limit = DesignTokens.maximumParagraphWidth
+        try expect(compact != wide && height(compact, 700) < height(wide, 700),
+                   "Equatable messages must change type when the window moves between reading sizes")
+        try expect(height(wide, 840) > height(wide, limit) && height(wide, limit) == height(wide, 2800),
+                   "Use more space for prose on a desktop, but stop lengthening lines on ultrawide displays")
+        let short = NSHostingView(rootView: MessageBody(text: "OK", terms: [], documents: documents,
+            typography: wide.typography, assistantSession: nil))
+        try expect(short.fittingSize.width < 80, "A short user message should still hug its text")
+    }
+
+    private final class ScrollReceiver: NSScrollView {
+        var received: NSEvent?
+        override func scrollWheel(with event: NSEvent) { received = event }
+    }
+
+    private static func scrollRouting() throws {
+        let scroll = ScrollReceiver(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let document = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 1600))
+        scroll.documentView = document
+        let web = TranscriptWebView(frame: document.bounds, configuration: WKWebViewConfiguration())
+        document.addSubview(web)
+        func wheel(_ dx: Int32, _ dy: Int32, _ phase: CGScrollPhase? = nil,
+                   momentum: CGMomentumScrollPhase = .none) throws -> NSEvent {
+            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                                   wheel1: dy, wheel2: dx, wheel3: 0) else {
+                throw AppCheckFailure("Could not create a scroll event")
+            }
+            cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase?.rawValue ?? 0))
+            cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
+            guard let event = NSEvent(cgEvent: cg) else { throw AppCheckFailure("Missing wheel event") }
+            return event
+        }
+        for event in try [wheel(2, 60), wheel(-2, -60), wheel(2, 20, .began), wheel(6, 3, .changed),
+                          wheel(0, 0, .ended), wheel(5, 2, momentum: .begin), wheel(0, 0, momentum: .end)] {
+            web.scrollWheel(with: event)
+            try expect(scroll.received === event, "Pass vertical swipes, direction drift and inertia through the equation")
+        }
+        let sideways = try [wheel(20, 1, .began), wheel(3, 5, .changed), wheel(0, 0, .ended)]
+        try expect(!sideways.contains(where: web.followsTranscript), "Horizontal swipes stay on wide content")
+    }
+
+    private static func previewVisibility() async throws {
+        let frame = NSRect(x: 0, y: 0, width: 400, height: 220)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let scroll = NSScrollView(frame: frame)
+        window.contentView = scroll
+        let document = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 2400))
+        scroll.documentView = document
+        scroll.contentView.scroll(to: .zero)
+        let marker = TranscriptVisibility.Marker(frame: NSRect(x: 0, y: 1750, width: 400, height: 200))
+        document.addSubview(marker)
+        var visible = true
+        marker.observe(Binding(get: { visible }, set: { visible = $0 }), kind: .math)
+        // Measure after AppKit has applied the scroll or frame change.
+        func check(_ expected: Bool, _ message: String) async throws {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            if !expected { try await Task.sleep(for: .milliseconds(150)) }
+            try expect(visible == expected, message)
+        }
+        try await check(false, "Keep distant equations unmounted")
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 1600))
+        try await check(true, "Mount equations after restoring the reading position")
+        marker.setFrameOrigin(.zero)
+        try await check(true, "A transient change in document height should not unload an equation")
+        marker.setFrameOrigin(NSPoint(x: 0, y: 1750))
+        try await Task.sleep(for: .milliseconds(150))
+        try await check(true, "A visible equation survives the pending removal")
+        marker.setFrameOrigin(.zero)
+        try await check(false, "Re-evaluate the marker when text above it reflows")
+        marker.setFrameOrigin(NSPoint(x: 0, y: 1700))
+        try await check(true, "Remount after an estimated row height is corrected without a scroll event")
+        scroll.contentView.scroll(to: .zero)
+        marker.stop()
+        try await check(true, "A queued measurement must not write back after dismantling the view")
+    }
+
+    private static func files(in home: URL) throws {
+        let id = UUID().uuidString.lowercased()
+        let session = "codex/" + id
+        let dir = home.appendingPathComponent("visualizations/2026/12/21/" + id)
+        let fm = FileManager.default
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("figure.html")
+        let html = "<b>local</b>"
+        try Data(html.utf8).write(to: file)
+        func read(_ url: URL) -> String? { VisualizationFile.read(url.path, sessionID: session, home: home) }
+        try expect(read(file) == html && read(home.appendingPathComponent("figure.html")) == nil &&
+                   VisualizationFile.read(file.path, sessionID: "codex/" + UUID().uuidString, home: home) == nil &&
+                   VisualizationFile.read(file.path, sessionID: "antigravity/" + id, home: home) == nil &&
+                   VisualizationFile.read(file.path + "\u{0}.html", sessionID: session, home: home) == nil,
+                   "Read figures only for the correct native session")
+        let alias = dir.appendingPathComponent("alias.html")
+        try fm.createSymbolicLink(at: alias, withDestinationURL: file)
+        try expect(read(alias) == nil, "Reject symlinked figures")
+        let otherDay = home.appendingPathComponent("visualizations/2026/12/22")
+        try fm.createSymbolicLink(at: otherDay, withDestinationURL: dir.deletingLastPathComponent())
+        try expect(read(otherDay.appendingPathComponent(id + "/figure.html")) == nil, "Reject a symlinked directory")
+        let hard = dir.appendingPathComponent("shared.html")
+        try fm.linkItem(at: file, to: hard)
+        try expect(read(hard) == nil, "Reject hard links")
+        try fm.removeItem(at: hard)
+        try Data(repeating: 32, count: VisualizationFile.byteLimit + 1).write(to: file)
+        try expect(read(file) == nil, "Reject oversized figure sources")
+    }
+
+    private static func positions() throws {
+        let id = UUID().uuidString
+        var state = SessionTranscriptState(sessionID: id)
+        var messages = (0..<65).map { Message(id: $0, isUser: $0.isMultiple(of: 2), text: "Message \($0)") }
+        state.didRead(messages)
+        try expect(state.earlierCount == 45 && state.restoring == nil && state.reading.anchor == nil,
+                   "Open the recent suffix at its end")
+        state.showEarlier()
+        try expect(state.earlierCount == 0 && state.restoring?.messageID == 45, "Keep the reading line on prepend")
+        state.didRead(messages, jumpTo: 5, highlightTerms: ["Message"])
+        messages.append(Message(id: 65, isUser: false, text: "New"))
+        state.didRead(messages, appended: true)
+        let reopened = SessionTranscriptState(sessionID: id)
+        try expect(reopened.pinnedID == 5 && reopened.reading.highlight?.message.id == 5,
+                   "Returning from another conversation should keep a search result")
+        state.followLatest()
+        try expect(state.reading.highlight == nil && state.pinnedID == nil &&
+                   SessionTranscriptState(sessionID: id).restoring == nil, "Jump to latest should clear a remembered position")
+    }
+
+    private static func followingDuringResize() async throws {
+        final class Document: NSView { override var isFlipped: Bool { true } }
+        let frame = NSRect(x: 0, y: 0, width: 420, height: 400)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let scroll = NSScrollView(frame: frame)
+        window.contentView = scroll
+        let document = Document(frame: NSRect(x: 0, y: 0, width: 420, height: 2_000))
+        scroll.documentView = document
+        let end = TranscriptEnd.Marker()
+        document.addSubview(end)
+        end.install(.constant(true), revision: 1)
+        defer { end.stop() }
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        let clip = scroll.contentView
+        try expect(abs(clip.bounds.maxY - document.frame.height) < 1, "Start on the last line")
+        // Do not pump the run loop. A deferred-only correction shows the
+        // old bottom for a frame each time the window height changes.
+        clip.setFrameSize(NSSize(width: 420, height: 365))
+        try expect(abs(clip.bounds.maxY - document.frame.height) < 1, "Keep the last line visible during a resize")
+        document.setFrameSize(NSSize(width: 420, height: 2_120))
+        try expect(abs(clip.bounds.maxY - document.frame.height) < 1, "Follow newly measured rows without a gap")
+        end.install(.constant(false), revision: 1)
+        clip.scroll(to: CGPoint(x: 0, y: 520))
+        clip.setFrameSize(NSSize(width: 420, height: 320))
+        try expect(abs(clip.bounds.minY - 520) < 1, "Resizing while reading history must not jump to the end")
+    }
+
+    private static func readingLine() throws {
+        final class Document: NSView { override var isFlipped: Bool { true } }
+        let frame = NSRect(x: 0, y: 0, width: 420, height: 400)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let scroll = NSScrollView(frame: frame)
+        window.contentView = scroll
+        let document = Document(frame: NSRect(x: 0, y: 0, width: 420, height: 2_000))
+        let marker = TranscriptLandmark.Marker(frame: NSRect(x: 0, y: 600, width: 420, height: 1_200))
+        marker.messageID = 31
+        document.addSubview(marker)
+        scroll.documentView = document
+        let clip = scroll.contentView
+        clip.scroll(to: NSPoint(x: 0, y: 900))
+        let rows = TranscriptPosition()
+        let outgoing = TranscriptEnd.Marker()
+        let incoming = TranscriptEnd.Marker()
+        outgoing.position = rows
+        incoming.position = rows
+        outgoing.stop()
+        try expect(rows.observer === incoming, "Dismantling a previous reader must not detach its replacement")
+        incoming.stop()
+        try expect(rows.observer == nil, "Detach the last observer when the reader closes")
+        rows.add(marker)
+        let line = rows.remember(in: clip)
+        try expect(line?.messageID == 31 && line?.fraction == 0.25, "Remember the actual visible line")
+        marker.setFrameOrigin(NSPoint(x: 0, y: 919))
+        try expect(rows.origin(in: clip, height: 2_319) == 1_219, "Compensate for earlier rows growing above the viewport")
+        marker.setFrameOrigin(NSPoint(x: 0, y: 600))
+        let equation = NSView(frame: NSRect(x: 0, y: 625, width: 420, height: 125))
+        document.addSubview(equation)
+        rows.addPreview(equation)
+        _ = rows.remember(in: clip)
+        equation.setFrameSize(NSSize(width: 420, height: 150))
+        try expect(rows.origin(in: clip, height: 2_025) == 925, "Follow an equation inside the same reply")
+        _ = rows.remember(in: clip)
+        clip.scroll(to: NSPoint(x: 0, y: 800))
+        marker.setFrameOrigin(NSPoint(x: 0, y: 350))
+        equation.setFrameOrigin(NSPoint(x: 0, y: 375))
+        try expect(rows.origin(in: clip, height: clip.bounds.maxY) == 650, "Do not subtract a bottom clamp twice")
+        let next = CGRect(x: 0, y: 540, width: 420, height: 80)
+        let rounded = CGRect(x: 0, y: 650.5, width: 420, height: 400)
+        try expect(rows.origin(for: next, in: rounded, documentHeight: 2_000) == 665,
+                   "Keep tracking the reading line across half-point rounding")
+        try expect(rows.origin(for: next, in: rounded.offsetBy(dx: 0, dy: 5), documentHeight: 2_000) == nil,
+                   "Do not resist a new scroll gesture")
+        rows.forget()
+        try expect(rows.origin(in: clip, height: 2_000) == nil, "An old reading line must not undo a search jump")
+    }
+
+    private static func replyControls(_ session: Session) throws {
+        try expect(ReplySummary.displayName("GPT-6.3-Astra") == "GPT-6.3 Astra" &&
+                   ReplySummary.displayName("gpt-6.3-astra") == "GPT-6.3 Astra" &&
+                   ReplySummary.displayName("GPT-6.3 Astra") == "GPT-6.3 Astra" &&
+                   ReplySummary.displayName("Non-GPT-Model") == "Non-GPT-Model",
+                   "Use natural model labels without changing provider identifiers")
+        try expect(CodexAppServer.replySpeeds(["additionalSpeedTiers": ["fast", "ultrafast"]]) == [.standard, .fast, .ultrafast] &&
+                   CodexAppServer.replySpeeds([:]).isEmpty &&
+                   CodexAppServer.replySpeeds(["serviceTiers": [["id": "priority"]], "additionalSpeedTiers": ["ultrafast"]]) ==
+                        [.standard, .fast], "Modern per-model speed tiers take precedence over legacy capabilities")
+        let model = ReplyCatalog.Model(id: "gpt-6.3-astra", title: "GPT-6.3 Astra",
+                                       efforts: ["high", "persistent"], requiredEffort: nil, speeds: [.standard, .fast])
+        let alternate = ReplyCatalog.Model(id: "other", title: "Other", efforts: ["low"], requiredEffort: nil,
+                                           speeds: [.standard, .fast, .ultrafast])
+        let saved = RecordedReplySettings(model: model.id, effort: "persistent", mode: "default")
+        var current = session
+        current.recordedReply = saved
+        var selection = ReplySelection()
+        let first = ReplySummary(session: current, recorded: nil, catalog: nil, selection: selection)
+        try expect(first.model == model.title && first.effort == "persistent" && first.mode == .standard &&
+                   selection.options == ReplyOptions(), "Show indexed settings without starting a client or pinning overrides")
+        let catalog = ReplyCatalog(models: [model, alternate], modes: [],
+                                   currentModel: nil, currentEffort: nil, currentSpeed: .fast)
+        let recorded = ReplySummary(session: session, recorded: saved, catalog: catalog, selection: selection)
+        try expect(recorded.effectiveModel == model && recorded.effort == first.effort && recorded.speed == .fast &&
+                   recorded.speed?.symbol == "bolt.fill" && selection.options.speed == nil,
+                   "A matching local model can offer efforts even if the client omits its current model")
+        let defaults = ReplyCatalog(models: [model], modes: [], currentModel: model.id, currentEffort: nil, projectSpeed: .fast)
+        let local = RecordedReplySettings(model: model.id, speed: "default")
+        try expect(ReplySummary(session: current, recorded: local, catalog: defaults, selection: selection).speed == .standard &&
+                   ReplySummary(session: current, recorded: nil, catalog: defaults, selection: selection).speed == .fast &&
+                   ReplySummary(session: current, recorded: local, catalog: catalog, selection: selection).speed == .fast,
+                   "Prefer the live session speed, then its local record, then the project default")
+        var speed = ReplySelection(speed: .standard)
+        let normal = ReplySummary(session: current, recorded: saved, catalog: catalog, selection: speed)
+        try expect(normal.speed == .standard && normal.speed?.symbol == nil && speed.options == ReplyOptions(speed: .standard),
+                   "Standard must explicitly override Fast without setting a collaboration mode")
+        speed.choose(alternate)
+        speed.speed = .ultrafast
+        speed.choose(model)
+        try expect(speed.speed == nil, "Drop an unavailable speed when changing models")
+        let pid = UUID().uuidString.lowercased()
+        let desktop = Session(agent: .antigravity, uuid: UUID().uuidString.lowercased(), title: "Map",
+                              roots: current.roots, updated: Date(), archived: false, isChild: false,
+                              isSideChat: false, projectID: pid, sourceFile: current.sourceFile, antigravityOrigin: .desktop)
+        typealias Issue = ReplyCatalog.DesktopIssue
+        try expect(Issue.status(for: desktop, connection: .available(pid)) == .notConnected &&
+                   Issue.status(for: desktop, connection: .offline(pid)) == .offline &&
+                   Issue.status(for: desktop, connection: .update(pid)) == .needsUpdate &&
+                   Issue.status(for: desktop, connection: .connected(pid)) == nil &&
+                   Issue.status(for: desktop, connection: .available("different")) == .wrongProject &&
+                   Issue.status(for: desktop, connection: .conflict)?.action == nil &&
+                   Issue.status(for: current, connection: .offline(pid)) == nil,
+                   "Expose a connection action only for the project that owns this Antigravity session")
+        let prior = RecordedReplySettings(model: "gemini-4-helium", title: "Gemini Helium", effort: "medium")
+        let variants = ReplyCatalog.antigravityModels("gemini-helium-medium\tGemini Helium (Medium)")
+        let aliases = ReplyCatalog(models: variants, modes: [], currentModel: nil, currentEffort: nil)
+        let alias = ReplySummary(session: desktop, recorded: prior, catalog: aliases, selection: selection)
+        try expect(alias.effectiveModel?.id == "gemini-helium" && alias.effort == "medium" && selection.options == ReplyOptions(),
+                   "Match a unique Desktop display name without forcing an explicit model")
+        let live = ReplyCatalog(models: [model, alternate], modes: [.standard, .plan],
+                                currentModel: alternate.id, currentEffort: nil, currentMode: .plan)
+        let fresh = ReplySummary(session: current, recorded: saved, catalog: live, selection: selection)
+        try expect(fresh.model == alternate.title && fresh.effort == nil && fresh.mode == .plan,
+                   "A live model change must not inherit the previous model’s reasoning effort")
+        selection.choose(model)
+        let same = ReplySummary(session: current, recorded: saved, catalog: catalog, selection: selection)
+        try expect(same.effort == saved.effort && selection.options.effort == nil,
+                   "Picking the same model still shows its inherited effort without pinning it")
+        selection.choose(nil)
+        selection.chooseEffort("high", for: .codex, using: recorded.effectiveModel)
+        try expect(selection.options == ReplyOptions(effort: "high"), "Codex can override just the effort")
+        selection.chooseEffort("low", for: .codex, using: recorded.effectiveModel)
+        try expect(selection.effort == "high", "Reject effort levels unsupported by the current model")
+        selection.chooseEffort("high", for: .antigravity, using: recorded.effectiveModel)
+        try expect(selection.options == ReplyOptions(model: model.id, effort: "high"),
+                   "Antigravity pairs an effort override with the corresponding model")
+        selection.choose(alternate)
+        selection.mode = .plan
+        let manual = ReplySummary(session: current, recorded: saved, catalog: catalog, selection: selection)
+        try expect(manual.model == alternate.title && manual.mode == .plan && manual.effort == nil &&
+                   manual.inheritedTitle == model.title, "Show overrides and keep the session’s value available to restore")
+        let empty = ReplySummary(session: session, recorded: nil, catalog: nil, selection: ReplySelection())
+        try expect(empty.model == nil && empty.effort == nil && empty.mode == nil,
+                   "A session with missing evidence must not pick a default model or mode")
+        for language in AppLanguage.allCases {
+            func panel(_ choice: ReplySelection) -> NSSize {
+                let view = ReplySettingsPanel(session: current, recorded: saved, catalog: catalog,
+                    loading: false, selection: .constant(choice), reload: {}).environment(\.appLanguage, language)
+                return NSHostingView(rootView: view).fittingSize
+            }
+            let size = panel(ReplySelection())
+            try expect(size == panel(selection) && size.width < 320 && size.height < 200,
+                       "Changing a reply override should not move or resize the settings panel in \(language)")
+            let unavailable = ReplySettingsPanel(session: desktop, recorded: prior, catalog: nil, loading: false,
+                selection: .constant(.init()), reload: {}, issue: .notConnected, connect: {}).environment(\.appLanguage, language)
+            let waiting = NSHostingView(rootView: unavailable).fittingSize
+            try expect(waiting.width == size.width && waiting.height < 230, "Fit last reply and Connect in \(language)")
+        }
+    }
+
+    private static func annotations(_ session: Session) throws {
+        let source = """
+        <response-annotations>
+        [{"id":"row","text":"Keep the map","annotation":"离线时也能打开吗？"}]
+        </response-annotations>
+
+        ## My request:
+        Check the saved copy.
+        """
+        var reader = ResponseAnnotations.Reader()
+        var message = Message(id: 0, isUser: true, text: source)
+        message.annotations = reader.read(source, isUser: true)
+        let address = MessageAddress(session: session, message: message)
+        try expect(message.displayText == "Keep the map\n\n离线时也能打开吗？\n\nCheck the saved copy." &&
+                   address.messageID(in: [message], sessionID: session.id) == 0,
+                   "Copy the readable annotation without changing the message locator")
+        func size(_ message: Message) -> NSSize {
+            NSHostingView(rootView: AnnotationPopover(references: message.annotations?.selections ?? [])).fittingSize
+        }
+        let short = size(message)
+        let longSource = source.replacingOccurrences(of: "Keep the map", with: String(repeating: "Keep the map. ", count: 150))
+        message = Message(id: 1, isUser: true, text: longSource)
+        message.annotations = reader.read(longSource, isUser: true)
+        let long = size(message)
+        try expect(short.width == 304 && short.height > 40 && short.height < long.height && long.height <= 300,
+                   "The quotation popover fits short comments and scrolls long passages: \(short), \(long)")
+        try expect(message.displayText.hasPrefix("Keep the map") && message.displayText.contains("Check the saved copy.") &&
+                   !message.displayText.contains("response-annotations"), "Keep long quotations readable when copied")
+    }
+
+    private static func delivery(in home: URL) async throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home))
+        func session(_ title: String, parent: String? = nil) -> Session {
+            var value = Session(agent: .codex, uuid: UUID().uuidString.lowercased(), title: title, roots: [home.path],
+                                updated: Date(), archived: false, isChild: parent != nil, isSideChat: false,
+                                projectID: nil, sourceFile: home.appendingPathComponent(title))
+            value.codexDirectory = home.path
+            value.parentSessionID = parent
+            return value
+        }
+        let parent = session("Main"), child = session("Review", parent: parent.id)
+        try replyControls(parent)
+        try annotations(parent)
+        let unknown = session("Main", parent: "codex/missing")
+        var library = Library()
+        library.sessions = [parent, child, unknown]
+        library.projects = [Project(path: home.path, agents: [.codex], sessions: [parent])]
+        store.library = library
+        try expect(store.childrenBySession[parent.id]?.map(\.id) == [child.id] &&
+                   child.replyDirectory() == nil && store.childrenBySession.count == 1, "Only native edges identify a child")
+        store.showLinked(child, from: parent)
+        try expect(store.trail == [parent.id, child.id], "A child opens over its own parent")
+        store.back()
+        try expect(store.trail.last == parent.id, "Back restores the parent")
+        let models = ReplyCatalog.antigravityModels("""
+            gemini-4-neon-high\tGemini Neon (High)
+            gemini-4-neon-low\tGemini Neon (Low)
+            gemini-4-neon-high\tGemini Neon (High)
+            gemini-pro-orchestrator\tOrchestrator (Carbon)
+            not a model
+            """)
+        try expect(models.count == 2 && models[0].title == "Gemini Neon" &&
+                   models[0].efforts == ["low", "high"] && models[0].requiredEffort == "high",
+                   "Group exact model variants, keeping the first available effort")
+        let older = ReplyCatalog.antigravityModels("model-high\tModel (High)", separateEffort: false)
+        let optional = ReplyCatalog.antigravityModels("model-high\tModel (High)\nmodel\tModel")
+        try expect(older.first?.id == "model-high" && older.first?.efforts.isEmpty == true &&
+                   optional.first?.requiredEffort == nil && optional.first?.efforts == ["high"],
+                   "Preserve literal variants on older clients and allow inheritance when a base model is listed last")
+        var choice = ReplySelection(mode: .plan)
+        choice.choose(models[0], preferring: "low")
+        try expect(choice.effort == "low", "Reselecting the same Antigravity model preserves the last supported effort")
+        choice.choose(nil)
+        choice.choose(models[0])
+        try expect(choice.options == ReplyOptions(model: "gemini-4-neon", effort: "high", mode: .plan),
+                   "A variant-only model always sends a supported effort")
+        choice.choose(models[1])
+        try expect(choice.effort == nil, "An unrelated model cannot inherit an incompatible effort")
+        choice.choose(.init(id: "local", title: "Local", efforts: ["high", "medium"], requiredEffort: nil))
+        choice.effort = "medium"
+        choice.speed = .fast
+        let turn = try ConversationTurn(source: parent, project: home.path, destination: .original, prompt: "Next",
+                                        options: choice.options)
+        let outbox = ConversationOutbox { current in
+            guard current.id == turn.id, current.options == turn.options else { throw AppCheckFailure("Unexpected request") }
+            throw SourceError.unavailable("Offline")
+        }
+        outbox.select(choice, for: parent.id)
+        try expect(outbox.selection(parent.id) == choice && outbox.selection(child.id) == ReplySelection(),
+                   "Reply choices stay with their own conversation")
+        outbox.edit("Draft", for: parent.id)
+        try expect(outbox.draft(child.id).isEmpty && outbox.draft(parent.id) == "Draft", "Keep drafts with their original session")
+        try expect(outbox.send(turn, store: store) && !outbox.send(turn, store: store), "Coalesce repeated clicks")
+        try expect(outbox.selection(parent.id).speed == nil && outbox.deliveries[parent.id]?.turn.options.speed == .fast,
+                   "A one-turn speed is retained for retries and cleared for the next draft")
+        for _ in 0..<100 where outbox.busy(parent.id) { try await Task.sleep(for: .milliseconds(10)) }
+        try expect(outbox.deliveries[parent.id]?.phase.retryable == true, "Keep an interrupted request available")
+        choice.choose(nil)
+        choice.mode = nil
+        try expect(choice.options == ReplyOptions() && outbox.deliveries[parent.id]?.turn.options.effort == "medium",
+                   "Clearing the picker cannot rewrite the pending delivery")
+        store.library = library
+        let duplicate = try ConversationTurn(source: parent, project: home.path, destination: .original, prompt: "Next")
+        try expect(!outbox.send(duplicate, store: store) && outbox.send(turn, store: store), "Retry only the previous delivery ID")
+        outbox.reset()
+        let blockedStore = AppStore(defaults: defaults, localIndex: LocalIndex(home: home))
+        blockedStore.library = library
+        let blocked = ConversationOutbox { _ in throw CodexWorkflow.ReplyBlock.activeWriter }
+        blocked.select(ReplySelection(speed: .fast), for: parent.id)
+        try expect(blocked.send(turn, store: blockedStore), "Start an isolated writer refusal")
+        for _ in 0..<100 where blocked.busy(parent.id) { try await Task.sleep(for: .milliseconds(10)) }
+        try expect(blocked.deliveries[parent.id]?.phase == .notSent(.activeWriter) &&
+                   blocked.deliveries[parent.id]?.keptNewDraft == false &&
+                   blocked.draft(parent.id) == turn.prompt && blocked.selection(parent.id).speed == .fast,
+                   "Restore drafts and one-turn options after an explicit pre-submit refusal")
+        try expect(blocked.send(duplicate, store: blockedStore), "An unsent message can be edited and submitted again")
+        blocked.edit("A newer draft", for: parent.id)
+        for _ in 0..<100 where blocked.busy(parent.id) { try await Task.sleep(for: .milliseconds(10)) }
+        try expect(blocked.draft(parent.id) == "A newer draft" &&
+                   blocked.deliveries[parent.id]?.keptNewDraft == true &&
+                   blocked.deliveries[parent.id]?.turn.prompt == duplicate.prompt && blocked.draft(child.id).isEmpty,
+                   "A concurrent edit must survive a refused turn without losing its original text")
+        blocked.dismiss(parent.id)
+        try expect(blocked.draft(parent.id) == "A newer draft" && blocked.deliveries[parent.id] == nil,
+                   "Clearing a refusal never clears the next draft")
+        blocked.reset()
+        await Task.yield()
+        try expect(outbox.deliveries.isEmpty && outbox.draft(parent.id).isEmpty &&
+                   outbox.selection(parent.id) == ReplySelection(), "Changing sources drops pending UI state")
+    }
+
+    private static func render() async throws {
+        _ = NSApplication.shared
+        try expect(!LocalPreview.allowed(URL(string: "https://example.org"), mainFrame: true) &&
+                   !LocalPreview.allowed(URL(string: "file:///tmp/a"), mainFrame: false) &&
+                   LocalPreview.height(.infinity) == nil && LocalPreview.height(5000) == 1200, "Constrain preview navigation and size")
+        try expect(FormulaResources.assets != nil, "Bundle the local equation renderer")
+        for mode in [LocalPreview.Mode.staticHTML, .figure, .math] {
+            var height: CGFloat?, failed = false
+            let delegate = IsolatedHTML.PreviewDelegate(mode: mode, height: Binding(get: { height }, set: { height = $0 }),
+                                                        failed: Binding(get: { failed }, set: { failed = $0 }))
+            let configuration = IsolatedHTML.configuration(for: delegate, terms: ["example", "P_"])
+            try expect(!configuration.websiteDataStore.isPersistent &&
+                       configuration.defaultWebpagePreferences.allowsContentJavaScript == (mode == .figure),
+                       "Only the isolated figure can execute page scripts")
+            let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 410, height: 170), configuration: configuration)
+            defer { IsolatedHTML.dismantleNSView(view, coordinator: delegate) }
+            view.navigationDelegate = delegate
+            view.uiDelegate = delegate
+            let source = mode == .math
+                ? #"<p>Example <span data-tex="inline">P_{12}</span></p><span data-tex="display">\begin{pmatrix}0.8&amp;0.2\\0.3&amp;0.7\end{pmatrix}</span>"#
+                : """
+                <div style="height:59px"></div><script>
+                if (self !== top && self.origin === 'null' && !window.webkit?.messageHandlers?.measure)
+                  document.body.firstElementChild.style.height='117px';
+                </script>
+                """
+            await IsolatedHTML.load(LocalPreview.page(source, mode: mode), into: view, delegate: delegate)
+            for _ in 0..<240 where height == nil && !failed { try await Task.sleep(for: .milliseconds(25)) }
+            try expect(!failed && height != nil, "Local preview should finish measuring \(mode)")
+            if mode == .math {
+                let count = try await view.evaluateJavaScript("document.querySelectorAll('.katex').length") as? Int
+                try expect(count == 2, "Render the equation and the matrix without external resources")
+                let marked = try await view.evaluateJavaScript("Array.from(document.querySelectorAll('mark'), m => m.textContent)") as? [String]
+                try expect(marked == ["Example"], "Searching the prose must not dismantle the equation")
+            } else {
+                try expect(height == (mode == .figure ? 117 : 59), "An isolated interactive figure should execute without access to the app")
+            }
+            delegate.stop()
+            delegate.fail()
+            try expect(!failed, "Ignore late failures after a conversation preview has been removed")
+        }
+    }
+}

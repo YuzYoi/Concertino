@@ -60,15 +60,21 @@ def fake_app_server():
         elif method == "config/read":
             assert Path(params["cwd"]).samefile(project)
             setting = project / "fixture-model-setting"
-            result = {"config": {"model": setting.read_text() if setting.exists() else None}}
+            result = {"config": {"model": setting.read_text() if setting.exists() else None, "service_tier": "priority"}}
+        elif method == "collaborationMode/list":
+            result = {"data": [{"mode": value} for value in ("plan", "default", "unknown")]}
         elif method == "model/list":
+            if state and state.get("modelProvider") and (home / "isolated-turn-fixture").exists():
+                assert params.get("modelProvider") == state["modelProvider"]
             with (home / "catalog-calls").open("a") as log:
                 log.write("model/list\n")
             if not params.get("cursor"):
                 result = {"data": [{"model": "project-model", "isDefault": False,
+                                    "serviceTiers": [{"id": "ultrafast"}, {"id": "priority"}, {"id": "unrecognized"}],
                                     "supportedReasoningEfforts": [{"reasoningEffort": "high"}]}], "nextCursor": "next"}
             else:
-                result = {"data": [{"model": "fixture-model", "isDefault": True, "supportedReasoningEfforts": [
+                result = {"data": [{"model": "fixture-model", "isDefault": True, "serviceTiers": [{"id": "priority"}],
+                                    "additionalSpeedTiers": ["fast", "ultrafast"], "supportedReasoningEfforts": [
                     {"reasoningEffort": e} for e in ("low", "medium")]}]}
         elif method == "thread/start":
             (home / "thread-start-attempted").touch()
@@ -83,9 +89,17 @@ def fake_app_server():
             result = {"thread": state, "model": "fixture-model"}
         else:
             assert params["threadId"] == state["id"]
+            if method == "thread/resume" and (home / "active-writer").exists():
+                send({"id": frame["id"], "error": {"code": -32600,
+                      "message": "thread " + params["threadId"] + " already has an active writer"}})
+                continue
             if method in ("thread/read", "thread/resume"):
                 result = {"thread": dict(state, turns=state["turns"] if params.get("includeTurns") else []),
-                          "model": "fixture-model"}
+                          "model": params.get("model", "fixture-model"), "reasoningEffort": "medium"}
+                if method == "thread/resume" and (home / "isolated-turn-fixture").exists():
+                    assert "serviceTier" not in params and "serviceTierForTurn" not in params
+                    with (home / "resume-options").open("a") as log:
+                        log.write(json.dumps(params) + "\n")
             elif method == "thread/turns/list":
                 if (home / "busy-on-history").exists():
                     (home / "busy-on-history").unlink()
@@ -143,7 +157,11 @@ def fake_app_server():
                 for role, body in [("user", prompt), ("assistant", answer)]:
                     record("response_item", {"type": "message", "role": role, "content": [{"type": "text", "text": body}]})
                 state["turns"].append(turn)
-                if os.environ.get("FIXTURE_AUTO_REVIEW"):
+                if (home / "isolated-turn-fixture").exists():
+                    state.setdefault("replyOptions", []).append({
+                        k: v for k, v in params.items() if k not in ("input", "clientUserMessageId", "threadId")
+                    })
+                elif os.environ.get("FIXTURE_AUTO_REVIEW"):
                     assert "effort" not in params
                 else:
                     state.setdefault("efforts", []).append(params["effort"])

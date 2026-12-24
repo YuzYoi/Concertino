@@ -26,6 +26,7 @@ struct NetworkHeading<Title: View, Actions: View>: View {
 /// The same fixed title and selector used in Insights. All three sections
 /// keep one header and keyboard focus while their scroll views change.
 struct NetworkPage<Content: View>: View {
+    @Environment(\.detailLayout) private var pageLayout
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -36,41 +37,38 @@ struct NetworkPage<Content: View>: View {
         let tab = store.networkTab
         let selection = Binding<NetworkTab>(get: { store.networkTab.section }, set: { store.networkTab = $0 })
         VStack(spacing: 0) {
-            HStack {
-                if tab != tab.section {
-                    HeaderIconButton { store.networkTab = .proxy } label: { Image(systemName: "chevron.backward") }
-                        .help(lang.text("Back")).accessibilityLabel(lang.text("Back"))
-                    Text(lang.text(tab.rawValue)).font(AppTypography.pageTitle)
-                        .lineLimit(1).accessibilityAddTraits(.isHeader)
-                } else {
-                    DetailPageTitle(title: lang.text("Network"), symbol: NetworkTab.symbol)
+            DetailPageHeader {
+                HStack(spacing: 8) {
+                    if tab != tab.section {
+                        HeaderIconButton { store.networkTab = .proxy } label: { Image(systemName: "chevron.backward") }
+                            .help(lang.text("Back")).accessibilityLabel(lang.text("Back"))
+                        Text(lang.text(tab.rawValue)).font(AppTypography.pageTitle)
+                            .lineLimit(1).accessibilityAddTraits(.isHeader)
+                    } else {
+                        DetailPageTitle(title: lang.text("Network"), symbol: NetworkTab.symbol)
+                    }
+                    DetailLoadingIndicator(active: loading).accessibilityLabel(lang.text("Checking network"))
                 }
-                if loading { DetailLoadingIndicator().accessibilityLabel(lang.text("Checking network")) }
-                Spacer(minLength: 4)
                 if tab == tab.section {
                     DetailPageTabs(selection: selection, modes: NetworkTab.sections, label: lang.text("Network")) {
                         lang.text($0.rawValue)
                     }
                 }
             }
-            .frame(height: DetailLayout.pageTitleHeight)
-            .frame(maxWidth: DesignTokens.contentMaxWidth)
+            .frame(maxWidth: pageLayout.dashboardWidth)
             .padding(.horizontal, DetailLayout.pageInset)
-            .padding(.top, DetailLayout.pageTopInset)
+            .padding(.top, pageLayout.topInset)
             ZStack(alignment: .top) {
                 DetailScrollView {
-                    VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) { content() }
-                        .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
+                    VStack(alignment: .leading, spacing: pageLayout.gap) { content() }
+                        .frame(maxWidth: pageLayout.dashboardWidth, alignment: .leading)
                         .padding(.horizontal, DetailLayout.pageInset)
-                        .padding(.top, DetailLayout.pageSpacing).padding(.bottom, 28)
+                        .padding(.top, pageLayout.gap).padding(.bottom, 28)
                         .frame(maxWidth: .infinity)
                 }
                 .id(tab)
-                .transition(reduceMotion ? .identity : .asymmetric(
-                    insertion: .opacity.animation(AppMotion.pageIn), removal: .opacity.animation(AppMotion.pageOut)
-                ))
+                .transition(reduceMotion ? .identity : AppMotion.replacement)
             }
-            .animation(reduceMotion ? nil : AppMotion.page, value: tab)
         }
     }
 }
@@ -208,7 +206,7 @@ struct IPAddressBlock: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 10) {
                     metric("Location", location?.name, location?.detail).frame(width: equalColumns ? nil : locationWidth)
-                    metric("Provider", current?.organization)
+                    metric("Provider", current?.organization, reserveLine: !equalColumns || evidenceIsInline)
                     metric("ASN", routedASNs ?? current?.asn).frame(width: equalColumns ? nil : asnWidth)
                 }
                 HStack(alignment: .top, spacing: 10) {
@@ -220,10 +218,8 @@ struct IPAddressBlock: View {
                         .frame(width: equalColumns ? nil : asnWidth)
                 }
             }.padding(.vertical, 9)
-            if let lastAddressCheck {
-                Text(lastAddressCheck).font(.subheadline).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text(lastAddressCheck ?? lang.text("Checking…")).font(.subheadline).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }.font(.subheadline).foregroundStyle(.secondary)
     }
 
@@ -241,11 +237,11 @@ struct IPAddressBlock: View {
             + "\n" + lang.text("SANS ISC (30 days): %@", isc)
     }
 
-    private func metric(_ label: String, _ value: String?, _ detail: String? = nil) -> some View {
+    private func metric(_ label: String, _ value: String?, _ detail: String? = nil, reserveLine: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(lang.text(label)).lineLimit(1)
             Text(verbatim: value ?? "–").font(.callout).foregroundStyle(.primary)
-                .lineLimit(2).truncationMode(.tail)
+                .lineLimit(2, reservesSpace: reserveLine).truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
         }.frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
             .help(detail ?? value ?? lang.text("Insufficient data"))
@@ -570,6 +566,7 @@ struct IPAddressBlock: View {
 }
 
 struct NetworkIPView: View {
+    @Environment(\.detailLayout) private var pageLayout
     @Environment(\.appLanguage) private var lang
     let measurements: IPMeasurements
     let journal: NetworkJournal
@@ -587,10 +584,10 @@ struct NetworkIPView: View {
         let selectedEntry = entries.first { $0.ip == selectedIP } ?? entries.first
         let selectedQuality = selectedEntry.flatMap { measurements.quality[$0.ip] }
         let selectedServer = selectedEntry.flatMap { IPQualityService.savedVPS(ip: $0.ip, servers: servers) }
-        VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
+        VStack(alignment: .leading, spacing: pageLayout.gap) {
             if wideLayout {
-                HStack(alignment: .top, spacing: 14) {
-                    VStack(spacing: 14) {
+                HStack(alignment: .top, spacing: pageLayout.gap) {
+                    VStack(spacing: pageLayout.gap) {
                         SectionCard {
                             IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality,
                                            selectedIP: $selectedIP, equalColumns: true, lastAddressCheck: measurements.addressStatus(in: lang),
@@ -599,13 +596,19 @@ struct NetworkIPView: View {
                         if let selectedEntry, let selectedQuality {
                             SectionCard {
                                 IPEvidenceView(ip: selectedEntry.ip, quality: selectedQuality, server: selectedServer, inline: true)
+                                    .frame(maxHeight: .infinity, alignment: .top)
                             }
-                        } else if selectedEntry != nil, !measurements.addressCheckFailed {
+                        } else {
                             SectionCard {
                                 HStack(spacing: 8) {
-                                    ProgressView().controlSize(.mini)
-                                    Text(lang.text("IP evidence")).font(.callout).foregroundStyle(.secondary)
+                                    Text(lang.text("IP evidence")).font(AppTypography.sectionTitle)
+                                    if measurements.addressCheckFailed {
+                                        Text(lang.text("Insufficient data")).font(.callout).foregroundStyle(.secondary)
+                                    } else {
+                                        ProgressView().controlSize(.mini)
+                                    }
                                 }
+                                .frame(maxHeight: .infinity, alignment: .top)
                             }
                         }
                     }
@@ -617,6 +620,7 @@ struct NetworkIPView: View {
                     }
                     .frame(width: min(max(340, availableWidth * 0.44), 560), alignment: .top)
                 }
+                .fixedSize(horizontal: false, vertical: true)
             } else {
                 SectionCard {
                     IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality,

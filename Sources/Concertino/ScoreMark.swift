@@ -9,16 +9,19 @@ struct ScoreMark {
     private static let opacityExponent = log(0.43) / log(smooth((1 - restDepth - 0.06) / (restDepth - 0.06)))
 
     enum Note: Int, CaseIterable {
-        case half, quarter, eighth, sixteenth, dottedQuarter
+        case half, quarter, eighth, sixteenth, dottedQuarter, whole
     }
     static let noteheadCenter = CGPoint(x: 17, y: 86)
 
     enum Placement {
-        case sidebar, menuBar, appIcon
+        case sidebar, menuBar, ensemble, appIcon
 
         var viewport: CGRect {
             switch self {
             case .sidebar, .menuBar: CGRect(x: 16, y: 3, width: 64, height: 74)
+            // Ensemble rotates the resting pair as one unit. Center the visible
+            // notes, including the lighter half note, on the rotation axis.
+            case .ensemble: CGRect(x: 9, y: 3, width: 64, height: 74)
             // The static pair has a different optical center than the full orbit.
             case .appIcon: CGRect(x: -2, y: -4, width: 88, height: 88)
             }
@@ -30,6 +33,8 @@ struct ScoreMark {
         [.half, .quarter, .sixteenth, .dottedQuarter],
     ]
     private let outlines: [CGPath]
+    private let downward: [CGPath]
+    let trebleClef: CGPath?
 
     static func fontURL(in bundle: Bundle) -> URL? {
         bundle.url(forResource: "Bravura", withExtension: "otf", subdirectory: "Marks/Bravura")
@@ -57,18 +62,56 @@ struct ScoreMark {
             guard CTFontGetGlyphsForCharacters(font, &character, &glyph, 1) else { return nil }
             return CTFontCreatePathForGlyph(font, glyph, &transform)
         }
-        // SMuFL stem-up notes share a notehead anchor. Use the font's augmentation dot as well.
-        let notes = [UniChar(0xe1d3), 0xe1d5, 0xe1d7, 0xe1d9].compactMap {
-            outline($0, x: Self.noteheadCenter.x - 166 * scale, y: Self.noteheadCenter.y)
+        // The stemless whole note is wider. Center the glyph on the same
+        // data point as the head of a stemmed note.
+        guard let whole = outline(0xe1d2, x: 0, y: 0) else { return nil }
+        var center = CGAffineTransform(translationX: Self.noteheadCenter.x - whole.boundingBoxOfPath.midX,
+                                       y: Self.noteheadCenter.y - whole.boundingBoxOfPath.midY)
+        guard let centeredWhole = whole.copy(using: &center) else { return nil }
+        // Bravura supplies both stem directions. Rotating a flagged note
+        // would put its flag on the wrong side.
+        func notes(stemDown: Bool) -> [CGPath]? {
+            let notes = [UniChar(0xe1d3), 0xe1d5, 0xe1d7, 0xe1d9].compactMap {
+                outline($0 + (stemDown ? 1 : 0), x: Self.noteheadCenter.x - 166 * scale, y: Self.noteheadCenter.y)
+            }
+            guard notes.count == 4, let dot = outline(0xe1e7, x: 43, y: 85) else { return nil }
+            let dotted = CGMutablePath()
+            dotted.addPath(notes[Note.quarter.rawValue])
+            dotted.addPath(dot)
+            return notes + [dotted, centeredWhole]
         }
-        guard notes.count == 4, let dot = outline(0xe1e7, x: 43, y: 85) else { return nil }
-        let dotted = CGMutablePath()
-        dotted.addPath(notes[Note.quarter.rawValue])
-        dotted.addPath(dot)
-        outlines = notes + [dotted]
+        guard let up = notes(stemDown: false), let down = notes(stemDown: true) else { return nil }
+        outlines = up
+        downward = down
+        trebleClef = outline(0xe050, x: 0, y: 0)
     }
 
-    func outline(for note: Note) -> CGPath { outlines[note.rawValue] }
+    func outline(for note: Note, stemDown: Bool = false) -> CGPath {
+        (stemDown ? downward : outlines)[note.rawValue]
+    }
+
+    /// A separate 18 pt activity mark. Rotate around each notehead so the
+    /// two front notes lean apart while a quieter third voice sits behind.
+    struct ActivityMark {
+        let foreground, background: CGPath
+        let opacity: CGFloat = 0.32
+    }
+
+    static let activity: ActivityMark = {
+        let front = CGMutablePath()
+        let back = CGMutablePath()
+        func add(_ note: Note, to path: CGMutablePath, x: CGFloat, y: CGFloat, tilt: CGFloat, size: CGFloat) {
+            let position = CGAffineTransform(translationX: x, y: y)
+                .rotated(by: tilt * .pi / 180)
+                .scaledBy(x: size / 100, y: size / 100)
+                .translatedBy(x: -noteheadCenter.x, y: -noteheadCenter.y)
+            path.addPath(shared.outline(for: note), transform: position)
+        }
+        add(.eighth, to: back, x: 8.78, y: 8.26, tilt: -4, size: 8.16)
+        add(.sixteenth, to: front, x: 3.99, y: 14.81, tilt: -11, size: 11.5)
+        add(.quarter, to: front, x: 11.78, y: 12.36, tilt: 9, size: 10.5)
+        return ActivityMark(foreground: front, background: back)
+    }()
 
     private struct Voice {
         let angle, scale, depth, opacity: CGFloat
@@ -125,6 +168,7 @@ struct ScoreMark {
     func draw(in rect: CGRect, context: CGContext, ink: CGColor, placement: Placement = .sidebar, time: TimeInterval = 0) {
         context.saveGState()
         defer { context.restoreGState() }
+        // Only the tiny menu bar template needs a stroke. The page title uses the original outlines.
         let compact = placement == .menuBar
         var canvas = rect
         if placement == .appIcon {
@@ -225,6 +269,7 @@ struct ScoreMark {
     }
 
     @MainActor static let sidebarImage = shared.image(size: NSSize(width: 26, height: 26), placement: .sidebar)
+    @MainActor static let ensembleImage = shared.image(size: NSSize(width: 30, height: 30), placement: .ensemble)
 
     private func image(size: NSSize, placement: Placement) -> NSImage {
         let image = NSImage(size: size, flipped: false) { rect in

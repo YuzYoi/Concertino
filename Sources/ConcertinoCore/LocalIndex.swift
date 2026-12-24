@@ -146,6 +146,16 @@ public actor LocalIndex {
 
     /// Limit disk access at the source, before reading either agent's index or quota history.
     public func scan(now: Date = Date(), agents: Set<Agent> = Set(Agent.allCases)) async -> Library {
+        await load(now: now, agents: agents, includeUsage: true)
+    }
+
+    /// The command-line index only needs registered folders, placements and
+    /// session metadata. Leave the metering cache intact for the next scan.
+    public func catalog(now: Date = Date(), agents: Set<Agent> = Set(Agent.allCases)) async -> Library {
+        await load(now: now, agents: agents, includeUsage: false)
+    }
+
+    private func load(now: Date, agents: Set<Agent>, includeUsage: Bool) async -> Library {
         let calendar = Calendar.current
         let since = TokenActivity.lastSevenDays(through: now, calendar: calendar)[0]
         let priceWindow = APIEstimate.period(through: now, calendar: calendar)
@@ -162,7 +172,7 @@ public actor LocalIndex {
                 ? AntigravitySource.index(at: antigravityDir, reusing: mirrorChoices) : (SourceIndex(), [:])
         }.value
         async let antigravityQuotas = Task.detached(priority: .utility) {
-            agents.contains(.antigravity) ? QuotaHistory.read(quotaFile, through: now) : []
+            includeUsage && agents.contains(.antigravity) ? QuotaHistory.read(quotaFile, through: now) : []
         }.value
         let (antigravityIndex, choices) = await antigravityScan
         mirrorChoices = choices
@@ -173,7 +183,16 @@ public actor LocalIndex {
         var retained: Set<URL> = []
         for agent in Agent.allCases where agents.contains(agent) {
             guard let index = indexes[agent] else { continue }
+            library.originalNames[agent] = index.projectNames
+            if agent == .codex { library.codexProjectIDs = index.projectIDs }
             for path in index.registered { registered[path, default: []].insert(agent) }
+            if !includeUsage {
+                library.sessions += index.sessions.filter {
+                    agent != .antigravity || FileManager.default.fileExists(atPath: $0.sourceFile.path)
+                        || FileManager.default.fileExists(atPath: $0.meteringFile.path)
+                }
+                continue
+            }
             var profile = Profile(), seen: Set<String> = [], priced: [String: Int] = [:]
             profile.available = index.available
             profile.usageIndexIncomplete = index.usageIndexIncomplete
@@ -183,8 +202,7 @@ public actor LocalIndex {
             var sessionSummaries: [SessionUsageSummary] = []
             var breakdown = TokenBreakdown()
             var modelTokens: [String: Int] = [:]
-            var hourlyTokens = Array(repeating: 0, count: 24)
-            var previousHour: (range: DateInterval, hour: Int)?
+            var hours = HourlyTokens(through: now, calendar: calendar)
             let records = await readings(index.sessions[...]) { session, lastWrite in
                 if lastWrite >= priceWindow.lowerBound { return .usage }
                 return agent == .antigravity && session.updated >= historyStart ? .creation : nil
@@ -244,14 +262,7 @@ public actor LocalIndex {
                             combined.events.append(event)
                             sessionTotal += event.tokens
                             sessionTurns += 1
-                            let hour: Int
-                            if let cached = previousHour, event.date >= cached.range.start, event.date < cached.range.end {
-                                hour = cached.hour
-                            } else {
-                                hour = calendar.component(.hour, from: event.date)
-                                previousHour = calendar.dateInterval(of: .hour, for: event.date).map { ($0, hour) }
-                            }
-                            if hourlyTokens.indices.contains(hour) { hourlyTokens[hour] += event.tokens }
+                            hours.add(event)
                             if let i = event.inputTokens, let c = event.cachedTokens, let o = event.outputTokens {
                                 breakdown.input += i
                                 breakdown.cached += c
@@ -284,11 +295,12 @@ public actor LocalIndex {
             profile.topSessions = Array(sessionSummaries.sorted { $0.tokens > $1.tokens }.prefix(5))
             profile.breakdown = breakdown
             profile.modelTokens = modelTokens
-            profile.hourlyTokens = hourlyTokens
+            profile.hourlyTokens = hours.week
+            profile.todayHourlyTokens = hours.today
             profile.usageSchedule = UsageSchedule(profile: profile, through: now, calendar: calendar)
             library.profiles[agent] = profile
         }
-        cache = cache.filter { retained.contains($0.key) }
+        if includeUsage { cache = cache.filter { retained.contains($0.key) } }
         library.sessions.sort { $0.updated == $1.updated ? $0.id < $1.id : $0.updated > $1.updated }
         library.projects = groupProjects(library.sessions, registered: registered)
         return library
@@ -340,5 +352,38 @@ public actor LocalIndex {
         case .codex: return try CodexSource.messages(in: session)
         case .antigravity: return try AntigravitySource.messages(in: session)
         }
+    }
+}
+
+
+/// Both views use the same deduplicated stream and the same local calendar
+/// as the overview. Midnight is inclusive, even when the UTC date differs.
+struct HourlyTokens {
+    private let calendar: Calendar
+    private let start: Date
+    private let end: Date
+    private var cached: (range: DateInterval, hour: Int)?
+    private(set) var week = Array(repeating: 0, count: 24)
+    private(set) var today = Array(repeating: 0, count: 24)
+
+    init(through now: Date, calendar: Calendar) {
+        self.calendar = calendar
+        start = calendar.startOfDay(for: now)
+        end = now
+    }
+
+    /// LocalIndex already restricts the input to the seven-day reporting window.
+    mutating func add(_ event: UsageEvent) {
+        guard event.date <= end else { return }
+        let hour: Int
+        if let cached, event.date >= cached.range.start, event.date < cached.range.end {
+            hour = cached.hour
+        } else {
+            hour = calendar.component(.hour, from: event.date)
+            cached = calendar.dateInterval(of: .hour, for: event.date).map { ($0, hour) }
+        }
+        guard week.indices.contains(hour) else { return }
+        week[hour] += event.tokens
+        if event.date >= start { today[hour] += event.tokens }
     }
 }

@@ -121,6 +121,8 @@ app="/Applications/Concertino.app"
 
 Use your installation path if it differs. Trust **Check Concertino session links** under **UserPromptSubmit** in Codex Settings → Hooks. Restart each client’s Concertino MCP server after configuration, then select **Connect** in the shared project. If Settings shows **Other build**, restart the indicated server after its tasks finish.
 
+On builds that include the Ensemble skill, run the hook command a second time with `--skill` appended to link it in `~/.agents/skills/concertino`. Existing skills are left intact. In the Codex desktop app, type `@concertino` in a project chat, select **Concertino**, then enter your task. The desktop `/` menu lists commands and omits local skills. In Codex CLI, use `$concertino`. In Antigravity, start with `/concertino`. The current conversation is the Designer. Review the plan and confirm in that same chat. To remove just the managed link, use `--skill --remove`.
+
 </details>
 
 <details>

@@ -1,0 +1,200 @@
+import ConcertinoCore
+import Foundation
+import Observation
+
+/// Keep disk I/O ordered, including an opt-out that races a pending checkpoint.
+/// The archive has no fields for connections, application names or socket paths.
+final class ProxyTrafficFile: Sendable {
+    private let files: MihomoFiles
+    private let queue = DispatchQueue(label: "Concertino.Traffic", qos: .utility)
+    var url: URL { files.root.appendingPathComponent("traffic-v1.plist") }
+
+    init(files: MihomoFiles) { self.files = files }
+
+    func load() -> ProxyTrafficHistory.Archive? {
+        queue.sync {
+            var info = stat()
+            guard lstat(url.path, &info) == 0, (try? files.prepare()) != nil, info.st_mode & S_IFMT == S_IFREG,
+                  info.st_uid == getuid(), info.st_size <= 128 * 1024,
+                  let data = try? Data(contentsOf: url) else { return nil }
+            return try? PropertyListDecoder().decode(ProxyTrafficHistory.Archive.self, from: data)
+        }
+    }
+
+    func save(_ archive: ProxyTrafficHistory.Archive) {
+        queue.async { [self] in
+            if archive.isEmpty {
+                guard FileManager.default.fileExists(atPath: url.path), (try? files.prepare()) != nil else { return }
+                unlink(url.path)
+            } else if let data = try? PropertyListEncoder().encode(archive) {
+                try? files.write(data, to: url)
+            }
+        }
+    }
+
+    func flush() { queue.sync {} }
+}
+
+/// Owned by the controller, independent of the sidebar, selected tab and menu.
+/// Only the traffic displays observe the per-second changes.
+@MainActor @Observable final class ProxyTrafficMonitor {
+    private enum Source: Equatable, Sendable {
+        case managed(MihomoController, profile: String?)
+        case custom(String)
+
+        var key: String {
+            switch self {
+            case .managed: "managed"
+            case .custom(let path): MihomoFiles.digest(Data(path.utf8))
+            }
+        }
+    }
+
+    private let file: ProxyTrafficFile
+    private(set) var history = ProxyTrafficHistory()
+    private(set) var saving = false
+    var weekly = false
+    private(set) var controller: MihomoController?
+    private var source: Source?
+    @ObservationIgnored private var reader: Task<Void, Never>?
+    @ObservationIgnored private var preferences: VPNPreferences?
+    @ObservationIgnored private var lastSave = Date.distantPast
+    @ObservationIgnored private var initialized = false
+    @ObservationIgnored private var streaming = false
+    @ObservationIgnored private var streamHasTotals = false
+
+    init(files: MihomoFiles) { file = ProxyTrafficFile(files: files) }
+    deinit { reader?.cancel() }
+
+    /// The menu must also use the shared sample while the stream is starting,
+    /// reconnecting or falling back to controller-wide counter differences.
+    func suppliesMenu(for api: MihomoController) -> Bool {
+        if case .managed(let managed, _) = source { return managed == api }
+        return controller == api
+    }
+
+    func configure(workspace: WorkspacePreferences, managed: MihomoController?, profile: String? = nil) {
+        let visible = workspace.showNetworkMenu || workspace.choice(.network, on: .sidebar) != false ||
+            workspace.choice(.network, on: .overview) != false
+        preferences = visible ? workspace.vpn : nil
+        if !initialized || saving != workspace.keepTrafficHistory {
+            saving = workspace.keepTrafficHistory
+            if !saving {
+                weekly = false
+                file.save(.init())
+            } else if !initialized, let saved = file.load() {
+                history = ProxyTrafficHistory(restoring: saved, now: Date())
+                if saved.samples.count != history.samples.count || saved.days.count != history.days.count {
+                    file.save(history.archive)
+                }
+            }
+            history.setHistorySaving(saving)
+            lastSave = .distantPast
+            initialized = true
+        }
+        updateController(managed, profile: profile)
+    }
+
+    func updateController(_ managed: MihomoController?, profile: String?) {
+        let next: Source?
+        switch preferences?.source {
+        case .automatic: next = managed.map { .managed($0, profile: profile) }
+        case .mihomo: next = preferences?.customPath.map(Source.custom)
+        case .system, nil: next = nil
+        }
+        if next == nil, preferences?.source == .automatic, history.archive.source != "managed" {
+            history.select("managed")
+        }
+        guard source != next else { return }
+        reader?.cancel()
+        reader = nil
+        disconnect()
+        source = next
+        guard let next else { return }
+        // A profile switch can reuse the same Unix socket. Restart just the
+        // meter's baseline. An external controller never bills a local profile.
+        if case .managed(_, let scope) = next { history.select(next.key, profile: scope) }
+        else { history.select(next.key) }
+        reader = Task.detached(priority: .utility) { [weak self] in
+            if case .custom = next {
+                // Do not connect while a custom socket path is being typed.
+                do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+            }
+            while !Task.isCancelled {
+                let api: MihomoController?
+                switch next {
+                case .managed(let controller, _):
+                    guard controller.isCurrent else { return }
+                    api = controller
+                case .custom(let path): api = MihomoController.local(configured: path)
+                }
+                if let api {
+                    await self?.connected(api)
+                    await api.observeTrafficReadings { [weak self] reading in
+                        await self?.receive(reading)
+                    }
+                    await self?.disconnected()
+                }
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            }
+        }
+    }
+
+    private func connected(_ api: MihomoController) {
+        guard !Task.isCancelled else { return }
+        controller = api
+    }
+
+    private func receive(_ reading: MihomoController.TrafficReading) {
+        guard !Task.isCancelled else { return }
+        streaming = true
+        streamHasTotals = reading.totals != nil
+        history.record(reading)
+        checkpoint()
+    }
+
+    func supplement(_ totals: VPSApplicationSnapshot.Totals?) {
+        guard source != nil, !streamHasTotals else { return }
+        guard let totals else {
+            if !streaming { history.disconnect() }
+            return
+        }
+        history.recordSnapshot(totals, ratesOnlyStream: streaming)
+        checkpoint()
+    }
+
+    private func disconnected() {
+        guard !Task.isCancelled else { return }
+        controller = nil
+        if streaming { disconnect() }
+    }
+
+    private func disconnect() {
+        controller = nil
+        streaming = false
+        streamHasTotals = false
+        history.disconnect()
+        checkpoint(force: true)
+    }
+
+    func prune(now: Date = Date()) {
+        guard !history.archive.isEmpty else { return }
+        let count = history.samples.count + history.days.count
+        history.prune(at: now)
+        if count != history.samples.count + history.days.count { checkpoint(force: true) }
+    }
+
+    private func checkpoint(force: Bool = false) {
+        guard saving else { return }
+        let now = Date()
+        guard force || now.timeIntervalSince(lastSave) >= 30 || lastSave > now else { return }
+        file.save(history.archive)
+        lastSave = history.archive.isEmpty ? .distantPast : now
+    }
+
+    func finish() {
+        reader?.cancel()
+        disconnect()
+        file.flush()
+    }
+}

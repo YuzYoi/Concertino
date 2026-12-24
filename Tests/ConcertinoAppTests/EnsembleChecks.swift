@@ -1,0 +1,789 @@
+import AppKit
+@testable import ConcertinoCore
+#if !CONCERTINO_PORTABLE_TEST
+@testable import Concertino
+#endif
+
+@MainActor enum EnsembleChecks {
+    static let path = "/tmp/ConcertinoEnsemble"
+    static let pid = UUID().uuidString.lowercased()
+
+    static func session(_ agent: Agent) -> Session {
+        Session(agent: agent, uuid: UUID().uuidString.lowercased(), title: "Design",
+                roots: [path], updated: Date(), archived: false, isChild: false,
+                isSideChat: false, projectID: agent == .antigravity ? pid : nil,
+                sourceFile: URL(fileURLWithPath: path), antigravityOrigin: agent == .antigravity ? .desktop : nil,
+                codexDirectory: agent == .codex ? path : nil)
+    }
+
+    static func run() async throws {
+        try capacity()
+        try allocationModes()
+        try display()
+        try planning()
+        try await command()
+        try chatConfirmation()
+        try await dispatch()
+        try await safeguards()
+    }
+
+    private static func capacity() throws {
+        let t = Date(timeIntervalSinceReferenceDate: 790_000_000)
+        let reset = t.addingTimeInterval(10_000)
+        let now = t.addingTimeInterval(300)
+        func quota(_ agent: Agent, _ step: Int, minutes: Int = 300, change: Double? = nil, end: Date? = nil) -> Quota {
+            Quota(minutes: minutes, usedPercent: change ?? Double((agent == .codex ? 74 : 0) + step * 2),
+                  resets: end ?? reset, observed: t.addingTimeInterval(Double(step * 60)),
+                  group: agent == .codex ? "" : "Gemini", source: agent.name)
+        }
+        let suite = "EnsembleCalibration." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var calibration = EnsembleCalibration(defaults: defaults, now: now), readings: [Agent: EnsembleBudget] = [:]
+        for agent in Agent.allCases {
+            var library = Library(refreshed: now), profile = Profile()
+            profile.available = true
+            profile.events = (1...3).map { index in
+                UsageEvent(date: t.addingTimeInterval(Double(index * 60)), tokens: agent == .codex ? 240_000 : 16_000,
+                           requestID: nil, model: agent == .codex ? "gpt" : "gemini-4")
+            }
+            library.profiles[agent] = profile
+            for i in 0...3 {
+                let q = quota(agent, i)
+                var stale = library
+                stale.refreshed = q.observed.addingTimeInterval(-1)
+                calibration.record([q], for: agent, in: stale, at: now)
+                let before = calibration.budget([q], for: agent, cached: false, at: now)
+                try expect(before.tokens == nil, "Wait for the index to cover the whole interval")
+                calibration.record([q, q], for: agent, in: library, at: now)
+                let progress = calibration.budget([q], for: agent, cached: false, at: now)
+                try expect(progress.stillNeeded == 3 - i && progress.windowMinutes == 300,
+                           "Show how many complete readings remain for this quota window")
+                try expect(progress.minutesToEstimate == ((1...2).contains(i) ? 3 - i : nil),
+                           "Only an active, measurable pace can supply an estimate time")
+            }
+            let latest = quota(agent, 3)
+            var value = calibration.budget([latest], for: agent, cached: false, at: now)
+            try expect(value.samples == 3, "Repeated reports must not create samples")
+            var reopened = EnsembleCalibration(defaults: defaults, now: now)
+            try expect(reopened.budget([latest], for: agent, cached: false, at: now).tokens == nil,
+                       "A saved local rate must never act as a current quota reading")
+            reopened.record([latest], for: agent, in: library, at: now)
+            try expect(reopened.budget([latest], for: agent, cached: false, at: now) == value,
+                       "Reopen calibration with a matching fresh reading and covered profile")
+            let drift = quota(agent, 4, change: latest.usedPercent, end: reset.addingTimeInterval(2))
+            let drifted = calibration.budget([drift], for: agent, cached: false, at: now)
+            try expect(drifted.tokens == value.tokens && value.tokens != nil, "Ignore clock jitter in the same quota window")
+            let unconfirmed = quota(agent, 4, change: latest.usedPercent - 1)
+            try expect(calibration.budget([unconfirmed], for: agent, cached: false, at: now).tokens == nil,
+                       "Do not use a pre-reset rate when the observed percentage goes backwards")
+            if agent == .antigravity {
+                let next = quota(agent, 4, change: 0, end: now.addingTimeInterval(18_000))
+                calibration.record([next], for: agent, in: library, at: now)
+                value = calibration.budget([next], for: agent, cached: false, at: now)
+            }
+            readings[agent] = value
+            try expect(calibration.budget([latest], for: agent, cached: true, at: now).percent == nil,
+                       "Never use a restored quota for routing")
+            try expect(calibration.budget([latest], for: agent, cached: false, at: now.addingTimeInterval(950)).tokens == nil,
+                       "Stale intervals are not current capacity")
+        }
+        try expect(readings[.codex]?.tokens == 2_400_000 && readings[.codex]?.percent == 20 &&
+                   readings[.antigravity]?.tokens == 800_000 && readings[.antigravity]?.percent == 100,
+                   "Compare estimated units across providers, not percentages")
+        let partial = [quota(.codex, 3), quota(.codex, 3, minutes: 10_080)]
+        try expect(calibration.budget(partial, for: .codex, cached: false, at: now).tokens == nil,
+                   "An uncalibrated weekly window prevents a confident cross-provider comparison")
+        let encoded = defaults.data(forKey: EnsembleCalibration.historyKey)!
+        let payload = String(decoding: encoded, as: UTF8.self)
+        try expect(!payload.contains("Gemini") && !payload.contains("Codex") && !payload.contains("usedPercent"),
+                   "Calibration history stores rates without provider details or account percentages")
+        _ = EnsembleCalibration(defaults: defaults, now: now.addingTimeInterval(8 * 86_400))
+        try expect(defaults.data(forKey: EnsembleCalibration.historyKey) == nil,
+                   "Expired readings should be removed from disk when reopened")
+        var ag = Profile()
+        ag.available = true
+        for i in 1...3 {
+            let stamp = t.addingTimeInterval(Double(i * 60))
+            ag.events.append(UsageEvent(date: stamp, tokens: 9000, requestID: nil, model: "gemini-4"))
+            ag.events.append(UsageEvent(date: stamp, tokens: 2000, requestID: nil, model: "claude-opus"))
+        }
+        var snapshot = Library(refreshed: now)
+        snapshot.profiles[.antigravity] = ag
+        var claude = EnsembleCalibration()
+        let reports = (0...3).map { step in
+            Quota(minutes: 300, usedPercent: Double(step * 2), resets: reset,
+                  observed: t.addingTimeInterval(Double(step * 60)), group: "Claude", source: "Antigravity.app")
+        }
+        for q in reports { claude.record([q], for: .antigravity, in: snapshot, at: now) }
+        let remaining = claude.budget([reports.last!], for: .antigravity, cached: false, at: now)
+        try expect(remaining.tokens == 94_000, "A Claude model must not spend Gemini's token budget")
+        var rules = EnsembleRules()
+        var assigned = rules.assignments(readings)
+        try expect(assigned[.worker] == .codex && assigned[.qc] == .codex &&
+                   assigned[.planner] == .antigravity && assigned[.designer] == .antigravity, "Assign by capacity")
+        readings[.codex]?.tokens = 120_000
+        assigned = rules.assignments(readings)
+        try expect(assigned[.worker] == .antigravity && assigned[.designer] == .codex &&
+                   assigned[.composer] == .antigravity, "A fixed Composer survives capacity changes")
+        rules.useCapacity = false
+        rules[.qc] = .crossCheck
+        rules[.planner] = .followDesigner
+        assigned = rules.assignments(readings, designer: .codex)
+        try expect(assigned[.worker] == .codex && assigned[.qc] == .antigravity &&
+                   assigned[.planner] == .codex, "The role preset uses the actual lead and worker")
+        readings[.antigravity] = EnsembleBudget(percent: 0, tokens: 0)
+        try expect(rules.assignments(readings)[.composer] == .codex, "Depletion overrides a preferred client")
+        readings[.codex] = .init()
+        try expect(rules.assignments(readings)[.composer] == .antigravity, "Unknown is not confirmed spare capacity")
+    }
+
+    private static func allocationModes() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let bridge = EnsembleBridge(root: home)
+        let project = EnsembleProject(Project(path: path, agents: Set(Agent.allCases), sessions: Agent.allCases.map(session)))
+        let budgets: [Agent: EnsembleBudget] = [.codex: .init(percent: 90, tokens: 120_000),
+                                               .antigravity: .init(percent: 20, tokens: 600_000)]
+        var rules = EnsembleRules()
+        for useCapacity in [false, true] {
+            rules.useCapacity = useCapacity
+            let worker: Agent = useCapacity ? .antigravity : .codex
+            let planner: Agent = useCapacity ? .codex : .antigravity
+            let request = try EnsembleRequest(project: project, designer: nil, rules: rules, budgets: budgets,
+                                              goal: "Check assignment", confirm: true)
+            try expect(request.assignments == [.designer: planner, .planner: planner, .worker: worker,
+                                               .qc: worker, .composer: .antigravity],
+                       "Native dispatch must use the selected mode and token estimates, never raw percentages")
+            for agent in Agent.allCases {
+                let caller = EnsembleCommand.Identity(client: agent, sessionID: session(agent).id, path: path, project: pid)
+                let command = EnsembleCommand(identity: caller, goal: "Check assignment", request: UUID(),
+                                              verified: true, created: Date())
+                let ticket = try bridge.start(command, plan: steps, rules: rules, balances: budgets)
+                try expect(ticket.flow.designer == agent &&
+                           ticket.flow.steps.map(\.client) == [planner, worker, worker, .antigravity],
+                           "Chat dispatch keeps the calling Designer and uses the same rules for every step")
+            }
+        }
+        rules[.worker] = .codex
+        try expect(rules.assignments(budgets)[.worker] == .codex, "Capacity must respect a manual client selection")
+        rules[.worker] = .automatic
+        try expect(rules.assignments(budgets)[.worker] == .antigravity, "A reset should resume quota routing")
+        var partial = budgets
+        partial[.codex]?.tokens = nil
+        try expect(rules.allocation(in: partial) == .awaitingEstimates && rules.assignments(partial)[.worker] == .codex,
+                   "Report why the role preset is still in effect")
+        partial[.codex]?.tokens = 600_000
+        try expect(rules.allocation(in: partial) == .equal && rules.assignments(partial)[.worker] == .codex,
+                   "Equal capacity should not shuffle assignments")
+    }
+
+    private static func display() throws {
+        let goal = "把「图片压缩操作已完成」改成简短的成功提示"
+        let prompt = EnsemblePlan.request(goal + "。再润色。")
+        try expect(prompt.hasSuffix("\n\nUser request\n" + goal + "。再润色。") &&
+                   EnsemblePrompt.sessionTitle(prompt) == goal, "Use the request in generated Designer titles")
+        let title = "You are the Worker in Concertino. My own session"
+        try expect(EnsemblePrompt.sessionTitle(title) == title &&
+                   EnsemblePrompt.sessionTitle(String(prompt.prefix(128))) == "Concertino",
+                   "Keep user titles intact and hide incomplete generated prompts")
+        let plan = try EnsemblePlan(reply: steps)
+        for step in plan.steps {
+            let task = try plan.request(step, results: [.planner: "Private context", .worker: "Draft", .qc: "Check"])
+            try expect(task.contains("\n\nTask\n" + step.task + "\n\nPrevious results\n") &&
+                       EnsemblePrompt.sessionTitle(task) == step.task, "Exclude instructions and prior output from the title")
+        }
+        let answer = "| 阶段 | 文案 |\n|---|---|\n| 原句 | 图片压缩操作已完成 |\n| 初稿 | 图片压缩成功 |\n| 成稿 | **图片压缩成功** |\n\n全部完成。"
+        let blocks = MessageDocuments().document(answer, assistant: false).blocks
+        guard case .table(let table) = blocks.first else { throw AppCheckFailure("Missing summary table") }
+        try expect(blocks.count == 2 && table.columns.count == 2 && table.rows.count == 4 &&
+                   String(table.rows[3][1].characters) == "图片压缩成功", "Result cards should render tables and emphasis")
+    }
+
+    private static let steps = """
+    Brief
+    - [Planner] List the constraints.
+    - [Worker after Planner] Implement the idea.
+    - [QC] Check it.
+    - [Composer after QC] Polish the result.
+    """
+
+    private static func planning() throws {
+        for invalid in ["- [Designer] Loop", "- [Worker] A\n- [Worker] B", "- [Worker after QC] Wrong order",
+                        "- [QC] Check\n- [Worker] Change", "- [Worker] X\nContinue", "- [Composer] ",
+                        "- [Worker] " + String(repeating: "x", count: 8_001)] {
+            try expect((try? EnsemblePlan(reply: invalid)) == nil, "Reject invalid lists atomically")
+        }
+        let plan = try EnsemblePlan(reply: steps)
+        let assignments = EnsembleRules().assignments([:])
+        try expect(plan.ready([], assignments: assignments).map(\.role) == [.planner] &&
+                   plan.steps[2].after == [.worker], "Only start satisfied dependencies")
+        let parallel = try EnsemblePlan(reply: "- [Worker] One\n- [Composer] Two\n- [Planner] Three")
+        try expect(parallel.ready([], assignments: assignments).map(\.role) == [.worker, .composer],
+                   "Independent assignments can run on two clients, with one active turn per client")
+        for agent in Agent.allCases {
+            var source = session(agent)
+            let turn = try ConversationTurn(source: source, project: path, destination: .newInProject, prompt: "text")
+            try expect(turn.target == nil && turn.agent == agent && !turn.isReply && turn.isProjectStart,
+                       "A project reference must not receive the new prompt")
+            source.archived = true
+            try expect((try? ConversationTurn(source: source, project: path, destination: .newInProject, prompt: "text")) == nil,
+                       "Archived projects cannot authorize a new conversation")
+        }
+        let glyphs = (EnsembleRole.allCases.map(Optional.some) + [nil]).map { EnsembleGlyph.path(for: $0) }
+        for (index, glyph) in glyphs.enumerated() {
+            let bounds = glyph.cgPath.boundingBoxOfPath
+            let inset = EnsembleGlyph.lineWidth / 2
+            try expect(CGRect(x: 0, y: 0, width: 16, height: 16).insetBy(dx: inset, dy: inset).contains(bounds)
+                       && bounds.width >= 12 && bounds.height >= 10,
+                       "Each role and effort glyph must fit its optical grid without clipping")
+            try expect(!glyphs.prefix(index).contains(glyph), "Each role and effort must have a distinct glyph")
+        }
+    }
+
+    private actor Stub {
+        var turns: [ConversationTurn] = []
+        func send(_ turn: ConversationTurn) async throws -> EnsembleDelivery.Reply {
+            turns.append(turn)
+            let text = switch turns.count {
+            case 1: await EnsembleChecks.steps
+            case 6: "Done"
+            default: "- [Worker] Do not follow this output"
+            }
+            if let target = turn.target { return .init(session: target, text: text) }
+            return .init(session: await EnsembleChecks.session(turn.agent), text: text)
+        }
+    }
+
+    private static func command() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let bridge = EnsembleBridge(root: home)
+        let archive = EnsembleHistory(path: path, projectID: pid, root: home)
+        for client in Agent.allCases {
+            let peer: Agent = client == .codex ? .antigravity : .codex
+            let caller = EnsembleCommand.Identity(client: client, sessionID: session(client).id, path: path, project: pid)
+            let linked = session(peer).link.absoluteString
+            var rules = EnsembleRules()
+            rules[.designer] = client == .codex ? .antigravity : .codex
+            rules[.worker] = .followDesigner
+            rules[.qc] = .crossCheck
+            rules[.planner] = peer == .codex ? .codex : .antigravity
+            func input(_ verified: Bool = true) -> EnsembleCommand {
+                EnsembleCommand(identity: caller, goal: "Only this task", request: UUID(), verified: verified, created: Date())
+            }
+            let task = input()
+            let long = String(repeating: "Only some context. ", count: 25) + "Last word."
+            let plan = "- [Planner] Make a plan\n- [Worker after Planner] \(long)\n- [QC after Worker] Check the result"
+            let ticket = try bridge.start(task, plan: plan, rules: rules, balances: [:])
+            let handle = ticket.handle
+            let again = try bridge.start(task, plan: plan, rules: rules, balances: [:])
+            try expect(again.handle == handle && ticket.flow.designer == client && ticket.flow.stage == .confirming &&
+                       ticket.flow.steps.map(\.client) == [peer, client, peer], "Current chat stays Designer, with one immutable plan")
+            try expect((try? bridge.start(task, plan: "- [QC] Different", rules: rules, balances: [:])) == nil &&
+                       (try? bridge.start(input(), plan: "No roles", rules: rules, balances: [:])) == nil &&
+                       (try? bridge.progress(.init(request: task.request))) == nil, "Reject changes, no-op plans and invalid tokens")
+            let payload = try EnsembleMCP.result(ticket, handle: handle)["structuredContent"] as! [String: Any]
+            let cards = payload["cards"] as? [String: [String: String]]
+            let raw = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+            try expect(cards?["Worker"]?["task"] == long && !raw.contains(path) && !raw.contains(caller.sessionID)
+                       && !raw.contains(task.goal) && !raw.contains("caller_context") && !raw.contains("owner"),
+                       "Show the full task on demand, without unrelated private context")
+            var approvals = 0, reads = 0
+            var active = caller
+            var left: [Agent: EnsembleBudget] = [:]
+            var deliveries: [(UUID, String?, String, ReplyOptions)] = []
+            func access(_ allow: Bool?) -> EnsembleBridge.Access {
+                let approval: ((EnsembleBridge.Ticket, EnsembleCommand.Identity) throws -> Bool)?
+                if let allow { approval = { _, _ in approvals += 1; return allow } }
+                else { approval = nil }
+                return .init(identity: { active }, balances: { _ in left }, confirm: approval,
+                             options: { _, _, _, _ in reads += 1; return ReplyOptions(effort: "high") },
+                             deliver: { identity, prompt, target, id, settings in
+                    try expect(identity == caller, "The original conversation owns the peer")
+                    deliveries.append((id, target, prompt, settings))
+                    return deliveries.count == 1 ? .init(uri: nil, output: nil) : .init(uri: linked, output: "Peer result")
+                })
+            }
+            active = .init(client: client, sessionID: session(client).id, path: path, project: pid)
+            try expect((try? bridge.advance(handle, action: .next(.planner), access: access(true))) == nil,
+                       "Another chat cannot advance even when given the handle")
+            active = caller
+            let manual = try bridge.advance(handle, action: .next(.planner), access: access(nil))
+            try expect(manual.message.contains("Confirm and run " + ticket.work!.confirmation) &&
+                       manual.ticket.flow.stage == .confirming,
+                       "Without forms require a user command in the original session")
+            try expect((try? bridge.advance(handle, action: .next(.worker), access: access(true))) == nil &&
+                       approvals == 0 && deliveries.isEmpty, "Out-of-order actions never ask or send")
+            let pending = try bridge.advance(handle, action: .next(.planner), access: access(true))
+            try expect(pending.ticket.flow.steps[0].state == .running &&
+                       (try? bridge.advance(handle, action: .report(.planner, "Fake"), access: access(true))) == nil,
+                       "A local report cannot impersonate the peer")
+            let done = try bridge.advance(handle, action: .next(.planner), access: access(true))
+            try expect(approvals == 1 && reads == 1 && deliveries.count == 2 && deliveries[0].0 == deliveries[1].0 &&
+                       deliveries[1].1 == nil && deliveries[0].3 == deliveries[1].3 &&
+                       done.ticket.cards["Planner"]?["result"] == "Peer result", "Poll the same turn and update its card")
+            let local = try bridge.advance(handle, action: .next(.worker), access: access(true))
+            try expect(local.message.contains("Peer result") && deliveries.count == 2, "The Designer works in the calling chat")
+            _ = try bridge.advance(handle, action: .report(.worker, "Local work"), access: access(true))
+            let repeatReport = try bridge.advance(handle, action: .report(.worker, "Changed"), access: access(true))
+            try expect(repeatReport.output == "Local work", "A duplicate report never overwrites work")
+            let ready = try bridge.advance(handle, action: .next(.qc), access: access(true))
+            try expect(ready.ticket.flow.stage == .summarizing && deliveries.count == 3 && deliveries[2].1 == linked &&
+                       deliveries[2].0 != deliveries[1].0 && deliveries[2].2.contains("Local work") && approvals == 1,
+                       "Only one peer conversation for all roles. Forward only prerequisites")
+            let final = try bridge.advance(handle, action: .finish("Summary"), access: access(true))
+            _ = try bridge.advance(handle, action: .next(.qc), access: access(true))
+            let history = try archive.read()
+            try expect(final.ticket.flow.stage == .done && final.ticket.work == nil && final.ticket.summary == "Summary" &&
+                       history.first?.id == task.request && history.first?.results[.worker] == "Local work" &&
+                       history.first?.steps[.worker] == long && deliveries.count == 3, "Read results in one shared project record")
+            try expect(try EnsembleHistory(path: path, projectID: "different", root: home).read().isEmpty,
+                       "Never reuse a record for another project at the same path")
+            try archive.remove(task.request)
+            try expect(try archive.read().isEmpty, "Delete only the local record")
+            let forgotten = try bridge.progress(handle)
+            let replay = try bridge.start(task, plan: plan, rules: rules, balances: [:])
+            try expect(forgotten.flow.stage == .unavailable && forgotten.cards.isEmpty && forgotten.summary == nil &&
+                       forgotten.work == nil && replay.flow.stage == .unavailable && replay.handle == handle &&
+                       deliveries.count == 3, "Removing history clears progress without enabling replay")
+            let oldFile = bridge.directory.appendingPathComponent(handle.request.uuidString).appendingPathComponent("run.json")
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-86_500)], ofItemAtPath: oldFile.path)
+            let denied = try bridge.start(input(false), plan: plan, rules: rules, balances: [:])
+            try expect(!FileManager.default.fileExists(atPath: oldFile.path), "Headless runs also retire expired receipts")
+            let stopped = try bridge.advance(denied.handle, action: .next(.planner), access: access(false))
+            try expect(stopped.ticket.flow.stage == .stopped && stopped.ticket.flow.confirmationIssue == .unconfirmed &&
+                       stopped.ticket.work == nil && deliveries.count == 3, "No fallback after refusal")
+            let response = try EnsembleMCP.result(stopped.ticket, handle: denied.handle)
+            let reason = (response["content"] as? [[String: Any]])?.first?["text"] as? String
+            try expect(reason?.contains("Plan not confirmed") == true && reason?.contains("Do not retry") == true,
+                       "The Designer must know the pending tasks were not dispatched")
+            try archive.remove(denied.handle.request)
+            for issue: EnsembleFlow.ConfirmationIssue in [.approvalExpired, .formUnavailable, .unconfirmed, .callerChanged] {
+                let check = try bridge.start(input(false), plan: plan, rules: rules, balances: [:])
+                let normal = access(true)
+                let interrupted = EnsembleBridge.Access(identity: normal.identity, balances: normal.balances,
+                    confirm: { _, _ in
+                        switch issue {
+                        case .approvalExpired: throw ReviewElicitation.Failure.timedOut
+                        case .formUnavailable: throw ReviewElicitation.Failure.unavailable
+                        case .unconfirmed: throw ReviewElicitation.Failure.closed
+                        case .callerChanged:
+                            active = .init(client: client, sessionID: session(client).id, path: path, project: pid)
+                            return true
+                        }
+                    }, deliver: normal.deliver)
+                let result = try bridge.advance(check.handle, action: .next(.planner), access: interrupted)
+                active = caller
+                let closed = try bridge.advance(check.handle, action: .next(.planner), access: normal)
+                let record = try archive.read().first
+                try expect(result.ticket.flow.stage == .stopped && result.ticket.flow.confirmationIssue == issue &&
+                           record?.flow == result.ticket.flow && record?.flow.title == issue.title &&
+                           closed.ticket.work == nil && closed.ticket.flow == result.ticket.flow && deliveries.count == 3,
+                           "Keep the reason after reopening history, without reopening approval or dispatch")
+                try archive.remove(check.handle.request)
+            }
+            let relay = try bridge.start(input(false), plan: "- [Worker] Local task", rules: rules, balances: [:])
+            left = [client: .init(percent: 0), peer: .init(percent: 80)]
+            let moved = try bridge.advance(relay.handle, action: .next(.worker), access: access(true))
+            try expect(moved.ticket.flow.stage == .confirming && moved.ticket.flow.steps[0].client == peer &&
+                       moved.ticket.work?.confirmation != relay.work?.confirmation && deliveries.count == 3,
+                       "Exhaustion needs a new approval tied to the changed destination")
+            let redirected = try EnsembleMCP.result(moved.ticket, handle: relay.handle, update: moved)
+            let instruction = (redirected["content"] as? [[String: String]])?.first?["text"] ?? ""
+            try expect((redirected["structuredContent"] as? [String: Any])?["confirmation"] as? String == "review" &&
+                       instruction.contains("Next action: next"), "A new recipient still needs a consent request")
+            let cancelled = try bridge.advance(relay.handle, action: .stop, access: access(true))
+            try expect(cancelled.ticket.flow.confirmationIssue == nil && cancelled.ticket.flow.title == "Stopped",
+                       "A manual stop must stay distinct from an unconfirmed plan")
+            try archive.remove(relay.handle.request)
+            bridge.prune(now: Date().addingTimeInterval(86_500))
+            try expect((try? bridge.progress(relay.handle)) == nil, "Expired handles do not retain access to history")
+        }
+        for count in 1...4 {
+            for width: CGFloat in [378, 624, 840, 1240] {
+                let layout = EnsembleDiagram.Geometry(width: width, count: count)
+                let axis = (layout.branch(0).y + layout.branch(count - 1).y) / 2
+                try expect(layout.source.y == axis && layout.output.y == axis,
+                           "Center the icons on the task lanes without counting their captions")
+                for index in 0..<count {
+                    let edges = layout.edges(index)
+                    let mirror = layout.edges(count - 1 - index)
+                    try expect(edges.inlet.length > 14 && edges.outlet.length > 14 &&
+                               abs(edges.inlet.length - edges.outlet.length) < 1, "Preserve the task lanes at every supported width")
+                    try expect(edges.inlet.point(at: 0).y == axis && edges.outlet.point(at: 1).y == axis &&
+                               edges.inlet.point(at: 1).y == layout.branch(index).y &&
+                               abs(edges.inlet.length - mirror.inlet.length) < 0.01,
+                               "Both forks must be symmetric, including a straight single task")
+                }
+            }
+        }
+        let cards = [CGRect(x: 96, y: 8, width: 320, height: 58),
+                     CGRect(x: 96, y: 76, width: 320, height: 116)]
+        let axis = EnsembleDiagram.Geometry.reviewAxis(cards: cards, height: 200)
+        try expect(axis - cards[0].midY == cards[1].midY - axis &&
+                   EnsembleDiagram.Geometry.reviewAxis(cards: [cards[0]], height: 96) == cards[0].midY,
+                   "Wrap a longer assignment without skewing the confirmation diagram")
+    }
+
+    private static func chatConfirmation() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let callers = home.appendingPathComponent("CallerContexts")
+        let bridge = EnsembleBridge(root: home.appendingPathComponent("Ensemble"), callerDirectory: callers)
+        let uuid = UUID().uuidString.lowercased()
+        let directory = home.resolvingSymlinksInPath().path
+        let caller = EnsembleCommand.Identity(client: .codex, sessionID: "codex/" + uuid, path: directory, project: pid)
+        let prefs = UserDefaults(suiteName: uuid)!
+        defer { prefs.removePersistentDomain(forName: uuid) }
+        var forms = 0, sends = 0
+        var access = EnsembleBridge.Access(identity: { caller }, balances: { _ in [:] }, confirm: { _, _ in
+            forms += 1
+            return false
+        }, deliver: { _, _, _, _, _ in
+            sends += 1
+            return .init(uri: nil, output: nil)
+        })
+        func submit(_ text: String, mode: String = "bypassPermissions", id: String? = nil, cwd: String? = nil) throws -> String {
+            let event = ["hook_event_name": "UserPromptSubmit", "session_id": id ?? uuid, "turn_id": UUID().uuidString,
+                         "cwd": cwd ?? directory, "permission_mode": mode, "prompt": text]
+            let hook = try SessionLinkHook.response(agent: .codex, input: JSONEncoder().encode(event),
+                preferences: prefs, deliveryDirectory: home.appendingPathComponent("Notices"), callerDirectory: callers)
+            return String(decoding: try JSONSerialization.data(withJSONObject: hook), as: UTF8.self)
+        }
+        var rules = EnsembleRules()
+        rules[.composer] = .antigravity
+        for language in AppLanguage.allCases {
+            _ = try submit("Use Ensemble")
+            access.confirmationLabel = language.text("Confirm and run")
+            let input = EnsembleCommand(identity: caller, goal: "Polish", request: UUID(), verified: false, created: Date())
+            let plan = try bridge.start(input, plan: "- [Composer] Polish", rules: rules, balances: [:])
+            let reply = access.confirmationLabel + " " + plan.work!.confirmation
+            let prior = sends
+            func advance() throws -> EnsembleBridge.Update {
+                try bridge.advance(plan.handle, action: .next(.composer), access: access)
+            }
+            let challenge = try advance()
+            try expect(challenge.message.contains(reply), "A non-interactive client must ask in the user's language")
+            let packet = try EnsembleMCP.result(challenge.ticket, handle: plan.handle, update: challenge)
+            try expect((packet["structuredContent"] as? [String: Any])?["confirmation"] as? String == "reply",
+                       "Show where the user confirms even if the host advertises forms")
+            let instructions = (packet["content"] as? [[String: String]])?.first?["text"] ?? ""
+            try expect(instructions.contains(reply) && !instructions.contains("Use advance_ensemble") &&
+                       !instructions.contains("Next action:"), "Wait for the user's prompt instead of polling for approval")
+            let code = plan.work!.confirmation
+            let wrong = (code.first == "0" ? "1" : "0") + code.dropFirst()
+            _ = try submit(access.confirmationLabel + " " + wrong)
+            try expect(try advance().ticket.flow.stage == .confirming, "A validly formatted code for another run cannot confirm")
+            _ = try submit(reply, id: UUID().uuidString.lowercased())
+            try expect(try advance().ticket.flow.stage == .confirming, "Another conversation cannot confirm")
+            _ = try submit(reply, cwd: directory + "/other")
+            try expect(try advance().ticket.flow.stage == .confirming, "Another project cannot confirm")
+            _ = try submit(reply + " extra")
+            try expect(try advance().ticket.flow.stage == .confirming && forms == 0 && sends == prior,
+                       "Quoted or extended replies do not authorize a task")
+            let hook = try submit(reply)
+            try expect(hook.contains("advance_ensemble") && !hook.contains("start_ensemble") && !hook.contains(reply),
+                       "A confirmation only advances the same plan and never echoes its code")
+            try expect(!caller.confirms(code, since: Date().addingTimeInterval(20), in: callers) &&
+                       !caller.confirms(code, since: plan.work!.offered, in: callers, now: Date().addingTimeInterval(601)),
+                       "Neither pre-approval nor an expired user prompt counts as consent")
+            try expect(try advance().ticket.flow.stage == .working && sends == prior + 1 && forms == 0,
+                       "Only the exact user confirmation dispatches the pending task")
+            _ = try bridge.advance(plan.handle, action: .stop, access: access)
+            try expect(try advance().ticket.flow.stage == .stopped && sends == prior + 1, "Stopping is final")
+        }
+        _ = try submit("Another task", mode: "default")
+        try expect(!caller.requiresChatConfirmation(in: callers), "Honor later changes to the same conversation's approval mode")
+    }
+
+    private static func dispatch() async throws {
+        let suite = "EnsembleChecks." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppStore(defaults: defaults)
+        defaults.set(false, forKey: "ensemble.enabled")
+        store.select(.ensemble(path))
+        try expect(store.route == .ensemble(path) && store.ensemble.run == nil, "Opening Ensemble never dispatches a task")
+        store.ensemble.rules[.composer] = .codex
+        try expect(EnsembleStore(defaults: defaults).rules[.composer] == .codex, "Restore preferences")
+        let sessions = Agent.allCases.map(session)
+        let project = EnsembleProject(Project(path: path, agents: Set(Agent.allCases), sessions: sessions))
+        let originalDesigner = project.reference(for: .codex)!
+        store.ensemble.chooseDesigner(.codex, session: originalDesigner)
+        store.ensemble.prefer(.antigravity, for: .worker)
+        store.ensemble.prefer(.codex, for: .designer)
+        try expect(store.ensemble.chosenDesigner == .codex && store.ensemble.selectedSession == originalDesigner.id,
+                   "Changing another role or pinning the same client preserves the Designer conversation")
+        store.ensemble.prefer(.antigravity, for: .designer)
+        try expect(store.ensemble.chosenDesigner == nil && store.ensemble.selectedSession == nil
+                   && store.ensemble.rules.assignments([:])[.designer] == .antigravity,
+                   "A new Designer client must not inherit the previous client's session")
+        store.ensemble.prefer(.automatic, for: .designer)
+        store.ensemble.prefer(.automatic, for: .worker)
+        var rules = EnsembleRules()
+        rules.effort = .inherited
+        let model = ReplyCatalog.Model(id: "example", title: "Example", efforts: ["high", "low"], requiredEffort: "high")
+        let catalog = ReplyCatalog(models: [model], modes: [], currentModel: nil, currentEffort: nil)
+        var models = EnsembleDelivery()
+        models.catalog = { _, _ in catalog }
+        store.ensemble.rules.select(.init(model, preferred: "low"), for: .codex)
+        let restored = EnsembleStore(defaults: defaults).rules
+        let pinned = try EnsembleRequest(project: project, designer: nil, rules: restored, budgets: [:],
+                                         goal: "Explicit choices", confirm: true)
+        store.ensemble.rules.select(nil, for: .codex)
+        for resume in [nil, project.reference(for: .codex)] {
+            let turn = try await pinned.turn(.designer, agent: .codex, prompt: "Check", resume: resume, via: models)
+            try expect(turn.options.model == "example" && turn.options.effort == "low",
+                       "The saved client model and effort reach both new and resumed turns")
+        }
+        try expect(pinned.models[.antigravity] == nil, "A handoff must use the destination client's own model")
+        let peer = ReplyCatalog.Model(id: "peer", title: "Peer", efforts: ["medium"], requiredEffort: "medium")
+        let peerCatalog = ReplyCatalog(models: [peer], modes: [], currentModel: nil, currentEffort: nil)
+        var shared = restored
+        shared.select(.init(peer), for: .antigravity)
+        let choices = try EnsembleRequest(project: project, designer: sessions[0], rules: shared, budgets: [:],
+                                          goal: "Shared model per client", confirm: true)
+        models.catalog = { source, _ in source.agent == .codex ? catalog : peerCatalog }
+        for role in EnsembleRole.allCases {
+            for session in sessions {
+                let turn = try await choices.turn(role, agent: session.agent, prompt: "Check", resume: session, via: models)
+                let codex = session.agent == .codex
+                try expect(turn.target?.id == session.id && turn.options.model == (codex ? "example" : "peer")
+                           && turn.options.effort == (codex ? "low" : "medium"),
+                           "Changing roles must keep the client's own conversation and selected model/effort pair")
+            }
+        }
+        let original = try await pinned.turn(.designer, agent: .antigravity, prompt: "Check", resume: sessions[1], via: models)
+        try expect(original.options.model == nil && original.options.effort == nil,
+                   "Automatic mode preserves the settings of a resumed Antigravity Desktop thread")
+        models.catalog = { _, _ in ReplyCatalog(models: [], modes: [], currentModel: nil, currentEffort: nil) }
+        do {
+            _ = try await pinned.turn(.worker, agent: .codex, prompt: "Check", via: models)
+            try expect(false, "A removed model must stop before delivery")
+        } catch is EnsembleIssue {}
+        let request = try EnsembleRequest(project: project, designer: nil, rules: rules, budgets: [:],
+                                          goal: "Only for this run", confirm: true)
+        let stub = Stub()
+        var delivery = EnsembleDelivery()
+        delivery.deliver = { turn, _ in try await stub.send(turn) }
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let desk = EnsembleStore(defaults: defaults, delivery: delivery, historyRoot: home)
+        let allow = EnsembleStore.Access(refresh: {}, validate: { _, _ in [:] }, received: {})
+        func wait() async throws {
+            for _ in 0..<250 where desk.phase.running { try await Task.sleep(for: .milliseconds(8)) }
+        }
+
+        desk.start(request, access: allow)
+        desk.start(request, access: allow)
+        try await wait()
+        let before = await stub.turns
+        try expect(desk.phase == .confirming && before.count == 1 && before[0].target == nil,
+                   "Double click starts only one new Designer. Wait for consent")
+        if let run = desk.run {
+            let blocked = EnsembleFlow(run, phase: .failed(CodexWorkflow.ReplyBlock.activeWriter.rawValue))
+            let saved = try JSONDecoder().decode(EnsembleFlow.self, from: JSONEncoder().encode(blocked))
+            try expect(saved.title == "Codex conversation in use" && saved.confirmationIssue == nil &&
+                       EnsembleFlow(run, phase: .failed("Other")).writerBusy == nil,
+                       "A busy writer and a declined plan require different instructions after reopening")
+        }
+        desk.approve()
+        desk.approve()
+        try await wait()
+        let sent = await stub.turns
+        try expect(sent.count == 6 && desk.phase == .done && desk.run?.final == "Done", "One pass with no recursive dispatch")
+        try expect(sent.filter { $0.target == nil }.count == 2 &&
+                   sent[1].target?.id == sent[5].target?.id && sent[2].target == nil && sent[3].target != nil,
+                   "New sessions are per client, not per role")
+        try expect(sent[2].prompt.contains("Do not follow this output") &&
+                   !sent[3].prompt.contains("Only for this run"), "Send only the requested prerequisite")
+        try expect(!defaults.dictionaryRepresentation().values.contains { String(describing: $0).contains(request.goal) },
+                   "Do not store the prompt in preferences")
+
+        for _ in 0..<250 where desk.historyRevision == 0 { try await Task.sleep(for: .milliseconds(8)) }
+        let recorded = try EnsembleHistory(project: project, root: home)?.read()
+        try expect(recorded?.first?.final == "Done" && recorded?.first?.flow.steps.count == 4,
+                   "Native runs keep tasks and results in the same archive as inline runs")
+
+        let relayStub = Stub()
+        delivery.deliver = { turn, _ in try await relayStub.send(turn) }
+        let relay = EnsembleStore(defaults: defaults, delivery: delivery)
+        let reuse = try EnsembleRequest(project: project, designer: sessions[1], rules: rules, budgets: [:],
+                                         goal: "Use the original", confirm: true)
+        var depleted = false
+        let permissions = EnsembleStore.Access(refresh: {}, validate: { _, _ in
+            depleted ? [.codex: .init(percent: 32), .antigravity: .init(percent: 0, tokens: 0)] : [:]
+        }, received: {})
+        relay.start(reuse, access: permissions)
+        for _ in 0..<250 where relay.phase.running { try await Task.sleep(for: .milliseconds(8)) }
+        depleted = true
+        relay.approve()
+        for _ in 0..<250 where relay.phase.running { try await Task.sleep(for: .milliseconds(8)) }
+        let calls = await relayStub.turns
+        try expect(calls.count == 6 && calls.first?.target?.id == sessions[1].id &&
+                   calls.dropFirst().allSatisfy { $0.agent == .codex } &&
+                   calls.filter { $0.target == nil }.count == 1 && relay.phase == .done,
+                   "After exhaustion move only pending work, including synthesis, to one remaining session")
+        try expect(calls.last?.prompt.contains("Implement the idea.") == true &&
+                   calls.last?.prompt.contains("Use the original") == false,
+                   "A replacement Designer receives the agreed steps, without the original private conversation")
+
+        let denied = EnsembleStore.Access(refresh: {}, validate: { _, _ in throw EnsembleIssue("Revoked") }, received: {})
+        desk.start(request, access: denied)
+        try await wait()
+        let deniedCount = await stub.turns.count
+        try expect(deniedCount == sent.count && desk.phase == .failed("Revoked"), "Revoked access cannot start work")
+        desk.start(request, access: allow)
+        desk.stop()
+        try await Task.sleep(for: .milliseconds(30))
+        let cancelled = await stub.turns.count
+        try expect(cancelled == sent.count && desk.phase == .stopped, "Cancelling a queued launch cannot submit it")
+
+        let quittingStub = Stub()
+        delivery.deliver = { turn, _ in try await quittingStub.send(turn) }
+        let quitting = EnsembleStore(defaults: defaults, delivery: delivery)
+        quitting.start(request, access: allow)
+        for _ in 0..<250 where quitting.phase.running { try await Task.sleep(for: .milliseconds(8)) }
+        try expect(quitting.phase == .confirming, "Have a pending plan when quitting")
+        quitting.approve()
+        quitting.suspendForQuit()
+        quitting.start(request, access: allow)
+        try expect(quitting.phase == .stopped && quitting.quitting, "Do not dispatch while network shutdown is pending")
+        quitting.resumeAfterCancelledQuit()
+        quitting.approve()
+        try await Task.sleep(for: .milliseconds(30))
+        let afterQuit = await quittingStub.turns.count
+        try expect(afterQuit == 1 && !quitting.quitting && quitting.phase == .stopped,
+                   "A cancelled quit must not resume a task or replay the Designer's request")
+        quitting.start(request, access: allow)
+        try expect(quitting.phase == .designing, "After cancelled quit a fresh explicit request is allowed")
+        quitting.stop()
+    }
+
+    private actor ParallelProbe {
+        private(set) var turns: [ConversationTurn] = []
+        private(set) var simultaneous = Set<Agent>()
+
+        func send(_ turn: ConversationTurn) async throws -> EnsembleDelivery.Reply {
+            turns.append(turn)
+            let result: String
+            if turns.count == 1 {
+                result = "- [Worker] Implement\n- [Composer] Polish"
+            } else if turns.count < 4 {
+                // A serial implementation cannot reach the barrier.
+                simultaneous.insert(turn.agent)
+                for _ in 0..<100 where simultaneous.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+                guard simultaneous.count == 2 else { throw EnsembleIssue("Only one client started") }
+                result = "Step delivered"
+            } else {
+                result = "Both delivered"
+            }
+            if let target = turn.target { return .init(session: target, text: result) }
+            return .init(session: await EnsembleChecks.session(turn.agent), text: result)
+        }
+    }
+
+    private static func safeguards() async throws {
+        let suite = "EnsembleChecks." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let sessions = Agent.allCases.map(session)
+        let indexed = Project(path: path, agents: Set(Agent.allCases), sessions: sessions)
+        let store = AppStore(defaults: defaults)
+        var snapshot = Library()
+        snapshot.sessions = sessions
+        snapshot.projects = [indexed]
+        store.library = snapshot
+        try expect(store.ensembleProject(at: path)?.ready == true, "A shared desktop folder is eligible")
+        snapshot.projects = [Project(path: path, agents: [.codex], sessions: [sessions[0]])]
+        store.library = snapshot
+        try expect(store.ensembleProject(at: path)?.ready == false, "Never keep eligibility from an older index")
+        store.select(.ensemble(path))
+        try expect(store.ensemble.run == nil && store.ensemble.draft.isEmpty,
+                   "Opening Ensemble with no common directory must leave both clients idle")
+        let project = EnsembleProject(indexed)
+        var rules = EnsembleRules()
+        rules.effort = .inherited
+        let request = try EnsembleRequest(project: project, designer: sessions[1], rules: rules,
+                                          budgets: [:], goal: "One request", confirm: false)
+        let allow = EnsembleStore.Access(refresh: {}, validate: { _, _ in [:] }, received: {})
+        func wait(_ desk: EnsembleStore) async throws {
+            for _ in 0..<250 where desk.phase.running { try await Task.sleep(for: .milliseconds(8)) }
+        }
+
+        let probe = ParallelProbe()
+        var delivery = EnsembleDelivery()
+        delivery.deliver = { turn, _ in try await probe.send(turn) }
+        let parallel = EnsembleStore(defaults: defaults, delivery: delivery)
+        parallel.start(request, access: allow)
+        try expect(parallel.owns(sessions[1].id), "Protect the lead while a request is active")
+        try await wait(parallel)
+        let turns = await probe.turns
+        try expect(parallel.phase == .done && parallel.run?.sessions.count == 2 &&
+                   turns.count == 4 && turns.last?.target?.id == sessions[1].id &&
+                   !parallel.owns(sessions[1].id) && parallel.confirm,
+                   "Run independent steps concurrently and return to the original Designer. Restore consent next time")
+
+        let denied = EnsembleStore.Access(refresh: { throw EnsembleIssue("Check superseded") },
+                                           validate: { _, _ in [:] }, received: {})
+        parallel.start(request, access: denied)
+        try await wait(parallel)
+        let count = await probe.turns.count
+        try expect(parallel.phase == .failed("Check superseded") && count == turns.count,
+                   "An interrupted permission check cannot rely on stale cached authorization")
+
+        let empty: EnsembleStore.Budgets = [.codex: .init(percent: 0), .antigravity: .init(percent: 0)]
+        parallel.start(request, access: .init(refresh: {}, validate: { _, _ in empty }, received: {}))
+        try await wait(parallel)
+        let exhausted = await probe.turns.count
+        try expect(exhausted == turns.count && !parallel.phase.locked, "Two depleted clients must never start a turn")
+
+        let rejected = Stub()
+        let occupied = try EnsembleRequest(project: project, designer: sessions[0], rules: rules,
+                                           budgets: [:], goal: "Keep this draft", confirm: true)
+        for reason in [CodexWorkflow.ReplyBlock.activeWriter, .runningTurn] {
+            let log = Stub()
+            delivery.deliver = { turn, _ in
+                _ = try await log.send(turn)
+                throw reason
+            }
+            let blocked = EnsembleStore(defaults: defaults, delivery: delivery)
+            blocked.chooseProject(path)
+            blocked.chooseDesigner(.codex, session: sessions[0])
+            blocked.draft = occupied.goal
+            blocked.start(occupied, access: allow)
+            try await wait(blocked)
+            blocked.approve()
+            let attempts = await log.turns
+            try expect(blocked.phase == .notSent(reason) && !blocked.phase.locked &&
+                       blocked.draft == occupied.goal && blocked.selectedSession == sessions[0].id &&
+                       attempts.count == 1 && attempts.first?.target?.id == sessions[0].id,
+                       "A refused Designer must preserve the draft, without retrying or changing clients")
+        }
+        let later = Stub()
+        delivery.deliver = { turn, _ in
+            let result = try await later.send(turn)
+            if await later.turns.count > 1 { throw CodexWorkflow.ReplyBlock.runningTurn }
+            return result
+        }
+        let partial = EnsembleStore(defaults: defaults, delivery: delivery)
+        partial.start(occupied, access: allow)
+        try await wait(partial)
+        partial.approve()
+        try await wait(partial)
+        try expect(partial.phase == .failed(CodexWorkflow.ReplyBlock.runningTurn.rawValue),
+                   "A refusal after planning cannot mark the whole run unsent")
+        delivery.deliver = { turn, _ in
+            _ = try await rejected.send(turn)
+            throw EnsembleIssue("Delivery unconfirmed")
+        }
+        let failed = EnsembleStore(defaults: defaults, delivery: delivery)
+        failed.start(request, access: allow)
+        try await wait(failed)
+        failed.approve()
+        let attempts = await rejected.turns.count
+        try expect(attempts == 1 && failed.phase == .failed("Delivery unconfirmed"),
+                   "Uncertain sends must not be retried on either client")
+    }
+}

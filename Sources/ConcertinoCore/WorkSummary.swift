@@ -71,6 +71,14 @@ public struct WorkSummary: Codable, Sendable, Equatable {
         return client.rawValue + "/" + id
     }
 
+    /// Reuse the original prompt hook identity for local agent commands.
+    public static func verifiedCaller(_ context: String, client: Agent) throws -> String {
+        let owner = try owner(context, client: client, root: SessionLinks.supportDirectory,
+                              thread: ProcessInfo.processInfo.environment["CODEX_THREAD_ID"])
+        try IndependentReview.checkCaller("concertino://session/" + owner)
+        return owner
+    }
+
     @discardableResult
     public static func record(client: Agent, context: String, topic: String, summary: String, status: Status,
                               supportDirectory: URL? = nil, now: Date = Date(),

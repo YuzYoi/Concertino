@@ -10,10 +10,12 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private var status: NSStatusItem?
     private var usageMenu: UsageMenu?
     private var libraryWindow: NSWindow?
+    private var control: LocalControl?
     private lazy var lifecycle = LibraryWindowLifecycle(app: NSApp)
     private var languageObserver: AnyCancellable?
     private var appearanceObserver: AnyCancellable?
     private var calendarObserver: AnyCancellable?
+    private var trafficObserver: AnyCancellable?
     private var wakeObserver: AnyCancellable?
     private var mouseMonitor: Any?
     private var refreshTimer: Timer?
@@ -22,18 +24,12 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     static func main() {
         let arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments.first == "--cli" { LocalConsole.cli(Array(arguments.dropFirst())) }
         if arguments.first == "--apply-release" { RelaunchConcertino.main(); return }
         if TunnelService.handle(arguments) { return }
         if ProxyBackground.handle(arguments) { return }
         if MihomoRuntime.runWorker(arguments) { return }
-        if arguments.count == 3, arguments.first == "--codex-turn-worker" {
-            CodexWorkflow.work(owner: arguments[1], request: arguments[2])
-            return
-        }
-        if arguments.count == 3, arguments.first == "--antigravity-turn-worker" {
-            AntigravityWorkflow.work(owner: arguments[1], request: arguments[2])
-            return
-        }
+        if ConversationTurn.handleWorker(arguments) { return }
         if arguments.first == "--mcp" {
             let client = arguments.count == 2 ? Agent(rawValue: arguments[1]) : nil
             guard arguments.count == 1 || client != nil else { return }
@@ -64,7 +60,8 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        store.updateAppInstallations(PersonalApp.installations())
+        EnsembleHistory.io.async { EnsembleBridge.live.prune() }
+        store.refreshAppInstallations()
         store.makeProxySettings = { [network = vps.network] in ProxySettingsDraft(proxy: network) }
         vps.network.confirmCoreDownload = { [weak store] in
             guard let store else { return false }
@@ -73,6 +70,12 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         vps.advisor.didSelect = { [weak self] in
             Task { @MainActor in await self?.vps.network.syncChoices() }
+        }
+        trafficObserver = store.$workspace.removeDuplicates().sink { [weak self] workspace in
+            guard let self else { return }
+            vps.vpn = workspace.vpn
+            vps.network.trafficMonitor.configure(workspace: workspace, managed: vps.network.api,
+                                                 profile: vps.network.current?.trafficScope)
         }
         let agentCheck = Task.detached(priority: .utility) { await ProxyBackground.checkForUpdate() }
         vps.network.launchIfRequested(agentCheck: agentCheck, relay: UpdateRelay.fromLaunch())
@@ -97,25 +100,48 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.store.networkJournal.prune()
+                self?.vps.network.trafficMonitor.prune()
                 self?.store.appActivity.checkpoint()
                 self?.store.refreshLocalRecords()
             }
         store.refreshInBackground()
         wakeObserver = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.store.checkForUpdatesIfDue() }
+            .sink { [weak self] _ in
+                self?.vps.network.trafficMonitor.prune()
+                self?.store.checkForUpdatesIfDue()
+            }
         store.checkForUpdatesIfDue()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let store = self?.store else { return }
                 store.checkForUpdatesIfDue()
-                if store.libraryVisible || !store.workspace.recordedApps.isEmpty {
-                    store.updateAppInstallations(PersonalApp.installations())
+                self?.vps.network.trafficMonitor.prune()
+                if store.libraryVisible || store.workspace.hasTimeSources {
+                    store.refreshAppInstallations()
                 }
                 store.refreshInBackground(ifOlderThan: 45)
             }
         }
         launched = true
+        let commands = LocalControl(store: store, vps: vps, reveal: { [weak self] in self?.openLibrary() },
+                                    available: { [weak self] in
+            guard let self else { return false }
+            return !lifecycle.isTerminating && libraryWindow?.attachedSheet == nil &&
+                NSApp.modalWindow == nil && store.libraryEditor == nil
+        }, approve: { [weak self] lang, client, command, details in
+            guard let self, !lifecycle.isTerminating else { return false }
+            openLibrary()
+            guard let window = libraryWindow, window.isVisible, window.attachedSheet == nil else { return false }
+            return await LocalApproval.request(in: window, language: lang, origin: client,
+                                               action: command.action, details: details)
+        })
+        do {
+            try commands.listen()
+            control = commands
+        } catch {
+            NSLog("Concertino local control unavailable")
+        }
         if let url = pendingOpenURL {
             pendingOpenURL = nil
             handleOpenURL(url)
@@ -172,23 +198,12 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             } ?? (window.frame.height - window.contentLayoutRect.maxY) / 2
             let host = NSHostingController(rootView: LibraryView(windowControlsCenterY: controlsCenterY, vps: vps)
                 .modifier(AppEnvironment(store: store)))
-            host.sizingOptions = []
-            host.safeAreaRegions = []
-            window.contentViewController = host
-            window.minSize = DesignTokens.minimumWindowSize
-            window.contentMinSize = DesignTokens.minimumWindowSize
+            window.installLibraryContent(host)
             if !window.setFrameUsingName("ConcertinoMainWindow") {
                 window.setContentSize(size)
                 window.center()
-            } else {
-                var frame = window.frame
-                let minSize = DesignTokens.minimumWindowSize
-                if frame.width < minSize.width || frame.height < minSize.height {
-                    frame.size.width = max(frame.width, minSize.width)
-                    frame.size.height = max(frame.height, minSize.height)
-                    window.setFrame(frame, display: false)
-                }
             }
+            window.applyLibraryMinimum(in: (window.screen ?? NSScreen.main)?.visibleFrame)
             window.setFrameAutosaveName("ConcertinoMainWindow")
             libraryWindow = window
             mouseMonitor = window.monitorOutsideFieldClicks()
@@ -225,13 +240,14 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         return false
     }
-    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
-        guard sender === libraryWindow else { return frameSize }
-        let minSize = DesignTokens.minimumWindowSize
-        return NSSize(
-            width: max(frameSize.width, minSize.width),
-            height: max(frameSize.height, minSize.height)
-        )
+    func windowDidChangeScreen(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === libraryWindow else { return }
+        window.applyLibraryMinimum(in: window.screen?.visibleFrame)
+    }
+
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        guard let window = libraryWindow else { return }
+        window.applyLibraryMinimum(in: (window.screen ?? NSScreen.main)?.visibleFrame)
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
@@ -268,10 +284,8 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private func applyWindowStyle(_ window: NSWindow, fullScreen: Bool) {
         if fullScreen {
             window.toolbar = nil
-        } else if window.toolbar == nil {
-            window.toolbarStyle = .unifiedCompact
-            window.toolbar = NSToolbar(identifier: "LibraryToolbar")
-            window.titlebarSeparatorStyle = .none
+        } else {
+            window.applyLibraryMinimum(in: (window.screen ?? NSScreen.main)?.visibleFrame, restoringToolbar: true)
         }
         if store.isFullScreen != fullScreen { store.isFullScreen = fullScreen }
     }
@@ -304,11 +318,11 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                     openLibrary()
                     return
                 }
-                await finishTerminating(sender, cleanup: vps.advisor.shutdown())
+                await finishTerminating(sender, cleanup: beginShutdown())
             }
             return .terminateLater
         }
-        let cleanup = vps.advisor.shutdown()
+        let cleanup = beginShutdown()
         guard cleanup != nil || vps.network.needsShutdown else {
             lifecycle.terminate()
             return .terminateNow
@@ -317,11 +331,21 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         return .terminateLater
     }
 
+    private func beginShutdown() -> Task<Void, Never>? {
+        // Only after any settings save succeeds. Network cleanup can take long
+        // enough for another wave to start if we wait for willTerminate.
+        store.ensemble.suspendForQuit()
+        return vps.advisor.shutdown()
+    }
+
     private func finishTerminating(_ sender: NSApplication, cleanup: Task<Void, Never>?) async {
         await cleanup?.value
         let ready = await vps.network.shutdown()
         if ready { lifecycle.terminate() }
-        else { vps.advisor.resumeAfterCancelledQuit() }
+        else {
+            store.ensemble.resumeAfterCancelledQuit()
+            vps.advisor.resumeAfterCancelledQuit()
+        }
         sender.reply(toApplicationShouldTerminate: ready)
         if !ready {
             store.networkTab = .proxy
@@ -331,14 +355,16 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        control?.stop()
         refreshTimer?.invalidate()
+        vps.network.trafficMonitor.finish()
         wakeObserver?.cancel()
         store.updateChecks.stop()
         store.appActivity.configure([])
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
     }
     func applicationDidBecomeActive(_ notification: Notification) {
-        store.updateAppInstallations(PersonalApp.installations())
+        store.refreshAppInstallations()
         if store.libraryVisible { store.refreshLocalRecords(ifOlderThan: 45) }
     }
     @objc private func requestQuit(_ sender: NSMenuItem) {

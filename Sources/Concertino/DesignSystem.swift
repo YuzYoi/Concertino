@@ -2,35 +2,58 @@ import SwiftUI
 import ConcertinoCore
 
 enum DesignTokens {
-    static let defaultWindowSize = NSSize(width: 963, height: 799)
-    static let minimumWindowSize = NSSize(width: 780, height: 560)
+    static let minimumWindowSize = NSSize(width: 970, height: 880)
+    static let expandedWindowWidth: CGFloat = 780
 
-    // Only the first window uses this aspect ratio. AppKit owns subsequent
-    // resizing and restores the user's saved frame without an aspect lock.
+    static func windowMinimum(in available: NSSize?) -> NSSize {
+        guard let available, available.width > 0, available.height > 0 else { return minimumWindowSize }
+        return NSSize(width: min(minimumWindowSize.width, available.width),
+                      height: min(minimumWindowSize.height, available.height))
+    }
+
+    // Only the first window uses this aspect ratio. Larger saved windows
+    // retain their dimensions. A short display must still show the footer.
     static func initialWindowSize(in available: NSSize?) -> NSSize {
-        let reference = defaultWindowSize
-        guard let available, available.width > 0, available.height > 0 else { return reference }
-        let aspect = reference.width / reference.height
-        // Allow 75 points per edge at the reference size, scaling the
-        // margins with the display in both portrait and landscape.
+        let minimum = windowMinimum(in: available)
+        guard let available, available.width > 0, available.height > 0 else { return minimum }
+        let reference = minimumWindowSize
         let margin: CGFloat = 75
-        let scale = min(available.width / (reference.width + 2 * margin),
-                        available.height / (reference.height + 2 * margin))
-        let targetHeight = max(reference.height * scale, minimumWindowSize.width / aspect)
-        let height = max(minimumWindowSize.height, min(available.height, targetHeight.rounded()))
-        let width = max(minimumWindowSize.width, min(available.width, (height * aspect).rounded()))
-        return NSSize(width: width, height: height)
+        let scale = max(1, min(available.width / (reference.width + 2 * margin),
+                               available.height / (reference.height + 2 * margin)))
+        return NSSize(width: min(available.width, (reference.width * scale).rounded()),
+                      height: min(available.height, (reference.height * scale).rounded()))
+    }
+
+    // Preserve the top left corner of a saved frame, including on secondary displays.
+    static func restoredWindowFrame(_ frame: CGRect, in visible: CGRect) -> CGRect {
+        guard !visible.isEmpty else { return frame }
+        let minimum = windowMinimum(in: visible.size)
+        let width = min(visible.width, max(minimum.width, frame.width))
+        let height = min(visible.height, max(minimum.height, frame.height))
+        let x = max(visible.minX, min(frame.minX, visible.maxX - width))
+        let y = max(visible.minY, min(frame.maxY, visible.maxY) - height)
+        return CGRect(x: x, y: y, width: width, height: height)
     }
 
     static let railExpandedWidth: CGFloat = 220
     static let railCompactWidth: CGFloat = 54
-    static let masterListWidth: CGFloat = 290
-    static let splitDetailBreakpoint: CGFloat = 680
+    static let minimumConversationWidth: CGFloat = 384
+    // Only bound a run of prose. A conversation also contains a toolbar,
+    // outgoing messages, code, tables and a composer that can use more room.
+    static let maximumParagraphWidth: CGFloat = 1320
     static let twoColumnBreakpoint: CGFloat = 700
     static let profileTwoColumnBreakpoint: CGFloat = 720
+    // Three cards with at least 330 pt each, two gaps and the page insets.
+    static let profileThreeColumnBreakpoint: CGFloat = 1080
     static let networkTwoColumnBreakpoint: CGFloat = 800
-    static let contentMaxWidth: CGFloat = 1120
-    static let profileMaxWidth: CGFloat = 1020
+    static let standardDashboardWidth: CGFloat = 1080
+    static let contentMaxWidth: CGFloat = 1240
+
+    // Scale dashboards modestly on large displays. Use the whole window so
+    // collapsing a sidebar on a wide screen doesn't move data between columns.
+    static func dashboardWidth(in windowWidth: CGFloat) -> CGFloat {
+        min(contentMaxWidth, max(standardDashboardWidth, (windowWidth * 5 / 8).rounded(.down)))
+    }
 
     static let cardRadius: CGFloat = 14
     static let cardPadding: CGFloat = 15
@@ -53,9 +76,18 @@ enum AppTypography {
 
 enum AppMotion {
     static let page = Animation.easeOut(duration: 0.17)
-    // Let the outgoing text clear before the incoming page becomes legible.
-    static let pageOut = Animation.easeOut(duration: 0.045)
-    static let pageIn = Animation.easeOut(duration: 0.12).delay(0.025)
+    // Remove the old text immediately. Even when a second selection arrives
+    // mid-transition, the new page stays legible and its layout never slides.
+    static var replacement: AnyTransition {
+        let reveal = AnyTransition.modifier(active: Reveal(opacity: 0.88), identity: Reveal(opacity: 1))
+        return .asymmetric(insertion: reveal.animation(.easeOut(duration: 0.11)), removal: .identity)
+    }
+
+    private struct Reveal: ViewModifier {
+        let opacity: Double
+        func body(content: Content) -> some View { content.opacity(opacity) }
+    }
+
     static let branch = Animation.smooth(duration: 0.22)
     static let sidebar = Animation.easeInOut(duration: 0.23)
     static let interactive = Animation.spring(response: 0.22, dampingFraction: 0.84)
@@ -113,6 +145,15 @@ extension Surface {
     })
 }
 
+/// Text entry keeps its neutral surface when the insertion point appears.
+struct FormFieldStyle: TextFieldStyle {
+    func _body(configuration: TextField<Self._Label>) -> some View {
+        configuration.textFieldStyle(.plain)
+            .padding(.horizontal, 9).frame(minHeight: 28)
+            .background(Surface.rule, in: RoundedRectangle(cornerRadius: 7))
+    }
+}
+
 /// Give search and editable color fields the same quiet background.
 struct FieldSurface: View {
     @Environment(\.colorSchemeContrast) private var contrast
@@ -165,23 +206,6 @@ enum AppPalette {
     static let coral   = dynamic(light: (210, 74, 82),  dark: (242, 116, 122))
 }
 
-extension Color.Resolved {
-    var chartLuminance: Float { 0.2126 * linearRed + 0.7152 * linearGreen + 0.0722 * linearBlue }
-}
-
-extension Color {
-    // Keep the user's swatch intact, including black. Lift only the rendered marks.
-    func chartTint(in environment: EnvironmentValues) -> Color {
-        guard environment.colorScheme == .dark else { return self }
-        let rgb = resolve(in: environment)
-        let luminance = rgb.chartLuminance
-        guard luminance < 0.30 else { return self }
-        let mix = (0.30 - luminance) / (1 - luminance)
-        func lift(_ value: Float) -> Double { Double(value + (1 - value) * mix) }
-        return Color(.sRGBLinear, red: lift(rgb.linearRed), green: lift(rgb.linearGreen), blue: lift(rgb.linearBlue))
-    }
-}
-
 /// One physical pixel on both Retina and standard displays.
 struct Hairline: View {
     static let thickness: CGFloat = 0.5
@@ -232,24 +256,24 @@ struct SectionCard<Content: View>: View {
 /// Optically hinted SF Symbols card header icon using uniform 13.5pt medium weight
 /// and hierarchical rendering so every card header shares crisp native macOS refinement.
 struct CardIcon: View {
-    enum Kind {
-        case projects, links, handoffs, network, vpn, connection, profiles, nodes
-        case windows, recent, breakdown, rhythm
+    enum Kind: CaseIterable {
+        case network, vpn, connection, profiles, nodes, subagents
+        case windows, recent, breakdown, rhythm, traffic, latency
 
         var symbolName: String {
             switch self {
-            case .projects: "folder"
-            case .links: "link"
-            case .handoffs: "arrow.left.arrow.right"
             case .network: NetworkTab.symbol
             case .connection: "shield.lefthalf.filled"
             case .nodes: "point.3.connected.trianglepath.dotted"
+            case .subagents: "person.2"
             case .profiles: "square.stack"
             case .vpn: "airplane.departure"
             case .windows: "gauge.with.needle"
             case .recent: "clock"
             case .breakdown: "chart.pie"
-            case .rhythm: "waveform"
+            case .rhythm: "chart.bar.xaxis"
+            case .traffic: "waveform"
+            case .latency: "stopwatch"
             }
         }
     }
@@ -316,12 +340,53 @@ struct ChartModeButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text(verbatim: title)
-                .font(.callout.weight(selected ? .medium : .regular))
-                .foregroundStyle(selected ? Color.primary : Color.secondary)
+            // Reserve both widths so changing weight can't move the other
+            // labels or cause the chart header to wrap at a breakpoint.
+            ZStack(alignment: .leading) {
+                Text(verbatim: title).font(.callout).foregroundStyle(.secondary)
+                    .opacity(selected ? 0 : 1)
+                Text(verbatim: title).font(.callout.weight(.medium))
+                    .opacity(selected ? 1 : 0)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
         }
         .buttonStyle(InlineActionStyle(inset: 6))
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Independent text buttons, with the same keyboard navigation as a segmented picker.
+struct ChartModePicker<Mode: Hashable>: View {
+    @Environment(\.layoutDirection) private var direction
+    @FocusState private var focused: Mode?
+    @Binding var selection: Mode
+    let modes: [Mode]
+    let label: String
+    let title: (Mode) -> String
+
+    var body: some View {
+        HStack(spacing: 1) {
+            ForEach(modes, id: \.self) { mode in
+                ChartModeButton(title: title(mode), selected: selection == mode) {
+                    if selection != mode { selection = mode }
+                }
+                .focused($focused, equals: mode)
+            }
+        }
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+        .accessibilityValue(title(selection))
+        .onMoveCommand { move in
+            guard let focused, let index = modes.firstIndex(of: focused),
+                  move == .left || move == .right else { return }
+            let forward = (move == .right) == (direction == .leftToRight)
+            let next = index + (forward ? 1 : -1)
+            guard modes.indices.contains(next) else { return }
+            self.focused = modes[next]
+            selection = modes[next]
+        }
     }
 }
 
@@ -337,6 +402,9 @@ struct AppSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         let mini = size == .mini
         let on = configuration.isOn
+        let height: CGFloat = mini ? 16 : 20
+        let inset: CGFloat = mini ? 1.5 : 2
+        let diameter = height - 2 * inset
         return Button { configuration.isOn.toggle() } label: {
             HStack(spacing: mini ? 4 : 12) {
                 if labeled {
@@ -345,14 +413,16 @@ struct AppSwitchStyle: ToggleStyle {
                 }
                 Capsule()
                     .fill(on ? Color(nsColor: .systemBlue) : Color.primary.opacity(contrast == .increased ? 0.38 : 0.16))
-                    .frame(width: mini ? 28 : 40, height: mini ? 16 : 20)
+                    .frame(width: mini ? 26 : 34, height: height)
                     .overlay(alignment: on ? .trailing : .leading) {
-                        Capsule().fill(.white)
-                            .frame(width: mini ? 14 : 21)
+                        Circle().fill(.white)
+                            .frame(width: diameter, height: diameter)
                             .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
-                            .padding(mini ? 1.5 : 2)
+                            .padding(inset)
                     }
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: on)
+                    // Keep the original hit target and align labeled switches with the row's trailing edge.
+                    .frame(width: mini ? 28 : 40, alignment: labeled ? .trailing : .center)
             }
             .frame(minHeight: mini ? 28 : (labeled ? 30 : 26))
             .contentShape(Rectangle())
@@ -439,6 +509,7 @@ struct InlineActionStyle: ButtonStyle {
     var appearance: Appearance = .plain
     var inset: CGFloat = 6
     var minimumHeight: CGFloat?
+    var minimumWidth: CGFloat = 28
     var presented = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -449,7 +520,7 @@ struct InlineActionStyle: ButtonStyle {
         return configuration.label
             .foregroundStyle(prominent ? Color.white : Color.primary)
             .padding(.horizontal, inset)
-            .frame(minWidth: 28, minHeight: minimumHeight ?? (appearance == .plain ? 26 : 30))
+            .frame(minWidth: minimumWidth, minHeight: minimumHeight ?? (appearance == .plain ? 26 : 30))
             .contentShape(Capsule())
             .background {
                 Capsule()
@@ -501,9 +572,9 @@ struct RefreshGlyph: View {
 
     var body: some View {
         let lift: CGFloat = placement == .toolbar ? 1.5 : 1
-        Image(systemName: "arrow.clockwise")
+        Image(systemName: MenuRefreshSymbol.name)
             .offset(y: -(lift / pixel).rounded() * pixel)
-            .frame(width: 18, height: 18)
+            .frame(width: placement == .menu ? nil : 18, height: 18)
     }
 }
 
@@ -635,15 +706,7 @@ struct QuotaRing: View {
             if percent != nil {
                 Circle()
                     .trim(from: 0, to: fraction)
-                    .stroke(
-                        AngularGradient(
-                            colors: [tint.opacity(0.75), tint],
-                            center: .center,
-                            startAngle: .degrees(0),
-                            endAngle: .degrees(360 * max(0.05, fraction))
-                        ),
-                        style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
-                    )
+                    .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .animation(reduceMotion ? nil : AppMotion.gauge, value: fraction)
             }
@@ -722,11 +785,36 @@ struct QuotaRingTile: View {
     }
 }
 
+/// One shape and scale for the small seven-day charts. Each caller keeps
+/// its own units, availability and accessibility labels.
+struct DailyUsageBar: View {
+    @Environment(\.colorScheme) private var scheme
+    let fraction: CGFloat
+    let tint: Color
+    let height: CGFloat
+    var width: CGFloat?
+    var today = false
+    var active = false
+    var dimmed = false
+
+    var body: some View {
+        let radius = width.map { min(4, $0 * 0.28) } ?? 4
+        let top = fraction == 0 ? Color.primary.opacity(active ? 0.16 : 0.07)
+            : tint.opacity(active ? 1 : dimmed ? 0.30 : today ? 0.92 : 0.66)
+        let bottom = fraction == 0 ? Color.primary.opacity(active ? 0.12 : 0.07)
+            : tint.opacity(active ? 0.72 : dimmed ? 0.18 : today ? 0.62 : scheme == .dark ? 0.54 : 0.36)
+        let ratio = fraction == 0 ? 0.14 : max(0.20, fraction)
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
+            .frame(width: width, height: max(4, height * ratio))
+            .frame(maxWidth: width == nil ? .infinity : nil)
+    }
+}
+
 /// Shared 7-Day Visual Bar Chart used in Overview (compact) and Usage pages (interactive).
 struct SevenDayBarChart: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var scheme
     private static let minimumLabelScale: CGFloat = 0.82
     let intervals: [CombinedUsage.Interval]
     let tint: Color
@@ -818,17 +906,8 @@ struct SevenDayBarChart: View {
     private func dayBar(index: Int, interval: CombinedUsage.Interval, peak: Int, isToday: Bool,
                         activeIndex: Int?, value: String?) -> some View {
         let count = interval.usage.count
-        let ratio = count == 0 ? 0.14 : max(0.20, CGFloat(count) / CGFloat(peak))
         let barHeight = maxHeight - (value == nil ? 0 : 16)
         let isActive = activeIndex == index
-        let dimmed = activeIndex != nil && !isActive
-        let radius = barWidth.map { min(4, $0 * 0.28) } ?? 4
-        let topColor: Color = count == 0
-            ? Color.primary.opacity(isActive ? 0.16 : 0.07)
-            : tint.opacity(isActive ? 1.0 : (dimmed ? 0.30 : (isToday ? 0.92 : 0.66)))
-        let bottomColor: Color = count == 0
-            ? Color.primary.opacity(isActive ? 0.12 : 0.07)
-            : tint.opacity(isActive ? 0.72 : (dimmed ? 0.18 : (isToday ? 0.62 : (scheme == .dark ? 0.54 : 0.36))))
         let labelColor: Color = isActive ? tint : (isToday ? .primary : .secondary)
 
         return VStack(spacing: 4) {
@@ -837,10 +916,9 @@ struct SevenDayBarChart: View {
                     .foregroundStyle(isActive || isToday ? .primary : .secondary)
                     .lineLimit(1).minimumScaleFactor(Self.minimumLabelScale).frame(height: 12)
             }
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(LinearGradient(colors: [topColor, bottomColor], startPoint: .top, endPoint: .bottom))
-                .frame(width: barWidth, height: max(4, barHeight * ratio))
-                .frame(maxWidth: barWidth == nil ? .infinity : nil)
+            DailyUsageBar(fraction: CGFloat(count) / CGFloat(peak), tint: tint, height: barHeight,
+                          width: barWidth, today: isToday, active: isActive, dimmed: activeIndex != nil && !isActive)
+                .frame(maxWidth: showDayLabels ? 48 : nil)
             if showDayLabels {
                 Text(interval.day.formatted(.dateTime.weekday(.narrow).locale(lang.locale)))
                     .font(.subheadline.weight(isActive || isToday ? .medium : .regular))
@@ -849,6 +927,7 @@ struct SevenDayBarChart: View {
             }
         }
         .frame(maxHeight: .infinity, alignment: .bottom)
+        .frame(maxWidth: showDayLabels ? .infinity : nil)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(dayLabel(interval))

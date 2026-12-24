@@ -46,12 +46,11 @@ struct ProfileAccentRow: View {
                 Group {
                     switch target {
                     case .agent(let agent):
-                        AgentIcon(agent: agent)
+                        RailGlyph(icon: .agent(agent))
                     case .combinedActivity:
-                        Image(systemName: UsageOverview.symbol).font(.system(size: 14))
+                        ActivityIcon().scaleEffect(0.9)
                     }
                 }
-                .frame(width: 18, height: 16)
                 .padding(.trailing, 3)
                 .accessibilityHidden(true)
                 Text(verbatim: title).font(.body).lineLimit(1).minimumScaleFactor(0.95)
@@ -138,8 +137,8 @@ struct ProfileAccentRow: View {
         .padding(.horizontal, 8).frame(width: Self.hexWidth, height: 30)
         .background { FieldSurface() }
         .overlay {
-            if showHexError || hexFocused {
-                Capsule().strokeBorder(showHexError ? Color.red : Color.accentColor, lineWidth: 1.5)
+            if showHexError {
+                Capsule().strokeBorder(Color.red, lineWidth: 1.5)
                     .allowsHitTesting(false)
             }
         }

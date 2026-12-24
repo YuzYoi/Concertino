@@ -3,14 +3,18 @@ import SwiftUI
 /// Local reads usually finish during navigation. Don't flash a spinner on
 /// those frames or delay the data itself when it arrives.
 struct DetailLoadingIndicator: View {
+    var active = true
     @ViewState private var waiting = false
 
     var body: some View {
         Color.clear.frame(width: 16, height: 16)
-            .overlay { if waiting { ProgressView().controlSize(.small) } }
-            .task {
+            .overlay { if active && waiting { ProgressView().controlSize(.small) } }
+            .accessibilityHidden(!active)
+            .task(id: active) {
+                waiting = false
+                guard active else { return }
                 do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
-                waiting = true
+                if !Task.isCancelled { waiting = true }
             }
     }
 }

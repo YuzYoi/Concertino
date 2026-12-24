@@ -38,8 +38,12 @@ public struct VPSByteRate: Equatable, Sendable {
         let rate = bytesPerSecond.isFinite && bytesPerSecond > 0 ? bytesPerSecond : 0
         let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...1)).locale(locale)
         if rate > 0 && rate < 1 { return "<" + 1.0.formatted(format) + " B/s" }
-        if rate < 999.95 { return rate.formatted(format) + " B/s" }
-        return (rate / 1000).formatted(format) + " KB/s"
+        var scaled = rate
+        for unit in ["B/s", "KB/s", "MB/s", "GB/s"] {
+            if scaled < 999.95 { return scaled.formatted(format) + " " + unit }
+            scaled /= 1000
+        }
+        return scaled.formatted(format) + " TB/s"
     }
 
     public var activity: VPSActivity {

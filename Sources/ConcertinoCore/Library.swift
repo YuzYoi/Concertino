@@ -10,12 +10,12 @@ public struct Session: Identifiable, Hashable, Sendable {
     public static let untitledTitle = "Untitled session"
     public let agent: Agent
     public let uuid: String
-    public let title: String
+    public internal(set) var title: String
     public let roots: [String]
     public internal(set) var created: Date?
     public let updated: Date
     public internal(set) var archived: Bool
-    public let isChild: Bool
+    public internal(set) var isChild: Bool
     public let isSideChat: Bool
     public let projectID: String?
     public internal(set) var sourceFile: URL
@@ -24,6 +24,12 @@ public struct Session: Identifiable, Hashable, Sendable {
     public var isCodexCLI = false
     var antigravityOrigin: AntigravitySource.Origin? = nil
     var antigravityMeteringFile: URL? = nil
+    // Native identity, independent of the display folder or session title.
+    public internal(set) var parentSessionID: String? = nil
+    public internal(set) var agentNickname: String? = nil
+    public internal(set) var recordedReply = RecordedReplySettings()
+    public internal(set) var codexDirectory: String? = nil
+    public internal(set) var codexProjectID: String? = nil
     var meteringFile: URL { antigravityMeteringFile ?? sourceFile }
     public var isAntigravityCLI: Bool { antigravityOrigin == .cli }
     public var isAntigravityDesktop: Bool { antigravityOrigin == .desktop }
@@ -106,6 +112,11 @@ public struct SessionFilter: Equatable, Sendable {
 }
 
 public struct Project: Identifiable, Hashable, Sendable {
+    public init(path: String, agents: Set<Agent>, sessions: [Session]) {
+        self.path = path
+        self.agents = agents
+        self.sessions = sessions
+    }
     public let path: String
     public let agents: Set<Agent>
     public let sessions: [Session]
@@ -242,7 +253,12 @@ public struct Profile: Sendable {
     public internal(set) var apiEstimate = APIEstimate()
     public internal(set) var usageSchedule: UsageSchedule?
     public var modelTokens: [String: Int] = [:]
+    /// Seven local calendar days, aggregated by hour of day.
     public var hourlyTokens: [Int] = Array(repeating: 0, count: 24)
+    /// A local civil day can contain 23 or 25 hours. Both occurrences of a
+    /// repeated hour belong to one column. A skipped hour remains empty.
+    public internal(set) var todayHourlyTokens: [Int] = Array(repeating: 0, count: 24)
+
     var usageIndexIncomplete = false
     var missingTranscriptDates: [Date] = []
     private var incompleteUsage: [ClosedRange<Date>] = []
@@ -270,6 +286,8 @@ public struct Library: Sendable {
     public var profiles: [Agent: Profile] = [:]
     public var sessions: [Session] = []
     public var projects: [Project] = []
+    public internal(set) var originalNames: [Agent: [String: Set<String>]] = [:]
+    public internal(set) var codexProjectIDs: [String: Set<String>] = [:]
     public var refreshed: Date
     public init(refreshed: Date = Date()) { self.refreshed = refreshed }
 
@@ -340,7 +358,13 @@ public struct Message: Identifiable, Sendable {
     public let id: Int
     public let isUser: Bool
     public let text: String
+    public internal(set) var isDelegatedTask = false
     public internal(set) var timestamp: Date? = nil
+    public internal(set) var annotations: ResponseAnnotations? = nil
+
+    public var displayText: String { annotations?.plainText ?? text }
+    public var bodyText: String { annotations?.body ?? text }
+    var storageBytes: Int { text.utf8.count + (annotations?.storageBytes ?? 0) }
 }
 
 /// Project registrations are names supplied by the two clients. A background
@@ -439,6 +463,7 @@ public struct SessionPair: Codable, Hashable, Sendable {
 /// A saved link remains manageable while either client's local index is unavailable.
 public struct IndexedSessionPair: Identifiable, Sendable {
     public let id: SessionPair
+    public let readingOnly: Bool
     public let codexID, antigravityID: String
     public let codex, antigravity: Session?
     public var updated: Date? { [codex?.updated, antigravity?.updated].compactMap { $0 }.max() }
@@ -447,13 +472,20 @@ public struct IndexedSessionPair: Identifiable, Sendable {
         return (a.first(where: b.contains) ?? a.first ?? b.first).map { ($0 as NSString).lastPathComponent }
     }
 
-    public init?(_ pair: SessionPair, sessionsByID: [String: Session]) {
+    public init?(_ pair: SessionPair, sessionsByID: [String: Session], readingOnly: Bool = false) {
         let codexFirst = pair.first.hasPrefix("codex/")
         codexID = codexFirst ? pair.first : pair.second
         antigravityID = codexFirst ? pair.second : pair.first
         guard codexID.hasPrefix("codex/"), antigravityID.hasPrefix("antigravity/") else { return nil }
         id = pair
+        self.readingOnly = readingOnly
         let a = sessionsByID[codexID], b = sessionsByID[antigravityID]
+        if readingOnly {
+            // A navigation link is never passed to SessionLinks or a dispatch hook.
+            codex = a
+            antigravity = b
+            return
+        }
         guard a?.invalidatesStoredLink != true, b?.invalidatesStoredLink != true else { return nil }
         codex = a?.allowsStoredLink == true ? a : nil
         antigravity = b?.allowsStoredLink == true ? b : nil

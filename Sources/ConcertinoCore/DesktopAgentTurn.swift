@@ -8,7 +8,13 @@ enum DesktopAgentTurn {
         let prompt: String
         let model: String?
     }
-    private struct Ready: Decodable { let project: String; let revision: String?; let pid: Int32?; let modelSelection: Bool? }
+    private struct Ready: Decodable {
+        let project: String
+        let revision: String?
+        let pid: Int32?
+        let modelSelection: Bool?
+        let replyModelSelection: Bool?
+    }
     private struct Result: Decodable {
         let exitCode: Int?
         let error: String?
@@ -112,8 +118,7 @@ enum DesktopAgentTurn {
         }
     }
 
-    @discardableResult
-    static func checkWorker(project: String, needsModelSelection: Bool = false) throws -> String? {
+    private static func readyWorker(project: String) throws -> Ready {
         let queue = queue(for: project)
         let offline = SourceError.unavailable("The desktop sidecar is offline. Reopen Antigravity and retry the same request.")
         let fd = open(queue.appendingPathComponent("worker.lock").path, O_RDONLY | O_CLOEXEC)
@@ -125,33 +130,56 @@ enum DesktopAgentTurn {
         // Earlier bridges held the same lock but did not write their PID into it.
         let owner = try FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd() ?? Data()
         guard owner.isEmpty || String(decoding: owner, as: UTF8.self) == String(pid) else { throw offline }
+        return info
+    }
+
+    static func checkReplySupport(project: String) throws {
+        guard let worker = try? readyWorker(project: project) else { throw ReplyCatalog.DesktopIssue.offline }
+        guard worker.modelSelection == true, worker.replyModelSelection == true else {
+            throw ReplyCatalog.DesktopIssue.needsUpdate
+        }
+    }
+
+    @discardableResult
+    static func checkWorker(project: String, needsModelSelection: Bool = false, needsReplyModel: Bool = false) throws -> String? {
+        let info = try readyWorker(project: project)
         if needsModelSelection && info.modelSelection != true {
             throw SourceError.unavailable("Update the Concertino project sidecar before requesting a model.")
+        }
+        if needsReplyModel && info.replyModelSelection != true {
+            throw SourceError.unavailable("This Antigravity connection can’t change the model in an existing conversation.")
         }
         return info.revision
     }
 
-    static func send(_ turn: Request, owner: String, request: String) throws -> Acknowledgement {
-        let files = dispatchFiles(project: turn.project, owner: owner, request: request)
+    static func send(_ turn: Request, source: Session, request: String) throws -> Acknowledgement {
+        let override = turn.target != nil && turn.model != nil
+        guard !override || (source.agent == .antigravity && source.uuid == turn.target) else {
+            throw SourceError.unavailable("Reply settings apply only to the original conversation.")
+        }
+        func checkReady() throws {
+            try checkWorker(project: turn.project, needsModelSelection: turn.model != nil, needsReplyModel: override)
+        }
+        let files = dispatchFiles(project: turn.project, owner: source.uuid, request: request)
         let file = files.file, exists = files.exists(_:)
         if !exists("output"), let data = try? Data(contentsOf: file("result")),
            let prior = try? JSONDecoder().decode(Result.self, from: data) {
             // Older workers saved Python's agy-models failure verbatim and retained the claim.
             let legacyCatalogError = prior.error?.range(of: #"^Command '\['[^']*/agy', 'models'\]' (returned non-zero exit status|timed out after)"#, options: .regularExpression) != nil
             if prior.retryable == true || legacyCatalogError {
-                try checkWorker(project: turn.project, needsModelSelection: turn.model != nil)
+                try checkReady()
                 if exists("claimed") { try fm.removeItem(at: file("claimed")) }
                 try fm.removeItem(at: file("result"))
             }
         }
         if !exists("result") {
-            try checkWorker(project: turn.project, needsModelSelection: turn.model != nil)
+            try checkReady()
             // Check in dispatch order so a simultaneous rename cannot hide the ticket.
             if !exists("request") && !exists("claimed") && !exists("result") {
                 guard !exists("output") else {
                     throw SourceError.unavailable("The earlier desktop delivery is uncertain. Inspect the original conversation before sending again.")
                 }
-                try SessionLinks.dispatch(from: owner, to: turn.target) {
+                try SessionLinks.dispatch(from: source, to: turn.target) {
                     try JSONEncoder().encode(turn).write(to: file("request"), options: .atomic)
                 }
             }
@@ -159,7 +187,7 @@ enum DesktopAgentTurn {
         let waitStart = ProcessInfo.processInfo.systemUptime
         let deadline = waitStart + 60
         while !exists("result") {
-            try checkWorker(project: turn.project, needsModelSelection: turn.model != nil)
+            try checkReady()
             let now = ProcessInfo.processInfo.systemUptime
             guard now < deadline else {
                 throw SourceError.unavailable("The project sidecar has not confirmed this turn. Retry the same request_id to check delivery.")
@@ -192,22 +220,7 @@ enum DesktopAgentTurn {
     }
 
     static func model(in file: URL, reply: Int) throws -> AntigravitySource.GenerationModel? {
-        let db = try ReadDatabase(file)
-        var requestID: Data?
-        try db.rows("SELECT metadata FROM steps WHERE idx=\(reply)") {
-            requestID = WireMessage($0.bytes(0)).message(9)?.message(11)?.data
-        }
-        guard let requestID, !requestID.isEmpty, requestID.count <= 512 else { return nil }
-        let hex = requestID.map { String(format: "%02x", $0) }.joined()
-        var observed: AntigravitySource.GenerationModel?
-        // Match the generation of this reply, excluding prior replies, internal
-        // calls and model names quoted in the prompt.
-        try db.rows("SELECT data FROM gen_metadata WHERE instr(data, X'\(hex)') > 0 ORDER BY idx DESC") { row in
-            guard observed == nil, let model = AntigravitySource.GenerationModel(row.bytes(0)),
-                  model.requestID == requestID else { return }
-            observed = model
-        }
-        return observed
+        try AntigravitySource.GenerationModel.read(in: ReadDatabase(file), reply: reply, recentOnly: false)
     }
 
     enum Activity { case running, syncing, idle }

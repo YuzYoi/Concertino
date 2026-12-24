@@ -22,6 +22,20 @@ struct SessionAgentBadges: View {
 struct DesktopConnectionRow: View {
     let path: String
     let agents: [Agent]
+
+    var body: some View {
+        let control = DesktopConnectionButton(path: path, agents: agents)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { SessionAgentBadges(agents: agents); control }
+                .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 5) { SessionAgentBadges(agents: agents); control }
+        }
+    }
+}
+
+struct DesktopConnectionButton: View {
+    let path: String
+    let agents: [Agent]
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
 
@@ -30,14 +44,6 @@ struct DesktopConnectionRow: View {
     private let purpose = "Connect this project and allow Antigravity to create, continue, read, and look up linked chats through Concertino."
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { SessionAgentBadges(agents: agents); control }
-                .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 5) { SessionAgentBadges(agents: agents); control }
-        }
-    }
-
-    @ViewBuilder private var control: some View {
         if let action = store.pendingConnections[path] {
             connectButton(id: nil, progress: action)
         } else {
@@ -70,14 +76,7 @@ struct DesktopConnectionRow: View {
         if let reason = state?.unavailableReason { return lang.text(reason) }
         if case .recoverable = state { return lang.text("Connect will restore this folder’s Antigravity project and set up its Concertino automation.") }
         if state?.isConnected == true {
-            switch store.projectLinks[path] {
-            case .hookIssue(let hook): return lang.text(hook.issue?.detail ?? "Checking MCP configuration")
-            case .antigravityHookIssue(let hook): return lang.text(hook.issue?.detail ?? "Checking MCP configuration")
-            case .otherBuild(let agent): return lang.text("%@ is connected to a different build of Concertino MCP.", agent.name)
-            case .waitingForClients: return lang.text("This project is enabled. Check the connection for each client in Settings → Concertino MCP.")
-            case .connected: return lang.text("Concertino tools are allowed in this project.")
-            case nil: return lang.text("Checking MCP configuration")
-            }
+            return store.projectLinks[path]?.guidance(in: lang) ?? lang.text("Checking MCP configuration")
         }
         return lang.text(purpose)
     }
@@ -120,6 +119,18 @@ struct DesktopConnectionRow: View {
         .font(.subheadline)
         .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 9, minimumHeight: DesignTokens.sessionMetadataHeight))
         .onChange(of: enabled) { _, isEnabled in if !isEnabled { showStatus = false } }
+    }
+}
+
+extension ProjectLinkStatus {
+    func guidance(in lang: AppLanguage) -> String {
+        switch self {
+        case .hookIssue(let hook): lang.text(hook.issue?.detail ?? "Checking MCP configuration")
+        case .antigravityHookIssue(let hook): lang.text(hook.issue?.detail ?? "Checking MCP configuration")
+        case .otherBuild(let agent): lang.text("%@ is connected to a different build of Concertino MCP.", agent.name)
+        case .waitingForClients: lang.text("This project is enabled. Check the connection for each client in Settings → Concertino MCP.")
+        case .connected: lang.text("Concertino tools are allowed in this project.")
+        }
     }
 }
 

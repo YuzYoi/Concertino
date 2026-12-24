@@ -1,10 +1,187 @@
+import AppKit
 import Foundation
+import SwiftUI
 @testable import ConcertinoCore
 #if !CONCERTINO_PORTABLE_TEST
 @testable import Concertino
 #endif
 
 enum VPSTrafficChecks {
+    @MainActor static func proxyTrafficHistory() throws {
+        var history = ProxyTrafficHistory()
+        history.select("managed", profile: "first")
+        for suffix in [#""upTotal":"?", "downTotal":20"#, #""upTotal":-1, "downTotal":20"#, #""downTotal":0"#] {
+            let partial = MihomoController.trafficReading("{\"up\":4,\"down\":2," + suffix + "}")
+            try expect(partial?.rate.upload == 4 && partial?.totals == nil,
+                       "Live rates survive missing or invalid counters without inventing totals")
+        }
+        let base = Calendar.current.startOfDay(for: Date()).addingTimeInterval(3_600)
+        func observe(_ t: Double, _ up: UInt64, _ down: UInt64, sleep: Double = 0) throws {
+            let line = "{\"up\":12,\"down\":45,\"upTotal\":\(up),\"downTotal\":\(down)}"
+            guard let row = MihomoController.trafficReading(line, date: base.addingTimeInterval(t + sleep), uptime: t)
+            else { throw AppCheckFailure("Valid local speed stream") }
+            history.record(row)
+        }
+        try observe(0, 300, 5100)
+        try expect(history.live?.download == 45 && history.days.isEmpty && history.totals?.upload == 300 &&
+                   history.nearest(to: 0)?.download == 45 && history.nearest(to: 1)?.download == 45,
+                   "Fill the first measured interval without booking earlier traffic")
+        try observe(1, 320, 6100)
+        try observe(2, 350, 6200)
+        try expect(history.days.values.first?.download == 1100 && history.days.values.first?.upload == 50 &&
+                   history.days.values.first?.profiles?["first"] == 1150,
+                   "Daily bytes come from exact counter differences, not plotted rates")
+        history.select("managed", profile: "next")
+        try observe(3, 1, 1)
+        try observe(4, 2, 4)
+        try expect(history.days.values.first?.bytes == 1154 &&
+                   history.days.values.first?.profiles == ["first": 1150, "next": 4],
+                   "A switch must not transfer earlier traffic to another subscription")
+        try observe(5, 4, 8, sleep: 30)
+        try expect(history.nearest(to: 0.5) == nil && history.samples.count == 6,
+                   "A sleeping Mac leaves a gap while earlier measurements remain available")
+        history.disconnect()
+        try expect(history.live == nil && history.totals == nil && history.samples.count == 6,
+                   "Keep recorded samples but never show stale readings as live")
+        let before = history.days
+        try observe(38, 9000, 32000)
+        try expect(history.days == before, "Do not charge downtime to a reconnect")
+        for i in 39...1_000 { try observe(Double(i), UInt64(i + 9000), UInt64(i + 32000)) }
+        try expect(history.samples.count == 300 && history.bounds?.lowerBound == base.addingTimeInterval(700) &&
+                   history.nearest(to: 0.5)?.date == base.addingTimeInterval(850) && history.ceiling >= 45,
+                   "Keep five minutes, use the actual time scale and bound memory")
+        let files = MihomoFiles(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: files.root) }
+        let file = ProxyTrafficFile(files: files)
+        file.save(history.archive)
+        guard let saved = file.load() else { throw AppCheckFailure("Failed to restore saved speeds") }
+        var restored = ProxyTrafficHistory(restoring: saved, now: base.addingTimeInterval(1_001))
+        try expect(restored.samples.count == 299 && restored.days == history.days && restored.live == nil &&
+                   restored.totals == nil, "Never treat persisted bytes as a live baseline")
+        let attrs = try FileManager.default.attributesOfItem(atPath: file.url.path)
+        try expect((attrs[.posixPermissions] as? NSNumber)?.intValue == 0o600 &&
+                   (attrs[.size] as? NSNumber)?.intValue ?? Int.max < 64 * 1024, "Small private traffic archive")
+        restored.select("other")
+        try expect(restored.samples.isEmpty && restored.days == history.days,
+                   "Do not mix controller curves, preserve the Mac-wide seven-day measurement")
+        history.select("managed", profile: "first")
+        let sums = history.days.values.first?.profiles
+        try observe(1002, 800000, 900000)
+        try expect(history.days.values.first?.profiles == sums, "Ignore bytes from the prior profile even on a shared socket")
+        try observe(1003, 1, 3)
+        try observe(1004, 2, 5)
+        try expect(history.days.values.first?.profiles?["first"] == 1153, "Recover after a counter reset")
+        history.select("custom")
+        try observe(1005, 10, 10)
+        try observe(1006, 12, 15)
+        try expect(history.days.values.first?.profiles?["first"] == 1153,
+                   "A custom controller cannot add to any managed subscription")
+        history.setHistorySaving(false)
+        try observe(1007, 22, 25)
+        try observe(1008, 32, 35)
+        try expect(history.days.isEmpty && history.samples.count == 2 && history.live?.download == 45,
+                   "Opting out keeps the live display working without recording daily totals")
+        history.setHistorySaving(true)
+        try observe(1009, 42, 45)
+        try expect(history.days.isEmpty && history.archive.samples.count == 1 &&
+                   history.archive.samples.first?.date == base.addingTimeInterval(1009),
+                   "Opting back in cannot persist samples or counter changes from the opt-out period")
+        let tiny = ProxyTrafficHistory.Sample(start: base.addingTimeInterval(-1), date: base,
+                                             download: Double.leastNonzeroMagnitude, upload: 0)
+        let recovered = ProxyTrafficHistory(restoring: .init(samples: [tiny]), now: base)
+        try expect(recovered.ceiling.isFinite && recovered.ceiling > 0,
+                   "A damaged rate must never produce invalid chart coordinates")
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let start = calendar.date(from: DateComponents(year: 2026, month: 3, day: 4, hour: 10))!
+        history = ProxyTrafficHistory()
+        history.select("managed", profile: "dst")
+        for offset in 0..<10 {
+            let day = calendar.date(byAdding: .day, value: offset, to: start)!
+            for t in [0, 1] {
+                let i = 100 + offset * 2 + t
+                let row = MihomoController.trafficReading("{\"up\":0,\"down\":0,\"upTotal\":\(i),\"downTotal\":\(i)}",
+                                                          date: day.addingTimeInterval(Double(t)), uptime: Double(i))!
+                history.record(row, calendar: calendar)
+            }
+            history.disconnect()
+        }
+        let now = calendar.date(byAdding: .day, value: 9, to: start)!.addingTimeInterval(2)
+        try expect(history.days.keys.sorted() == TokenActivity.lastSevenDays(through: now, calendar: calendar) &&
+                   history.days.values.allSatisfy { $0.upload == 1 && $0.download == 1 && $0.profiles?["dst"] == 2 },
+                   "Use seven local days even across a daylight-saving transition")
+        history.prune(at: now.addingTimeInterval(301), calendar: calendar)
+        try expect(history.samples.isEmpty && history.days.count == 7, "Trace expiry is independent of daily totals")
+        history.prune(at: now.addingTimeInterval(8 * 86_400), calendar: calendar)
+        try expect(history.archive.isEmpty, "Clean up idle history without requiring new traffic")
+        let monitor = ProxyTrafficMonitor(files: files)
+        var workspace = WorkspacePreferences()
+        workspace.keepTrafficHistory = false
+        monitor.configure(workspace: workspace, managed: nil)
+        monitor.finish()
+        try expect(!FileManager.default.fileExists(atPath: file.url.path) && !monitor.saving,
+                   "Disabling storage clears the private archive, including pending writes")
+        try files.write(Data("broken".utf8), to: file.url)
+        try expect(file.load() == nil, "Malformed traffic files are ignored")
+        var legacy = ProxyTrafficHistory()
+        func snapshot(_ t: Double, up: Any, down: Any, sleep: Double = 0) throws {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "connections": NSNull(), "uploadTotal": up, "downloadTotal": down
+            ])
+            let snapshot = VPSApplicationSnapshot(data: data, sockets: nil, time: t, sampledAt: base.addingTimeInterval(t + sleep))
+            guard let snapshot else { throw AppCheckFailure("An invalid traffic counter broke the connection list") }
+            if let totals = snapshot.totals { legacy.recordSnapshot(totals) }
+            else { legacy.disconnect() }
+        }
+        try snapshot(0, up: 300, down: 100)
+        try snapshot(2.5, up: 325, down: 5100)
+        try expect(legacy.live?.upload == 10 && legacy.live?.download == 2_000, "Fallback for counter-only clients")
+        try snapshot(1, up: 310, down: 2100)
+        try snapshot(3.5, up: 335, down: 5500)
+        try expect(legacy.days.values.first?.bytes == 5_435 && legacy.live?.download == 400,
+                   "A late snapshot cannot rewind the counter or duplicate bytes")
+        try snapshot(4.5, up: 0, down: 5300)
+        try expect(legacy.live == nil && legacy.totals?.download == 5300, "A reset must not produce a rate")
+        try snapshot(6.5, up: 0, down: 5300)
+        try expect(legacy.live == VPSByteRate() && legacy.ceiling > 0, "Represent idle traffic as zero")
+        try snapshot(8.5, up: 200, down: 6000, sleep: 30)
+        try expect(legacy.live == nil, "Do not infer a rate across sleep")
+        for value in [NSNull() as Any, -1, "unknown"] {
+            try snapshot(27, up: value, down: 7020)
+            try expect(legacy.totals == nil, "Missing counters hide stale totals")
+        }
+        try checkTrafficPanel(files)
+    }
+
+    @MainActor private static func checkTrafficPanel(_ files: MihomoFiles) throws {
+        let now = Date()
+        let sample = ProxyTrafficHistory.Sample(start: now.addingTimeInterval(-1), date: now, download: 200, upload: 80)
+        let file = ProxyTrafficFile(files: files)
+        file.save(.init(source: "managed", samples: [sample],
+                        days: [Calendar.current.startOfDay(for: now): .init(download: 200, upload: 80)]))
+        file.flush()
+        let meter = ProxyTrafficMonitor(files: files)
+        var workspace = WorkspacePreferences()
+        workspace.keepTrafficHistory = true
+        workspace.vpn.source = .system
+        meter.configure(workspace: workspace, managed: nil)
+        defer { meter.finish() }
+        try expect(!meter.history.samples.isEmpty && !meter.history.days.isEmpty, "Exercise both traffic tabs")
+        func height(_ width: CGFloat, _ height: CGFloat, weekly: Bool) -> CGFloat {
+            meter.weekly = weekly
+            let layout = DetailLayout(viewport: CGSize(width: width + 2 * DetailLayout.pageInset, height: height))
+            let panel = ProxyTrafficPanel(monitor: meter, automatic: false)
+                .environment(\.detailLayout, layout).frame(width: width)
+            return NSHostingView(rootView: panel).fittingSize.height
+        }
+        let compact = height(675, 880, weekly: false)
+        let tall = height(1200, 1080, weekly: false)
+        try expect(compact > 0 && compact == height(675, 880, weekly: true) &&
+                   compact == height(1200, 714, weekly: true) && tall > compact &&
+                   tall == height(1200, 1080, weekly: true),
+                   "Only grow traffic plots when both dimensions allow. Switching periods keeps the card stable")
+    }
+
     static func outletOrder() throws {
         func app(_ name: String, sending: Bool = false) -> VPSApplicationRate {
             var rate = VPSByteRate()
@@ -127,9 +304,8 @@ enum VPSTrafficChecks {
         let second = try VPSEndpoint(host: "AnotherBox")
         try expect(store.save(second), "Failed to add an offscreen VPS")
         store.traffic.updateHosts([server.id: "192.0.2.11", second.id: "192.0.2.12"])
-        let applications = ["A", "B", "subscription"].reduce(into: [String: [String: VPSByteRate]]()) {
-            $0[$1] = ["/Applications/ChatGPT.app": VPSByteRate()]
-        }
+        let applications: [String: Set<String>] = ["B": ["ChatGPT"], "subscription": ["Safari", "ChatGPT"],
+                                                    "A": ["Safari"], "empty": []]
         let retry = await store.resolveRoutes(store.routeLookups, using: probe)
         let resolved = [server, second].compactMap { endpoint -> String? in
             guard case .proxy(let routes, _) = store.cachedRoutes(for: endpoint, source: store.traffic.source(for: endpoint))
@@ -137,7 +313,8 @@ enum VPSTrafficChecks {
             return routes.first?.name
         }
         try expect(!retry && resolved == ["A", "B"], "Offscreen VPS panels did not resolve their own routes")
-        try expect(VPNRoute.group(applications).map(\.name) == ["A", "B", "subscription"],
-                   "VPN should list every active proxy route independently of saved servers")
+        let groups = VPNRoute.group(applications)
+        try expect(groups.map(\.name) == ["A", "B", "subscription"] && groups.last?.apps == ["ChatGPT", "Safari"],
+                   "Keep active routes and their apps in a stable order independently of saved servers")
     }
 }

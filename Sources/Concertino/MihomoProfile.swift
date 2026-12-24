@@ -118,13 +118,83 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
     var keepRules: Bool
     var overrides: [String] = []
     private(set) var rules: [String]
+    // Optional for existing profiles. Keep the original subscription intact.
+    private(set) var personalRules: [String]?
+    private(set) var removedRules: [RemovedRule]?
+    struct RemovedRule: Codable, Equatable, Sendable, Hashable {
+        let text: String
+        let occurrence: Int
+        var sourceIndex: Int?
+    }
     private(set) var groups: [ProxyGroup]
     private(set) var nodes: [String]
     private var extraGroups: Set<String>
     // Protocol-specific credentials never enter UserDefaults, the journal or the UI.
     private var payload: Data
-    var ruleCount: Int { overrides.count + rules.count }
-    var effectiveRules: [String] { overrides + rules }
+    var ruleCount: Int { ruleList.count }
+    var ruleList: ProxyRuleList { ProxyRuleList(self) }
+    var effectiveRules: [String] {
+        if removedRules == nil && personalRules == nil { return overrides + rules }
+        let list = ruleList
+        return (0..<list.count).map { list[$0] }
+    }
+
+    enum RuleEdit: Sendable {
+        case add(String, priority: Bool)
+        case remove(Int)
+        case restore(RemovedRule)
+        case priority([String])
+    }
+
+    mutating func editRules(_ edit: RuleEdit) throws {
+        switch edit {
+        case .add(let rule, let priority):
+            guard !rule.isEmpty, rule.utf8.count <= 4096, !rule.contains(where: \.isNewline),
+                  rule.contains(","), ruleCount < 100_000 else { throw ProxyFailure.invalid }
+            if priority { overrides.insert(rule, at: 0) }
+            else { personalRules = [rule] + (personalRules ?? []) }
+        case .priority(let lines):
+            guard ruleCount - overrides.count + lines.count > 0,
+                  lines.count <= 100_000, lines.allSatisfy({ !$0.isEmpty && !$0.contains(where: \.isNewline) })
+            else { throw ProxyFailure.invalid }
+            overrides = lines
+        case .remove(let index):
+            let list = ruleList
+            guard (0..<list.count).contains(index), list.count > 1 else { throw ProxyFailure.invalid }
+            if index < overrides.count {
+                overrides.remove(at: index)
+            } else if index < list.localCount {
+                personalRules?.remove(at: index - overrides.count)
+                if personalRules?.isEmpty == true { personalRules = nil }
+            } else {
+                let position = list.sourceIndex(index)
+                let text = rules[position]
+                let number = rules.prefix(position).lazy.filter { $0 == text }.count
+                let removed = RemovedRule(text: text, occurrence: number, sourceIndex: position)
+                removedRules = (removedRules ?? []) + [removed]
+            }
+        case .restore(let rule):
+            guard removedRules?.contains(rule) == true else { throw ProxyFailure.changed }
+            removedRules?.removeAll { $0 == rule }
+            if removedRules?.isEmpty == true { removedRules = nil }
+        }
+    }
+
+    private mutating func matchRemovedRules() {
+        guard var removed = removedRules else { return }
+        var indices: [String: [Int: Int]] = [:]
+        for i in removed.indices {
+            removed[i].sourceIndex = nil
+            indices[removed[i].text, default: [:]][removed[i].occurrence] = i
+        }
+        var counts: [String: Int] = [:]
+        for (index, text) in rules.enumerated() {
+            guard let offsets = indices[text] else { continue }
+            if let i = offsets[counts[text, default: 0]] { removed[i].sourceIndex = index }
+            counts[text, default: 0] += 1
+        }
+        removedRules = removed
+    }
     var manual: [ProxyGroup] { groups.filter { $0.type == "select" && $0.hidden != true } }
 
     /// Older libraries kept the full group configuration in the payload
@@ -246,7 +316,8 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
 
     func sameRouting(as other: Self) -> Bool {
         id == other.id && mode == other.mode && selected == other.selected &&
-            overrides == other.overrides && rules == other.rules && payload == other.payload
+            overrides == other.overrides && personalRules == other.personalRules &&
+            removedRules == other.removedRules && rules == other.rules && payload == other.payload
     }
 
     private func body() throws -> [String: Any] {
@@ -272,6 +343,8 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
             }
         } else {
             rules = fresh.rules
+            matchRemovedRules()
+            guard ruleCount > 0 else { throw ProxyFailure.invalid }
             extraGroups = []
         }
         groups = try Self.decodeGroups(incoming)
@@ -328,6 +401,45 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
             document["proxy-groups"] = groups
         }
         return try JSONSerialization.data(withJSONObject: document, options: [.sortedKeys, .withoutEscapingSlashes])
+    }
+}
+
+/// Map visible numbers to source rows without copying a 100,000-line subscription.
+struct ProxyRuleList: Equatable, Sendable {
+    private let priority: [String]
+    private let local: [String]
+    private let source: [String]
+    private let removed: [Int]
+
+    init(_ profile: ProxyProfile) {
+        priority = profile.overrides
+        local = profile.personalRules ?? []
+        source = profile.rules
+        let rules = profile.rules
+        let deleted = profile.removedRules?.compactMap { rule -> Int? in
+            guard let i = rule.sourceIndex, rules.indices.contains(i), rules[i] == rule.text else { return nil }
+            return i
+        } ?? []
+        removed = Set(deleted).sorted()
+    }
+
+    var localCount: Int { priority.count + local.count }
+    var count: Int { localCount + source.count - removed.count }
+
+    func sourceIndex(_ index: Int) -> Int {
+        let offset = index - localCount
+        var low = 0, high = removed.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if removed[mid] - mid <= offset { low = mid + 1 } else { high = mid }
+        }
+        return offset + low
+    }
+
+    subscript(_ index: Int) -> String {
+        if index < priority.count { return priority[index] }
+        if index < localCount { return local[index - priority.count] }
+        return source[sourceIndex(index)]
     }
 }
 

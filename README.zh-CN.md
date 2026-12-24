@@ -125,6 +125,8 @@ app="/Applications/Concertino.app"
 
 如果安装位置不同，请替换第一行中的路径。在 Codex 的「设置 → Hooks」中，找到 **UserPromptSubmit** 下的 **Check Concertino session links**，选择 Trust。配置完成后，在两个客户端中分别重启 Concertino MCP 服务器，再在共享项目中选择 **连接**。如果设置中显示 **连到其他版本**，请等提示中对应的服务器完成当前任务后再重启它。
 
+如果安装的版本包含「协奏」技能，在上面的命令末尾加上 `--skill` 再运行一次，即可把技能链接到 `~/.agents/skills/concertino`。已有的同名技能会保留。在 Codex 桌面端的项目会话里输入 `@concertino`，选中 **Concertino**，再写任务。桌面端的 `/` 命令菜单不列出本地技能。Codex CLI 用 `$concertino`，Antigravity 用 `/concertino`。当前会话担任 Designer，你可以直接在这里查看和确认分工。使用 `--skill --remove` 只会移除该命令创建的链接。
+
 </details>
 
 <details>

@@ -4,6 +4,7 @@ import ConcertinoCore
 
 enum Route: Hashable {
     case overview, insights
+    case ensemble(String)
     case profile(Agent)
     case project(String)
     case chats
@@ -13,6 +14,7 @@ enum Route: Hashable {
         switch self {
         case .overview: "Overview"
         case .insights: "Insights"
+        case .ensemble: "Ensemble"
         case .profile: "Usage"
         case .project: "Projects"
         case .chats: "Standalone"
@@ -52,6 +54,22 @@ final class AppStore: ObservableObject {
         didSet { rebuildLibraryCaches() }
     }
     private(set) var sessionsByID: [String: Session] = [:]
+    private(set) var childrenBySession: [String: [Session]] = [:]
+    let conversationOutbox = ConversationOutbox()
+    let ensemble: EnsembleStore
+    private var calibration: EnsembleCalibration
+    private var cachedEnsembleProject: EnsembleProject?
+    @Published private(set) var organization: ProjectOrganization
+    private(set) var tree = ProjectTreeIndex()
+    @Published var libraryEditor: LibraryEditor?
+    @Published var expandedFolders: Set<String> {
+        didSet {
+            if expandedFolders != oldValue { defaults.set(Array(expandedFolders), forKey: "library.expanded.v1") }
+        }
+    }
+    @Published var treeFilter = SessionFilter()
+    @Published private(set) var previousOrganization: ProjectOrganization?
+    @Published private(set) var movingCodexID: String?
     private(set) var projectsByPath: [String: Project] = [:]
     private(set) var projectsByAgent: [Agent: [Project]] = [:]
     private(set) var recentSessionsByAgent: [Agent: [Session]] = [:]
@@ -61,6 +79,7 @@ final class AppStore: ObservableObject {
     private struct ListKey: Hashable {
         let route: Route
         let overview: Bool
+        let tree: Bool
     }
     private struct CachedList {
         let criteria: SessionFilter
@@ -75,12 +94,16 @@ final class AppStore: ObservableObject {
         let locale: Locale
     }
     private var lastSearch: (request: SessionSearch, rows: [Session]?)?
-    @Published var route: Route? = .overview
+    @Published var route: Route? = .overview {
+        didSet {
+            if case .ensemble(let path) = route { ensemble.chooseProject(path) }
+        }
+    }
     @Published var networkTab: NetworkTab = .proxy
     @Published private var selectedInsightTab: InsightTab?
     var insightTabs: [InsightTab] {
         var tabs: [InsightTab] = []
-        if !recordingApps.isEmpty { tabs.append(.statistics) }
+        if recordsAppTime { tabs.append(.statistics) }
         tabs.append(.timeline)
         if !detectedAgents.isEmpty { tabs.append(.weekly) }
         return tabs
@@ -88,7 +111,7 @@ final class AppStore: ObservableObject {
     var insightTab: InsightTab {
         get {
             if let selectedInsightTab, insightTabs.contains(selectedInsightTab) { return selectedInsightTab }
-            return recordingApps.isEmpty ? .timeline : .statistics
+            return recordsAppTime ? .statistics : .timeline
         }
         set { selectedInsightTab = newValue }
     }
@@ -104,7 +127,6 @@ final class AppStore: ObservableObject {
     private(set) var messageIndex = MessageIndex()
     @Published var messageSearch: MessageSearchRequest?
     let sessionCommands = PassthroughSubject<SessionCommand, Never>()
-    @Published var memoryRequest: ProjectMemoryRequest?
     @Published private(set) var messageVisitID = 0
     var pendingMessage: (address: MessageAddress, terms: [String])?
     @Published var sessionFilters: [Route: SessionFilter] = [:]
@@ -139,11 +161,21 @@ final class AppStore: ObservableObject {
     @Published var appearance: AppAppearance {
         didSet { defaults.set(appearance.rawValue, forKey: "interfaceAppearance") }
     }
+    @Published var activityChartStyle: ActivityChartStyle {
+        didSet { defaults.set(activityChartStyle.rawValue, forKey: "activityChartStyle") }
+    }
+    @Published var sessionListWidth: CGFloat? {
+        didSet {
+            if let sessionListWidth { defaults.set(Double(sessionListWidth), forKey: "sessionListWidth") }
+            else { defaults.removeObject(forKey: "sessionListWidth") }
+        }
+    }
     @Published var libraryVisible = false
     @Published var isFullScreen = false
     @Published private(set) var desktopConnections: [String: DesktopProjectConnection] = [:]
     @Published private(set) var projectLinks: [String: ProjectLinkStatus] = [:]
     @Published private(set) var autoHandoffs: AutoHandoffs
+    private var reviewDefaults: ProjectReviewDefaults
     @Published private(set) var pendingConnections: [String: ProjectConnectionAction] = [:]
     @Published private(set) var connectionErrors: [String: String] = [:]
     private var connectionRead = 0
@@ -160,11 +192,12 @@ final class AppStore: ObservableObject {
     let appActivity: AppActivityMonitor
     @Published private(set) var appInstallations: [PersonalApp: URL]
     var recordingApps: Set<PersonalApp> { workspace.recordedApps.intersection(appInstallations.keys) }
+    var recordsAppTime: Bool { workspace.recordAllApps || !recordingApps.isEmpty }
     @Published var workspace: WorkspacePreferences {
         didSet {
             guard workspace != oldValue else { return }
             workspace.save(in: defaults)
-            if workspace.recordedApps != oldValue.recordedApps {
+            if workspace.recordedApps != oldValue.recordedApps || workspace.recordAllApps != oldValue.recordAllApps {
                 updateRecording()
             }
             if workspace.disabledAgents != oldValue.disabledAgents { changeSources() }
@@ -181,13 +214,27 @@ final class AppStore: ObservableObject {
     @Published private(set) var antigravityMenuPlan: String?
     private var planLookup: Task<String?, Never>?
     private var lastPlanLookup: ContinuousClock.Instant?
-    @Published private(set) var refreshingGeminiQuota = false
-    @Published private(set) var refreshingCodexQuota = false
+    // Opening the menu can trigger a background check. A click joins that
+    // request and refreshes the other visible sources without starting it twice.
+    enum QuotaRequest {
+        case idle, checking, menu
+
+        mutating func begin(fromMenu: Bool) -> Bool {
+            let start = self == .idle
+            if fromMenu { self = .menu }
+            else if start { self = .checking }
+            return start
+        }
+    }
+    @Published private(set) var geminiRequest = QuotaRequest.idle
+    @Published private(set) var codexRequest = QuotaRequest.idle
+    var refreshingGeminiQuota: Bool { geminiRequest != .idle }
+    var refreshingCodexQuota: Bool { codexRequest != .idle }
     @Published private(set) var codexQuotaRefreshFailed = false
     private var codexQuotaFailedAt: Date?
     @Published private(set) var codexReport: CodexQuotaReport?
     private var quotaTrends = QuotaTrends()
-    private let codexHome: URL
+    private let fetchCodexQuota: @Sendable () -> CodexQuotaReport?
     private var lastQuotaAttempt: ContinuousClock.Instant?
     private var lastQuotaSuccess: ContinuousClock.Instant?
     private var lastCodexAttempt: ContinuousClock.Instant?
@@ -210,8 +257,12 @@ final class AppStore: ObservableObject {
     private let linkPreferences: SessionLinkPreferences
 
     init(defaults: UserDefaults = SessionLinks.preferences, localIndex: LocalIndex? = nil,
-         appInstallations: [PersonalApp: URL] = [:]) {
+         appInstallations: [PersonalApp: URL] = [:], fetchCodexQuota: (@Sendable () -> CodexQuotaReport?)? = nil) {
         self.defaults = defaults
+        calibration = EnsembleCalibration(defaults: defaults)
+        organization = ProjectOrganization.load(defaults)
+        expandedFolders = Set(defaults.stringArray(forKey: "library.expanded.v1") ?? [])
+        ensemble = EnsembleStore(defaults: defaults)
         updateChecks = DailyUpdateCheck(defaults: defaults)
         networkJournal = NetworkJournal(defaults: defaults)
         workspace = WorkspacePreferences.load(from: defaults)
@@ -219,14 +270,18 @@ final class AppStore: ObservableObject {
         self.appInstallations = appInstallations
         linkPreferences = SessionLinkPreferences(defaults: defaults)
         autoHandoffs = AutoHandoffs(in: defaults)
+        reviewDefaults = ProjectReviewDefaults(defaults: defaults)
         appearance = defaults.string(forKey: "interfaceAppearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
+        activityChartStyle = defaults.string(forKey: "activityChartStyle").flatMap(ActivityChartStyle.init(rawValue:)) ?? .score
+        let width = defaults.double(forKey: "sessionListWidth")
+        sessionListWidth = width.isFinite && width > 0 ? CGFloat(width) : nil
         language = defaults.string(forKey: "interfaceLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .english
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appendingPathComponent("io.github.idealstarry.concertino/activity-v1", isDirectory: true)
         let root = LocalIndex.codexDirectory()
-        codexHome = root
+        self.fetchCodexQuota = fetchCodexQuota ?? { CodexQuotaReport.fetch(codexHome: root) }
         overviewCache = localIndex == nil ? cache.map { CombinedUsage.cacheURL(in: $0, codexHome: root) } : nil
-        index = localIndex ?? LocalIndex(codexHome: codexHome, activityCacheDirectory: cache)
+        index = localIndex ?? LocalIndex(codexHome: root, activityCacheDirectory: cache)
         profileAccents = Dictionary(uniqueKeysWithValues: ProfileAccent.Target.allCases.map {
             ($0, ProfileAccent.load(for: $0, from: defaults))
         })
@@ -327,38 +382,68 @@ final class AppStore: ObservableObject {
 
     var canCollaborate: Bool { detectedAgents.count == Agent.allCases.count }
 
+    func refreshAppInstallations() {
+        updateAppInstallations(PersonalApp.installations(including: workspace.recordedApps))
+    }
+
+    func addTimeSources(_ urls: [URL]) -> Bool {
+        var apps = appInstallations
+        var enabled = workspace.recordedApps
+        var skipped = false
+        for url in urls {
+            guard url.isFileURL, url.pathExtension.lowercased() == "app",
+                  let bundle = Bundle(url: url),
+                  bundle.object(forInfoDictionaryKey: "LSBackgroundOnly") as? Bool != true,
+                  bundle.object(forInfoDictionaryKey: "LSUIElement") as? Bool != true,
+                  let app = PersonalApp.foreground(bundle.bundleIdentifier, regular: true) else {
+                skipped = true
+                continue
+            }
+            apps[app] = url
+            enabled.insert(app)
+        }
+        updateAppInstallations(apps)
+        if enabled != workspace.recordedApps { workspace.recordedApps = enabled }
+        return !skipped
+    }
+
+    func timeSource(_ app: PersonalApp) -> (name: String, url: URL?) {
+        appActivity.label(for: app, installedAt: appInstallations[app])
+    }
+
     // Installation is transient. Never rewrite opt-ins or erase history on removal.
     func updateAppInstallations(_ apps: [PersonalApp: URL]) {
-        guard apps != appInstallations else { return }
+        guard apps != appInstallations || appActivity.observing != recordsAppTime else { return }
         appInstallations = apps
         updateRecording()
-        if route == .insights, trail.isEmpty, recordingApps.isEmpty, detectedAgents.isEmpty {
-            setRoute(.overview)
-        }
     }
 
     private func updateRecording() {
-        let apps = recordingApps
-        appActivity.configure(apps)
-        if apps.isEmpty, selectedInsightTab == .statistics { selectedInsightTab = nil }
+        appActivity.configure(recordingApps, allApps: workspace.recordAllApps)
+        guard !recordsAppTime else { return }
+        if selectedInsightTab == .statistics { selectedInsightTab = nil }
+        if route == .insights, trail.isEmpty, detectedAgents.isEmpty { setRoute(.overview) }
     }
 
     func layout(hasServers: Bool) -> WorkspaceLayout {
         var visible = workspace
         visible.recordedApps = recordingApps
         return WorkspaceLayout(preferences: visible, agents: detectedAgents,
-                               hasProjects: !library.projects.isEmpty, hasServers: hasServers)
+                               hasProjects: !tree.projects.isEmpty, hasServers: hasServers)
     }
 
     private func changeSources() {
         sourceGeneration += 1
+        treeFilter = SessionFilter()
+        libraryEditor = nil
+        conversationOutbox.reset()
+        clearEnsemble()
         insightProject = nil
         insightFilter = .all
         insightDay = nil
         pendingInsightReply = nil
         pendingMessage = nil
         messageSearch = nil
-        memoryRequest = nil
         messageIndex = MessageIndex()
         historyReader = SessionHistory()
         quotaTrends = QuotaTrends()
@@ -396,6 +481,8 @@ final class AppStore: ObservableObject {
     private func rebuildLibraryCaches() {
         // A rescan can replace transcripts without changing session IDs or timestamps.
         libraryRevision &+= 1
+        cachedEnsembleProject = nil
+        recordCapacity()
         recentInsights = nil
         lists.removeAll(keepingCapacity: true)
         lastSearch = nil
@@ -404,8 +491,21 @@ final class AppStore: ObservableObject {
         }
         combinedUsage = CombinedUsage(library, agents: detectedAgents)
         sessionsByID = Dictionary(library.sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var children: [String: [Session]] = [:]
+        for child in library.sessions where child.isChild {
+            guard let parent = child.parentSessionID, let source = sessionsByID[parent],
+                  source.agent == child.agent, parent != child.id else { continue }
+            children[parent, default: []].append(child)
+        }
+        childrenBySession = children.mapValues { $0.sorted {
+            $0.updated == $1.updated ? $0.id < $1.id : $0.updated > $1.updated
+        } }
         SessionTranscriptState.retain(sessions: sessionsByID)
         projectsByPath = Dictionary(library.projects.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        tree = ProjectTreeIndex(library, organization: organization)
+        if defaults.object(forKey: "library.expanded.v1") == nil, let first = tree.projects.first {
+            expandedFolders.insert(first.path)
+        }
         var byAgent: [Agent: [Project]] = [:]
         var recent: [Agent: [Session]] = [:]
         for agent in Agent.allCases {
@@ -423,7 +523,9 @@ final class AppStore: ObservableObject {
     }
 
     private func rebuildPairCaches() {
-        let indexed = pairs.compactMap { IndexedSessionPair($0, sessionsByID: sessionsByID) }
+        let indexed = pairs.union(organization.readingLinks).compactMap {
+            IndexedSessionPair($0, sessionsByID: sessionsByID, readingOnly: !pairs.contains($0))
+        }
         resolvedPairs = indexed.sorted {
             let a = $0.updated ?? .distantPast, b = $1.updated ?? .distantPast
             if a != b { return a > b }
@@ -441,8 +543,85 @@ final class AppStore: ObservableObject {
         projectLinks[path] == .connected && desktopConnections[path]?.isConnected == true && pendingConnections[path] == nil
     }
 
-    var connectedProjectCount: Int {
-        library.projects.filter { isProjectConnected($0.path) }.count
+    private func clearEnsemble() {
+        ensemble.reset()
+        cachedEnsembleProject = nil
+        defaults.removeObject(forKey: EnsembleCalibration.historyKey)
+        calibration = EnsembleCalibration(defaults: defaults)
+        routeHistory.removeAll { $0.ensemblePath != nil }
+        if route?.ensemblePath != nil { setRoute(.overview) }
+    }
+
+    // Eligibility involves validating desktop IDs and working directories.
+    // Keep only this project and discard it on every library replacement.
+    func ensembleProject(at path: String) -> EnsembleProject? {
+        if let cachedEnsembleProject, cachedEnsembleProject.path == path { return cachedEnsembleProject }
+        cachedEnsembleProject = projectsByPath[path].map(EnsembleProject.init)
+        return cachedEnsembleProject
+    }
+
+    private func recordCapacity() {
+        let now = Date()
+        for agent in workspace.enabledAgents where !usesCachedQuota(for: agent) {
+            var readings = readings(for: agent, at: now)
+            if agent == .antigravity { readings += claudeMenuQuotas }
+            calibration.record(readings, for: agent, in: library, at: now)
+        }
+        for agent in Agent.allCases {
+            for claude in (agent == .antigravity ? [false, true] : [false]) {
+                let live = workspace.enabledAgents.contains(agent) && !usesCachedQuota(for: agent)
+                let values = live ? (claude ? claudeMenuQuotas : readings(for: agent, at: now)) : []
+                let budget = calibration.budget(values, for: agent, cached: !live, at: now)
+                EnsembleBalance.store(budget, agent: agent, claude: claude, readings: values, defaults: defaults)
+            }
+        }
+    }
+
+    func ensembleBudgets(at now: Date = Date()) -> EnsembleStore.Budgets {
+        return Dictionary(uniqueKeysWithValues: workspace.enabledAgents.map { agent in
+            let readings = agent == .antigravity && ensemble.rules.usesClaude
+                ? claudeMenuQuotas : readings(for: agent, at: now)
+            return (agent, calibration.budget(readings, for: agent,
+                                       cached: usesCachedQuota(for: agent), at: now))
+        })
+    }
+
+    func ensembleAccess() -> EnsembleStore.Access {
+        let generation = sourceGeneration
+        return EnsembleStore.Access(refresh: { [weak self] in
+            guard let self, generation == sourceGeneration else { throw CancellationError() }
+            // The periodic read may supersede a send-time check. Never use
+            // the previous connection snapshot to authorize a new wave.
+            for _ in 0..<2 {
+                try Task.checkCancellation()
+                if await refreshDesktopConnections(recheckHooks: true) { return }
+            }
+            throw EnsembleIssue("Connect both desktop clients before handing off.")
+        }, validate: { [weak self] project, session in
+            guard let self, generation == sourceGeneration,
+                  canCollaborate, isProjectConnected(project.path),
+                  let indexed = projectsByPath[project.path],
+                  case .connected(let id) = desktopConnections[project.path],
+                  project.reference(for: .antigravity)?.projectID == id else {
+                throw EnsembleIssue("Connect both desktop clients before handing off.")
+            }
+            for agent in Agent.allCases {
+                guard let original = project.reference(for: agent),
+                      let source = indexed.sessions.first(where: { $0.id == original.id }),
+                      source.hasSameDesktopSource(as: original, in: project.path) else {
+                    throw EnsembleIssue("The calling project or session link has changed.")
+                }
+            }
+            if let session, let latest = sessionsByID[session.id],
+               !latest.hasSameDesktopSource(as: session, in: project.path) {
+                throw EnsembleIssue("The calling project or session link has changed.")
+            }
+            if let session, movingCodexID == session.id || conversationOutbox.busy(session.id) ||
+                conversationOutbox.deliveries[session.id]?.phase.retryable == true || agentLoops.contains(where: {
+                $0.phase.isActive && $0.targetURI == session.link.absoluteString
+            }) { throw EnsembleIssue("Check the previous delivery first.") }
+            return ensembleBudgets()
+        }, received: { [weak self] in self?.refreshLocalRecords() })
     }
 
     // Short names are sufficient unless several current projects share one.
@@ -485,10 +664,11 @@ final class AppStore: ObservableObject {
     func profileColor(for agent: Agent) -> Color {
         Color(profileRGB: profileAccent(for: .agent(agent)).rgb)
     }
+    func profileMark(for target: ProfileAccent.Target, in scheme: ColorScheme) -> Color {
+        Color(profileRGB: ProfileAccent.markRGB(profileAccent(for: target).rgb, dark: scheme == .dark))
+    }
     var combinedActivityColor: Color {
-        let accent = profileAccent(for: .combinedActivity)
-        // Preserve the original light and dark variants of the combined grid.
-        return accent.preset == .indigo ? AppPalette.iris : Color(profileRGB: accent.rgb)
+        Color(profileRGB: profileAccent(for: .combinedActivity).rgb)
     }
     func setProfileAccent(_ accent: ProfileAccent, for target: ProfileAccent.Target) {
         guard profileAccents[target] != accent else { return }
@@ -590,13 +770,17 @@ final class AppStore: ObservableObject {
         // The first row may be on screen without the user ever clicking it.
         let reading = splitLayout && trail.isEmpty ? currentSplitSession : nil
         library = snapshot
+        if let reading, let fresh = sessionsByID[reading.id], let current = route, current.folderPath != nil {
+            let next = location(of: fresh, preferred: current)
+            if next != current, next.folderPath != nil { route = next }
+        }
         if let route, let reading, sessionsByID[reading.id] != nil,
            visibleSessions(for: route).contains(where: { $0.id == reading.id }),
            selectedSessions[route] != reading.id {
             selectedSessions[route] = reading.id
         }
         let history = routeHistory.filter {
-            if case .project(let path) = $0 { return projectsByPath[path] != nil }
+            if let path = $0.ensemblePath ?? $0.folderPath, !path.isEmpty { return tree.group[path] != nil }
             return true
         }
         if history != routeHistory { routeHistory = history }
@@ -609,7 +793,7 @@ final class AppStore: ObservableObject {
             }
             followOpenSession()
         }
-        if trail.isEmpty, case .project(let path) = route, projectsByPath[path] == nil {
+        if trail.isEmpty, let path = route?.folderPath ?? route?.ensemblePath, !path.isEmpty, tree.group[path] == nil, !ensemble.phase.locked {
             route = routeHistory.popLast() ?? .overview
         }
     }
@@ -631,7 +815,7 @@ final class AppStore: ObservableObject {
     }
 
     func refreshMenuQuotas(_ visible: [Agent]) {
-        refreshQuotas(Set(visible).intersection(menuAgents))
+        refreshQuotas(Set(visible).intersection(menuAgents), fromMenu: true)
     }
 
     func refreshMenuIfNeeded() {
@@ -648,18 +832,15 @@ final class AppStore: ObservableObject {
         }
     }
 
-    private func refreshQuotas(_ agents: Set<Agent>) {
+    private func refreshQuotas(_ agents: Set<Agent>, fromMenu: Bool = false) {
         let quotas = agents.intersection(workspace.enabledAgents)
-        if quotas.contains(.antigravity) { refreshGeminiQuota(manual: true) }
-        guard quotas.contains(.codex), !refreshingCodexQuota else { return }
+        if quotas.contains(.antigravity) { refreshGeminiQuota(manual: true, fromMenu: fromMenu) }
+        guard quotas.contains(.codex), codexRequest.begin(fromMenu: fromMenu) else { return }
         lastCodexAttempt = .now
-        refreshingCodexQuota = true
         let generation = sourceGeneration
         Task {
-            defer { refreshingCodexQuota = false }
-            let report = await Task.detached(priority: .utility) { [codexHome] in
-                CodexQuotaReport.fetch(codexHome: codexHome)
-            }.value
+            defer { codexRequest = .idle }
+            let report = await Task.detached(priority: .utility, operation: fetchCodexQuota).value
             guard generation == sourceGeneration else { return }
             if let report {
                 acceptQuotaReport(report)
@@ -674,18 +855,18 @@ final class AppStore: ObservableObject {
               let readings = report.readings(over: library.profiles[.codex]) else { return }
         codexReport = report
         quotaTrends.record(readings, for: .codex)
+        recordCapacity()
     }
 
-    private func refreshGeminiQuota(manual: Bool = false) {
-        guard !workspace.disabledAgents.contains(.antigravity), !refreshingGeminiQuota else { return }
+    private func refreshGeminiQuota(manual: Bool = false, fromMenu: Bool = false) {
+        guard !workspace.disabledAgents.contains(.antigravity), geminiRequest.begin(fromMenu: fromMenu) else { return }
         let generation = sourceGeneration
-        refreshingGeminiQuota = true
         lastQuotaAttempt = .now
         Task {
-            defer { refreshingGeminiQuota = false }
+            defer { geminiRequest = .idle }
             let report = await Task.detached(priority: .utility) { AntigravityCLI.fetchReport() }.value
             guard generation == sourceGeneration else { return }
-            acceptAntigravityReport(report, manual: manual)
+            acceptAntigravityReport(report, manual: manual || geminiRequest == .menu)
         }
     }
 
@@ -706,6 +887,7 @@ final class AppStore: ObservableObject {
             claudeMenuQuotas = report.claude
             geminiReport = report.gemini
             quotaTrends.record(report.gemini, for: .antigravity)
+            recordCapacity()
             lastQuotaSuccess = .now
             if let data = try? JSONEncoder().encode(report.gemini) { defaults.set(data, forKey: Self.geminiReportKey) }
         }
@@ -766,7 +948,9 @@ final class AppStore: ObservableObject {
         navigate { $0.setRoute(new, recordHistory: recordHistory) }
     }
 
-    private func setRoute(_ new: Route?, recordHistory: Bool = false) {
+    private func setRoute(_ requested: Route?, recordHistory: Bool = false, revealInSidebar: Bool = true) {
+        let new = requested.map(treeRoute)
+        if revealInSidebar, let path = new?.folderPath { revealFolder(path) }
         pendingInsightReply = nil
         pendingMessage = nil
         pendingID = nil
@@ -790,32 +974,44 @@ final class AppStore: ObservableObject {
         if agentLoops != snapshot { agentLoops = snapshot }
     }
 
-    func refreshDesktopConnections(recheckHooks: Bool = false) async {
+    @discardableResult
+    func refreshDesktopConnections(recheckHooks: Bool = false) async -> Bool {
         connectionRead += 1
         let generation = connectionRead, paths = library.projects.map(\.path), revision = Self.helperRevision
         let snapshot = await Task.detached(priority: .utility) {
             DesktopProjectConnection.statuses(paths: paths, revision: revision)
         }.value
-        guard !Task.isCancelled, generation == connectionRead else { return }
+        guard !Task.isCancelled, generation == connectionRead else { return false }
         var registeredClients: [Agent: MCPConnection.Activity] = [:]
         if snapshot.values.contains(where: { $0.isConnected }) {
             for agent in Agent.allCases {
                 let status = await MCPSettingsReader.shared.snapshot(for: agent, recheck: recheckHooks)
-                if case .success(.ready) = status.registration { registeredClients[agent] = status.activity }
+                if case .success(.ready) = status.registration { registeredClients[agent] = status.projectActivity }
             }
         }
-        guard !Task.isCancelled, generation == connectionRead else { return }
+        guard !Task.isCancelled, generation == connectionRead else { return false }
         let enabled = snapshot.compactMap { $0.value.isConnected ? $0.key : nil }
         let hooks = await CodexHookReader.shared.statuses(for: enabled, recheck: recheckHooks)
         let antigravityHook = enabled.isEmpty ? .unavailable : await MCPSettingsReader.shared.antigravityHook(recheck: recheckHooks)
         let links = hooks.mapValues {
             ProjectLinkStatus(hook: $0, registeredClients: registeredClients, antigravityHook: antigravityHook)
         }
-        guard !Task.isCancelled, generation == connectionRead else { return }
+        guard !Task.isCancelled, generation == connectionRead else { return false }
         let errors = connectionErrors.filter { path, _ in snapshot[path] != nil && snapshot[path] == desktopConnections[path] }
         if projectLinks != links { projectLinks = links }
         if desktopConnections != snapshot { desktopConnections = snapshot }
         if errors != connectionErrors { connectionErrors = errors }
+        applyReviewDefaults()
+        return true
+    }
+
+    private func applyReviewDefaults() {
+        guard canCollaborate else { return }
+        for (path, id) in reviewDefaults.pending where pendingConnections[path] == nil {
+            if reviewDefaults.consume(path: path, connection: desktopConnections[path], link: projectLinks[path]) {
+                setAutoHandoffs(true, path: path, project: id)
+            }
+        }
     }
 
     func setAutoHandoffs(_ enabled: Bool, path: String, project: String) {
@@ -824,29 +1020,35 @@ final class AppStore: ObservableObject {
         }
         do {
             try autoHandoffs.set(enabled, path: path, project: project, in: defaults)
+            reviewDefaults.cancel(path: path, project: project)
         } catch {
-            alert = language.text("Could not save the handoff setting.")
+            alert = language.text("Could not save the review preference.")
         }
     }
 
     func setDesktopConnection(_ enabled: Bool, path: String, id: String?) async {
         guard pendingConnections[path] == nil else { return }
         pendingConnections[path] = enabled ? .connect : .disconnect
-        defer { pendingConnections.removeValue(forKey: path) }
         connectionErrors.removeValue(forKey: path)
         do {
             guard let helper = Self.desktopHelper else { throw CocoaError(.fileNoSuchFile) }
-            try await Task.detached(priority: .userInitiated) {
-                try DesktopProjectConnection.setEnabled(enabled, path: path, id: id, helper: helper)
+            let newProject = try await Task.detached(priority: .userInitiated) {
+                try DesktopProjectConnection.changeAuthorization(enabled, path: path, id: id, helper: helper)
             }.value
+            if let newProject { reviewDefaults.register(path: path, project: newProject) }
             if !enabled, let id { setAutoHandoffs(false, path: path, project: id) }
         } catch {
             let summary = language.text(enabled ? "Could not connect %@." : "Could not disconnect %@.", displayPath(path))
             connectionErrors[path] = error.localizedDescription
             alert = summary + "\n\n" + language.text(error.localizedDescription)
         }
-        await refreshDesktopConnections()
+        // Keep the project unavailable through the read-back. A stale status
+        // must never authorize a task while a grant is being changed.
+        let refreshed = await refreshDesktopConnections(recheckHooks: true)
+        pendingConnections.removeValue(forKey: path)
+        if refreshed { applyReviewDefaults() }
     }
+
     func showLinked(_ target: Session, from source: Session) {
         // A split pane selection is not normally in the navigation stack.
         // Push its actual identity, including a default selection or a filtered row.
@@ -913,7 +1115,7 @@ final class AppStore: ObservableObject {
         var filter = sessionFilters[route] ?? SessionFilter()
         if let agent = filter.agent, workspace.disabledAgents.contains(agent) { filter.agent = nil }
         if workspace.disabledAgents.contains(.antigravity) { filter.includesAntigravityCLI = false }
-        if case .project(let path) = route, let project = projectsByPath[path] {
+        if case .project(let path) = route, let project = tree.byPath[tree.group[path] ?? path] {
             if let agent = filter.agent, !project.agents.contains(agent) { filter.agent = nil }
             if !project.agents.contains(.antigravity) { filter.includesAntigravityCLI = false }
         }
@@ -990,12 +1192,12 @@ final class AppStore: ObservableObject {
         lastSearch?.rows = rows
     }
 
-    func sessionList(for route: Route, overview: Bool = false) -> SessionList {
+    func sessionList(for route: Route, overview: Bool = false, treeFilter: SessionFilter? = nil) -> SessionList {
         var list = SessionList()
         let project: Project?
         switch route {
         case .project(let path):
-            guard let found = projectsByPath[path] else { return list }
+            guard let found = tree.byPath[tree.group[path] ?? path] else { return list }
             project = found
         case .chats:
             project = nil
@@ -1003,12 +1205,12 @@ final class AppStore: ObservableObject {
             return list
         }
         // Searches and filters belong to the list, not the project's Overview tile.
-        let criteria = overview ? SessionFilter() : sessionFilter(for: route)
-        let query = SessionQuery(overview ? "" : listQuery(for: route), in: language)
-        let key = ListKey(route: route, overview: overview)
+        let criteria = treeFilter ?? (overview ? SessionFilter() : sessionFilter(for: route))
+        let query = SessionQuery(overview || treeFilter != nil ? "" : listQuery(for: route), in: language)
+        let key = ListKey(route: route, overview: overview, tree: treeFilter != nil)
         let locale = Locale.current
         if let hit = lists[key], hit.query == query, hit.criteria == criteria, hit.locale == locale { return hit.list }
-        for s in project?.sessions ?? library.sessions where project != nil || s.isProjectless {
+        for s in project?.sessions ?? tree.standalone {
             list.total += 1
             guard query.matches(s) else { continue }
             list.matching += 1
@@ -1068,10 +1270,11 @@ final class AppStore: ObservableObject {
         let owner = location(of: session, preferred: trailOwners[id])
         trailOwners[id] = owner
         if route != owner { route = owner }
+        if let path = owner.folderPath { revealFolder(path) }
     }
     /// An explicit project wins. From an agent's Usage page only an
-    /// unambiguous project can receive a note or a handoff.
-    func memoryProject(for session: Session, route: Route?) -> String? {
+    /// unambiguous project can be used for replies and handoffs.
+    func sessionProject(for session: Session, route: Route?) -> String? {
         if case .project(let path) = route, !path.isEmpty, session.roots.contains(path),
            projectsByPath[path]?.agents.contains(session.agent) == true { return path }
         guard session.roots.count == 1, let path = session.roots.first, !path.isEmpty,
@@ -1080,19 +1283,22 @@ final class AppStore: ObservableObject {
     }
 
     private func location(of session: Session, preferred: Route? = nil) -> Route {
+        if let path = tree.placed[session.id] { return .folder(path) }
         if session.isProjectless { return .chats }
         // Use the registered roots, as in groupProjects. Search results can
         // otherwise rescan every session in the library for each visible row.
         let paths = session.roots.filter { projectsByPath[$0]?.agents.contains(session.agent) == true }
-        if case .project(let path) = preferred ?? route, paths.contains(path) { return .project(path) }
-        if paths.count == 1 { return .project(paths[0]) }
-        return library.projects.first(where: { paths.contains($0.path) }).map { .project($0.path) } ?? .profile(session.agent)
+        if case .project(let path) = preferred ?? route, paths.contains(where: { tree.group[$0] == path }) {
+            return .project(path)
+        }
+        if paths.count == 1 { return treeRoute(.project(paths[0])) }
+        return library.projects.first(where: { paths.contains($0.path) }).map { treeRoute(.project($0.path)) } ?? .profile(session.agent)
     }
 
     func searchResultContext(for session: Session, in language: AppLanguage) -> String {
         let origin: String
         switch location(of: session) {
-        case .project(let path): origin = projectLabel(for: path)
+        case .project(let path): origin = treeLabel(path)
         case .chats: origin = language.text("Standalone")
         default: origin = session.agent.name
         }
@@ -1152,6 +1358,9 @@ final class AppStore: ObservableObject {
     func copy(_ text: String, feedback: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+        notifyUser(feedback)
+    }
+    private func notifyUser(_ feedback: String) {
         toastTask?.cancel()
         toast = feedback
         if let app = NSApp {
@@ -1166,11 +1375,32 @@ final class AppStore: ObservableObject {
     }
     func setLinked(_ linked: Bool, between a: Session, and b: Session) {
         let pair = SessionPair(a.id, b.id)
-        if linked && !library.linkCandidates(for: a.id).contains(where: { $0.id == b.id }) { return }
+        guard a.agent != b.agent else { return }
+        if !linked { unlink(pair); return }
+        guard sessionsByID[a.id] == a, sessionsByID[b.id] == b,
+              a.canPairForReading, b.canPairForReading else { return }
+        if !library.linkCandidates(for: a.id).contains(where: { $0.id == b.id }) {
+            updateOrganization(remember: false) { $0.readingLinks.insert(pair) }
+            return
+        }
         persistLink(linked, pair: pair)
     }
 
+    /// A remote caller must not receive a success response before the
+    /// existing serial link writer and its main-thread callback finish.
+    func changeLink(_ linked: Bool, between a: Session, and b: Session) async -> Bool {
+        setLinked(linked, between: a, and: b)
+        await withCheckedContinuation { continuation in
+            linkPreferences.perform({ _ in () }) { _ in continuation.resume() }
+        }
+        return isLinked(a, b) == linked
+    }
+
     func unlink(_ pair: SessionPair) {
+        if organization.readingLinks.contains(pair) {
+            updateOrganization(remember: false) { $0.readingLinks.remove(pair) }
+            if !pairs.contains(pair) { return }
+        }
         persistLink(false, pair: pair)
     }
 
@@ -1184,7 +1414,7 @@ final class AppStore: ObservableObject {
         }
     }
     func linked(to session: Session) -> [IndexedSessionPair] {
-        guard session.allowsStoredLink else { return [] }
+        guard session.allowsStoredLink || session.canPairForReading else { return [] }
         return linkedSessionsByID[session.id] ?? []
     }
     func usesCachedQuota(for agent: Agent) -> Bool {
@@ -1261,7 +1491,7 @@ func displayPath(_ path: String) -> String { (path as NSString).abbreviatingWith
 
 struct AgentIcon: View {
     enum Size: CGFloat, CaseIterable {
-        case inline = 14, standard = 16, title = 22
+        case inline = 14, standard = 16, rail = 18, title = 22
     }
 
     let agent: Agent
@@ -1293,5 +1523,194 @@ struct AgentIcon: View {
             .foregroundStyle(.primary)
             .frame(width: size.rawValue, height: size.rawValue)
             .accessibilityHidden(true)
+    }
+}
+
+extension AppStore {
+    func treeRoute(_ route: Route) -> Route {
+        guard case .project(let path) = route else { return route }
+        return .project(tree.group[path] ?? path)
+    }
+
+    func treeLabel(_ path: String) -> String {
+        if path.isEmpty { return language.text("Standalone") }
+        let id = tree.group[path] ?? path
+        let name = tree.label(id)
+        guard tree.duplicateNames.contains(name) else { return name }
+        if name == (id as NSString).lastPathComponent, duplicateProjectNames.contains(name) {
+            return projectLabel(for: id)
+        }
+        return name + " · " + displayPath((id as NSString).deletingLastPathComponent)
+    }
+
+    func revealFolder(_ path: String) {
+        let id = tree.group[path] ?? path
+        if !expandedFolders.contains(id) { expandedFolders.insert(id) }
+    }
+
+    /// Only opening a project in the full sidebar also opens its workspace.
+    /// Closing a folder leaves the current reader, draft and navigation intact.
+    func toggleFolder(_ path: String) {
+        let id = tree.group[path] ?? path
+        expandedFolders.formSymmetricDifference([id])
+        if !id.isEmpty && expandedFolders.contains(id) { openProject(id) }
+    }
+
+    /// Only the Projects popover has folders. Standalone opens directly to its sessions.
+    func initialProjectPopoverFolders() -> Set<String> {
+        guard let path = route?.folderPath ?? route?.ensemblePath, !path.isEmpty else { return [] }
+        return [tree.group[path] ?? path]
+    }
+
+    var activeReaderID: String? {
+        if let id = trail.last { return id }
+        return currentSplitSession?.id
+    }
+
+    func openProject(_ path: String, designer: Session? = nil) {
+        let id = tree.group[path] ?? path
+        guard let members = tree.sources[id] else { return }
+        // A merged group never creates a new authorization scope.
+        let directory = designer.flatMap { sessionProject(for: $0, route: .project(path)) }
+            ?? ensemble.path.flatMap { members.contains($0) ? $0 : nil }
+            ?? path
+        guard members.contains(directory) else { return }
+        navigate { store in
+            store.setRoute(.ensemble(directory))
+            if let designer, store.ensemble.path == directory, store.ensemble.run == nil,
+               store.ensembleProject(at: directory)?.conversations(for: designer.agent).contains(where: { $0.id == designer.id }) == true {
+                store.ensemble.chooseDesigner(designer.agent, session: designer)
+            }
+        }
+    }
+
+    func readFromTree(_ session: Session, in route: Route, revealInSidebar: Bool = true) {
+        guard sessionsByID[session.id] != nil else { return }
+        let destination = treeRoute(route)
+        if !visibleSessions(for: destination).contains(where: { $0.id == session.id }) {
+            sessionSearches[destination] = nil
+            sessionFilters[destination] = treeFilter
+        }
+        selectedSessions[destination] = session.id
+        navigate { $0.setRoute(destination, revealInSidebar: revealInSidebar) }
+    }
+
+    func readingCandidates(for session: Session) -> [Session] {
+        guard session.canPairForReading else { return [] }
+        let route = location(of: session)
+        var existing: [Session] = [], nearby: [Session] = [], others: [Session] = []
+        for other in library.sessions where other.agent != session.agent && other.canPairForReading {
+            let owner = location(of: other)
+            guard owner.folderPath != nil else { continue }
+            if isLinked(session, other) { existing.append(other) }
+            else if route == owner { nearby.append(other) }
+            else { others.append(other) }
+        }
+        return existing + nearby + others
+    }
+
+    func isLinked(_ a: Session, _ b: Session) -> Bool {
+        let pair = SessionPair(a.id, b.id)
+        return pairs.contains(pair) || organization.readingLinks.contains(pair)
+    }
+
+    private func updateOrganization(remember: Bool = true, _ edit: (inout ProjectOrganization) -> Void) {
+        var next = organization
+        edit(&next)
+        guard next != organization, next.valid else { return }
+        do { try next.save(to: defaults, previous: organization) }
+        catch { alert = "Could not save project changes."; return }
+        if remember { previousOrganization = organization }
+        let reading = activeReaderID.flatMap { sessionsByID[$0] }
+        organization = next
+        rebuildPairCaches()
+        guard remember else { return }
+        tree = ProjectTreeIndex(library, organization: next)
+        lists.removeAll()
+        libraryRevision &+= 1
+        lastSearch = nil
+        routeHistory = routeHistory.map(treeRoute)
+        if !trail.isEmpty { followOpenSession() }
+        else if let route, route.folderPath != nil {
+            let next = reading.map { location(of: $0, preferred: route) } ?? treeRoute(route)
+            if let reading {
+                if !visibleSessions(for: next).contains(where: { $0.id == reading.id }) {
+                    sessionSearches[next] = nil
+                    if !sessionFilter(for: next).matches(reading) { showAllSessions(for: next) }
+                }
+                selectedSessions[next] = reading.id
+            }
+            if route != next { self.route = next }
+            if let path = next.folderPath { revealFolder(path) }
+        }
+    }
+
+    func renameProject(_ path: String, name: String) {
+        guard tree.byPath[path] != nil else { return }
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = organization.mergedInto[path] ?? path
+        updateOrganization { $0.aliases[key] = title.isEmpty ? nil : String(title.prefix(100)) }
+    }
+
+    func mergeProject(_ source: String, into target: String) {
+        guard source != target, tree.byPath[source] != nil, tree.byPath[target] != nil else { return }
+        updateOrganization { $0.merge(source, into: target) }
+        revealFolder(target)
+    }
+
+    func separateProject(_ path: String) {
+        guard organization.mergedInto[path] != nil else { return }
+        updateOrganization { $0.mergedInto[path] = nil }
+        revealFolder(path)
+    }
+
+    func moveSession(_ id: String, to target: String?) {
+        guard sessionsByID[id] != nil, movingCodexID != id else { return }
+        if let target, !target.isEmpty, tree.byPath[target] == nil { return }
+        updateOrganization { $0.placement[id] = target }
+        if let target { revealFolder(target) }
+    }
+
+    func codexMove(_ session: Session, to destination: String) -> CodexProjectMove? {
+        guard movingCodexID == nil, sessionsByID[session.id] == session,
+              workspace.enabledAgents.contains(.codex), !ensemble.owns(session.id),
+              !conversationOutbox.busy(session.id),
+              conversationOutbox.deliveries[session.id]?.phase.retryable != true,
+              !agentLoops.contains(where: { $0.phase.isActive && $0.targetURI == session.link.absoluteString }),
+              destination.isEmpty || tree.sources[destination] == [destination] else { return nil }
+        return CodexProjectMove(session: session, destination: destination, library: library)
+    }
+
+    // This path is only entered after a separate, explicit choice in the move sheet.
+    func moveInCodex(_ session: Session, using change: CodexProjectMove) async -> Bool {
+        guard codexMove(session, to: change.destination) == change else { return false }
+        movingCodexID = session.id
+        defer { movingCodexID = nil; reloadLibrary() }
+        do {
+            try await Task.detached(priority: .userInitiated) { try change.apply() }.value
+        } catch {
+            return false
+        }
+        updateOrganization {
+            $0.placement.removeValue(forKey: session.id)
+            var detached = $0.detachedCodex ?? []
+            if change.destination.isEmpty { detached.insert(session.id) }
+            else { detached.remove(session.id) }
+            $0.detachedCodex = detached.isEmpty ? nil : detached
+        }
+        previousOrganization = nil
+        revealFolder(change.destination)
+        notifyUser("Codex project updated")
+        return true
+    }
+
+    func undoOrganization() {
+        guard let previousOrganization else { return }
+        let links = organization.readingLinks
+        updateOrganization {
+            $0 = previousOrganization
+            $0.readingLinks = links
+        }
+        self.previousOrganization = nil
     }
 }

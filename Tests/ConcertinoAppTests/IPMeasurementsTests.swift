@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import os
 @testable import ConcertinoCore
 #if !CONCERTINO_PORTABLE_TEST
@@ -40,9 +42,23 @@ enum IPMeasurementChecks {
                    "A fast median alone should not count as a green signal")
         let apple = SiteReport(samples: [90, 42, 40, 41].map { HTTPReading(milliseconds: $0, status: 301) })
         let appleSummary = IPMeasurements.latencySummary(for: ["apple": apple])
-        try expect(appleSummary?.fast == 1 && appleSummary?.median == 41 && appleSummary?.total == 12 &&
+        try expect(appleSummary?.fast == 1 && appleSummary?.median == 41 && appleSummary?.total == NetworkDiagnostics.sites.count &&
                    SiteCheck(["apple": apple]).attention.isEmpty,
-                   "Include the Apple origin’s redirect response in the 12-site summary without following it")
+                   "Include the Apple origin’s redirect response in the site summary without following it")
+        let services = IPMeasurements.latencySummary(for: ["claude": measured([60, 45, 48, 50]),
+                                                           "microsoft": measured([80, 65, 68, 69])])
+        try expect(services?.fast == 2 && services?.median == 58, "Count both additional services")
+        for site in NetworkDiagnostics.sites {
+            guard let image = SiteIcons.images[site.id]?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                throw AppCheckFailure("Missing website icon for \(site.id)")
+            }
+            // A valid image can still be nearly invisible after converting an indexed ICO.
+            let pixels = NSBitmapImageRep(cgImage: image)
+            let visible = (0..<image.height).contains { y in
+                (0..<image.width).contains { x in (pixels.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.7 }
+            }
+            try expect(visible, "The \(site.id) icon is too transparent")
+        }
         for lang in AppLanguage.allCases {
             try expect(WebsiteResponseRow.context(for: slowStart, in: lang) == lang.text("First") + " 553 ms" &&
                        WebsiteResponseRow.context(for: variable, in: lang) == lang.text("Variable") &&
@@ -287,6 +303,29 @@ enum IPMeasurementChecks {
                        focus.label(in: lang).contains("1/4") &&
                        Set([403, 429, 503].map { focus.guidance(in: lang, status: $0) }).count == 3,
                        "Avoid treating access controls, rate limiting and service errors as a broken network")
+        }
+
+        let healthy = Dictionary(uniqueKeysWithValues: NetworkDiagnostics.sites.map { ($0.id, report(65)) })
+        let earlier = healthy.mapValues { _ in report(600) }
+        let checkedAt = Date()
+        let trend = SiteTrend(from: earlier, at: checkedAt.addingTimeInterval(-300), to: healthy, at: checkedAt)
+        for lang in AppLanguage.allCases {
+            for (width, columns) in [(CGFloat(322), false), (CGFloat(625), true)] {
+                func height(_ reports: [String: SiteReport], trend: SiteTrend? = nil) -> CGFloat {
+                    let board = ResponseBoard(sites: reports, checkedAt: reports.isEmpty ? nil : checkedAt,
+                                              twoColumns: columns, trend: trend)
+                        .environment(\.appLanguage, lang).environment(\.locale, lang.locale).frame(width: width)
+                    return NSHostingView(rootView: board).fittingSize.height
+                }
+                let normal = height(healthy)
+                try expect(normal > 0 && normal == height([:]) && normal == height(healthy, trend: trend),
+                           "Refreshing site checks or adding a trend moved the next card in \(lang)")
+                for failure in [SiteReport(samples: [], failure: .timeout), cold, denied, dns] {
+                    var issues = healthy
+                    issues["cloudflare"] = failure
+                    try expect(height(issues) == normal, "A site warning resized the board at \(width) in \(lang)")
+                }
+            }
         }
 
         func reports(_ items: [SiteReport]) -> [String: SiteReport] {

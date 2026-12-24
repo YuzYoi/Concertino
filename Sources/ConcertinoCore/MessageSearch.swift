@@ -47,7 +47,7 @@ public struct MessageResults: Sendable {
     public init() {}
 
     fileprivate mutating func add(session: Session, message: Message, around range: Range<String.Index>) {
-        let text = message.text
+        let text = message.displayText
         let start = text.index(range.lowerBound, offsetBy: -42, limitedBy: text.startIndex) ?? text.startIndex
         let end = text.index(range.upperBound, offsetBy: 100, limitedBy: text.endIndex) ?? text.endIndex
         let excerpt = (start == text.startIndex ? "" : "…")
@@ -85,7 +85,7 @@ public struct MessageQuery: Equatable, Sendable {
         if let since, (message.timestamp ?? .distantPast) < since { return nil }
         var first: Range<String.Index>?
         for term in terms {
-            guard let hit = message.text.range(of: term, options: Self.options), !hit.isEmpty else { return nil }
+            guard let hit = message.displayText.range(of: term, options: Self.options), !hit.isEmpty else { return nil }
             if first == nil || hit.lowerBound < first!.lowerBound { first = hit }
         }
         return first
@@ -108,7 +108,7 @@ public actor MessageIndex {
             self.lastRead = tick
             // Include space for the previous query's matching row indices.
             let row = MemoryLayout<Message>.stride + 2 * MemoryLayout<Int>.stride
-            cost = messages.reduce(640 + row * messages.count) { $0 + $1.text.utf8.count }
+            cost = messages.reduce(640 + row * messages.count) { $0 + $1.storageBytes }
         }
     }
     private let budget: Int

@@ -166,6 +166,183 @@ private final class RecoveringDropFixture: QualityFixture {
 }
 
 private enum LibraryChecks {
+    private static func responseAnnotations(in session: Session) async throws {
+        let request = """
+        # Response annotations:
+        Instructions for the client
+        <response-annotations>
+        [{"id":"a","text":"Keep the selected row","annotation":"保留高亮","source":{"messageId":"private-id"}},{"id":"b","text":"Open **Atlas**"}]
+        </response-annotations>
+
+        ## My request:
+        切换窗口时保持位置。
+        """
+        let reply = #":codex-annotation{index="2" id="b"} Updated. :codex-annotation{index="1"}"#
+        let saved = try [request, reply].enumerated().map { index, text in
+            let json = try JSONSerialization.data(withJSONObject: [
+                "type": "response_item", "payload": ["type": "message", "role": index == 0 ? "user" : "assistant",
+                    "content": [["type": index == 0 ? "input_text" : "output_text", "text": text]]]
+            ])
+            return String(decoding: json, as: UTF8.self)
+        }.joined(separator: "\n")
+        try Data(saved.utf8).write(to: session.sourceFile)
+        let messages = try TranscriptSnapshot.load(session).messages
+        try check(messages.map(\.text) == [request, reply] && messages.map(\.id) == [0, 1],
+                  "Retain the original messages and offsets for source verification")
+        try check(messages[0].bodyText == "切换窗口时保持位置。" &&
+                  messages[0].displayText == "Keep the selected row\n\n保留高亮\n\nOpen **Atlas**\n\n切换窗口时保持位置。" &&
+                  messages[1].bodyText == "Updated." && messages[1].annotations?.references.map(\.number) == [2, 1],
+                  "Display selections and comments in order, including citations without IDs")
+        let index = MessageIndex()
+        let results = try await index.search(MessageQuery("保留高亮"), sessions: [session])
+        let hidden = try await index.search(MessageQuery("private-id"), sessions: [session])
+        try check(results.matches.count == 1 && results.matches[0].excerpt.contains("保留高亮") &&
+                  !results.matches[0].excerpt.contains("annotation") && hidden.matches.isEmpty &&
+                  results.matches[0].address.messageID(in: messages, sessionID: session.id) == 0,
+                  "Search visible annotations and jump to the unmodified source")
+        var reader = ResponseAnnotations.Reader()
+        let only = request.replacingOccurrences(of: "切换窗口时保持位置。", with: "")
+        try check(reader.read(only, isUser: true)?.plainText.contains("保留高亮") == true,
+                  "A comment without a separate request remains visible")
+        let sample = #":codex-annotation{index="1"}"#
+        try check(reader.read(sample, isUser: false)?.plainText == "Keep the selected row" &&
+                  reader.read("    code\n\nA \(sample) B", isUser: false)?.body == "    code\n\nA B",
+                  "Citation-only replies remain readable and citations do not change Markdown indentation")
+        _ = reader.read("Another question", isUser: true)
+        try check(reader.read(sample, isUser: false)?.plainText == "〔1〕",
+                  "A missing original should not produce a blank or refer to another question")
+        let delayed = reader.read(reply, isUser: false)
+        try check(delayed?.references.map(\.text) == ["Open **Atlas**"],
+                  "Only an exact ID can link an older selection across user messages")
+        let malformed = request.replacingOccurrences(of: "</response-annotations>", with: "")
+        let tick = String(UnicodeScalar(96))
+        let fence = String(repeating: tick, count: 3)
+        try check(reader.read(malformed, isUser: true) == nil && reader.read(sample, isUser: true) == nil &&
+                  reader.read(tick + sample + tick, isUser: false) == nil &&
+                  reader.read(fence + "txt\n" + sample + "\n" + fence, isUser: false) == nil,
+                  "Do not swallow incomplete records or rewrite code samples")
+
+        let footer = """
+        <oai-mem-citation>
+        <citation_entries>
+        MEMORY.md:12-14|note=[private citation]
+        </citation_entries>
+        <rollout_ids>
+        local-reference
+        </rollout_ids>
+        </oai-mem-citation>
+        """
+        _ = reader.read(request, isUser: true)
+        for gap in ["", "\n", "\r\n\r\n"] {
+            let result = reader.read(reply + gap + footer + "\n", isUser: false)
+            try check(result?.plainText == "Updated." && result?.references.map(\.number) == [2, 1],
+                      "Strip the memory footer with or without a preceding line break, keeping quoted references")
+        }
+        try check(reader.read(footer, isUser: true) == nil &&
+                  reader.read("Example\n" + fence + "\n" + footer + "\n" + fence, isUser: false) == nil &&
+                  reader.read(footer + "\nMore text", isUser: false) == nil &&
+                  reader.read(String(footer.dropLast()), isUser: false) == nil,
+                  "Keep literal, incomplete and user-provided markup intact")
+        let browser = #"::browser-complete{title="Checked \"Preview\" in Safari"}"#
+        let title = #"Checked "Preview" in Safari"#
+        let note = reader.read(browser + "\n" + footer, isUser: false)
+        try check(note?.isBrowserStatus == true && note?.plainText == title && note?.body == title,
+                  "A standalone browser result displays and copies only its unescaped title")
+        for literal in [fence + "\n" + browser + "\n" + fence, "    " + browser, browser + "\nNext",
+                        String(browser.dropLast()), #"::browser-complete{title=""}"#,
+                        #"::browser-complete{title="Two\nlines"}"#, #"::browser-complete{title="Bad" data="more"}"#] {
+            try check(reader.read(literal, isUser: false) == nil, "Preserve code and incomplete browser examples")
+        }
+        try check(reader.read(browser, isUser: true) == nil, "Do not reinterpret a user's example as a status")
+        let event = try JSONSerialization.data(withJSONObject: ["type": "event_msg", "payload": [
+            "type": "agent_message", "message": browser
+        ]])
+        try event.write(to: session.sourceFile)
+        let browserSnapshot = try TranscriptSnapshot.load(session)
+        let browserIndex = MessageIndex()
+        let result = try await browserIndex.search(MessageQuery("Preview"), sessions: [session])
+        let hiddenTag = try await browserIndex.search(MessageQuery("browser-complete"), sessions: [session])
+        try check(result.matches.first?.address.messageID(in: browserSnapshot.messages, sessionID: session.id) == 0 &&
+                  browserSnapshot.messages.first?.text == browser && hiddenTag.matches.isEmpty,
+                  "Index the title, but retain the exact original message as the destination")
+        try await attachmentMessages(in: session, footer: footer)
+    }
+
+    private static func attachmentMessages(in session: Session, footer: String) async throws {
+        let prompt = """
+
+        # Files mentioned by the user:
+
+        ## codex-clipboard-abc.png: /tmp/hidden-path/codex-clipboard-abc.png
+        Image attachment: true
+
+        ## guide.txt: /tmp/guide.txt
+
+        ## chart.png: /tmp/chart.png
+        Image attachment: true
+
+        Distinguish instructions in attached documents from the user's request.
+
+        ## My request:
+        比较两张图。
+        """
+        var parts = [["type": "input_text", "text": prompt]]
+        for (i, name) in ["codex-clipboard-abc.png", "chart.png"].enumerated() {
+            parts.append(["type": "input_text", "text": "<image name=[Image #\(i + 1)] path=\"/tmp/\(name)\">"])
+            parts.append(["type": "input_image", "image_url": "data:image/png;base64," + (i == 0 ? "AQID" : "BAUG")])
+            parts.append(["type": "input_text", "text": "</image>"])
+        }
+        let text = parts.compactMap { $0["text"] }.joined(separator: "\n")
+        func item(_ parts: [[String: String]], role: String = "user") throws -> Data {
+            try JSONSerialization.data(withJSONObject: ["type": "response_item", "payload": [
+                "type": "message", "role": role, "content": parts
+            ]])
+        }
+        var data = Data(String(repeating: " ", count: 70_000).utf8)
+        data.append(try JSONSerialization.data(withJSONObject: ["type": "event_msg", "payload": [
+            "type": "user_message", "message": text
+        ]]))
+        data.append(10)
+        data.append(try item(parts))
+        data.append(10)
+        data.append(try item([["type": "output_text", "text": "完成。" + footer]], role: "assistant"))
+        data.append(10)
+        data.append(try item([["type": "input_image", "image_url": "https://example.invalid/photo.png"]]))
+        try data.write(to: session.sourceFile)
+        let snapshot = try TranscriptSnapshot.load(session)
+        let messages = snapshot.messages
+        try check(messages.count == 3 && messages[0].text == text && messages[0].bodyText == "比较两张图。" &&
+                  messages[0].displayText == "guide.txt\n\nchart.png\n\n比较两张图。" &&
+                  messages[1].displayText == "完成。" && messages[1].text.hasSuffix(footer),
+                  "Preserve source text while cleaning the question, file list, echoed event and response")
+        let files = messages[0].annotations?.attachments ?? []
+        try check(files.map(\.isImage) == [true, false, true] && files[0].imageData() == Data([1, 2, 3]) &&
+                  files[1].imageData() == nil && files[2].imageData() == Data([4, 5, 6]) &&
+                  messages[2].annotations?.attachments.count == 1 &&
+                  messages[2].annotations?.attachments.first?.imageData() == nil,
+                  "Resolve only the matching embedded bytes, including when a user event arrives first")
+        let index = MessageIndex()
+        let matches = try await index.search(MessageQuery("比较两张图"), sessions: [session])
+        let hidden = try await index.search(MessageQuery("hidden-path"), sessions: [session])
+        let internalID = try await index.search(MessageQuery("local-reference"), sessions: [session])
+        try check(matches.matches.first?.address.messageID(in: messages, sessionID: session.id) == 0 &&
+                  hidden.matches.isEmpty && internalID.matches.isEmpty,
+                  "Search visible text only, with links back to the exact source message")
+        try Data("replaced".utf8).write(to: session.sourceFile)
+        try check(files[0].imageData() == nil, "Never use an old reference after a transcript is rewritten")
+
+        var echo = try item(parts.filter { $0["type"] != "input_image" })
+        echo.append(10)
+        echo.append(try JSONSerialization.data(withJSONObject: ["type": "event_msg", "payload": [
+            "type": "user_message", "message": text, "images": parts.compactMap { $0["image_url"] }
+        ]]))
+        try echo.write(to: session.sourceFile)
+        let restored = try TranscriptSnapshot.load(session).messages
+        try check(restored.count == 1 && restored.first?.bodyText == "比较两张图。" &&
+                  restored.first?.annotations?.attachments.last?.imageData() == Data([4, 5, 6]),
+                  "Prefer an echo carrying image data over a response with filenames alone")
+    }
+
     static func messageSearchAndNotes() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
@@ -177,6 +354,7 @@ private enum LibraryChecks {
                     isChild: false, isSideChat: false, projectID: nil, sourceFile: dir.appendingPathComponent(agent.rawValue))
         }
         let left = session(.codex), right = session(.antigravity)
+        try await responseAnnotations(in: left)
         let transcript = """
         {"type":"event_msg","timestamp":"2023-11-14T22:13:20.000Z","payload":{"type":"user_message","message":"TUN 指纹 /Sources/Ｐroxy.swift"}}
         {"type":"response_item","payload":{"type":"function_call_output","output":"private tool text"}}
@@ -384,6 +562,9 @@ private enum LibraryChecks {
         for special in ["PASS", "REJECT", "REJECT-DROP"] {
             try check(MihomoConnection.kind(of: special) == .other, "a rejected route is neither direct nor a proxy")
         }
+        try check(full.applicationsByRoute == [node: ["/Applications/Browser.app"]] &&
+                  full.applicationsByRoute == summary.applicationsByRoute,
+                  "Route membership should not need a previous speed reading or detailed connection data")
         try check(full.rates(since: nil).keys.sorted() == [node] &&
                   full.rates(since: nil)[node]?.keys.sorted() == ["/Applications/Browser.app"],
                   "displaying direct and unidentified streams must not change the proxy app summary")
@@ -498,7 +679,8 @@ private enum LibraryChecks {
         let locale = Locale(identifier: "en_US")
         for (rate, expected) in [(0.0, "0 B/s"), (-5.0, "0 B/s"), (Double.nan, "0 B/s"),
                                  (0.01, "<1 B/s"), (13, "13 B/s"), (27, "27 B/s"),
-                                 (999, "999 B/s"), (999.96, "1 KB/s"), (1000, "1 KB/s"), (1250, "1.2 KB/s")] {
+                                 (999, "999 B/s"), (999.96, "1 KB/s"), (1000, "1 KB/s"), (1250, "1.2 KB/s"),
+                                 (999_950, "1 MB/s"), (3_140_000, "3.1 MB/s"), (1_000_000_000, "1 GB/s")] {
             try check(VPSByteRate.formatted(rate, locale: locale) == expected, "show the application rate as " + expected)
         }
     }
@@ -632,9 +814,12 @@ private enum LibraryChecks {
                   HTTPReading(milliseconds: 1000, status: 200).signal == .slow, "latency thresholds and HTTP error priority")
         try check(NetworkDiagnostics.sites.map(\.id) == [
             "google", "youtube", "bilibili", "github", "cloudflare", "chatgpt", "muse", "gemini",
-            "x", "facebook", "threads", "apple"
+            "claude", "x", "facebook", "threads", "microsoft", "apple"
         ], "only the selected sites are probed")
         let sites = NetworkDiagnostics.sites
+        try check(sites.first { $0.id == "claude" }?.url.host == "claude.ai" &&
+                  sites.first { $0.id == "microsoft" }?.url.host == "www.microsoft.com" &&
+                  sites.count.isMultiple(of: 2), "Keep both columns balanced with the official service hosts")
         try check(sites.last?.name == "Apple" && sites.last?.url.absoluteString == "https://apple.com/robots.txt",
                   "Apple completes the second column with a lightweight probe on apple.com")
         let gemini = sites.first { $0.id == "gemini" }
@@ -817,7 +1002,9 @@ private enum LibraryChecks {
         {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"b"}}
         {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_complete","turn_id":"b","last_agent_message":"Added a note."}}
         {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Updated password for test@example.com"}}
-        {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_started","turn_id":"c"}}
+        {"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_started","turn_id":"c","collaboration_mode_kind":"plan"}}
+        {"type":"turn_context","payload":{"turn_id":"c","model":"gpt-6.3-astra","effort":"persistent","service_tier":"priority"}}
+        {"type":"response_item","payload":{"type":"function_call_output","output":{"type":"turn_context","model":"unrelated","effort":"low"}}}
         {"timestamp":"\#(stamp)","type":"response_item","payload":{"role":"assistant","type":"message","phase":"final_answer","content":[{"type":"output_text","text":"Fixed an icon."}]}}
         {"timestamp":"\#(stamp)","type":"response_item","payload":{"role":"user","type":"message","phase":"commentary","content":[{"type":"output_text","text":"Updated a prompt."}]}}
         {"timestamp":"\#(stamp)","type":"response_item","payload":{"role":"assistant","type":"reasoning","phase":"commentary","content":[{"type":"output_text","text":"Updated a plan."}]}}
@@ -838,6 +1025,9 @@ private enum LibraryChecks {
         let snapshot = try TranscriptSnapshot.load(test)
         let cached = try TranscriptSnapshot.load(test, cached: snapshot)
         let messages = cached.messages
+        try check(cached.replySettings == RecordedReplySettings(model: "gpt-6.3-astra", effort: "persistent",
+                                                                mode: "plan", speed: "priority"),
+                  "use the current turn's metadata, ignoring tool output and retaining settings on cache hits")
         try check(messages.map(\.text) == snapshot.messages.map(\.text) && snapshot.byteCost > 0,
                   "a cached transcript must match its original read")
         try check(first[0].messageID(in: messages) == 2 && first[0].messageID(in: messages + messages) == nil,
@@ -850,6 +1040,26 @@ private enum LibraryChecks {
         try check(replacement.messages[2].text == "Fixed the table position.", "same-size replacements invalidate full transcripts")
         let latest = await history.read([test], agents: [.codex], during: interval)
         try check(latest.first?.preview == "Fixed the table position.", "a same-size replacement must bypass cached excerpts")
+        let nextTurn = #"{"type":"turn_context","payload":{"turn_id":"d","model":"new-model"}}"#
+        try Data((revised + "\n" + nextTurn).utf8).write(to: file)
+        let next = try TranscriptSnapshot.load(test, cached: replacement)
+        try check(next.replySettings == RecordedReplySettings(model: "new-model"),
+                  "a different turn may not inherit old mode or effort evidence")
+        let nested = #"{"type":"turn_context","payload":{"collaboration_mode":{"mode":"default","settings":{"model":"next","reasoning_effort":"low"}}}}"#
+        try Data(nested.utf8).write(to: file)
+        let nestedSettings = try TranscriptSnapshot.load(test).replySettings
+        try check(nestedSettings == RecordedReplySettings(model: "next", effort: "low", mode: "default"),
+                  "read collaboration settings from clients that store them together")
+        let start = #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"d","collaboration_mode_kind":"plan"}}"#
+        let split = Array(repeating: nested, count: 31) + [start, nextTurn]
+        try Data(split.joined(separator: "\n").utf8).write(to: file)
+        let splitSettings = try TranscriptSnapshot.load(test).replySettings
+        try check(splitSettings == RecordedReplySettings(model: "new-model", mode: "plan"),
+                  "join a turn and its mode even when the settings records straddle a read batch")
+        try Data((split + [start]).joined(separator: "\n").utf8).write(to: file)
+        let pending = try TranscriptSnapshot.load(test).replySettings
+        try check(pending == RecordedReplySettings(mode: "plan"),
+                  "a new task without context clears the preceding model and effort")
         try fm.removeItem(at: file)
         let missing = try? TranscriptSnapshot.load(test, cached: replacement)
         try check(missing == nil, "a removed source must not produce a successful cached read")
@@ -1095,6 +1305,17 @@ private enum LibraryChecks {
         try check(combined?.tokens[a.today] == 282_006 && combined?.coverage(on: day) == .incomplete &&
                   combined?.dates == b.dates && combined?.coverage(on: a.today) == .complete,
                   "combine daily counts, the longest history and each agent's coverage")
+        var extreme = TokenActivity(asOf: now)
+        extreme.add([UsageEvent(date: now, tokens: .max, requestID: nil)], seen: &seenA)
+        extreme.remaining(through: nil)
+        let overflow = extreme.combined(with: a)
+        try check(overflow?.tokens[a.today] == .max && overflow?.coverage(on: a.today) == .incomplete,
+                  "a damaged day cannot overflow the combined calendar")
+        extreme.add([UsageEvent(date: now, tokens: 1, requestID: nil),
+                     UsageEvent(date: older, tokens: -1, requestID: nil)], seen: &seenA)
+        try check(extreme.tokens[a.today] == .max && extreme.coverage(on: a.today) == .incomplete &&
+                  extreme.tokens[day] == nil && extreme.coverage(on: day) == .incomplete,
+                  "invalid token counts must not crash the chart or produce negative usage")
         try check(a.combined(with: TokenActivity(asOf: now.addingTimeInterval(1))) == nil,
                   "never merge calendars from different scans")
     }
@@ -1401,6 +1622,9 @@ private enum LibraryChecks {
             INSERT INTO projects VALUES ('registered');
             INSERT INTO project_roots VALUES ('registered',\(sqlString(alias.path)),0);
             INSERT INTO threads VALUES ('\(one)','Codex sample',\(sqlString(alias.path)),\(sqlNow + priceCutoff - 60),\(sqlNow),\(sqlString(rollout.path)),'cli');
+            ALTER TABLE threads ADD COLUMN model TEXT;
+            ALTER TABLE threads ADD COLUMN reasoning_effort TEXT;
+            UPDATE threads SET model='gpt-6.3-astra', reasoning_effort='persistent';
             """)
         let projectsDir = home.appendingPathComponent(".gemini/config/projects")
         try fm.createDirectory(at: projectsDir, withIntermediateDirectories: true)
@@ -1554,6 +1778,13 @@ private enum LibraryChecks {
             """)
         let scanner = LocalIndex(home: home)
         let library = await scanner.scan(now: now)
+        let settings = RecordedReplySettings(model: "gpt-6.3-astra", effort: "persistent")
+        let direct = CodexSource.session(uuid: one, at: codex.deletingLastPathComponent())
+        try check(library.sessions.first(where: { $0.uuid == one })?.recordedReply == settings &&
+                  direct?.recordedReply == settings, "both index and direct navigation keep the thread’s recorded settings")
+        let agSettings = try library.sessions.first(where: { $0.uuid == two }).map { try TranscriptSnapshot.load($0).replySettings }
+        try check(agSettings == RecordedReplySettings(model: "variant-id", title: "Fixture", effort: "high"),
+                  "show the matching Antigravity reply’s model and effort, not an unrelated newer generation")
         for agent in Agent.allCases {
             let subset = await scanner.scan(now: now, agents: [agent])
             try check(Set(subset.profiles.keys) == [agent] && !subset.sessions.isEmpty &&
@@ -1724,7 +1955,8 @@ private enum LibraryChecks {
 
         let otherLog = codex.appendingPathComponent("other.jsonl")
         try database(codex.deletingLastPathComponent().appendingPathComponent("state_5.sqlite"), """
-            INSERT INTO threads VALUES ('\(UUID().uuidString)','Quota fixture','',\(sqlNow-800000),\(sqlNow-10),\(sqlString(otherLog.path)),'cli');
+            INSERT INTO threads (id,title,cwd,created_at,updated_at,rollout_path,source)
+            VALUES ('\(UUID().uuidString)','Quota fixture','',\(sqlNow-800000),\(sqlNow-10),\(sqlString(otherLog.path)),'cli');
             """)
         try line(-3500, bothWindows).write(to: otherLog, atomically: true, encoding: .utf8)
         let weeklyOnly = await scanner.scan(now: now)
@@ -1815,6 +2047,142 @@ private enum LibraryChecks {
         let cliPage = try SessionLinkReader.read(cliSession.link.absoluteString, home: home)
         try check(cliPage.messages.map(\.text) == ["prompt text", "reply"],
                   "a CLI session hidden from the default project view still opens its transcript")
+    }
+
+    static func subagentFamilies() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let codex = root.appendingPathComponent("codex")
+        let logs = codex.appendingPathComponent("sessions")
+        try fm.createDirectory(at: logs, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let parent = UUID().uuidString.lowercased()
+        let child = UUID().uuidString.lowercased()
+        let unrelated = UUID().uuidString.lowercased()
+        let spawn = ["subagent": ["thread_spawn": ["parent_thread_id": parent, "agent_nickname": "Reviewer"]]]
+        for id in [parent, child, unrelated] {
+            var payload: [String: Any] = ["id": id, "cwd": root.path]
+            if id == child { payload["source"] = spawn } else { payload["source"] = "cli" }
+            if id == unrelated { payload["forked_from_id"] = parent }
+            let data = try JSONSerialization.data(withJSONObject: ["type": "session_meta", "payload": payload])
+            try data.write(to: logs.appendingPathComponent("rollout-" + id + ".jsonl"))
+        }
+        func checkCodex(_ nickname: String) throws {
+            let sessions = CodexSource.index(at: codex).sessions
+            let agent = sessions.first { $0.uuid == child }
+            try check(sessions.count == 3 && sessions.filter(\.isChild).count == 1 &&
+                      agent?.agentNickname == nickname && agent?.parentSessionID == "codex/" + parent &&
+                      sessions.first { $0.uuid == unrelated }?.parentSessionID == nil,
+                      "Match the native spawn, never a fork or similar title")
+            try check(CodexSource.session(uuid: child, at: codex)?.parentSessionID == agent?.parentSessionID,
+                      "Single-thread and full scans must agree on the parent")
+        }
+        try checkCodex("Reviewer")
+        let state = codex.appendingPathComponent("state_5.sqlite")
+        try database(state, """
+            CREATE TABLE threads (id TEXT, title TEXT, cwd TEXT, created_at INTEGER, updated_at INTEGER,
+                rollout_path TEXT, source TEXT, agent_nickname TEXT, attached_thread_parent_id TEXT);
+            CREATE TABLE thread_spawn_edges (child_thread_id TEXT, parent_thread_id TEXT);
+            INSERT INTO thread_spawn_edges VALUES ('\(child)','\(parent)');
+            """)
+        for id in [parent, child, unrelated] {
+            try database(state, """
+                INSERT INTO threads VALUES ('\(id)', 'Same title', \(sqlString(root.path)), 0, 0,
+                    'sessions/rollout-\(id).jsonl', 'desktop', 'Reader', '');
+                """)
+        }
+        try checkCodex("Reader")
+        let source = String(decoding: try JSONEncoder().encode(spawn), as: UTF8.self)
+        try database(state, """
+            UPDATE threads SET source = \(sqlString(source)) WHERE id = '\(child)';
+            UPDATE thread_spawn_edges SET parent_thread_id = '\(unrelated)';
+            """)
+        try check(CodexSource.session(uuid: child, at: codex)?.parentSessionID == nil, "Reject conflicting spawn records")
+        try database(state, """
+            INSERT INTO thread_spawn_edges VALUES ('\(child)','\(parent)');
+            UPDATE threads SET source = 'desktop' WHERE id = '\(child)';
+            """)
+        try check(CodexSource.session(uuid: child, at: codex)?.parentSessionID == nil, "Reject ambiguous native parents")
+        try database(state, """
+            DELETE FROM thread_spawn_edges WHERE parent_thread_id = '\(unrelated)';
+            UPDATE threads SET attached_thread_parent_id = '\(parent)' WHERE id = '\(child)';
+            """)
+        try check(CodexSource.session(uuid: child, at: codex)?.parentSessionID == nil, "A side conversation is not an agent")
+
+        let ag = root.appendingPathComponent("antigravity")
+        let cli = root.appendingPathComponent("antigravity-cli")
+        func mirror(_ location: URL, owner: String) throws {
+            try fm.createDirectory(at: location, withIntermediateDirectories: true)
+            try database(location.appendingPathComponent("conversation_summaries.db"), """
+                CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, workspace_uris TEXT,
+                    last_modified_time INTEGER, project_id TEXT, parent_conversation_id TEXT);
+                INSERT INTO conversation_summaries VALUES ('\(parent)','Main','[]',1,'p',''),
+                    ('\(child)','Worker','[]',2,'p','\(owner)'),
+                    ('\(unrelated)','Other','[]',2,'p','\(unrelated)');
+                """)
+        }
+        try mirror(ag, owner: parent)
+        let first = AntigravitySource.index(at: ag).sessions
+        try check(first.first { $0.uuid == child }?.parentSessionID == "antigravity/" + parent &&
+                  first.first { $0.uuid == unrelated }?.parentSessionID == nil, "Keep Antigravity IDs in their own namespace")
+        let db = ag.appendingPathComponent("conversation_summaries.db")
+        let task = field(8, string(1, "image-generator") + string(2, "Map legend"))
+        let descriptor = field(17, field(4, string(1, "image-generator")) + string(5, parent) + task)
+        let mismatched = field(17, string(5, unrelated) + task)
+        let second = UUID().uuidString.lowercased()
+        try database(db, """
+            ALTER TABLE conversation_summaries ADD COLUMN agent_name TEXT;
+            ALTER TABLE conversation_summaries ADD COLUMN raw_summary BLOB;
+            UPDATE conversation_summaries SET agent_name='image-generator', raw_summary=\(blob(descriptor))
+                WHERE conversation_id IN ('\(child)', '\(parent)');
+            INSERT INTO conversation_summaries VALUES ('\(second)', '', '[]', 2, 'p', '\(parent)', 'browser', \(blob(mismatched)));
+            """)
+        let titled = AntigravitySource.index(at: ag).sessions
+        try check(titled.first { $0.uuid == child }?.title == "Worker" &&
+                  titled.first { $0.uuid == parent }?.agentNickname == nil &&
+                  titled.first { $0.uuid == second }?.title == Session.untitledTitle,
+                  "Keep explicit titles and ignore child metadata unrelated to the indexed parent")
+        try database(db, "UPDATE conversation_summaries SET title='  ' WHERE conversation_id='\(child)'")
+        guard let worker = AntigravitySource.index(at: ag, conversation: UUID(uuidString: child)).sessions.first else {
+            throw CheckFailed("Missing Antigravity subagent")
+        }
+        try check(worker.title == "Map legend" && worker.agentNickname == "image-generator" && worker.replyDirectory() == nil,
+                  "Recover the distinct task title and role without reading or enabling the child conversation")
+        func assignment(_ sender: String, to: String, from: String, text: String) -> Data {
+            let source = field(12, field(1, string(1, "origin")) + string(4, from))
+            let addressed = string(2, to) + string(3, sender) + string(4, text) + source
+            return field(114, string(1, "Hidden agent context") + field(4, addressed))
+        }
+        try fm.createDirectory(at: worker.sourceFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try database(worker.sourceFile, """
+            CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_payload BLOB);
+            INSERT INTO steps VALUES
+                (0, \(blob(assignment(parent, to: unrelated, from: parent, text: "Wrong target")))),
+                (1, \(blob(assignment(unrelated, to: child, from: parent, text: "Wrong sender")))),
+                (2, \(blob(assignment(parent, to: child, from: unrelated, text: "Unrelated event")))),
+                (3, \(blob(assignment(parent, to: child, from: parent, text: "Draw the map legend")))),
+                (4, \(blob(field(20, string(8, "Done")))));
+            """)
+        let transcript = try TranscriptSnapshot.load(worker)
+        let external = try AntigravitySource.transcript(in: worker)
+        try check(transcript.messages.map(\.text) == ["Draw the map legend", "Done"] &&
+                  transcript.messages.map(\.isDelegatedTask) == [true, false] && external.sidecarInputs.isEmpty &&
+                  external.messages.map(\.text) == ["Done"],
+                  "Display only parent assignments addressed to this child, separate from sidecar replies")
+        var detached = worker
+        detached.parentSessionID = nil
+        let refreshed = try TranscriptSnapshot.load(detached, cached: transcript)
+        try check(refreshed.messages.map(\.text) == ["Done"], "Changing parent metadata invalidates cached assignments")
+        try mirror(cli, owner: unrelated)
+        let merged = AntigravitySource.index(at: ag).sessions.first { $0.uuid == child }
+        try check(merged?.isChild == true && merged?.parentSessionID == nil, "Do not guess when two clients disagree")
+        try database(cli.appendingPathComponent("conversation_summaries.db"), """
+            UPDATE conversation_summaries SET title='Untitled session', last_modified_time=9,
+                parent_conversation_id='\(parent)' WHERE conversation_id='\(child)';
+            """)
+        let fresh = AntigravitySource.index(at: ag).sessions.first { $0.uuid == child }
+        try check(fresh?.title == "Map legend" && fresh?.agentNickname == "image-generator" &&
+                  fresh?.parentSessionID == worker.parentSessionID, "Keep native task metadata across a newer untitled mirror")
     }
 
     static func codexSessionVisibility() throws {
@@ -2000,6 +2368,70 @@ private enum LibraryChecks {
         try check(library.searchSessions("shared search term") == matches, "global search exposes every match in library order")
     }
 
+    private static func ensembleCommands(_ directory: URL, defaults: UserDefaults) throws {
+        let goal = "Local only · /concertino \nsecond line"
+        let path = directory.standardizedFileURL.resolvingSymlinksInPath().path
+        let now = Date()
+        try check(EnsembleCommand.command(in: "/concertino") == "" &&
+                  EnsembleCommand.command(in: "Common /concertino example") == nil &&
+                  EnsembleCommand.command(in: "/concertino-extra") == nil &&
+                  EnsembleCommand.command(in: "Why is @concertino missing?") == nil &&
+                  EnsembleCommand.command(in: "@concertino-example task") == nil &&
+                  EnsembleCommand.command(in: " $concertino request  ") == "request" &&
+                  EnsembleCommand.command(in: "@concertino\nrequest") == "request",
+                  "Only an exact leading command or explicit skill invocation may start Ensemble")
+        for agent in Agent.allCases {
+            let uuid = UUID().uuidString.lowercased()
+            let textKey = agent == .codex ? "prompt" : "lastUserInput"
+            var event: [String: Any] = agent == .codex ?
+                ["session_id": uuid, "hook_event_name": "UserPromptSubmit", "cwd": path, "turn_id": "a"] :
+                ["conversationId": uuid, "workspacePaths": [path], "invocationNum": 0, "initialNumSteps": 2]
+            event[textKey] = "/concertino " + goal
+            let hook = try SessionLinkHook.response(agent: agent, input: JSONSerialization.data(withJSONObject: event),
+                 preferences: defaults, deliveryDirectory: directory.appendingPathComponent("notices"), callerDirectory: directory)
+            let identity = try JSONSerialization.data(withJSONObject: hook)
+            let hookText = String(decoding: identity, as: UTF8.self)
+            func offer(_ event: [String: Any], enabled: Bool = true) -> String? {
+                EnsembleCommand.offer(client: agent, uuid: uuid, event: event, callers: directory, enabled: enabled)?.requestID
+            }
+            guard let offered = offer(event), let id = UUID(uuidString: offered) else {
+                throw CheckFailed("Missing Ensemble hook")
+            }
+            try check(hookText.contains("start_ensemble") && hookText.contains(offered) && !hookText.contains("Local only"),
+                      "The prompt hook supplies a stable ID without quoting the goal")
+            let file = directory.appendingPathComponent("EnsembleOffers/\(agent.rawValue)-\(uuid).json")
+            let contents = try Data(contentsOf: file)
+            try check(!String(decoding: contents, as: UTF8.self).contains("Local only"), "Do not persist plain text in the hook")
+            func verified(_ request: UUID, _ text: String, _ path: String, _ offset: TimeInterval = 1) -> Bool {
+                (try? EnsembleCommand.verified(client: agent, uuid: uuid, request: request, goal: text,
+                                              path: path, callers: directory, now: now.addingTimeInterval(offset))) == true
+            }
+            try check(verified(id, goal, path) && !verified(id, goal+"!", path) &&
+                      !verified(id, goal, path+"/other") && !verified(id, goal, path, 620) &&
+                      !verified(UUID(), goal, path), "Bind consent to one exact turn, goal, project, and short time window")
+            if agent == .antigravity { event["invocationNum"] = 1 }
+            try check(offer(event) == offered, "Repeated prompt events cannot duplicate a command")
+            event["turn_id"] = "b"
+            event["invocationNum"] = 0
+            event["initialNumSteps"] = 13
+            try check(offer(event) != offered && !verified(id, goal, path), "A different turn invalidates the previous one")
+            event[textKey] = "ordinary prompt"
+            try check(offer(event) == nil && !FileManager.default.fileExists(atPath: file.path),
+                      "An unrelated turn clears the command")
+            event[textKey] = "/concertino"
+            try check(offer(event, enabled: false) == nil, "Disabled clients cannot issue commands")
+            if agent == .antigravity {
+                event["workspacePaths"] = [path, path+"/other"]
+                try check(offer(event) == nil, "Do not guess the active Antigravity project")
+            } else {
+                event["agent_id"] = "nested"
+                let nested = try SessionLinkHook.response(agent: agent, input: JSONSerialization.data(withJSONObject: event),
+                    preferences: defaults, deliveryDirectory: directory, callerDirectory: directory)
+                try check(nested.isEmpty, "Ignore subagent commands")
+            }
+        }
+    }
+
     static func linkCandidates() throws {
         func session(_ agent: Agent, roots: [String] = ["/project"], archived: Bool = false,
                      child: Bool = false, side: Bool = false) -> Session {
@@ -2042,6 +2474,7 @@ private enum LibraryChecks {
         try SessionLinks.set(true, pair: other, sessions: [], in: UserDefaults(suiteName: suite)!, directory: directory)
         let afterRemoval = try SessionLinks.set(false, pair: other, sessions: [], in: defaults, directory: directory)
         try check(afterRemoval == [pair], "removing a pair preserves another writer's link")
+        try ensembleCommands(home.appendingPathComponent("command-tests"), defaults: defaults)
         let callerDir = home.appendingPathComponent("caller-contexts")
         let hookInput = try JSONEncoder().encode(["session_id": codex, "hook_event_name": "UserPromptSubmit"])
         let bound = try SessionLinkHook.response(agent: .codex, input: hookInput, preferences: defaults,
@@ -2127,10 +2560,12 @@ private enum LibraryChecks {
         defer { try? fm.removeItem(at: home) }
         let id = UUID().uuidString.lowercased()
         let file = sessions.appendingPathComponent("rollout-" + id + ".jsonl")
-        let answer = String(repeating: "A long, valid answer. ", count: 60)
+        let answer = String(repeating: "A long, valid answer. ", count: 500)
         let lines = [
             #"{"type":"session_meta","payload":{"id":"\#(id)"}}"#,
             #"{"type":"event_msg","payload":{"type":"user_message","message":"Question"}}"#,
+            #"{"timestamp":"2026-12-22T12:00:00Z","ordinal":42,"type":"compacted","payload":{"replacement_history":[{"type":"response_item","payload":{"type":"message","role":"assistant","content":"\#(answer)"}}]}}"#,
+            #"{"type":"response_item","payload":{"type":"function_call_output","output":"\#(answer)","data":{"type":"message","role":"user"}}}"#,
             #"{"payload":{"metadata":"\#(answer)","turn_id":"current"},"type":"turn_context"}"#,
             #"{"payload":{"content":[{"text":"\#(answer)","type":"output_text"}],"role":"assistant","type":"message"},"type":"response_item"}"#,
             #"{"payload":{"message":"\#(answer)","type":"agent_message"},"type":"event_msg"}"#
@@ -2142,7 +2577,12 @@ private enum LibraryChecks {
         try check(transcript.messages.map(\.text) == ["Question", answer] && transcript.reply?.text == answer,
                   "decode long messages and the active turn regardless of key order, and deduplicate fallback events")
         let page = try SessionLinkReader.read(session.link.absoluteString, home: home)
-        try check(page.messages.map(\.text) == ["Question", answer], "return the long assistant reply through read_session")
+        guard let offset = page.nextOffset else { throw CheckFailed("the long reply should span two pages") }
+        let rest = try SessionLinkReader.read(session.link.absoluteString, offset: offset, home: home)
+        try check(page.messages.count == 2 && page.messages[0].text == "Question" &&
+                  rest.messages.count == 1 && rest.nextOffset == nil &&
+                  page.messages[1].text + rest.messages[0].text == answer,
+                  "return the entire long assistant reply across read_session pages")
     }
 
     static func codexQuotaRefresh() throws {
@@ -2246,6 +2686,9 @@ private enum LibraryChecks {
         defer { try? FileManager.default.removeItem(at: config) }
         let file = config.appendingPathComponent("config.json")
         let id = UUID().uuidString.lowercased(), name = "concertino-" + id
+        try check(DesktopProjectConnection.isFirstAuthorization(id: id, config: config), "First authorization without a sidecar")
+        try Data("invalid".utf8).write(to: file)
+        try check(!DesktopProjectConnection.isFirstAuthorization(id: id, config: config), "Unknown legacy settings cannot opt in")
         let entry: [String: Any] = ["projectId": id, "enabled": true, "custom": "keep"]
         let settings: [String: Any] = ["sidecars": [name: entry, "other": entry], "theme": "light"]
         try JSONSerialization.data(withJSONObject: settings).write(to: file)
@@ -2275,6 +2718,9 @@ private enum LibraryChecks {
                   "Update should remove only earlier automatic reads and retain explicitly permitted tools")
         try DesktopProjectConnection.disable(id: id, in: config)
         try DesktopProjectConnection.disable(id: id, in: config)
+        try check(!DesktopProjectConnection.isFirstAuthorization(id: id, config: config) &&
+                  DesktopProjectConnection.isFirstAuthorization(id: UUID().uuidString, config: config),
+                  "Reconnect is not a new authorization and does not change manual review choices")
         let restored = try JSONSerialization.jsonObject(with: Data(contentsOf: projectFile)) as? NSDictionary
         try check(restored == project as NSDictionary, "Disconnect should preserve existing user permissions and project settings")
         let updated = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? NSDictionary
@@ -2499,6 +2945,18 @@ private enum LibraryChecks {
         try check(activity() == .current, "an idle marker for the older build does not require an update")
         try new.close()
         try check(activity() == .inactive, "with all transports closed, remaining marker files are inactive")
+        let project = try marker(MCPConnection.projectBuild, lock: LOCK_EX)
+        defer { try? project.close() }
+        func projects() -> MCPConnection.Activity {
+            MCPConnection.activity(in: host, currentBuild: current, projectToolsOnly: true)
+        }
+        try check(activity() == .otherBuild && projects() == .current, "v3 offers project tools only")
+        let active = try marker(current, lock: LOCK_EX)
+        defer { try? active.close() }
+        try check(activity() == .mixed && projects() == .current, "v3 and v4 still share project tools")
+        let unknown = try marker(older, lock: LOCK_EX)
+        defer { try? unknown.close() }
+        try check(projects() == .mixed, "unknown transports cannot authorize project work")
     }
 
     static func hookReadiness() throws {
@@ -3035,6 +3493,7 @@ private enum LibraryChecks {
 
     static func main() async {
         do {
+            if try ConversationTurnChecks.handle(Array(CommandLine.arguments.dropFirst())) { return }
             if Array(CommandLine.arguments.dropFirst()) == ["--log-file", "/dev/null"] {
                 guard isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1,
                       !FileManager.default.createFile(atPath: "forbidden-history", contents: Data()) else { return }
@@ -3085,6 +3544,7 @@ private enum LibraryChecks {
             try await LibraryChecks.messageSearchAndNotes()
             try await LibraryChecks.adapters()
             try LibraryChecks.codexSessionVisibility()
+            try LibraryChecks.subagentFamilies()
             try LibraryChecks.projectMembershipAndRecents()
             try LibraryChecks.linkCandidates()
             try LibraryChecks.linksAndHistory()
@@ -3115,6 +3575,7 @@ final class LibraryTests: XCTestCase {
     func testProfileAccents() throws { try LibraryChecks.profileAccents() }
     func testAdapters() async throws { try await LibraryChecks.adapters() }
     func testCodexSessionVisibility() throws { try LibraryChecks.codexSessionVisibility() }
+    func testSubagentFamilies() throws { try LibraryChecks.subagentFamilies() }
     func testProjectMembershipAndRecents() throws { try LibraryChecks.projectMembershipAndRecents() }
     func testLinkCandidates() throws { try LibraryChecks.linkCandidates() }
     func testLinksAndHistory() throws { try LibraryChecks.linksAndHistory() }

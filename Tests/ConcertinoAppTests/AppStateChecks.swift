@@ -13,9 +13,19 @@ func expect(_ condition: Bool, _ message: String) throws {
 @main enum AppStateChecks {
     @MainActor static func main() async {
         do {
+            if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--check-local-peer" {
+                let bytes = try LocalTransport.call(LocalCommand(["action": "status"]),
+                                                    origin: "cli", directory: CommandLine.arguments[2])
+                try FileHandle.standardOutput.write(contentsOf: bytes)
+                return
+            }
+            try await LocalControlChecks.run()
+            print("Passed: CLI, socket isolation, approval, cancellation, stale state and single-use changes")
             try await checkUpdates()
             print("Passed: public release versions, same-tag builds, anonymous requests and invalid responses")
             try await WorkspaceChecks.run()
+            try await EnsembleChecks.run()
+            print("Passed: opt-in ensemble, quota calibration, designer approval, two-session relay and cancellation")
             print("Passed: adaptive layout, source isolation, VPN and opt-in foreground time, switches and active days")
             try await NetworkProxyChecks.run()
             print("Passed: private profiles, refresh, proxy restore, relay isolation and inline menu controls")
@@ -26,6 +36,8 @@ func expect(_ condition: Bool, _ message: String) throws {
             print("Passed: transcript refresh failure and recovery")
             try SessionNavigationChecks.run()
             print("Passed: split and compact navigation, transcript bookmarks, handoff readiness and retry diagnostics")
+            try await ConversationReadingChecks.run()
+            print("Passed: Markdown, equations, local figures, reading position, subagents and conversation deliveries")
             try ReviewElicitationChecks.run()
             print("Passed: project opt-in, review form support, cancellation, timeout and exact approval")
             try UsageChecks.sevenDayUsage()
@@ -42,25 +54,27 @@ func expect(_ condition: Bool, _ message: String) throws {
             try UsageChecks.activityColors()
             print("Passed: independent profile and combined activity colors across reopen")
             try UsageChecks.dashboardStates()
-            print("Passed: actionable project setup and independent VPS transfer evidence")
-            try UsageChecks.handoffLayout()
-            print("Passed: compact handoffs, stable project height and wrapped status details")
+            print("Passed: independent VPS transfer evidence")
+            try UsageChecks.projectLayout()
+            print("Passed: adaptive project grid, consistent folder and review controls")
             try VPSPreferencesChecks.recoverDamagedRecords()
             print("Passed: damaged VPS preferences, legacy history and lossless backup")
             try await VPSPreferencesChecks.scopedHistory()
             print("Passed: single and all VPS tests, recovery and comparable five-run history")
             try VPSTrafficChecks.outletOrder()
             print("Passed: stable VPS branch ordering with fresh traffic")
+            try VPSTrafficChecks.proxyTrafficHistory()
+            print("Passed: five-minute traffic, seven-day totals, storage, idle, resets and missing samples")
             try await VPSTrafficChecks.missedSamples()
             print("Passed: missing or stalled VPS samples stop motion and reset both baselines")
             try await VPSTrafficChecks.changedAlias()
             print("Passed: SSH alias changes invalidate previously matched VPS application routes")
             try InsightChecks.run()
             try await ProjectToolsChecks.run()
-            print("Passed: message provenance, local Git evidence, quota freshness and handoff decisions")
+            print("Passed: message provenance, local Git evidence and project review history")
             print("Passed: session timeline, path grouping, DST, source isolation, partial weeks and drill-down")
             try await RouteChecks.run()
-            print("Passed: read-only comparisons, opt-in switching, verification, rollback and transfer advice")
+            print("Passed: read-only comparisons, opt-in switching, verification, rollback and VPS result layout")
             try await IPMeasurementChecks.timing()
             print("Passed: first response, jitter, classified failures and cancelled load tests")
             try await IPMeasurementChecks.exitFreshness()
@@ -78,6 +92,8 @@ import XCTest
 
 final class AppStateTests: XCTestCase {
     @MainActor func testInsights() throws { try InsightChecks.run() }
+    @MainActor func testEnsemble() async throws { try await EnsembleChecks.run() }
+    @MainActor func testLocalControl() async throws { try await LocalControlChecks.run() }
     @MainActor func testRouteAdvisor() async throws { try await RouteChecks.run() }
     @MainActor func testSiteTiming() async throws { try await IPMeasurementChecks.timing() }
     @MainActor func testUpdates() async throws { try await checkUpdates() }
@@ -88,11 +104,12 @@ final class AppStateTests: XCTestCase {
     @MainActor func testMenuPlans() async throws { try await UsageChecks.menuPlans() }
     @MainActor func testTranscriptRefresh() throws { try UsageChecks.transcriptRefresh() }
     @MainActor func testSessionNavigation() throws { try SessionNavigationChecks.run() }
+    @MainActor func testConversationReading() async throws { try await ConversationReadingChecks.run() }
     func testReviewElicitation() throws { try ReviewElicitationChecks.run() }
     @MainActor func testSevenDayUsage() throws { try UsageChecks.sevenDayUsage() }
     @MainActor func testProfileLayout() throws { try UsageChecks.profileLayout() }
     @MainActor func testTimeDurationLayout() throws { try UsageChecks.timeDurationLayout() }
-    @MainActor func testHandoffLayout() throws { try UsageChecks.handoffLayout() }
+    @MainActor func testProjectLayout() throws { try UsageChecks.projectLayout() }
     func testForecasts() throws { try UsageChecks.forecasts() }
     @MainActor func testCombinedUsage() throws { try UsageChecks.combinedUsage() }
     func testActivitySeries() throws { try ActivitySeriesChecks.run() }
@@ -101,6 +118,7 @@ final class AppStateTests: XCTestCase {
     @MainActor func testVPSPreferencesRecovery() throws { try VPSPreferencesChecks.recoverDamagedRecords() }
     @MainActor func testScopedVPSHistory() async throws { try await VPSPreferencesChecks.scopedHistory() }
     func testOutletOrder() throws { try VPSTrafficChecks.outletOrder() }
+    @MainActor func testProxyTrafficHistory() throws { try VPSTrafficChecks.proxyTrafficHistory() }
     @MainActor func testMissingTrafficSamples() async throws { try await VPSTrafficChecks.missedSamples() }
     @MainActor func testChangedAlias() async throws { try await VPSTrafficChecks.changedAlias() }
     @MainActor func testIPExitFreshness() async throws { try await IPMeasurementChecks.exitFreshness() }

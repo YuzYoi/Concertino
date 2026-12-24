@@ -266,6 +266,27 @@ import ConcertinoCore
     }
 }
 
+private struct ProxyPortField: View {
+    @Binding var text: String
+    let placeholder: String
+    let title: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField(placeholder, text: $text)
+            .textFieldStyle(.plain)
+            .multilineTextAlignment(.center)
+            .monospacedDigit()
+            .focused($focused)
+            .padding(.horizontal, 10)
+            .frame(width: SettingsMenuLabel.columnWidth, height: SettingsMetrics.controlHeight)
+            .background {
+                FieldSurface().contentShape(Capsule()).onTapGesture { focused = true }
+            }
+            .accessibilityLabel(title)
+    }
+}
+
 struct ProxySettingsView: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
@@ -278,6 +299,10 @@ struct ProxySettingsView: View {
     private enum CoreAction { case restart, update }
     @ViewState private var confirm: CoreAction?
     private var proxy: NetworkProxy { draft.proxy }
+    private var componentButton: InlineActionStyle {
+        InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: SettingsMetrics.controlHeight,
+                          minimumWidth: SettingsMenuLabel.columnWidth)
+    }
     private var needsCore: Bool { inspected && installed == nil && !proxy.running }
     private var update: MihomoUpdate? {
         check.map { MihomoUpdate.resolve(fingerprint: installed, upstream: $0) }
@@ -348,19 +373,24 @@ struct ProxySettingsView: View {
                 Toggle(lang.text("Open Concertino at login"), isOn: $draft.login)
                 Toggle(lang.text("Background proxy service"), isOn: $draft.background)
                     .help(lang.text("Uses your account’s network permissions."))
-                tunnelService
-                if draft.needsApproval {
-                    Button(lang.text("Allow in Login Items & Extensions")) { SMAppService.openSystemSettingsLoginItems() }
-                        .buttonStyle(TextActionStyle(color: .accentColor))
-                }
+                if draft.needsApproval && draft.tunnelStatus != .disabled { approvalLink }
             }
             .frame(minHeight: metrics.rowHeight)
             .toggleStyle(AppSwitchStyle(labeled: true))
             metrics.divider
             comparisonSite.frame(minHeight: metrics.rowHeight)
             ports
+            metrics.divider
             updates
+            tunnelService.frame(minHeight: metrics.rowHeight)
+            if draft.tunnelStatus == .disabled { approvalLink }
         }
+    }
+
+    private var approvalLink: some View {
+        Button(lang.text("Allow in Login Items & Extensions")) { SMAppService.openSystemSettingsLoginItems() }
+            .buttonStyle(TextActionStyle(color: .accentColor))
+            .frame(minHeight: metrics.rowHeight)
     }
 
     private var comparisonSite: some View {
@@ -369,11 +399,17 @@ struct ProxySettingsView: View {
         return HStack {
             Text(title)
             Spacer(minLength: 6)
-            InlineValueMenu(title: title, value: target.rawValue, locked: !proxy.canSelectComparisonSite) {
+            Menu {
                 Picker(title, selection: Binding(get: { proxy.comparisonSite }, set: proxy.selectComparisonSite)) {
                     ForEach(RouteTarget.allCases, id: \.self) { site in Text(verbatim: site.rawValue).tag(site) }
                 }.pickerStyle(.inline).labelsHidden()
+            } label: {
+                SettingsMenuLabel(title: target.rawValue, width: SettingsMenuLabel.columnWidth,
+                                  height: SettingsMetrics.controlHeight)
             }
+            .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0)).menuIndicator(.hidden)
+            .disabled(!proxy.canSelectComparisonSite)
+            .accessibilityLabel(title).accessibilityValue(target.rawValue)
         }
         .help(lang.text(proxy.canSelectComparisonSite
             ? "Compare nodes on this site and a second reference site."
@@ -382,10 +418,13 @@ struct ProxySettingsView: View {
 
     private var tunnelService: some View {
         HStack(spacing: 8) {
-            Text(lang.text("TUN service"))
-            if draft.tunnelVerified {
-                Text(lang.text("Ready")).foregroundStyle(.secondary).font(.callout)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(lang.text("TUN service"))
+                if draft.tunnelVerified {
+                    Text(lang.text("Ready")).foregroundStyle(.secondary)
+                }
             }
+            .font(.body)
             Spacer(minLength: 0)
             if draft.tunnelStatus == .absent || draft.tunnelStatus == .update {
                 Button(lang.text(draft.tunnelStatus == .absent ? "Install" : "Repair")) { draft.changeTunnel(true) }
@@ -394,24 +433,32 @@ struct ProxySettingsView: View {
                 Button(lang.text("Remove")) { draft.changeTunnel(false) }
             }
         }
-        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 25))
+        .buttonStyle(componentButton)
         .disabled(proxy.tunEnabled || proxy.locked || draft.edited)
         .help(lang.text(proxy.tunEnabled ? "Turn off TUN before changing its service." :
             "Administrator approval lets you switch TUN manually. TUN stays off at launch."))
     }
 
     private var startup: some View {
-        HStack {
-            Text(lang.text("When Concertino opens"))
-            Spacer(minLength: 4)
-            InlineValueMenu(title: lang.text("When Concertino opens"), value: lang.text(draft.startup.rawValue)) {
-                Picker(lang.text("When Concertino opens"), selection: $draft.startup) {
+        let title = lang.text("When Concertino opens")
+        let value = lang.text(draft.startup.rawValue)
+        let width = SettingsMenuLabel.controlWidth(fitting: [value], font: .preferredFont(forTextStyle: .body))
+        return HStack {
+            Text(title)
+            Spacer(minLength: 6)
+            Menu {
+                Picker(title, selection: $draft.startup) {
                     ForEach(ProxySettingsDraft.Startup.allCases, id: \.self) { mode in
                         Text(lang.text(mode.rawValue)).tag(mode)
                             .disabled(mode == .resume && !draft.canResume)
                     }
                 }.pickerStyle(.inline).labelsHidden()
+            } label: {
+                SettingsMenuLabel(title: value, width: max(width, SettingsMenuLabel.columnWidth),
+                                  height: SettingsMetrics.controlHeight)
             }
+            .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0)).menuIndicator(.hidden)
+            .accessibilityLabel(title).accessibilityValue(value)
             .help(lang.text("Enable the system proxy first. Turning it off also cancels automatic resumption."))
         }
     }
@@ -422,8 +469,7 @@ struct ProxySettingsView: View {
             Text(lang.text("HTTP and SOCKS port"))
             Spacer(minLength: 6)
             if draft.editablePorts {
-                TextField("17897", text: $draft.port).frame(width: 78).textFieldStyle(.roundedBorder)
-                    .accessibilityLabel(lang.text("HTTP and SOCKS port"))
+                ProxyPortField(text: $draft.port, placeholder: "17897", title: lang.text("HTTP and SOCKS port"))
             } else {
                 if proxy.running && !proxy.ownsSystemProxy && !proxy.tunEnabled {
                     Button(lang.text("Stop core")) {
@@ -434,19 +480,22 @@ struct ProxySettingsView: View {
                     .buttonStyle(TextActionStyle())
                     .disabled(draft.edited || proxy.locked).help(lang.text("Stop Mihomo"))
                 }
-                Text(verbatim: draft.port).monospacedDigit().foregroundStyle(.secondary)
-                if let additional = proxy.listeningCompatibilityPort {
-                    Text(verbatim: "·  \(additional)").monospacedDigit().foregroundStyle(.secondary)
-                        .help(lang.text("Additional local port"))
+                HStack(spacing: 6) {
+                    Text(verbatim: draft.port)
+                    if let additional = proxy.listeningCompatibilityPort {
+                        Text(verbatim: "·  \(additional)").help(lang.text("Additional local port"))
+                    }
                 }
+                .monospacedDigit().foregroundStyle(.secondary)
+                .frame(minWidth: SettingsMenuLabel.columnWidth)
             }
         }.frame(minHeight: metrics.rowHeight)
         if draft.editablePorts, proxy.library.additionalPort != nil {
             HStack {
                 Text(lang.text("Additional local port"))
                 Spacer()
-                TextField(lang.text("None"), text: $draft.additional).frame(width: 78).textFieldStyle(.roundedBorder)
-                    .accessibilityLabel(lang.text("Additional local port"))
+                ProxyPortField(text: $draft.additional, placeholder: lang.text("None"),
+                               title: lang.text("Additional local port"))
             }.frame(minHeight: metrics.rowHeight)
         } else if proxy.running, let extra = proxy.library.additionalPort, proxy.listeningCompatibilityPort == nil {
             Text(lang.text("Port %@ is in use.", String(extra))).font(.caption).foregroundStyle(.orange)
@@ -501,7 +550,7 @@ struct ProxySettingsView: View {
     }
 
     private var coreVersion: some View {
-        HStack(spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(verbatim: "Mihomo")
             if let installed, let version = MihomoFiles.builds[installed] {
                 Text(verbatim: version).foregroundStyle(.secondary)
@@ -525,7 +574,7 @@ struct ProxySettingsView: View {
                 installedActions
             }
         }
-        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
+        .buttonStyle(componentButton)
     }
 
     @ViewBuilder private var installedActions: some View {
@@ -547,10 +596,12 @@ struct ProxySettingsView: View {
             Button(lang.text("Update to %@", MihomoFiles.version)) { confirm = .update }
                 .disabled(!canChangeCore)
         } else {
-            Button(lang.text(checking ? "Checking…" : "Check for Updates")) {
+            Button(lang.text(checking ? "Checking…" : "Check Now")) {
                 check = nil
                 checking = true
             }
+            .help(lang.text("Check for Updates"))
+            .accessibilityLabel(lang.text(checking ? "Checking…" : "Check for Updates"))
             .disabled(checking || proxy.locked)
         }
     }

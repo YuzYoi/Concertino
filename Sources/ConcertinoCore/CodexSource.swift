@@ -96,6 +96,8 @@ private func readJSONLines(_ read: (UnsafeMutableRawPointer, Int) -> Int, _ visi
 struct SourceIndex {
     var sessions: [Session] = []
     var registered: Set<String> = []
+    var projectNames: [String: Set<String>] = [:]
+    var projectIDs: [String: Set<String>] = [:]
     var issues: [String] = []
     var available = false
     var usageIndexIncomplete = false
@@ -124,11 +126,49 @@ enum CodexSource {
             let title = field("title")
             let name = columns.contains("name") ? "COALESCE(NULLIF(name, ''), \(title))" : title
             hasParent = columns.contains("attached_thread_parent_id")
+            let edges = try db.columns("thread_spawn_edges")
+            let parent = edges.isSuperset(of: ["child_thread_id", "parent_thread_id"])
+                ? """
+                    (SELECT CASE WHEN count(*) = 0 THEN '' WHEN min(e.parent_thread_id) = max(e.parent_thread_id)
+                        THEN min(e.parent_thread_id) ELSE 'ambiguous' END
+                     FROM thread_spawn_edges e WHERE e.child_thread_id = threads.id)
+                    """ : "''"
             let projection = ["id", name, field("cwd"), seconds("created_at"), seconds("updated_at"),
                               "rollout_path", field("archived", or: "0"), "source", field("thread_source"),
-                              field("project_id"), field("attached_thread_parent_id")]
+                              field("project_id"), field("attached_thread_parent_id"), parent, field("agent_nickname"),
+                              field("model"), field("reasoning_effort"), field("collaboration_mode_kind"), field("service_tier")]
             query = "SELECT " + projection.joined(separator: ", ") + " FROM threads"
         }
+    }
+
+    // Attached side chats and forks are not agent spawns. Only trust native
+    // edges or the structured spawn field, never text in a prompt or title.
+    private static func identity(_ session: Session, cwd: String?, project: String, source: Any?, row: Row? = nil) -> Session {
+        var result = session
+        let edge = row?.string(11) ?? ""
+        let nickname = row?.string(12) ?? ""
+        if let row {
+            result.recordedReply = RecordedReplySettings(model: row.string(13), effort: row.string(14),
+                                                         mode: row.string(15), speed: row.string(16))
+        }
+        result.codexDirectory = cwd
+        result.codexProjectID = project.isEmpty ? nil : project
+        guard !session.isSideChat, session.isChild || !edge.isEmpty else { return result }
+        result.isChild = true
+        var data = source as? [String: Any]
+        if let raw = source as? String, raw.contains("thread_spawn") {
+            data = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
+        }
+        let spawn = (data?["subagent"] as? [String: Any])?["thread_spawn"] as? [String: Any]
+        let parent = spawn?["parent_thread_id"] as? String
+        let parents = [edge, parent ?? ""].filter { !$0.isEmpty }
+        let ids = parents.compactMap { UUID(uuidString: $0)?.uuidString.lowercased() }
+        if ids.count == parents.count, Set(ids).count == 1, let id = ids.first, id != session.uuid {
+            result.parentSessionID = "codex/" + id
+        }
+        let name = nickname.isEmpty ? (spawn?["agent_nickname"] as? String ?? "") : nickname
+        if !name.isEmpty { result.agentNickname = String(name.prefix(80)) }
+        return result
     }
 
     private static func stateDatabase(in files: [URL]) -> URL? {
@@ -174,12 +214,13 @@ enum CodexSource {
                 let cwd = IndexedPath.root(r.string(2))
                 let isSideChat = threads.hasParent ? !r.string(10).isEmpty
                     : (try? metadata(in: file)?["attached_thread"] as? Bool) == true
-                found = Session(agent: .codex, uuid: uuid, title: titleOrFallback(r.string(1)),
+                found = identity(Session(agent: .codex, uuid: uuid, title: titleOrFallback(r.string(1)),
                     roots: cwd.map { [$0] } ?? [], created: date(r.number(3)), updated: date(r.number(4)),
                     archived: r.number(6) != 0,
                     isChild: r.string(8) == "subagent" || r.string(7).contains("\"subagent\""),
                     isSideChat: isSideChat, projectID: nil, sourceFile: file, isProjectless: cwd == nil,
-                    isHeadlessExec: r.string(7) == "exec", isCodexCLI: r.string(7) == "cli")
+                    isHeadlessExec: r.string(7) == "exec", isCodexCLI: r.string(7) == "cli"),
+                    cwd: cwd, project: r.string(9), source: r.string(7), row: r)
             }
             if let found { return found }
         }
@@ -222,6 +263,11 @@ enum CodexSource {
                 projectPaths[id] = legacyPaths[id]
             }
             index.registered = Set(projectPaths.values.joined())
+            for (id, paths) in projectPaths {
+                if let name = legacyProjects?[id]?["name"] as? String, !name.isEmpty {
+                    for path in paths { index.projectNames[path, default: []].insert(name) }
+                }
+            }
         } else {
             index.registered = Set((desktopState["electron-saved-workspace-roots"] as? [String] ?? []).compactMap(IndexedPath.root))
         }
@@ -269,9 +315,13 @@ enum CodexSource {
                 if rootColumns.isSuperset(of: ["project_id", "path"]), try db.columns("projects").contains("id") {
                     var paths: [String: [String]] = [:]
                     let order = rootColumns.contains("position") ? " ORDER BY r.position" : ""
-                    try db.rows("SELECT r.project_id, r.path FROM project_roots AS r JOIN projects AS p ON p.id = r.project_id" + order) { row in
+                    let name = try db.columns("projects").contains("name") ? "p.name" : "''"
+                    index.projectNames.removeAll()
+                    try db.rows("SELECT r.project_id, r.path, \(name) FROM project_roots AS r JOIN projects AS p ON p.id = r.project_id" + order) { row in
                         if let path = IndexedPath.root(row.string(1)) {
                             paths[row.string(0), default: []].append(path)
+                            index.projectIDs[path, default: []].insert(row.string(0))
+                            if !row.string(2).isEmpty { index.projectNames[path, default: []].insert(row.string(2)) }
                         }
                     }
                     hasProjectRegistry = true
@@ -296,11 +346,12 @@ enum CodexSource {
                     }
                     let roots = isProjectless ? [] : sessionRoots(uuid, project: r.string(9), cwd: cwd)
                     if !exists { missingRollouts[uuid] = index.sessions.count }
-                    index.sessions.append(Session(agent: .codex, uuid: uuid, title: titleOrFallback(r.string(1)),
+                    index.sessions.append(identity(Session(agent: .codex, uuid: uuid, title: titleOrFallback(r.string(1)),
                         roots: roots, created: date(r.number(3)), updated: date(r.number(4)), archived: r.number(6) != 0,
                         isChild: r.string(8) == "subagent" || r.string(7).contains("\"subagent\""),
                         isSideChat: isSideChat, projectID: nil, sourceFile: file, isProjectless: isProjectless,
-                        isHeadlessExec: r.string(7) == "exec", isCodexCLI: r.string(7) == "cli"))
+                        isHeadlessExec: r.string(7) == "exec", isCodexCLI: r.string(7) == "cli"),
+                        cwd: cwd, project: r.string(9), source: r.string(7), row: r))
                 }
                 index.available = true
             } catch {
@@ -351,13 +402,13 @@ enum CodexSource {
                     let isProjectless = state == nil && isChat(id, cwd: cwd, project: project,
                                                                kind: meta["thread_source"] as? String ?? "") { meta }
                     let roots = isProjectless || (state != nil && projectless.contains(id)) ? [] : sessionRoots(id, project: project, cwd: cwd)
-                    index.sessions.append(Session(agent: .codex, uuid: id, title: titleOrFallback(titles[id] ?? ""),
+                    index.sessions.append(identity(Session(agent: .codex, uuid: id, title: titleOrFallback(titles[id] ?? ""),
                         roots: roots, created: created, updated: modified ?? created ?? .distantPast,
                         archived: dir == "archived_sessions",
                         isChild: meta["thread_source"] as? String == "subagent" || meta["source"] is [String: Any],
                         isSideChat: meta["attached_thread"] as? Bool == true, projectID: nil, sourceFile: file,
                         isProjectless: isProjectless, isHeadlessExec: meta["source"] as? String == "exec",
-                        isCodexCLI: meta["source"] as? String == "cli"))
+                        isCodexCLI: meta["source"] as? String == "cli"), cwd: cwd, project: project, source: meta["source"]))
                 } catch { index.reportUnreadableRecords() }
             }
             if traversalFailed { index.reportUnreadableRecords() }
@@ -366,7 +417,9 @@ enum CodexSource {
     }
 
     private static func date(_ seconds: Int64) -> Date { Date(timeIntervalSince1970: TimeInterval(seconds)) }
-    private static func titleOrFallback(_ title: String) -> String { title.isEmpty ? "Untitled session" : title }
+    private static func titleOrFallback(_ title: String) -> String {
+        title.isEmpty ? Session.untitledTitle : EnsemblePrompt.sessionTitle(title)
+    }
 
     private static func readTitles(_ url: URL) -> [String: String] {
         var titles: [String: String] = [:]
@@ -513,6 +566,25 @@ enum CodexSource {
         try transcript(in: session, turn: nil, answer: nil).messages
     }
 
+    /// Live JSONL files support a direct seek. For an archived transcript
+    /// the same offsets refer to the stream after decompression.
+    static func record(in file: URL, at offset: Int64) throws -> Data? {
+        var cursor: Int64 = 0
+        var result: Data?
+        try readLines(file, prepare: { fd in
+            cursor = lseek(fd, offset, SEEK_SET)
+        }) { line in
+            guard cursor >= 0, !Task.isCancelled else { return false }
+            if cursor == offset {
+                result = line
+                return false
+            }
+            cursor += Int64(line.count)
+            return cursor <= offset
+        }
+        return result
+    }
+
     static func recordedInterruption(in session: Session, turn: String) throws -> Bool {
         try recordedLifecycleEvent("turn_aborted", in: session, turn: turn)
     }
@@ -536,14 +608,111 @@ enum CodexSource {
         return found
     }
 
-    static func transcript(in session: Session, turn: String?, answer: String?, forSearch: Bool = false) throws -> (messages: [Message], reply: Message?) {
+    /// Keep the same text for plain messages. Render only embedded HTML
+    /// explicitly carried by an assistant message, never a path or a tool result.
+    private static func messageText(_ blocks: [[String: Any]], assistant: Bool) -> String {
+        blocks.compactMap { block -> String? in
+            guard let kind = block["type"] as? String else { return nil }
+            if kind == "text" || kind == "output_text" || kind == "input_text" {
+                return block["text"] as? String
+            }
+            guard assistant, ["output_html", "html", "intelligence_ui", "intelligence-ui"].contains(kind),
+                  let html = block["html"] as? String ?? block["text"] as? String, !html.isEmpty else { return nil }
+            guard html.utf8.count <= 256 * 1024 else { return html }
+            var maximum = 2, run = 0
+            for byte in html.utf8 {
+                run = byte == 96 ? run + 1 : 0
+                maximum = max(maximum, run)
+            }
+            let fence = String(repeating: "\u{60}", count: maximum + 1)
+            return "\n\(fence)html\n\(html)\n\(fence)\n"
+        }.joined(separator: "\n")
+    }
+
+    /// Some clients only store the mode on task_started. Keep it paired with
+    /// its turn and never infer settings from a message or tool output.
+    private struct TurnSettings {
+        private var startID: String?
+        private var startMode: String?
+        private var value = RecordedReplySettings()
+        private var pending: [Data] = []
+        private var bytes = 0
+
+        mutating func read(_ line: Data) {
+            guard line.count <= 1_048_576 else { return }
+            let header = line.prefix(2048)
+            guard header.containsMarker("\"turn_context\"") || header.containsMarker("\"task_started\"") else { return }
+            // Resolve only the newest turn in a small batch. Copy the slice
+            // so the streaming JSONL buffer remains reusable across reads.
+            if pending.count == 32 || bytes + line.count > 256 * 1024 { resolve() }
+            pending.append(line.withUnsafeBytes { Data($0) })
+            bytes += line.count
+        }
+
+        @discardableResult mutating func resolve() -> RecordedReplySettings {
+            var context: NSDictionary?
+            for line in pending.reversed() {
+                guard let record = try? JSONSerialization.jsonObject(with: line) as? NSDictionary,
+                      let payload = record["payload"] as? NSDictionary else { continue }
+                if record["type"] as? String == "event_msg", payload["type"] as? String == "task_started" {
+                    startID = payload["turn_id"] as? String
+                    startMode = payload["collaboration_mode_kind"] as? String
+                    value = RecordedReplySettings(mode: startMode)
+                    break
+                }
+                if context == nil, record["type"] as? String == "turn_context" { context = payload }
+            }
+            if let payload = context {
+                let id = payload["turn_id"] as? String
+                let collaboration = payload["collaboration_mode"] as? NSDictionary
+                let settings = collaboration?["settings"] as? NSDictionary
+                let mode = collaboration?["mode"] as? String ?? payload["collaboration_mode_kind"] as? String
+                value = RecordedReplySettings(
+                    model: payload["model"] as? String ?? settings?["model"] as? String,
+                    effort: payload["effort"] as? String ?? payload["reasoning_effort"] as? String
+                        ?? settings?["reasoning_effort"] as? String,
+                    mode: mode ?? (id != nil && id == startID ? startMode : nil),
+                    speed: payload["service_tier"] as? String ?? settings?["service_tier"] as? String)
+            }
+            pending.removeAll(keepingCapacity: true)
+            bytes = 0
+            return value
+        }
+    }
+
+    // Compaction records can embed megabytes of previous "message" items.
+    // Match only a known outer JSONL header. Nonstandard key order and any
+    // unfamiliar record still go through the normal message decoder below.
+    private static let nonChatHeader = try? NSRegularExpression(pattern: #"""
+        (?x) ^\{ (?:"timestamp":"[0-9T.:Z+-]+",)? (?:"ordinal":[0-9]+,)?
+        "type":(?:
+            "compacted"
+          | "response_item","payload":\{"type":"(?:reasoning|(?:custom_tool|function)_call(?:_output)?)"
+          | "event_msg","payload":\{"type":"(?:item_started|item_completed|token_count)"
+        )
+        """#)
+
+    private static func isLargeNonChatRecord(_ line: Data) -> Bool {
+        guard line.count >= 8 * 1024, let nonChatHeader else { return false }
+        let header = String(decoding: line.prefix(256), as: UTF8.self)
+        return nonChatHeader.firstMatch(in: header, range: NSRange(header.startIndex..., in: header)) != nil
+    }
+
+    static func transcript(in session: Session, turn: String?, answer: String?, forSearch: Bool = false,
+                           includeSettings: Bool = false) throws -> (messages: [Message], reply: Message?, settings: RecordedReplySettings) {
         let clock = forSearch ? TimestampReader() : nil
+        var settings = TurnSettings()
+        var annotations = ResponseAnnotations.Reader()
         var active: String?
         var reply: Message?
         var messages: [Message] = []
         var lastWasItem: Bool?
+        var offset: Int64 = 0
         try readLines(session.sourceFile) { line in
-            if forSearch && Task.isCancelled { return false }
+            defer { offset += Int64(line.count) }
+            if (forSearch || includeSettings) && Task.isCancelled { return false }
+            if isLargeNonChatRecord(line) { return true }
+            if includeSettings { settings.read(line) }
             // Every supported chat record contains "message". Skip long tool
             // outputs in one pass, but still inspect turn boundaries for handoffs.
             guard turn != nil || line.containsMarker("message") else { return true }
@@ -557,36 +726,46 @@ enum CodexSource {
             if isBoundary, obj["type"] as? String == "turn_context" || payload["type"] as? String == "task_started",
                let id = payload["turn_id"] as? String { active = id }
             guard let type = payload["type"] as? String else { return true }
-            let text: String, isUser: Bool, fromItem: Bool
+            let text: String, isUser: Bool, fromItem: Bool, images: Int
             if obj["type"] as? String == "response_item", type == "message",
                let role = payload["role"] as? String, ["user", "assistant"].contains(role),
                let content = payload["content"] as? [[String: Any]] {
-                text = content.compactMap { block -> String? in
-                    guard let kind = block["type"] as? String, ["input_text", "output_text", "text"].contains(kind) else { return nil }
-                    return block["text"] as? String
-                }.joined(separator: "\n")
                 isUser = role == "user"
+                text = messageText(content, assistant: !isUser)
                 fromItem = true
                 if isUser && (text.hasPrefix("<environment_context>") || text.hasPrefix("# AGENTS.md instructions") || text.hasPrefix("<subagent_notification>")) { return true }
+                images = isUser ? content.lazy.filter { $0["type"] as? String == "input_image" }.count : 0
             } else if obj["type"] as? String == "event_msg", ["user_message", "agent_message"].contains(type),
                       let body = payload["message"] as? String {
                 text = body
                 isUser = type == "user_message"
                 fromItem = false
+                images = isUser ? (payload["images"] as? [String])?.count ?? 0 : 0
             } else { return true }
-            guard !text.isEmpty else { return true }
+            guard !text.isEmpty || images > 0 else { return true }
+            let record = includeSettings && images > 0
+                ? MessageAttachment.Record(file: session.sourceFile, offset: offset, line: line,
+                                           singleImage: images == 1 ? MessageAttachment.images(in: payload).first : nil) : nil
             if let origin = lastWasItem, origin != fromItem, let last = messages.last, last.isUser == isUser && last.text == text {
+                if images > 0, includeSettings || forSearch,
+                   fromItem || last.annotations?.attachments.contains(where: { $0.record != nil }) != true {
+                    messages[messages.count - 1].annotations = annotations.read(text, isUser: true, imageCount: images, record: record)
+                }
                 lastWasItem = nil
                 return true
             }
             var message = Message(id: messages.count, isUser: isUser, text: text)
+            if includeSettings || forSearch {
+                message.annotations = annotations.read(text, isUser: isUser, imageCount: images, record: record)
+            }
             if let clock, let stamp = obj["timestamp"] as? String { message.timestamp = clock.read(stamp) }
             messages.append(message)
             if let turn, active == turn, !isUser, text == answer { reply = messages.last }
             lastWasItem = fromItem
             return true
         }
-        return (messages, reply)
+        if includeSettings { try Task.checkCancellation() }
+        return (messages, reply, settings.resolve())
     }
 }
 
@@ -628,6 +807,8 @@ extension CodexSource {
                     message = payload["message"] as? String
                 } else {
                     guard payload["role"] as? String == "assistant" else { return true }
+                    // Timeline entries use visible assistant output only. Input
+                    // blocks and embedded documents are not completed work.
                     message = (payload["content"] as? [[String: Any]])?.compactMap {
                         ["output_text", "text"].contains($0["type"] as? String ?? "") ? $0["text"] as? String : nil
                     }.joined(separator: "\n")

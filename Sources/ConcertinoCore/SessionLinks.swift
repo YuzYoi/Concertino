@@ -47,10 +47,15 @@ public enum SessionLinks {
 
     // Recheck under the same lock as unlink, immediately before handing off a new
     // prompt. Never hold this lock while waiting for a response or an idle chat.
-    static func dispatch<T>(from owner: String, to target: String?, _ submit: () throws -> T) throws -> T {
+    static func canSendToAntigravity(from source: Session, to target: String) -> Bool {
+        if source.agent == .antigravity { return source.uuid == target }
+        return pairs(in: preferences).contains(SessionPair(source.id, "antigravity/" + target))
+    }
+
+    static func dispatch<T>(from source: Session, to target: String?, _ submit: () throws -> T) throws -> T {
         guard let target else { return try submit() }
         return try withLock(at: supportDirectory) {
-            guard pairs(in: preferences).contains(SessionPair("codex/" + owner, "antigravity/" + target)) else {
+            guard canSendToAntigravity(from: source, to: target) else {
                 throw SourceError.unavailable("The conversation is no longer linked to this caller.")
             }
             return try submit()
@@ -152,11 +157,29 @@ public enum SessionLinkHook {
         if let callerDirectory {
             let directory = agent == .codex ? callerDirectory : callerDirectory.appendingPathComponent("antigravity")
             let key = try AntigravityWorkflow.hookContext(uuid: uuid, in: directory)
+            if agent == .codex {
+                try EnsembleCommand.updateConfirmationMode(uuid: uuid, event: event, callers: callerDirectory)
+            }
             let target = agent == .codex ? "Antigravity" : "Codex"
+            let command = EnsembleCommand.offer(client: agent, uuid: uuid, event: event, callers: callerDirectory,
+                                                enabled: allowProposals)
             let proposal = AutoHandoffs(in: preferences).opportunity(agent: agent, owner: uuid, event: event,
-                                                                     contexts: callerDirectory, enabled: allowProposals)
+                                                                     contexts: callerDirectory, enabled: allowProposals && command == nil)
             identity = "Your Concertino session is \(uri). For user-requested \(target) turns, use caller_context \(key)."
-                + "\n" + IndependentReview.guidance(for: agent, proposal: proposal)
+            if command?.isConfirmation == true {
+                identity? += """
+                \nThis is an Ensemble confirmation. Use advance_ensemble next only on the prior pending handle and role in this conversation. The tool verifies consent. Never start a new run or use a separate sender. If there is no pending plan, stop.
+                """
+            } else if let command {
+                identity? += """
+                \nThis conversation is the Designer for Concertino Ensemble. Do not open an app or create another Designer.
+                Before starting, briefly tell the user in their language that the client may ask for tool access first. Only the user can grant it. Tool access never approves the plan. Never change global approval settings.
+                If there is no task, ask for one here. Otherwise call start_ensemble once with this caller_context, request_id \(command.requestID), the exact text after the skill mention or command as goal, and your plan. Use only necessary roles, one line each, e.g. "- [Worker] …" and "- [QC after Worker] …". Keep private context out.
+                Follow advance_ensemble next for each role. Do local steps in this chat and report them. Poll peer steps with the same handle and role. Never authorize yourself or send a separate turn. Stop on refusal or failure. Use finish for your synthesis and give the result here.
+                """
+            } else {
+                identity? += "\n" + IndependentReview.guidance(for: agent, proposal: proposal)
+            }
             if recordWork {
                 identity? += "\nIf record_work_summary is available, use this caller_context once for a meaningful milestone in this chat. Write a short topic and one factual sentence in the user's language. Reserve completed for concrete outcomes. Skip routine updates, private details and read-only reviews."
             }

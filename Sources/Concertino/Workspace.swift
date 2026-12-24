@@ -19,7 +19,7 @@ enum WorkspaceSurface: String, CaseIterable {
 
 /// Preferences contain explicit choices only. Unchanged rows follow the local setup.
 enum WorkspaceItem: Hashable {
-    case agent(Agent), projects, chats, handoffs, linked, activity, insights
+    case agent(Agent), projects, chats, activity, insights
     case network
 
     var key: String {
@@ -30,8 +30,6 @@ enum WorkspaceItem: Hashable {
         case .chats: "chats"
         case .activity: "activity"
         case .insights: "insights"
-        case .handoffs: "handoffs"
-        case .linked: "linked"
         }
     }
 
@@ -43,8 +41,6 @@ enum WorkspaceItem: Hashable {
         case .chats: lang.text("Standalone")
         case .activity: lang.text("Token activity")
         case .insights: lang.text("Insights")
-        case .handoffs: lang.text("Handoffs")
-        case .linked: lang.text("Linked sessions")
         }
     }
 
@@ -52,8 +48,8 @@ enum WorkspaceItem: Hashable {
         switch self {
         case .network: WorkspaceSurface.allCases
         case .chats: [.sidebar]
-        case .insights: preferences.recordedApps.isEmpty ? [.sidebar] : [.sidebar, .overview]
-        case .handoffs, .activity, .linked: [.overview]
+        case .insights: preferences.hasTimeSources ? [.sidebar, .overview] : [.sidebar]
+        case .activity: [.overview]
         case .agent, .projects: [.sidebar, .overview]
         }
     }
@@ -88,7 +84,10 @@ struct WorkspacePreferences: Equatable, Codable {
     private var visibility: [String: Bool] = [:]
     var disabledAgents: Set<Agent> = []
     var recordedApps: Set<PersonalApp> = []
+    var recordAllApps = false
+    var hasTimeSources: Bool { recordAllApps || !recordedApps.isEmpty }
     var vpn = VPNPreferences()
+    var keepTrafficHistory = true
 
     var enabledAgents: Set<Agent> { Set(Agent.allCases).subtracting(disabledAgents) }
 
@@ -100,6 +99,8 @@ struct WorkspacePreferences: Equatable, Codable {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         visibility = (try? fields.decode([String: Bool].self, forKey: .visibility)) ?? [:]
         // Retired placements must not override the surviving sidebar and card choices.
+        visibility.removeValue(forKey: "overview.handoffs")
+        visibility.removeValue(forKey: "overview.linked")
         visibility.removeValue(forKey: "overview.insights")
         visibility.removeValue(forKey: "sidebar.appActivity")
         // A visible legacy card keeps Network available. Never resume a hidden IP lookup.
@@ -120,7 +121,11 @@ struct WorkspacePreferences: Equatable, Codable {
         }
         let apps = (try? fields.decode([String].self, forKey: .recordedApps)) ?? []
         recordedApps = Set(apps.compactMap(PersonalApp.init(rawValue:)))
+        recordAllApps = (try? fields.decode(Bool.self, forKey: .recordAllApps)) ?? false
         vpn = (try? fields.decode(VPNPreferences.self, forKey: .vpn)) ?? VPNPreferences(source: .system)
+        if fields.contains(.keepTrafficHistory) {
+            keepTrafficHistory = (try? fields.decode(Bool.self, forKey: .keepTrafficHistory)) ?? false
+        }
     }
 
     static func load(from defaults: UserDefaults) -> Self {
@@ -183,10 +188,9 @@ struct WorkspaceLayout {
 
     var items: [WorkspaceItem] {
         var result = agents.map(WorkspaceItem.agent)
-        if !agents.isEmpty || !preferences.recordedApps.isEmpty { result.append(.insights) }
+        if !agents.isEmpty || preferences.hasTimeSources { result.append(.insights) }
         result.append(.network)
         if !agents.isEmpty { result += [.projects, .chats, .activity] }
-        if agents.count > 1 { result += [.handoffs, .linked] }
         return result
     }
 
@@ -194,9 +198,8 @@ struct WorkspaceLayout {
         guard item.surfaces(in: preferences).contains(surface) else { return false }
         switch item {
         case .agent(let agent): guard agents.contains(agent) else { return false }
-        case .insights: guard !agents.isEmpty || !preferences.recordedApps.isEmpty else { return false }
+        case .insights: guard !agents.isEmpty || preferences.hasTimeSources else { return false }
         case .projects, .chats, .activity: guard !agents.isEmpty else { return false }
-        case .handoffs, .linked: guard agents.count > 1 else { return false }
         case .network: break
         }
         if let explicit = preferences.choice(item, on: surface) { return explicit }
@@ -213,7 +216,7 @@ struct WorkspaceLayout {
         case .overview, nil: return true
         case .profile(let agent): item = .agent(agent)
         case .insights: item = .insights
-        case .project: item = .projects
+        case .project, .ensemble: item = .projects
         case .chats: item = .chats
         case .network:
             if preferences.showNetworkMenu { return true }

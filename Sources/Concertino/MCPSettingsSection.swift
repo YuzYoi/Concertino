@@ -51,6 +51,7 @@ private struct MCPClientRow: View {
     @ViewState private var antigravityHook: AntigravityHookStatus?
     @ViewState private var state: MCPRegistrationState?
     @ViewState private var activity = MCPConnection.Activity.inactive
+    @ViewState private var projectActivity = MCPConnection.Activity.inactive
     @ViewState private var configuring = false
     @ViewState private var error: String?
     @ViewState private var alert: ConfigurationError?
@@ -79,6 +80,9 @@ private struct MCPClientRow: View {
         guard state == .ready else {
             if state == .disabled { return ("Disabled", "Concertino MCP is disabled in the %@ configuration.", .secondary) }
             return nil
+        }
+        if projectActivity == .current && (activity == .otherBuild || activity == .mixed) {
+            return ("Reconnect for new tools", "Projects are connected. Reconnect %@ to use Ensemble and local commands in a chat.", .orange)
         }
         switch activity {
         case .inactive:
@@ -124,7 +128,7 @@ private struct MCPClientRow: View {
 
     var body: some View {
         HStack(spacing: 9) {
-            AgentIcon(agent: agent).frame(width: 18)
+            RailGlyph(icon: .agent(agent))
             Text(verbatim: agent.name).lineLimit(1)
             Spacer()
             if let status = connectionStatus {
@@ -166,6 +170,7 @@ private struct MCPClientRow: View {
                 let snapshot = await MCPSettingsReader.shared.snapshot(for: agent, recheck: recheck)
                 guard !Task.isCancelled else { return }
                 activity = snapshot.activity
+                projectActivity = snapshot.projectActivity
                 switch snapshot.registration {
                 case let .success(value):
                     state = value

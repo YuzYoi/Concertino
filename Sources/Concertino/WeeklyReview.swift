@@ -45,9 +45,9 @@ struct WeeklyReview: View {
     }
 
     private func header(_ project: UsageProject) -> some View {
-        HStack(spacing: 9) {
-            Image(systemName: project == .chats ? "bubble.left.and.bubble.right" : "folder")
-                .foregroundStyle(.secondary).frame(width: 16)
+        HStack(spacing: RailGlyph.labelSpacing) {
+            RailGlyph(icon: .symbol(project == .chats ? "bubble.left.and.bubble.right" : "folder"))
+                .foregroundStyle(.secondary)
             Text(verbatim: store.insightTitle(project, in: lang))
                 .font(.system(size: 15, weight: .medium)).lineLimit(1).truncationMode(.middle)
         }.accessibilityAddTraits(.isHeader).padding(.top, 19).padding(.bottom, 6)

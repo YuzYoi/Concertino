@@ -27,6 +27,7 @@ struct TranscriptVersion: Equatable, Sendable {
     private let wal: Stamp?
     private let created: Date?
     private let project: String?
+    private let parent: String?
     var lastWrite: Date {
         Date(timeIntervalSince1970: TimeInterval(max(file.modified, wal?.modified ?? 0)) + 1)
     }
@@ -39,6 +40,7 @@ struct TranscriptVersion: Equatable, Sendable {
         file = Stamp(info)
         created = session.created
         project = session.projectID
+        parent = sqlite && session.isChild ? session.parentSessionID : nil
         if sqlite {
             guard stat(path + "-journal", &info) != 0, errno == ENOENT else { return nil }
             if stat(path + "-wal", &info) == 0 {
@@ -57,10 +59,17 @@ struct TranscriptVersion: Equatable, Sendable {
 /// Check the file itself, not just the timestamp reported by a session index.
 public struct TranscriptSnapshot: Sendable {
     public let messages: [Message]
+    public let replySettings: RecordedReplySettings
     public let sourceFile: URL
     public let byteCost: Int
     private let sessionID: String
     private let version: TranscriptVersion?
+
+    /// Two reads are interchangeable only when both finished on a stable
+    /// revision. A missing version must always refresh the reader.
+    public func isSameRevision(as other: Self) -> Bool {
+        version != nil && version == other.version && sessionID == other.sessionID && sourceFile == other.sourceFile
+    }
 
     public static func load(_ session: Session, cached: Self? = nil) throws -> Self {
         let start = TranscriptVersion(session)
@@ -68,10 +77,18 @@ public struct TranscriptSnapshot: Sendable {
            cached.version == start {
             return cached
         }
-        let messages = try LocalIndex.messages(for: session)
+        let messages: [Message], settings: RecordedReplySettings
+        switch session.agent {
+        case .codex:
+            let transcript = try CodexSource.transcript(in: session, turn: nil, answer: nil, includeSettings: true)
+            (messages, settings) = (transcript.messages, transcript.settings)
+        case .antigravity:
+            let transcript = try AntigravitySource.transcript(in: session, includeSettings: true, includeAssignments: true)
+            (messages, settings) = (transcript.messages, transcript.settings)
+        }
         let stable = start != nil && start == TranscriptVersion(session)
-        let cost = messages.reduce(messages.count * MemoryLayout<Message>.stride) { $0 + $1.text.utf8.count }
-        return Self(messages: messages, sourceFile: session.sourceFile, byteCost: cost,
+        let cost = messages.reduce(messages.count * MemoryLayout<Message>.stride) { $0 + $1.storageBytes }
+        return Self(messages: messages, replySettings: settings, sourceFile: session.sourceFile, byteCost: cost,
                     sessionID: session.id, version: stable ? start : nil)
     }
 }

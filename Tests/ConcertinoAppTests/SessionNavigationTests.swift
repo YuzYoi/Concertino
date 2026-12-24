@@ -112,46 +112,219 @@ import SwiftUI
     }
 
     private static func checkInitialWindowSize() throws {
-        let reference = NSSize(width: 963, height: 799)
-        let minimum = DesignTokens.minimumWindowSize
-        try expect(DesignTokens.initialWindowSize(in: nil) == reference,
-                   "Use the reference size when AppKit hasn't selected a display")
-        try expect(DesignTokens.initialWindowSize(in: NSSize(width: 1512, height: 949)) == reference,
-                   "Match the reference window on its original display")
+        let minimum = NSSize(width: 970, height: 880)
+        try expect(DesignTokens.minimumWindowSize == minimum &&
+                   DesignTokens.initialWindowSize(in: nil) == minimum &&
+                   DesignTokens.initialWindowSize(in: NSSize(width: 1512, height: 949)) == minimum,
+                   "Start at the agreed main window size on the reference display")
         for screen in [NSSize(width: 1280, height: 700), NSSize(width: 1512, height: 949),
-                       NSSize(width: 1920, height: 1060), NSSize(width: 1024, height: 1420)] {
+                       NSSize(width: 1920, height: 1060), NSSize(width: 1024, height: 1420),
+                       NSSize(width: 704, height: 800), NSSize(width: 2560, height: 1440)] {
             let size = DesignTokens.initialWindowSize(in: screen)
-            try expect(size.width >= minimum.width && size.height >= minimum.height &&
+            let floor = DesignTokens.windowMinimum(in: screen)
+            try expect(floor.width == min(minimum.width, screen.width) && floor.height == min(minimum.height, screen.height)
+                       && size.width >= floor.width && size.height >= floor.height &&
                        size.width <= screen.width && size.height <= screen.height,
-                       "Fit the first window within the visible screen")
-            try expect(abs(size.width - size.height * reference.width / reference.height) <= 0.5,
-                       "Keep the reference proportions on both portrait and landscape displays")
+                       "The minimum can only shrink to fit the visible screen")
+            let visible = CGRect(origin: CGPoint(x: -screen.width, y: 42), size: screen)
+            let old = CGRect(x: -350, y: 8, width: 640, height: 480)
+            let restored = DesignTokens.restoredWindowFrame(old, in: visible)
+            try expect(restored.size == floor && visible.contains(restored),
+                       "Restore an old small frame on the same screen without clipping its bottom or right edge")
+            if size.width > minimum.width {
+                try expect(abs(size.width - size.height * minimum.width / minimum.height) <= 1,
+                           "Larger first launches should retain their proportions")
+            }
         }
+        let larger = CGRect(x: 42, y: 50, width: 1234, height: 906)
+        try expect(DesignTokens.restoredWindowFrame(larger, in: CGRect(x: 0, y: 0, width: 1512, height: 980)) == larger,
+                   "A larger window should not return to its minimum on reopen")
         let large = DesignTokens.initialWindowSize(in: NSSize(width: 2560, height: 1440))
-        try expect(large.width > reference.width && large.height > reference.height,
-                   "The reference dimensions must not cap larger windows")
-        let short = DesignTokens.initialWindowSize(in: NSSize(width: 1024, height: 600))
-        try expect(short.width == minimum.width && short.height == 600,
-                   "On short screens prioritize the minimum width and keep the bottom edge reachable")
+        try expect(large.width > minimum.width && large.height > minimum.height, "Scale up on larger displays")
+        let window = NSWindow(contentRect: larger, styleMask: [.titled, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        let host = NSHostingController(rootView: Color.clear)
+        window.installLibraryContent(host)
+        let area = CGRect(x: 0, y: 0, width: 1512, height: 949)
+        let smallest = CGRect(origin: CGPoint(x: 24, y: 30), size: minimum)
+        window.setFrame(smallest, display: false)
+        for hasToolbar in [true, false, true] {
+            if !hasToolbar { window.toolbar = nil }
+            window.applyLibraryMinimum(in: area, restoringToolbar: hasToolbar)
+            window.contentView?.superview?.layoutSubtreeIfNeeded()
+            try expect(window.minSize == minimum && window.contentMinSize == minimum && window.frame == smallest
+                       && (window.toolbar != nil) == hasToolbar,
+                       "Restoring the title bar after full screen must not add extra height")
+        }
+        let short = CGRect(x: -1024, y: 25, width: 1024, height: 600)
+        window.applyLibraryMinimum(in: short)
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
+        try expect(window.minSize == NSSize(width: 970, height: 600) && short.contains(window.frame)
+                   && host.view.frame == window.contentView?.bounds,
+                   "Small displays must keep the bottom edge accessible")
+        window.applyLibraryMinimum(in: area)
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
+        try expect(window.minSize == minimum && window.frame.height >= minimum.height
+                   && host.view.frame == window.contentView?.bounds,
+                   "Hosted content must restore the regular minimum after leaving a short screen")
+        try checkPageHeader()
+    }
+
+    private static func checkPageHeader() throws {
+        let inset = DetailLayout.pageInset * 2
+        let compactWidth = 640 - DesignTokens.railExpandedWidth - 1 - inset
+        for language in AppLanguage.allCases {
+            for loading in [false, true] {
+                func header(_ width: CGFloat) -> CGFloat {
+                    let tabs: [InsightTab] = [.statistics, .timeline, .weekly]
+                    let sample = DetailPageHeader {
+                        HStack(spacing: 8) {
+                            DetailPageTitle(title: language.text("Insights"), symbol: InsightsView.symbol)
+                            DetailLoadingIndicator(active: loading)
+                        }
+                        DetailPageTabs(selection: .constant(.statistics), modes: tabs, label: language.text("Insights")) {
+                            language.text($0.rawValue)
+                        }
+                    }.frame(width: width).environment(\.appLanguage, language)
+                    return NSHostingView(rootView: sample).fittingSize.height
+                }
+                let compact = header(compactWidth)
+                try expect(header(700) == DetailLayout.pageTitleHeight &&
+                           (language != .english || compact >= 2 * DetailLayout.pageTitleHeight),
+                           "A long tab picker should wrap without clipping the title or reserving another row on wide screens")
+            }
+        }
+    }
+
+    private static func checkWideLayout() throws {
+        let reader = LibraryView.Page.session("s", depth: 1)
+        let dashboard = LibraryView.Page.root(.overview)
+        try expect(!LibraryView.Page.root(.ensemble("/A")).isReader && !dashboard.isReader &&
+                   LibraryView.Page.root(.project("/A")).isReader &&
+                   LibraryView.Page.root(.chats).isReader && reader.isReader,
+                   "The top bar must use the width of its current page")
+        for pixel: CGFloat in [0.5, 1] {
+            for width: CGFloat in [970, 1244, 1245, 1300, 1301, 1512, 1920, 2560, 3440] {
+                for rail in [DesignTokens.railCompactWidth, DesignTokens.railExpandedWidth, 340] {
+                    let pane = LibraryColumns(windowWidth: width, rail: rail, pixel: pixel, expanded: 340)
+                    let inset = DetailLayout.readerInset(in: pane.detailWidth)
+                    let transcript = pane.detailWidth - 2 * inset
+                    try expect(inset >= DetailLayout.pageInset && transcript >= pane.detailWidth * 0.8 &&
+                               (pane.detailWidth > 900 || inset == DetailLayout.pageInset),
+                               "Wide sessions should use the pane while compact sessions keep normal page margins")
+                    for page in [reader, dashboard] {
+                        let used = page.isReader ? transcript + 2 * DetailLayout.pageInset : pane.dashboardPageWidth
+                        let margin = pane.gutter(for: page)
+                        try expect(margin.truncatingRemainder(dividingBy: pixel) == 0 &&
+                                   abs(used + 2 * margin - pane.detailWidth) <= pixel,
+                                   "Center the page within the space remaining beside the sidebar")
+                        let toggle = pane.toggleLeading(fullScreen: false)
+                        let origin = pane.titleLeading(back: false, toggleLeading: toggle, gutter: margin)
+                        let afterToggle = toggle + DesignTokens.iconButtonSize + 12 - pane.railWidth - pixel
+                        try expect(origin == max(afterToggle, margin + DetailLayout.pageInset),
+                                   "The toolbar title must line up with the card edge and clear the sidebar control")
+                    }
+                }
+            }
+        }
+        let short = DetailLayout(viewport: CGSize(width: 2560, height: 880))
+        let tall = DetailLayout(viewport: CGSize(width: 1920, height: 1080))
+        try expect(short == DetailLayout.defaultValue && tall.gap > short.gap &&
+                   tall == DetailLayout(viewport: CGSize(width: 3440, height: 1440)),
+                   "Only expand spacing when both dimensions allow, and cap the increase on larger screens")
+        for (window, cap) in [(1512, 1080), (1920, 1200), (2560, 1240)] {
+            let open = LibraryColumns(windowWidth: CGFloat(window), rail: 220, pixel: 0.5)
+            let closed = LibraryColumns(windowWidth: CGFloat(window), rail: 54, pixel: 0.5)
+            try expect(open.dashboardPageWidth == CGFloat(cap) + 2 * DetailLayout.pageInset &&
+                       open.dashboardPageWidth == closed.dashboardPageWidth,
+                       "Keep a wide dashboard stable when toggling the sidebar")
+            let openReader = open.detailWidth - 2 * DetailLayout.readerInset(in: open.detailWidth)
+            let closedReader = closed.detailWidth - 2 * DetailLayout.readerInset(in: closed.detailWidth)
+            try expect(openReader > CGFloat(cap) && closedReader > openReader,
+                       "The session toolbar and reply editor must gain space when the sidebar closes")
+        }
+        var previousMeasure: CGFloat = 0
+        var previousIncrease: CGFloat = 0
+        for window in stride(from: CGFloat(970), through: 3440, by: 1) {
+            let pane = window - DesignTokens.railExpandedWidth - 0.5
+            let measure = pane - 2 * DetailLayout.readerInset(in: pane)
+            let increase = TranscriptTypography(windowWidth: window).increase
+            try expect(measure > previousMeasure && (0...0.25).contains(increase - previousIncrease),
+                       "A one-point resize must not narrow the reader or make its text jump by a full point")
+            previousMeasure = measure
+            previousIncrease = increase
+        }
+        for width: CGFloat in [970, 1023.5, 1024, 1080, 1128, 1288] {
+            let layout = EnsembleLayout(width: width, gap: tall.gap)
+            let space = layout.sideBySide ? (layout.settingsWidth ?? 0) + tall.gap : 0
+            try expect(layout.sideBySide == (width >= 1024) && layout.workWidth >= 640 &&
+                       layout.workWidth + space == width,
+                       "Splitting preferences must preserve enough width for the editor and task cards")
+        }
     }
 
     private static func checkColumns() throws {
+        let iconBox = CGRect(x: 0, y: 0, width: 18, height: 18)
+        for step in 0...10 {
+            let fraction = CGFloat(step) / 10
+            let folder = ProjectFolderOutline(opening: fraction)
+            let outline = folder.path(in: iconBox).strokedPath(ProjectFolderOutline.stroke)
+            let bounds = outline.cgPath.boundingBoxOfPath
+            try expect(abs(bounds.midX - iconBox.midX) < 0.01 && abs(bounds.midY - iconBox.midY) < 0.01 &&
+                       iconBox.contains(bounds),
+                       "Opening the folder shifted its optical center or clipped its stroke")
+            let gap = stride(from: CGFloat(5.5), through: 8 - 1.25 * fraction, by: 0.25)
+            try expect(gap.allSatisfy { !outline.contains(CGPoint(x: 11, y: $0)) },
+                       "The project folder shoulder and front edge are too close at sidebar size")
+        }
+        for selected in [false, true] {
+            for presented in [false, true] {
+                let project = NSHostingView(rootView: RailIconButton(icon: .symbol("folder"), label: "Projects",
+                                                                    selected: selected, presented: presented) {})
+                try expect(project.fittingSize == CGSize(width: 36, height: 32),
+                           "Showing a project menu must preserve the full rail hit target")
+            }
+        }
+        let paths = ["A", "B", "C", "D"]
+        try expect(ProjectTreeLayout.sessionHeight(count: 0) == ProjectTreeLayout.empty &&
+                   ProjectTreeLayout.sessionHeight(count: 1) == ProjectTreeLayout.session &&
+                   ProjectTreeLayout.sessionHeight(count: 7) == 215 &&
+                   ProjectTreeLayout.sessionHeight(count: 11) == 339 &&
+                   ProjectTreeLayout.sessionHeight(count: 5_000) == ProjectTreeLayout.sessionHeight(count: 11),
+                   "Standalone fits only its rows and the gaps between them, with no disclosure or trailing gap")
+        var measured: [String] = []
+        func popover(_ expanded: Set<String>, count: Int) -> CGFloat {
+            ProjectTreeLayout.popoverHeight(paths: paths, expanded: expanded) { measured.append($0); return count }
+        }
+        try expect(popover([], count: 0) == 134 && measured.isEmpty,
+                   "Closed folders should fit exactly without reading any conversations")
+        try expect(popover(["B"], count: 4) == 258 && measured == ["B"],
+                   "The popover should grow by one row and gap per visible conversation")
+        try expect(popover(["C"], count: 0) == 162, "An empty filtered folder needs one empty-state row")
+        measured.removeAll()
+        try expect(popover(Set(paths), count: 5_000) == ProjectTreeLayout.popoverLimit && measured == ["A"],
+                   "Long trees should scroll and stop measuring once the popover is full")
         let wide = DesignTokens.railExpandedWidth, narrow = DesignTokens.railCompactWidth
         for pixel: CGFloat in [0.5, 1] {
-            let threshold = wide + pixel + DesignTokens.splitDetailBreakpoint
+            let threshold = 340 + pixel + DesignTokens.minimumConversationWidth
             for width in [DesignTokens.minimumWindowSize.width, threshold - pixel, threshold, 963, 1080, 1377, 1920] {
                 let open = LibraryColumns(windowWidth: width, rail: wide, pixel: pixel)
                 let closed = LibraryColumns(windowWidth: width, rail: narrow, pixel: pixel)
                 try expect(open.showsLabels && !closed.showsLabels &&
                            open.navigationOpacity == 1 && closed.navigationOpacity == 1,
                            "Both navigation layouts should finish fully visible")
-                try expect((open.chatWidth != nil) == (width >= threshold) && open.readingWidth == open.detailWidth &&
-                           closed.detailWidth == open.detailWidth + wide - narrow, "Split and page widths must match the usable window")
-                if let chat = open.chatWidth {
-                    let list = open.detailWidth - pixel - chat
-                    try expect((DesignTokens.masterListWidth...340).contains(list) &&
-                               list.truncatingRemainder(dividingBy: pixel) == 0 && closed.detailWidth - pixel - chat == list + wide - narrow,
-                               "Only the session list should absorb the change in sidebar width")
+                try expect(closed.detailWidth == open.detailWidth + wide - narrow,
+                           "All available width should go to the reader")
+                let sizing = SidebarSizing(window: width, pixel: pixel)
+                try expect(sizing.width(.nan) == wide && sizing.width(-500) == wide &&
+                           sizing.width(5000) == min(340, width - pixel - DesignTokens.minimumConversationWidth),
+                           "The tree divider must stop at both limits")
+                for desired: CGFloat in [0, 253.83, 291.12, 750, 3000] {
+                    let result = sizing.width(desired)
+                    let columns = LibraryColumns(windowWidth: width, rail: result, pixel: pixel, expanded: result)
+                    try expect(result >= wide && result <= 340 && result.truncatingRemainder(dividingBy: pixel) == 0 &&
+                               columns.detailWidth >= DesignTokens.minimumConversationWidth && columns.navigationOpacity == 1,
+                               "Dragging must stay pixel aligned across screen scales")
                 }
                 // Include fractional widths, reversals and out-of-bounds inputs.
                 for rail in [wide + 1, wide - 0.2, 184.91, 166.23, 81.19, narrow - 0.3, 96.8, 208.12, wide] {
@@ -160,9 +333,8 @@ import SwiftUI
                                frame.railWidth.truncatingRemainder(dividingBy: pixel) == 0 &&
                                frame.railWidth + pixel + frame.detailWidth == width,
                                "The session list must meet the divider at a physical pixel on every frame")
-                    try expect(frame.chatWidth == open.chatWidth && frame.readingWidth == open.readingWidth &&
-                               frame.detailWidth == open.detailWidth + (wide - frame.railWidth),
-                               "Keep transcript line lengths fixed while the dashboard tracks the divider")
+                    try expect(frame.detailWidth == open.detailWidth + (wide - frame.railWidth),
+                               "A sidebar animation must use the entire reader width")
                     try expect((0...1).contains(frame.navigationOpacity), "Invalid sidebar fade during a reversal")
                 }
             }
@@ -170,8 +342,7 @@ import SwiftUI
     }
 
     private static func checkMetadata() throws {
-        let width = DesignTokens.splitDetailBreakpoint - DesignTokens.masterListWidth -
-            Hairline.thickness - 2 * DetailLayout.pageInset
+        let width = DesignTokens.minimumConversationWidth - 2 * DetailLayout.pageInset
         let session = Session(agent: .antigravity, uuid: UUID().uuidString,
                               title: String(repeating: "Archived child • 子会话 ", count: 10), roots: [],
                               updated: Date(timeIntervalSince1970: 1_798_000_000), archived: true,
@@ -180,7 +351,7 @@ import SwiftUI
         for language in AppLanguage.allCases {
             for compact in [false, true] {
                 let row = SessionRow(session: session, compact: compact).environment(\.appLanguage, language)
-                let base = compact ? DesignTokens.masterListWidth - 32 : 510
+                let base = compact ? DesignTokens.railExpandedWidth - 32 : 510
                 let closed = base + DesignTokens.railExpandedWidth - DesignTokens.railCompactWidth
                 let before = NSHostingView(rootView: row.frame(width: base)).fittingSize
                 let after = NSHostingView(rootView: row.frame(width: closed)).fittingSize
@@ -299,6 +470,35 @@ import SwiftUI
         let earlier = initial.count - SessionTranscriptState.previewCount
         try expect(state.earlierCount == earlier, "The first read should show the normal preview")
 
+        var resized = SessionTranscriptState(sessionID: UUID().uuidString)
+        resized.didRead(initial)
+        let visible = initial.dropFirst(earlier)
+        let rendered = resized.measuredRange(in: visible)
+        resized.reading.anchor = .init(messageID: initial[38].id, fraction: 0.53)
+        resized.restoreReadingPosition()
+        try expect(resized.measuredRange(in: visible) == rendered && rendered == earlier..<initial.count &&
+                   resized.restoring == resized.reading.anchor,
+                   "Resizing near the end must keep the same messages mounted, including their rich previews")
+
+        var heavy = SessionTranscriptState(sessionID: UUID().uuidString)
+        let exchange = [
+            Message(id: 130, isUser: true, text: "What changed?"),
+            Message(id: 131, isUser: false, text: String(repeating: "長", count: 4_096))
+        ]
+        let history = initial + exchange
+        heavy.didRead(history)
+        try expect(heavy.earlierCount == initial.count && heavy.pinnedID == nil,
+                   "A large answer opens at the latest exchange without laying out its entire history")
+        heavy.showEarlier()
+        try expect(heavy.earlierCount == 0 && heavy.restoring?.messageID == exchange[0].id,
+                   "Showing older messages keeps the start of the previous page visible")
+        var linked = SessionTranscriptState(sessionID: UUID().uuidString)
+        linked.didRead(history, jumpTo: initial[2].id)
+        try expect(linked.earlierCount == 0 && linked.pinnedID == initial[2].id,
+                   "A search match takes precedence over the latest exchange")
+        try expect(linked.measuredRange(in: history[...]) == 0..<6,
+                   "An older match must be measured with its neighbors without loading the whole transcript")
+
         for (count, row) in [(41, 23), (43, 30), (70, 33)] {
             let bookmark = SessionReading.Anchor(messageID: messages[row].id, fraction: 0.42)
             state.reading.anchor = bookmark
@@ -359,6 +559,27 @@ import SwiftUI
         previous.pin = reopened.restoring
         reopened.restoring = nil
         try expect(previous.holding, "The restored position should be held until the reader moves")
+        clip.setBoundsOrigin(NSPoint(x: 0, y: 240))
+        try expect(previous.holding, "Remeasuring earlier rows can move the clip without a user scroll")
+        previous.userScrolled(in: NSClipView())
+        try expect(previous.holding, "An outgoing reader must not release the new reader's bookmark")
+
+        // A long lazy prefix can shrink past the current scroll position in
+        // the very first frame after a trackpad gesture over a table.
+        let viewport = NSClipView(frame: CGRect(x: 0, y: 0, width: 500, height: 600))
+        viewport.documentView = NSView(frame: CGRect(x: 0, y: 0, width: 500, height: 12_000))
+        let position = SessionTranscriptState.Position()
+        position.clip = viewport
+        position.pin = .init(messageID: reply, fraction: 0)
+        position.rowY = 10_000
+        viewport.scroll(to: CGPoint(x: 0, y: 10_070))
+        position.userScrolled(in: viewport)
+        let row = CGRect(x: 0, y: 7000, width: 500, height: 500)
+        let bottom = CGRect(x: 0, y: 8400, width: 500, height: 600)
+        try expect(!position.holding && position.origin(for: row, in: bottom, documentHeight: 9000) == 7070,
+                   "A shorter document must preserve the 70-point scroll from the match, not jump to the end")
+        try expect(position.origin(for: row, in: bottom, documentHeight: 12_000) == nil,
+                   "A new scroll position inside the document must not be mistaken for clamping")
         var rewritten = initial
         rewritten[5] = Message(id: 1000, isUser: false, text: "Replacement")
         reopened.didRead(rewritten)
@@ -372,8 +593,10 @@ import SwiftUI
     }
 
     static func run() throws {
+        try ProjectOrganizationChecks.run()
         try checkQuitConfirmation()
         try checkInitialWindowSize()
+        try checkWideLayout()
         try checkColumns()
         try checkMetadata()
         try checkReadingDuringUpdates()
@@ -394,17 +617,18 @@ import SwiftUI
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = AppStore(defaults: defaults)
+        store.sessionListWidth = 332.5
+        try expect(AppStore(defaults: defaults).sessionListWidth == 332.5, "Restore the chosen session divider after reopening")
+        store.sessionListWidth = nil
+        try expect(defaults.object(forKey: "sessionListWidth") == nil, "A double click should restore automatic sizing")
         var library = Library()
         library.sessions = [other, codex]
         library.projects = [Project(path: path, agents: [.codex, .antigravity], sessions: library.sessions)]
         store.library = library
-        for language in AppLanguage.allCases {
-            let handoff = NSHostingView(rootView: HandoffAdvisor(path: path, session: codex)
-                .environmentObject(store).environment(\.appLanguage, language))
-            let size = NSSize(width: 552, height: 460)
-            try expect(handoff.fittingSize == size && handoff.intrinsicContentSize == size,
-                       "The handoff sheet must reserve its full size even before advice loads in \(language)")
-        }
+        store.openProject(path)
+        try expect(store.route == .ensemble(path) && store.ensemble.run == nil,
+                   "The project card opens Ensemble without dispatching or starting a separate handoff")
+        store.select(.overview)
         let route = Route.project(path)
         try expect(store.searchSessions("Peer").rows.map(\.id) == [other.id] && store.searchSessions("Peer").pending == nil
                    && store.searchSessions("Source").rows.map(\.id) == [codex.id] && store.searchSessions("").rows.isEmpty,
@@ -582,6 +806,10 @@ import SwiftUI
                                        links: [path: link], turns: turns)
         }
         try expect(status() == .desktop && other.clientName == "Antigravity Desktop", "Missing two-way desktop handoff")
+        try expect(status().title == nil && status().detail == nil,
+                   "A ready desktop pair should not repeat its connection status in the linked list")
+        try expect(status(.waitingForClients).title != nil && status(desktop: .offline(project)).detail != nil,
+                   "Removing the ready label must keep connection diagnostics visible")
         try expect(status(.hookIssue(.needsTrust)) == .client(path, .hookIssue(.needsTrust))
                    && status(.waitingForClients) == .client(path, .waitingForClients)
                    && status(.otherBuild(.antigravity)) == .client(path, .otherBuild(.antigravity)),
@@ -594,11 +822,13 @@ import SwiftUI
                                    targetURI: codex.link.absoluteString, projectPath: path, promptPreview: nil,
                                    model: nil, error: nil, startedAt: .now, updatedAt: .now)
         try expect(status(turns: [turn]) == .retry("request"), "Unknown delivery must not suggest a new send")
+        try expect(status(turns: [turn]).title != nil, "A pending retry must remain visible")
         other.antigravityOrigin = nil
         try expect(status() == .sourceUnknown && other.desktopDestination(in: .english) == nil, "An unresolved surface was treated as Desktop")
         other.antigravityOrigin = .cli
         try expect(status(desktop: .missing) == .cli && other.originalLink == nil && !other.canLink,
                    "A CLI-only target was advertised as a two-way desktop pairing")
+        try expect(status(desktop: .missing).title != nil, "The CLI direction limit must remain visible")
         var cli = codex
         cli.isCodexCLI = true
         try expect(cli.clientName == "Codex CLI" && !cli.canLink, "Codex CLI identity was hidden")
@@ -622,9 +852,9 @@ import SwiftUI
                               Project(path: a, agents: [.codex], sessions: [original])]
         store.library = snapshot
         defer { store.select(.overview); store.library = library }
-        try expect(store.memoryProject(for: found, route: .profile(.codex)) == b &&
-                   store.memoryProject(for: original, route: .profile(.codex)) == nil &&
-                   store.memoryProject(for: original, route: .project(a)) == a,
+        try expect(store.sessionProject(for: found, route: .profile(.codex)) == b &&
+                   store.sessionProject(for: original, route: .profile(.codex)) == nil &&
+                   store.sessionProject(for: original, route: .project(a)) == a,
                    "Usage must expose project tools only for sessions with unambiguous ownership")
         try expect(store.projectLabel(for: a) == "A/Design/JP" && store.projectLabel(for: b) == "B/Design/JP"
                    && store.projectLabel(for: library.projects[0].path) == library.projects[0].name,

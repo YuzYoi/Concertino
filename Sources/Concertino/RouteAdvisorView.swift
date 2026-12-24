@@ -10,7 +10,11 @@ struct RouteAdvisorView: View {
     private var result: RouteComparison? { advisor.verification ?? advisor.comparison }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let showsStatus = advisor.busy || advisor.message != nil || result != nil || advisor.nextCheck != nil
+        VStack(alignment: .leading, spacing: 8) {
+            if advisor.group != nil || showsStatus || advisor.undo != nil {
+                Hairline().padding(.top, 8)
+            }
             if let group = advisor.group {
                 controls(group)
                 if advisor.groups.count > 1 || advisor.choices.count > 1 {
@@ -25,7 +29,7 @@ struct RouteAdvisorView: View {
                 }
                 if result != nil { samples(group) }
             }
-            if advisor.busy || advisor.message != nil || result != nil || advisor.nextCheck != nil {
+            if showsStatus {
                 status
             }
             if let change = advisor.undo {

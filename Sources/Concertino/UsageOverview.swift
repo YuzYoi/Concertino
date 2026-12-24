@@ -2,17 +2,16 @@ import SwiftUI
 import ConcertinoCore
 
 struct UsageOverview: View {
+    @Environment(\.detailLayout) private var pageLayout
     static let symbol = "square.grid.2x2"
-    @Environment(\.self) private var environment
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
     var availableWidth: CGFloat = 0
     let overviewIP: OverviewIPv4
     let revision: Int
     @ObservedObject var vps: VPSStore
-    @ViewState private var pairsExpanded = false
     @ViewState private var projectsExpanded = false
-    @ViewState private var handoffsExpanded = false
 
     @ViewState private var proxyStatus: VPNStatus?
     private var layout: WorkspaceLayout { store.layout(hasServers: !vps.servers.isEmpty) }
@@ -21,16 +20,16 @@ struct UsageOverview: View {
 
     var body: some View {
         DetailScrollView {
-            VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
+            VStack(alignment: .leading, spacing: pageLayout.gap) {
                 headerBar
-                let agents = twoColumns ? AnyLayout(HStackLayout(alignment: .top, spacing: 14))
-                                        : AnyLayout(VStackLayout(spacing: 14))
+                let agents = twoColumns ? AnyLayout(HStackLayout(alignment: .top, spacing: pageLayout.gap))
+                                        : AnyLayout(VStackLayout(spacing: pageLayout.gap))
                 let heroes = layout.agents(on: .overview)
                 if !heroes.isEmpty {
                     agents {
                         ForEach(heroes, id: \.self) { agent in
                             TimelineView(.everyMinute) { _ in
-                                agentHeroCard(agent, now: Date())
+                                agentHeroCard(agent, now: Date(), expanded: heroes.count == 1 && twoColumns)
                             }
                         }
                     }
@@ -46,27 +45,14 @@ struct UsageOverview: View {
                     .font(.callout).foregroundStyle(.secondary)
                 } else {
                     if shows(.insights) { AppActivityView(monitor: store.appActivity, compact: true) }
-                    if layout.agents.isEmpty && !layout.hasServers && store.recordingApps.isEmpty
+                    if layout.agents.isEmpty && !layout.hasServers && !store.recordsAppTime
                         && !store.workspace.enabledAgents.isEmpty
                         && store.workspace.isAutomaticLayout {
                         setup(title: "Local sessions appear here when detected.", tab: .sources)
                     } else if !layout.items.contains(where: shows) {
                         setup(title: "Choose what appears on your Overview.", tab: .layout)
                     }
-                    if shows(.handoffs) || shows(.projects) {
-                        // Keep the previews aligned. An open list gets the whole row so
-                        // its height never leaves an empty column alongside it.
-                        let sideBySide = twoColumns && shows(.handoffs) && shows(.projects)
-                            && !handoffsExpanded && !projectsExpanded
-                        let cards = sideBySide ? AnyLayout(HStackLayout(alignment: .top, spacing: 14))
-                                               : AnyLayout(VStackLayout(spacing: 14))
-                        cards {
-                            if shows(.handoffs) {
-                                LiveLoopsCard(expanded: $handoffsExpanded, paired: sideBySide, wide: twoColumns)
-                            }
-                            if shows(.projects) { projectsTileGrid }
-                        }
-                    }
+                    if shows(.projects) { projectsTileGrid }
                     if shows(.network) { networkSummary }
                     if shows(.activity) {
                         let request = ActivityRequest(refreshed: store.library.refreshed, agents: layout.agents)
@@ -76,16 +62,14 @@ struct UsageOverview: View {
                                 for agent in request.agents { store.loadActivity(for: agent) }
                             }
                     }
-                    if shows(.linked) { pairedSessionsBento }
                 }
             }
-            .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
+            .frame(maxWidth: pageLayout.dashboardWidth, alignment: .leading)
             .padding(.horizontal, DetailLayout.pageInset)
-            .padding(.top, DetailLayout.pageTopInset)
+            .padding(.top, pageLayout.topInset)
             .padding(.bottom, 28)
             .frame(maxWidth: .infinity)
         }
-        .onChange(of: shows(.handoffs)) { _, visible in if !visible { handoffsExpanded = false } }
         .onChange(of: shows(.projects)) { _, visible in if !visible { projectsExpanded = false } }
     }
 
@@ -101,40 +85,23 @@ struct UsageOverview: View {
     }
 
     private var headerBar: some View {
-        HStack(alignment: .center, spacing: 10) {
-            DetailPageTitle(title: lang.text("Overview"), symbol: Self.symbol)
-            Spacer(minLength: 8)
-            if store.ready && availableWidth >= 520 {
-                HStack(spacing: 16) {
-                    let connected = store.connectedProjectCount
-                    if connected > 0 && shows(.handoffs) {
-                        SummaryLabel(
-                            text: lang.connectedProjectCount(connected),
-                            dot: AppPalette.emerald
-                        )
-                    }
-                    if shows(.linked) && !store.resolvedPairs.isEmpty {
-                        SummaryLabel(
-                            text: lang.linkedPairCount(store.resolvedPairs.count),
-                            symbol: "link", tint: AppPalette.cobalt
-                        )
-                    }
-                }
-            }
-        }
-        .frame(height: DetailLayout.pageTitleHeight)
+        DetailPageTitle(title: lang.text("Overview"), symbol: Self.symbol)
+            .frame(height: DetailLayout.pageTitleHeight)
     }
 
     // MARK: - Row 1: Hero Agent Bento Cards
 
-    private func agentHeroCard(_ agent: Agent, now: Date) -> some View {
+    private func agentHeroCard(_ agent: Agent, now: Date, expanded: Bool) -> some View {
         let quotas = store.readings(for: agent, at: now)
         let windows = agent.usageWindowMinutes(for: quotas)
         let cached = store.usesCachedQuota(for: agent)
-        let tint = store.profileColor(for: agent).chartTint(in: environment)
+        let tint = store.profileMark(for: .agent(agent), in: scheme)
         let entry = (store.startupUsage ?? store.combinedUsage).entries.first { $0.id == agent }
         let today = entry?.today ?? WindowUsage(combining: [])
         let week = entry?.week ?? WindowUsage(combining: [])
+        let contentWidth = DetailLayout.cardContentWidth(in: availableWidth)
+        let quotaWidth = windows.count > 1 ? min(360, contentWidth * 0.4) : min(240, contentWidth * 0.28)
+        let totalWidth = expanded ? min(184, availableWidth * 0.19) : min(max(122, availableWidth * 0.13), 156)
 
         return SectionCard {
             VStack(alignment: .leading, spacing: 14) {
@@ -156,7 +123,7 @@ struct UsageOverview: View {
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain)
 
-                HStack(alignment: .lastTextBaseline, spacing: 14) {
+                HStack(alignment: expanded ? .center : .lastTextBaseline, spacing: expanded ? 18 : 14) {
                     HStack(alignment: .lastTextBaseline, spacing: twoColumns ? 8 : 16) {
                         ForEach(windows, id: \.self) { minutes in
                             let reading = quotas.first { $0.minutes == minutes }
@@ -168,8 +135,11 @@ struct UsageOverview: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(width: expanded ? quotaWidth : nil)
 
-                    VStack(alignment: .leading, spacing: 6) {
+                    if expanded { Hairline(axis: .vertical).frame(height: 66) }
+
+                    VStack(alignment: .leading, spacing: expanded ? 8 : 6) {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
                             Text(verbatim: today.overviewCount(in: lang))
                                 .font(AppTypography.total(24)).monospacedDigit()
@@ -178,7 +148,7 @@ struct UsageOverview: View {
                         }
                         .accessibilityElement(children: .ignore).accessibilityLabel(lang.text("Today"))
                         .accessibilityValue(today.description(in: lang)).help(today.description(in: lang))
-                        SevenDayBarChart(intervals: entry?.intervals ?? [], tint: tint)
+                        if !expanded { SevenDayBarChart(intervals: entry?.intervals ?? [], tint: tint) }
                         HStack(alignment: .lastTextBaseline, spacing: 4) {
                             Text(lang.text("Last 7 Days")).foregroundStyle(.secondary)
                             Text(verbatim: week.overviewCount(in: lang))
@@ -188,7 +158,14 @@ struct UsageOverview: View {
                         .accessibilityElement(children: .ignore).accessibilityLabel(lang.text("Last 7 Days"))
                         .accessibilityValue(week.description(in: lang)).help(week.description(in: lang))
                     }
-                    .frame(width: min(max(122, availableWidth * 0.13), 156), alignment: .leading)
+                    .frame(width: totalWidth, alignment: .leading)
+
+                    if expanded {
+                        SevenDayBarChart(
+                            intervals: entry?.intervals ?? [], tint: tint, barWidth: nil,
+                            maxHeight: 64, spacing: 8, showDayLabels: true, interactive: true
+                        )
+                    }
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
@@ -199,106 +176,30 @@ struct UsageOverview: View {
         }
     }
 
-    // MARK: - Linked Sessions
-
-    private var pairedSessionsBento: some View {
-        let allPairs = store.resolvedPairs
-        let pairs = pairsExpanded ? allPairs : Array(allPairs.prefix(2))
-        let hiddenCount = max(0, allPairs.count - pairs.count)
-
-        return SectionCard {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    CardIcon(kind: .links, color: AppPalette.cobalt)
-                    Text(lang.text("Linked sessions")).font(AppTypography.sectionTitle).lineLimit(1)
-                    Spacer()
-                    if !allPairs.isEmpty {
-                        Text(lang.number(allPairs.count))
-                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                    }
-                }
-                if pairs.isEmpty {
-                    Text(lang.text("Share the title and link with the other agent."))
-                        .font(.subheadline).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    VStack(spacing: 8) {
-                        ForEach(pairs) { pair in
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    if let project = pair.project {
-                                        Text(verbatim: project).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                                    }
-                                    Spacer(minLength: 4)
-                                    if let updated = pair.updated {
-                                        Text(lang.timestamp(updated)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                                    }
-                                    UnlinkSessionButton { store.unlink(pair.id) }
-                                }
-                                HStack(spacing: 5) {
-                                    pairChip(pair.codex, id: pair.codexID, agent: .codex)
-                                    Hairline(axis: .vertical).frame(height: 16)
-                                    pairChip(pair.antigravity, id: pair.antigravityID, agent: .antigravity)
-                                }
-                            }
-                            .padding(.horizontal, 9).padding(.vertical, 6)
-                            .background { CardSurface(nested: true) }
-                            .contextMenu {
-                                Button(lang.text("Unlink session")) { store.unlink(pair.id) }
-                            }
-                        }
-                    }
-                    if hiddenCount > 0 || (pairsExpanded && allPairs.count > 2) {
-                        ExpandListButton(expanded: $pairsExpanded, hiddenCount: hiddenCount)
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private func pairChip(_ member: Session?, id: String, agent: Agent) -> some View {
-        if let session = member {
-            let title = session.displayTitle(in: lang)
-            Button { store.openInLibrary(session.id) } label: {
-                HStack(spacing: 5) {
-                    AgentIcon(agent: session.agent, size: .inline)
-                    Text(title)
-                        .font(.callout).foregroundStyle(.primary).lineLimit(1)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.forward").font(.subheadline).foregroundStyle(.secondary).accessibilityHidden(true)
-                }
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 8).padding(.vertical, 6)
-            }
-            .buttonStyle(DetailRowStyle())
-            .help(title)
-        } else {
-            UnavailableLinkedSession(id: id, agent: agent)
-        }
-    }
-
     // MARK: - Projects Tile Grid
 
+    static func projectColumns(in width: CGFloat) -> Int {
+        let usable = DetailLayout.cardContentWidth(in: width)
+        return min(4, max(1, Int((usable + 8) / 158)))
+    }
+
     private var projectsTileGrid: some View {
-        let sortedProjects = store.library.projects.sorted { lhs, rhs in
-            let lc = store.isProjectConnected(lhs.path)
-            let rc = store.isProjectConnected(rhs.path)
-            if lc != rc { return lc }
-            return (lhs.sessions.first?.updated ?? .distantPast) > (rhs.sessions.first?.updated ?? .distantPast)
-        }
-        let previewLimit = 2
-        let shown = projectsExpanded ? sortedProjects : Array(sortedProjects.prefix(previewLimit))
-        let columns = min(max(1, shown.count), projectsExpanded && twoColumns ? 4 : 2)
+        // Keep the same order as the project tree, even while MCP reconnects.
+        let projects = store.tree.projects
+        let previewLimit = Self.projectColumns(in: availableWidth)
+        let shown = projectsExpanded ? projects : Array(projects.prefix(previewLimit))
+        let columns = min(max(1, shown.count), previewLimit)
         let rows = (shown.count + columns - 1) / columns
         return SectionCard {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    CardIcon(kind: .projects, color: AppPalette.emerald)
+                    ProjectFolderGlyph(open: projectsExpanded && projects.count > previewLimit)
+                        .foregroundStyle(.primary)
                     Text(lang.text("Projects")).font(AppTypography.sectionTitle).lineLimit(1)
                     Spacer()
-                    Text(lang.number(store.library.projects.count))
+                    Text(lang.number(store.tree.projects.count))
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                    if sortedProjects.count > previewLimit {
+                    if projects.count > previewLimit {
                         OverviewDisclosure(expanded: $projectsExpanded, title: lang.text("Projects"))
                     }
                 }.frame(height: OverviewDisclosure.headerHeight)
@@ -313,11 +214,11 @@ struct UsageOverview: View {
                         ForEach(shown) { project in
                             ProjectBentoTile(
                                 project: project,
-                                title: store.projectLabel(for: project.path),
-                                connected: store.isProjectConnected(project.path),
+                                title: store.treeLabel(project.path),
+                                connected: false,
                                 sessionSummary: store.sessionList(for: .project(project.path), overview: true).summary(in: lang)
                             ) {
-                                store.select(.project(project.path), recordHistory: true)
+                                store.openProject(project.path)
                             }
                             .frame(height: OverviewDisclosure.previewHeight)
                             .transition(.opacity)
@@ -328,7 +229,7 @@ struct UsageOverview: View {
                 }
             }
         }
-        .onChange(of: sortedProjects.count) { _, count in
+        .onChange(of: projects.count) { _, count in
             if count <= previewLimit { projectsExpanded = false }
         }
     }
@@ -353,7 +254,7 @@ struct UsageOverview: View {
                     store.openNetwork(.proxy)
                 } label: {
                     HStack(spacing: 8) {
-                        CardIcon(kind: .network, color: AppPalette.cobalt)
+                        CardIcon(kind: .network, color: .primary)
                         Text(lang.text("Network")).font(AppTypography.sectionTitle).fixedSize()
                         if lookup && overviewIP.checking { ProgressView().controlSize(.mini) }
                         Spacer(minLength: 8)

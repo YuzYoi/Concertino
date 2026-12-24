@@ -16,6 +16,7 @@ import Darwin
         defer { try? FileManager.default.removeItem(at: folder) }
         try profiles()
         try await ruleSearch()
+        try editedRules(files: MihomoFiles(root: folder.appendingPathComponent("edit-rules")))
         try await connections()
         try usage()
         try await refreshUsage(MihomoFiles(root: folder.appendingPathComponent("usage", isDirectory: true)))
@@ -34,7 +35,7 @@ import Darwin
         try await latency()
         try tunnel(files)
         try await TunnelServiceChecks.run(files)
-        try socketRecovery(files)
+        try await socketRecovery(files)
         try updateGuards(MihomoFiles(root: folder.appendingPathComponent("updates", isDirectory: true)))
         try await optionalCore(MihomoFiles(root: folder.appendingPathComponent("optional", isDirectory: true)))
         try await menu(files)
@@ -84,6 +85,10 @@ import Darwin
         await proxy.launchIfRequested()?.value
         try expect(proxy.failure == .coreRequired && prompts == 1 && !proxy.running,
                    "A missing or unverified core at login must wait for a user action")
+        let command = NetworkProxy.$offerCoreDownload.withValue(false) { proxy.start() }
+        await command?.value
+        try expect(command != nil && proxy.failure == .coreRequired && prompts == 1 && !proxy.running,
+                   "A control request cannot open a second prompt to install an executable")
         await proxy.start()?.value
         await proxy.testNodes()?.value
         await proxy.system(true)?.value
@@ -119,6 +124,38 @@ import Darwin
             ] as [String: Any]
         }
         return try ProxyProfile(imported: JSONSerialization.data(withJSONObject: value), name: name)
+    }
+
+    private static func editedRules(files: MihomoFiles) throws {
+        let repeated = "DOMAIN,same.test,Routes", domain = "DOMAIN,news.test,REJECT"
+        let extra = "DOMAIN,local.test,Routes", first = "DOMAIN,first.test,DIRECT"
+        var item = try profile("Rules", changes: ["rules": [repeated, domain, repeated, "MATCH,DIRECT"]])
+        item.keepRules = false
+        try item.editRules(.add(extra, priority: false))
+        try item.editRules(.add(first, priority: true))
+        try item.editRules(.remove(4))
+        try item.editRules(.remove(3))
+        try expect(item.effectiveRules == [first, extra, repeated, "MATCH,DIRECT"],
+                   "Remove just the chosen occurrence, preserving priority and local rules")
+        try files.prepare()
+        try files.save(ProxyLibrary(profiles: [item], currentID: item.id))
+        var loaded = try files.load().current!
+        let fresh = try profile("Fresh", changes: ["rules": ["DOMAIN,other.test,DIRECT", repeated, repeated, domain, "MATCH,DIRECT"]])
+        try loaded.refresh(from: fresh)
+        let rendered = try loaded.render(port: 17897, socket: "/tmp/rules-check.sock")
+        let object = try JSONSerialization.jsonObject(with: rendered) as? [String: Any]
+        try expect(object?["rules"] as? [String] == [first, extra, "DOMAIN,other.test,DIRECT", repeated, "MATCH,DIRECT"],
+                   "Refresh must apply exact exclusions to the rendered core configuration")
+        for rule in loaded.removedRules ?? [] { try loaded.editRules(.restore(rule)) }
+        try loaded.editRules(.remove(1))
+        try loaded.editRules(.remove(0))
+        try expect(loaded.effectiveRules == fresh.rules && loaded.removedRules == nil,
+                   "Restoring and removing custom entries must recover original subscription order")
+        var single = try profile("Only")
+        do {
+            try single.editRules(.remove(0))
+            try expect(false, "Removing the last effective rule must fail")
+        } catch ProxyFailure.invalid {}
     }
 
     private static func ruleSearch() async throws {
@@ -329,6 +366,7 @@ import Darwin
         } catch is CancellationError {}
         try expect(try Data(contentsOf: files.library) == bytes && proxy.refreshingUsage == nil,
                    "Explicit cancellation must not change the saved profile")
+        try await delayedUsage(proxy, files: files, id: id)
         var changed = saved
         changed.update(try profile("Added elsewhere"))
         do {
@@ -365,15 +403,15 @@ import Darwin
         guard let group = proxy.selectors.first(where: { $0.name == "Routes" }) else {
             throw AppCheckFailure("Missing adjustable group")
         }
-        let concurrent = try await check(id) { _ in
+        let concurrent = proxy.refreshUsage(id, timeout: MenuRefresh.subscriptionTimeout) { _ in
             try expect(proxy.choose("Alpha", in: group) != nil && proxy.busy,
                        "A user choice can start while the usage response is in flight")
             return fresh
         }
-        try expect(try concurrent && proxy.current?.selected[group.name] == "Alpha" &&
+        try expect(try await concurrent?.value == true && proxy.current?.selected[group.name] == "Alpha" &&
                    proxy.usagePhase(for: id) == .updated && files.load() == proxy.library,
                    "Keep both the user's new node and the response, without reporting a failure")
-        let shuttingDown = proxy.refreshUsage(id) { _ in
+        let shuttingDown = proxy.refreshUsage(id, timeout: MenuRefresh.subscriptionTimeout) { _ in
             try await Task.sleep(for: .seconds(30))
             return fresh
         }
@@ -386,6 +424,45 @@ import Darwin
             _ = try await shuttingDown?.value
             throw AppCheckFailure("Usage request survived shutdown")
         } catch is CancellationError {}
+    }
+
+    private static func delayedUsage(_ proxy: NetworkProxy, files: MihomoFiles, id: UUID) async throws {
+        let original = proxy.library
+        let bytes = try Data(contentsOf: files.library)
+        // Model a transport which ignores cancellation and returns after the retry.
+        let (replies, reply) = AsyncStream<Void>.makeStream()
+        let late = Task {
+            for await _ in replies { break }
+            return ProxyQuota(header: "upload=1;download=2;total=100")
+        }
+        let (done, finish) = AsyncStream<Bool>.makeStream()
+        let fallback = Task {
+            try await Task.sleep(for: .seconds(2))
+            reply.finish()
+            finish.finish()
+        }
+        defer { reply.finish(); finish.finish(); fallback.cancel() }
+        let started = ContinuousClock.now
+        let pending = proxy.refreshUsage(id, timeout: .milliseconds(60)) { _ in
+            let value = await late.value
+            finish.yield(Task.isCancelled)
+            finish.finish()
+            return value
+        }
+        do {
+            _ = try await pending?.value
+            throw AppCheckFailure("An overdue usage request succeeded")
+        } catch ProxyFailure.download {}
+        try expect(try started.duration(to: .now) < .seconds(1) && proxy.refreshingUsage == nil &&
+                   proxy.usagePhase(for: id) == .failed && proxy.library == original &&
+                   Data(contentsOf: files.library) == bytes, "Release the menu on time and retain the last good balance and timestamp")
+        let retry = proxy.refreshUsage(id, timeout: MenuRefresh.subscriptionTimeout) { _ in nil }
+        try expect(try await retry?.value == false, "Accept another check immediately after timeout")
+        reply.finish()
+        var results = done.makeAsyncIterator()
+        try expect(await results.next() == true, "Cancel the expired transfer even when it ignores cancellation")
+        try expect(try proxy.library == original && proxy.usagePhase(for: id) == .unavailable &&
+                   Data(contentsOf: files.library) == bytes, "A late reply must not replace the retry or change the last good balance")
     }
 
     private static func stagedUsage(_ files: MihomoFiles, saved: ProxyLibrary, changed: ProxyLibrary) async throws {
@@ -1051,7 +1128,100 @@ import Darwin
                    "Forward only validated interface and port numbers to the TUN service")
     }
 
-    private static func socketRecovery(_ files: MihomoFiles) throws {
+    private static func trafficServer(_ fd: Int32, counters: Bool) -> Task<Bool, Never> {
+        Task.detached {
+            func readable(_ socket: Int32) -> Bool {
+                var descriptor = pollfd(fd: socket, events: Int16(POLLIN), revents: 0)
+                return poll(&descriptor, 1, 4000) == 1
+            }
+            guard readable(fd) else { return false }
+            let client = accept(fd, nil, nil)
+            guard client >= 0 else { return false }
+            defer { close(client) }
+            var ignorePipe: Int32 = 1
+            setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &ignorePipe, socklen_t(MemoryLayout<Int32>.size))
+            var buffer = [UInt8](repeating: 0, count: 2048)
+            guard readable(client), recv(client, &buffer, buffer.count, 0) > 0,
+                  buffer.starts(with: "GET /traffic HTTP/".utf8) else { return false }
+            let header = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n"
+            let first = counters ? "{\"up\":13,\"down\":988,\"upTotal\":100,\"downTotal\":2500}\n" :
+                "{\"up\":13,\"down\":988}\n{\"up\":0,\"down\":0}\n"
+            let response = header + first
+            guard send(client, response, response.utf8.count, 0) == response.utf8.count else { return false }
+            if counters {
+                try? await Task.sleep(for: .milliseconds(900))
+                let last = "{\"up\":8,\"down\":123,\"upTotal\":170,\"downTotal\":2788}\n"
+                guard send(client, last, last.utf8.count, 0) == last.utf8.count else { return false }
+            }
+            // Keep the response open. The reader should disconnect without
+            // waiting for another sample, the server EOF or the idle timeout.
+            return readable(client) && recv(client, &buffer, buffer.count, 0) == 0
+        }
+    }
+
+    private static func trafficStream(_ fd: Int32, path: String) async throws {
+        guard let api = MihomoController.local(configured: path) else { throw AppCheckFailure("Missing test controller") }
+        let server = trafficServer(fd, counters: false)
+        let (stream, samples) = AsyncStream.makeStream(of: VPSByteRate.self)
+        let task = Task {
+            await api.observeTraffic { rate in samples.yield(rate) }
+            samples.finish()
+        }
+        var rates: [VPSByteRate] = []
+        for await rate in stream {
+            rates.append(rate)
+            if rates.count == 2 { task.cancel() }
+        }
+        let disconnected = await server.value
+        try expect(rates.count == 2 && rates.first?.download == 988 && rates.first?.upload == 13 &&
+                   rates.last == VPSByteRate() && disconnected, "Live menu receives idle readings and cancels the open stream")
+    }
+
+    private static func sharedTraffic(_ fd: Int32, files: MihomoFiles) async throws {
+        guard let api = MihomoController.local(configured: files.socket) else { throw AppCheckFailure("Missing meter") }
+        let monitor = ProxyTrafficMonitor(files: files)
+        var workspace = WorkspacePreferences()
+        var subscription = try profile("Local")
+        subscription.subscription = URL(string: "https://example.org/test-a")
+        let scope = subscription.trafficScope
+        subscription.name = "Renamed"
+        subscription.mode = .global
+        try expect(subscription.trafficScope == scope, "Do not split one subscription on a rename or routing change")
+        subscription.subscription = URL(string: "https://example.org/test-b")
+        try expect(subscription.trafficScope != scope, "Replacing a subscription starts a separate meter")
+
+        let server = trafficServer(fd, counters: true)
+        monitor.configure(workspace: workspace, managed: api, profile: scope)
+        try expect(monitor.suppliesMenu(for: api), "Opening the menu during startup must not create a second stream")
+        for _ in 0..<200 where monitor.history.live == nil { try await Task.sleep(for: .milliseconds(20)) }
+        try expect(monitor.controller == api && monitor.history.live?.download == 988,
+                   "A background meter needs no visible network page")
+        // Changing the open tab or an unrelated preference must not restart the stream.
+        monitor.configure(workspace: workspace, managed: api, profile: scope)
+        monitor.supplement(.init(upload: 99999, download: 99999, uptime: 0, date: Date()))
+        try expect(monitor.history.totals?.upload == 100, "Do not double count a foreground snapshot")
+        for _ in 0..<200 where monitor.history.live?.upload != 8 { try await Task.sleep(for: .milliseconds(20)) }
+        try expect(monitor.history.samples.count == 2 && monitor.history.days.values.first?.profiles?[scope] == 358,
+                   "Use deltas of both counters and keep the same open stream across tabs")
+        workspace.hideNetwork()
+        monitor.configure(workspace: workspace, managed: api, profile: scope)
+        let stopped = await server.value
+        try expect(stopped && !monitor.suppliesMenu(for: api) && monitor.controller == nil && monitor.history.live == nil,
+                   "Hiding all network surfaces stops the idle meter")
+        monitor.finish()
+
+        let reopened = ProxyTrafficMonitor(files: files)
+        reopened.configure(workspace: WorkspacePreferences(), managed: nil)
+        try expect(reopened.history.samples.count == 2 && reopened.history.days == monitor.history.days &&
+                   reopened.history.live == nil, "A restart restores the trace and daily volumes but no stale live speed")
+        workspace.keepTrafficHistory = false
+        reopened.configure(workspace: workspace, managed: nil)
+        reopened.finish()
+        try expect(reopened.history.days.isEmpty && ProxyTrafficFile(files: files).load() == nil,
+                   "Disabling storage removes per-profile and global totals")
+    }
+
+    private static func socketRecovery(_ files: MihomoFiles) async throws {
         try files.prepare()
         let path = files.socket
         var address = sockaddr_un()
@@ -1067,6 +1237,10 @@ import Darwin
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, length) }
         }
         guard result == 0, listen(fd, 1) == 0 else { close(fd); throw AppCheckFailure("Local test socket") }
+        do {
+            try await trafficStream(fd, path: path)
+            try await sharedTraffic(fd, files: files)
+        } catch { close(fd); throw error }
         let live: Void? = try? MihomoRuntime.clearStaleSocket(path)
         close(fd)
         try expect(live == nil && FileManager.default.fileExists(atPath: path), "Do not remove a live controller")
@@ -1227,11 +1401,98 @@ import Darwin
         }
     }
 
+    private static func menuRefresh(_ menu: UsageMenu, store: AppStore, proxy: NetworkProxy,
+                                    profile: ProxyProfile, networkOnly: MenuRefresh) async throws {
+        func waitForQuota() async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+            while store.refreshingCodexQuota, ContinuousClock.now < deadline { await Task.yield() }
+            try expect(!store.refreshingCodexQuota && store.readings(for: .codex, at: Date()).first?.remainingPercent == 77,
+                       "Show the new quota independently of the subscription")
+        }
+        let popup = menu.makeMenu()
+        let panel = try UsageChecks.panel(menu, popup)
+        guard let refresh = popup.items.first(where: { $0.keyEquivalent == "r" })?.representedObject as? MenuRefresh else {
+            throw AppCheckFailure("Missing refresh command")
+        }
+        let (responses, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        let pending = refresh.perform(in: store) { _ in
+            for await _ in responses { break }
+            return nil
+        }
+        try expect(pending != nil && store.codexRequest == .menu && !refresh.canRefresh(in: store) &&
+                   proxy.refreshingUsage == profile.id, "One click starts both visible sections")
+        panel.close()
+        try await waitForQuota()
+        let reopened = menu.makeMenu()
+        let retryPanel = try UsageChecks.panel(menu, reopened)
+        guard let command = reopened.items.first(where: { $0.keyEquivalent == "r" }),
+              let retry = command.representedObject as? MenuRefresh else {
+            throw AppCheckFailure("Missing refresh command after reopening")
+        }
+        try expect(command.isEnabled && retry.canRefresh(in: store) && !retry.isRefreshing(in: store) &&
+                   networkOnly.isRefreshing(in: store) && !networkOnly.canRefresh(in: store),
+                   "Only a subscription-only menu waits for the balance")
+        reopened.performActionForItem(at: reopened.index(of: command))
+        try expect(store.codexRequest == .menu && !retry.canRefresh(in: store) && proxy.refreshingUsage == profile.id,
+                   "Retry via the shortcut without a duplicate subscription read")
+        try await waitForQuota()
+        try expect(retry.canRefresh(in: store) && proxy.refreshingUsage == profile.id,
+                   "Re-enable the footer while the subscription is stalled")
+        retryPanel.close()
+        release.finish()
+        _ = try await pending?.value
+        try expect(networkOnly.canRefresh(in: store), "Re-enable refresh even if no balance was reported")
+        let changing = proxy.edit(profile.id, name: profile.name, subscription: profile.subscription,
+                                  interval: profile.interval, keepRules: true)
+        try expect(proxy.locked && !networkOnly.canRefresh(in: store) && retry.canRefresh(in: store),
+                   "Network operations must not lock agent checks")
+        let blocked = retry.perform(in: store) { _ in throw AppCheckFailure("Read a locked profile") }
+        try expect(blocked == nil && store.codexRequest == .menu, "Start only the quota check when Network is busy")
+        await changing?.value
+        try await waitForQuota()
+    }
+
+    private static func largeNodePicker(_ files: MihomoFiles, store: AppStore) throws {
+        let names = (1...80).map { "Paris \($0) | AnyTLS" }
+        let nodes = names.map { ["name": $0, "type": "http", "server": "example.org", "port": 8120] as [String: Any] }
+        var item = try profile("Travel", changes: [
+            "proxies": nodes, "proxy-groups": [["name": "Routes", "type": "select", "proxies": names]],
+            "rules": ["MATCH,Routes"]
+        ])
+        item.selected = ["Routes": names[66]]
+        var lib = ProxyLibrary()
+        lib.update(item)
+        try files.save(lib)
+        let proxy = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor()) { _ in }
+        guard let group = proxy.selector(named: "Routes") else { throw AppCheckFailure("Missing 80-node selector") }
+        let list = ProxyNodeList(profile: item, group: group, measured: [])
+        try expect(list.searchable && list.matching("") == names && list.matching("  PaRIS 67 ") == [names[66]] &&
+                   list.matching("absent").isEmpty && proxy.choice(group) == names[66],
+                   "Filter a long subscription without dropping the selection or reordering the nodes")
+        for language in AppLanguage.allCases {
+            let picker = ProxyNodes(proxy: proxy, profile: item, picked: .constant(""), presented: .constant(true))
+                .environmentObject(store).environment(\.appLanguage, language)
+            let size = NSHostingView(rootView: picker).fittingSize
+            try expect(size.width == 360 && (350...415).contains(size.height),
+                       "Keep 80 nodes in a scrollable picker with a fixed header in \(language): \(size)")
+        }
+    }
+
     private static func menu(_ files: MihomoFiles) async throws {
+        let sample = MihomoController.trafficRate(#"{"up":1220,"down":3524000,"upTotal":8100,"downTotal":9402000}"#)
+        try expect(sample?.download == 3_524_000 && sample?.upload == 1_220 &&
+                   MihomoController.trafficRate(#"{"up":0,"down":0}"#) == VPSByteRate() &&
+                   MihomoController.trafficRate(#"{"up":0}"#) == nil &&
+                   MihomoController.trafficRate(#"{"up":-1,"down":2}"#) == nil,
+                   "Use per-second counts, distinguish idle from missing readings and ignore totals")
         let suite = "io.github.idealstarry.concertino.network." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let store = AppStore(defaults: defaults, localIndex: LocalIndex())
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(), fetchCodexQuota: {
+            CodexQuotaReport(reply: ["rateLimits": ["primary": ["windowDurationMins": 300, "usedPercent": 23]]],
+                             observed: Date())
+        })
         let advisor = RouteAdvisor(journal: store.networkJournal)
         func makeProxy() -> NetworkProxy {
             NetworkProxy(files: files, script: files.root, advisor: advisor, changed: { _ in })
@@ -1280,6 +1541,14 @@ import Darwin
         try expect(proxy.disableBoth() == nil && !proxy.busy, "A stale request to turn off both paths must do nothing")
         var destinations: [NetworkTab] = []
         let menu = UsageMenu(store: store, network: proxy) { destinations.append(store.networkTab) }
+        let networkOnly = menu.makeMenu()
+        let networkKey = networkOnly.items.first { $0.keyEquivalent == "r" }
+        guard let networkRefresh = networkKey?.representedObject as? MenuRefresh else {
+            throw AppCheckFailure("Missing menu refresh action")
+        }
+        try expect(networkKey?.isEnabled == true && networkRefresh.agents.isEmpty &&
+                   networkRefresh.subscriptionID(in: store) == first.id && networkRefresh.canRefresh(in: store) &&
+                   proxy.refreshingUsage == nil, "A subscription alone allows manual refresh without fetching on open")
         var codex = Profile()
         codex.sessions = 1
         store.library.profiles[.codex] = codex
@@ -1287,14 +1556,20 @@ import Darwin
         let visible = popup.items.filter { !$0.isHidden }
         guard visible.count == 5, visible[1].isSeparatorItem, visible[3].isSeparatorItem,
               let card = visible[2].view as? NSHostingView<MenuNetworkCard>,
-              visible[4].view is NSHostingView<MenuFooter> else { throw AppCheckFailure("Missing in-menu controls") }
-        try expect(card.frame.width == 272 && card.frame.height == 131 && card.frame.height == card.rootView.height &&
-                   visible[2].submenu == nil, "Network is an in-place panel between quotas and the footer")
+              let footer = (visible[4].view as? NSHostingView<MenuFooter>)?.rootView else {
+            throw AppCheckFailure("Missing in-menu controls")
+        }
+        try expect(footer.refresh.agents == [.codex] && footer.refresh.subscriptionID(in: store) == first.id &&
+                   footer.refresh.canRefresh(in: store), "One footer refresh covers both visible sections")
+        try expect(card.frame.width == 272 && card.frame.height == 161 && card.frame.height == card.rootView.height &&
+                   card.rootView.presentation?.isOpen == false && visible[2].submenu == nil,
+                   "Reserve a usage row for a subscription without observing traffic in a closed menu")
         let raw = ["日本 | AnyTLS", "Tokyo 01｜VLESS", "A | B", "Tokyo | 01 | VLESS", "🇭🇰 Hong Kong · 02", "日本 |"]
         let options = card.rootView.nodeMenu(ProxyGroup(name: "Routes", type: "select", proxies: raw))
         try expect(options.items.filter { $0.representedObject is String }.map(\.title) == raw,
                    "Preserve user names and punctuation in every dropdown option")
         let panel = try UsageChecks.panel(menu, popup)
+        try expect(card.rootView.presentation?.isOpen == true, "Subscribe the open menu to live traffic")
         guard let content = panel.contentView as? UsageMenuContent else { throw AppCheckFailure("Missing menu rows") }
         let rows = content.rows.map(\.frame)
         let separated = zip(rows, rows.dropFirst()).allSatisfy { $0.maxY <= $1.minY }
@@ -1308,12 +1583,15 @@ import Darwin
         try expect(menu.panel === panel, "Keep the panel open for a native selector")
         panel.selecting = false
         card.rootView.command(.open(.proxy))
+        try expect(card.rootView.presentation?.isOpen == false, "Stop live readings even when the panel is retained")
         try expect(menu.panel == nil && destinations == [.proxy] && store.route == .network && !proxy.active,
                    "Dismiss before navigation without starting a core")
+        try await menuRefresh(menu, store: store, proxy: proxy, profile: first, networkOnly: networkRefresh)
         let direct: [AppLanguage: String] = [.english: "Direct", .simplifiedChinese: "直连",
             .traditionalChinese: "直連", .japanese: "直接"]
         let latency: [AppLanguage: String] = [.english: "Test all nodes", .simplifiedChinese: "批量测延迟",
             .traditionalChinese: "批次測延遲", .japanese: "遅延を一括測定"]
+        try largeNodePicker(MihomoFiles(root: files.root.appendingPathComponent("long-list")), store: store)
         for language in AppLanguage.allCases {
             try expect(language.text("Test all nodes") == latency[language] &&
                        language.proxyLabel("DIRECT") == direct[language] && language.proxyLabel("Direct 01") == "Direct 01",
@@ -1322,9 +1600,15 @@ import Darwin
                 let dashboard = ProxyDashboard(proxy: proxy, status: nil, availableWidth: width)
                     .environmentObject(store).environment(\.appLanguage, language).frame(width: width)
                 let size = NSHostingView(rootView: dashboard).fittingSize
-                try expect(size.width == width && size.height > 180 && size.height < 500,
-                           "Keep the proxy controls and two nodes compact at width \(width) in \(language)")
+                let height: ClosedRange<CGFloat> = width >= DesignTokens.twoColumnBreakpoint ? 138...174 : 278...352
+                try expect(size.width == width && height.contains(size.height),
+                           "Fit both proxy cards at width \(width) in \(language): \(size)")
             }
+            let picker = ProxyNodes(proxy: proxy, profile: first, picked: .constant("Routes"), presented: .constant(true))
+                .environmentObject(store).environment(\.appLanguage, language)
+            let pickerSize = NSHostingView(rootView: picker).fittingSize
+            try expect(pickerSize.width == 360 && (120...166).contains(pickerSize.height),
+                       "Keep two nodes compact without a search row in \(language): \(pickerSize)")
             let screens: [MenuNetworkCard.Screen] = [.controls, .confirm(.system), .confirm(.tun), .confirm(.off)]
             for screen in screens {
                 let body = MenuNetworkCard(proxy: proxy, lang: language, command: { _ in }, screen: screen)
@@ -1365,6 +1649,10 @@ import Darwin
         store.workspace.showNetworkMenu = false
         let quotas = menu.makeMenu()
         let remaining = quotas.items.filter { !$0.isHidden }
+        let quotaRefresh = quotas.items.first { $0.keyEquivalent == "r" }?.representedObject as? MenuRefresh
+        try expect(quotaRefresh?.network == nil && quotaRefresh?.agents == [.codex] &&
+                   !networkRefresh.canRefresh(in: store) && footer.refresh.subscriptionID(in: store) == nil,
+                   "Hidden network usage must not be queried by either a new or an open menu")
         let compact = try UsageChecks.panel(menu, quotas)
         menu.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: compact))
         try expect(menu.panel == nil && remaining.count == 3 && remaining[2].view is NSHostingView<MenuFooter> &&
