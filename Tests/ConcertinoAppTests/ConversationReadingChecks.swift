@@ -283,18 +283,33 @@ import WebKit
         window.contentView = scroll
         let document = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 2400))
         scroll.documentView = document
+        // Finish the initial scroll view layout before positioning the marker.
+        // Keep the borderless window attached through the last asynchronous check.
+        scroll.layoutSubtreeIfNeeded()
+        defer { window.contentView = nil }
         scroll.contentView.scroll(to: .zero)
         let marker = TranscriptVisibility.Marker(frame: NSRect(x: 0, y: 1750, width: 400, height: 200))
         document.addSubview(marker)
         var visible = true
-        marker.observe(Binding(get: { visible }, set: { visible = $0 }), kind: .math)
-        // Measure after AppKit has applied the scroll or frame change.
+        var changes: [Bool] = []
+        marker.observe(Binding(get: { visible }, set: { value in
+            visible = value
+            changes.append(value)
+        }), kind: .math)
         func check(_ expected: Bool, _ message: String) async throws {
             await withCheckedContinuation { continuation in
                 DispatchQueue.main.async { continuation.resume() }
             }
-            if !expected { try await Task.sleep(for: .milliseconds(150)) }
-            try expect(visible == expected, message)
+            // Removal is debounced on the main actor. Observe the binding, not
+            // the scheduling delay of that task on a busy macOS runner.
+            if !expected {
+                let deadline = ContinuousClock.now + .seconds(2)
+                while visible && ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+            }
+            try expect(visible == expected,
+                       "\(message) (clip \(scroll.contentView.bounds), marker \(marker.frame), changes \(changes))")
         }
         try await check(false, "Keep distant equations unmounted")
         scroll.contentView.scroll(to: NSPoint(x: 0, y: 1600))
@@ -311,6 +326,7 @@ import WebKit
         scroll.contentView.scroll(to: .zero)
         marker.stop()
         try await check(true, "A queued measurement must not write back after dismantling the view")
+        try expect(changes == [false, true, false, true], "Transient reflow must not unmount and remount the equation")
     }
 
     private static func files(in home: URL) throws {

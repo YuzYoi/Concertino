@@ -80,30 +80,88 @@ svg { flex: none; width: 19px; height: 19px; fill: none; stroke: currentColor; s
 .intro:lang(zh) p, .intro:lang(ja) p { max-width: 38em }
 .intro:is(:lang(zh),:lang(ja)) h1 { font-size: clamp(25px, 3vw, 36px); letter-spacing: -.005em; font-weight: 530 }
 :lang(ja) { line-break: strict }
-.features { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 44px 3%; padding-block: 76px }
-/* Let each column look onto the adjoining part of the same desktop. */
-.features .feature-art {
-  display: block;
-  margin-bottom: 18px;
-  padding: 5% 4.5%;
-  overflow: hidden;
-  border-radius: 12px;
-  background: var(--tint) url(assets/features/desktop.webp) var(--wall-x, 0%) var(--wall-y, 14%) / 300% auto no-repeat;
+.features {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  max-width: 1280px;
+  gap: clamp(44px, 4.6vw, 74px) clamp(30px, 3.6vw, 58px);
+  padding-block: clamp(60px, 6vw, 94px);
 }
-.features article:nth-child(3n+2) { --wall-x: 50% }
-.features article:nth-child(3n) { --wall-x: 100% }
-.features article:nth-child(n+4) { --wall-y: 46% }
-.feature-art picture { display: block }
-.feature-art:has(template)::before { display: block; content: ""; aspect-ratio: 8 / 5 }
-.features img {
+.features article { min-width: 0 }
+.feature-art {
   width: 100%;
-  aspect-ratio: 8 / 5;
-  border-radius: 8px;
-  box-shadow: 0 1px 3px #0002, 0 5px 16px #0004;
+  display: grid;
+  place-items: center;
+  padding: 7.5% 8%;
+  margin-bottom: 20px;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--tint) url(assets/features/desktop.webp) var(--wall-x, 0%) var(--wall-y, 0%) / 210% auto no-repeat;
 }
-:root[data-theme=dark] .features .feature-art { background-color: #b1afbb; background-blend-mode: multiply }
-.features h2 { font-size: 20px; line-height: 1.32; margin-bottom: 7px }
-.features p { font-size: 15px; line-height: 1.58 }
+/* Each pair looks out on the same part of the desktop. */
+.features article:nth-child(even) { --wall-x: 100% }
+.features article:nth-child(n+3) { --wall-y: 47% }
+.features article:nth-child(n+5) { --wall-y: 100% }
+.feature-art picture { display: block; width: 100% }
+.feature-art:has(template)::before { content: ""; width: 100%; aspect-ratio: 620/474 }
+.feature-art img {
+  width: 100%;
+  height: auto;
+  border-radius: clamp(8px, .85vw, 12px);
+  box-shadow: 0 1px 3px #0002, 0 8px 24px -5px #11151d4d;
+}
+:root[data-theme=dark] .feature-art { background-color: #aaa9bb; background-blend-mode: multiply }
+.features h2 { font-size: clamp(20px, 1.75vw, 26px); margin-bottom: 8px }
+.features p { font-size: 16px; line-height: 1.58; max-width: 58ch }
+button.feature-art { cursor: zoom-in }
+button.feature-art:focus-visible { outline-offset: 4px }
+.feature-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px }
+.features .feature-heading h2 { margin-bottom: 0 }
+.feature-try {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 520;
+  padding-block: 8px;
+  margin-block: -8px;
+}
+.feature-try svg { width: 14px; height: 14px }
+.feature-try:hover { text-decoration: underline; text-underline-offset: 3px }
+.feature-viewer {
+  width: min(92vw, 830px, calc((100dvh - 104px) * 620 / 474));
+  max-width: 96vw;
+  max-height: 94dvh;
+  padding: 0;
+  border: none;
+  color: var(--ink);
+  background: var(--paper);
+  border-radius: 17px;
+  box-shadow: 0 16px 50px #0004;
+}
+.feature-viewer::backdrop { background: #11131acc }
+html:has(.feature-viewer[open]) { overflow: hidden }
+.feature-frame { display: block; width: 100%; overflow: auto; cursor: zoom-in; overscroll-behavior: contain }
+.feature-frame:focus-visible { outline-offset: -3px }
+.feature-frame img { width: 100%; height: auto }
+.feature-frame.zoomed { cursor: zoom-out; max-height: calc(94dvh - 51px) }
+.feature-frame.zoomed img { width: clamp(620px, 150%, 1240px); max-width: none }
+.feature-tools { display: flex; align-items: center; gap: 4px; padding: 7px 10px 7px 17px; border-bottom: 1px solid var(--rule) }
+.feature-tools strong { flex: 1; font-size: 15px; font-weight: 580; line-height: 1.25; overflow-wrap: anywhere }
+.feature-tools button { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50% }
+.feature-tools button:hover { background-color: var(--tint) }
+.feature-tools button:focus-visible { outline-offset: -2px }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  button.feature-art img { transition: transform .28s ease-out }
+  button.feature-art:hover img { transform: scale(1.035) }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .feature-viewer { width: min(94vw, 770px) }
+  .feature-tools { position: sticky; top: 0; background-color: var(--paper) }
+}
+
 .faq { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.73fr); gap: 7% }
 .faq h2, .coda h2 { font-size: clamp(25px, 2.7vw, 34px) }
 .features h2:lang(zh), .faq h2:lang(zh), .coda h2:lang(zh) { letter-spacing: 0 }
@@ -168,12 +226,6 @@ footer span { margin-right: auto }
 :root[data-theme=dark] .brand img { filter: invert(1) }
 @media (max-width: 1040px) {
   .wrap { width: calc(100% - 64px) }
-  .features { grid-template-columns: repeat(2, minmax(0,1fr)) }
-  .features .feature-art { background-size: 200% auto }
-  .features article:nth-child(odd) { --wall-x: 0% }
-  .features article:nth-child(even) { --wall-x: 100% }
-  .features article:nth-child(n+3) { --wall-y: 36% }
-  .features article:nth-child(n+5) { --wall-y: 68% }
   .masthead nav { position: static; transform: none; gap: 22px }
 }
 @media (max-width: 860px) {
@@ -182,7 +234,8 @@ footer span { margin-right: auto }
   .intro { padding-block: 28px }
   .faq { display: block; padding: 42px 0 }
   .faq h2 { margin-bottom: 24px }
-  .features { padding-block: 48px; gap: 32px 22px }
+  .features { padding-block: 50px; gap: 38px 26px }
+  .features p { font-size: 15px }
 }
 @media (max-width: 680px) {
   .masthead { height: 60px }
@@ -200,8 +253,8 @@ footer span { margin-right: auto }
   .get svg { width: 16px; height: 16px }
   .platform { font-size: 12px }
   #product { width: calc(100% - 20px) }
-  .features { grid-template-columns: 1fr; padding-block: 42px; gap: 32px }
-  .features .feature-art { margin-bottom: 14px; background-size: 122% auto; background-position: 0% 38% }
+  .features { grid-template-columns: 1fr; padding-block: 42px; gap: 38px }
+  .features .feature-art { margin-bottom: 16px; padding: 7% 6.5%; background-size: cover; background-position: center }
   .features h2 { font-size: 18px; margin-bottom: 6px }
   .features p, .faq details > p { font-size: 15px }
   .faq summary { font-size: 17px; padding-block: 18px }
