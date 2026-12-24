@@ -435,6 +435,13 @@
 "Detected" = "検出済み";
 "5 min" = "5分";
 "No readings" = "記録なし";
+"Days start at local midnight. A server may count traffic again when forwarding it. 1 GiB ≈ 1.074 GB." = "このMacの時刻で午前0時に日付が変わります。サーバー側では転送時の受信と送信を両方数える場合があります。1 GiB ≈ 1.074 GB。";
+"Some earlier records contain only the total." = "以前の記録には合計のみのものがあります。";
+"Total transferred" = "合計";
+"Profile traffic on this Mac" = "このMacのプロファイル別通信量";
+"Active chats and downloads may disconnect briefly. To keep them running, cancel and update when they finish." = "進行中の会話やダウンロードが一時的に切断される場合があります。中断したくない場合はキャンセルし、終了後に更新してください。";
+"Update and reconnect" = "更新して再接続";
+"Update while the proxy is in use?" = "プロキシの使用中に更新しますか？";
 "Uploads and downloads recorded on this Mac for this profile. Your provider reports the balance separately." = "この Mac で現在のプロファイルを使ったときの送受信量です。残量はプロバイダの報告に基づきます。";
 "Traffic recorded across profiles on this Mac, including today. A dash means no readings." = "今日を含む7日間に、この Mac で記録した全プロファイルの通信量です。横線は記録がない日を示します。";
 "Mihomo traffic" = "Mihomo の通信量";
@@ -1559,6 +1566,12 @@
 "WhatsNew.TaskAlignment.detail" = "タスクの接続線をアイコンの中心に揃えました。分担方法と通信量の期間は、トークン使用量と同じ操作で切り替えられます。";
 "WhatsNew.EnsembleResults.title" = "分担と結果を見やすく";
 "WhatsNew.EnsembleResults.detail" = "役割ごとに Codex か Antigravity を選べます。残量の推定が分担に反映されるタイミングを表示し、会話名には依頼内容を、まとめには表を表示します。";
+"WhatsNew.UpdateConnections.detail" = "更新前にシステムプロキシの接続状況を確認し、進行中のダウンロードや会話が終わるのを待ちます。";
+"WhatsNew.UpdateConnections.title" = "更新時に既存の接続を保護";
+"WhatsNew.LocalTraffic.detail" = "ネットワークで「今日」の横にある情報ボタンを押すと、このMacで選択中のプロファイルの今日と過去7日間の送受信量と合計を確認できます。";
+"WhatsNew.LocalTraffic.title" = "送受信の内訳を確認";
+"WhatsNew.ProjectNote.detail" = "プロジェクトにポインタを置き、右側の音符をクリックすると、セッション一覧を閉じずにアンサンブルへ戻れます。";
+"WhatsNew.ProjectNote.title" = "ワンクリックでアンサンブルへ";
 "WhatsNew.ShortUsageBars.title" = "短い使用量バーを見やすく";
 "WhatsNew.ShortUsageBars.detail" = "残りの利用枠がわずかなときや、アプリの使用時間が短いときも、バーの両端を丸く表示します。ゼロのときは背景だけを表示します。";
 "WhatsNew.TimeGlyph.title" = "概要のアイコンを調整";

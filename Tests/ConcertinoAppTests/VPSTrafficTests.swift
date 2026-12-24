@@ -7,6 +7,33 @@ import SwiftUI
 #endif
 
 enum VPSTrafficChecks {
+    @MainActor private static func profileTraffic(_ day: ProxyTrafficHistory.Volume) throws {
+        typealias Volume = ProxyTrafficHistory.Volume
+        typealias Reading = ProxyTrafficHistory.ProfileTraffic
+        try expect(day.traffic(for: "first") == Reading(bytes: 1150, download: 1100) &&
+                   day.traffic(for: "next")?.upload == 1 && day.traffic(for: "missing") == nil,
+                   "A profile shows both directions and a missing day stays empty")
+        func old(_ profiles: [String: UInt64]) throws -> Volume {
+            let data = try JSONSerialization.data(withJSONObject: ["download": 80, "upload": 20, "profiles": profiles])
+            return try JSONDecoder().decode(Volume.self, from: data)
+        }
+        var one = try old(["a": 100])
+        try expect(one.traffic(for: "a")?.download == 80, "A sole source accounts for the entire previous day")
+        one.add(Volume(download: 1, upload: 3), profile: "b")
+        try expect(one.traffic(for: "a")?.upload == 20 && one.traffic(for: "b")?.upload == 3,
+                   "Preserve an older split before switching profiles")
+        var mixed = try old(["a": 75, "b": 25])
+        mixed.add(Volume(download: 2, upload: 3), profile: "a")
+        let partial = try old(["a": 90])
+        try expect(partial.traffic(for: "a")?.upload == nil && mixed.traffic(for: "a") == Reading(bytes: 80, download: nil),
+                   "Do not guess how a shared day or an unscoped controller contributed")
+        try expect(Reading.sum([nil, one.traffic(for: "b"), one.traffic(for: "a")])?.upload == 23 &&
+                   Reading.sum([one.traffic(for: "a"), mixed.traffic(for: "a")]) == Reading(bytes: 180, download: nil) &&
+                   Reading.sum([nil]) == nil, "Seven-day totals never present partial splits as complete")
+        try expect(trafficBytes(1 << 30, in: .english) == "1 GiB" && trafficBytes(0, in: .english) == "0 B" &&
+                   trafficBytes(.max, in: .english).hasSuffix(" EiB"), "Binary thresholds need binary units")
+    }
+
     @MainActor static func proxyTrafficHistory() throws {
         var history = ProxyTrafficHistory()
         history.select("managed", profile: "first")
@@ -37,6 +64,8 @@ enum VPSTrafficChecks {
         try expect(history.days.values.first?.bytes == 1154 &&
                    history.days.values.first?.profiles == ["first": 1150, "next": 4],
                    "A switch must not transfer earlier traffic to another subscription")
+        guard let day = history.days.values.first else { throw AppCheckFailure("Missing traffic day") }
+        try profileTraffic(day)
         try observe(5, 4, 8, sleep: 30)
         try expect(history.nearest(to: 0.5) == nil && history.samples.count == 6,
                    "A sleeping Mac leaves a gap while earlier measurements remain available")
@@ -55,6 +84,8 @@ enum VPSTrafficChecks {
         let file = ProxyTrafficFile(files: files)
         file.save(history.archive)
         guard let saved = file.load() else { throw AppCheckFailure("Failed to restore saved speeds") }
+        try expect(saved.days.values.first?.traffic(for: "first") == .init(bytes: 1150, download: 1100),
+                   "Keep the per-profile split in the private archive")
         var restored = ProxyTrafficHistory(restoring: saved, now: base.addingTimeInterval(1_001))
         try expect(restored.samples.count == 299 && restored.days == history.days && restored.live == nil &&
                    restored.totals == nil, "Never treat persisted bytes as a live baseline")

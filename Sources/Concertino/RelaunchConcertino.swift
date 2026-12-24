@@ -52,13 +52,16 @@ struct RelaunchConcertino {
     struct ReleaseRequest: Equatable {
         let parent: pid_t
         let commit: String
+        let allowReconnect: Bool
 
         init?(_ args: [String], parentPID: pid_t, uid: uid_t, effectiveUID: uid_t) {
-            guard args.count == 3, args[0] == "--apply-release", parentPID > 1,
+            guard args.count == 3 || (args.count == 4 && args.last == "--reconnect"),
+                  args[0] == "--apply-release", parentPID > 1,
                   args[1] == String(parentPID), uid != 0, uid == effectiveUID,
                   AppUpdate.validCommit(args[2]) else { return nil }
             parent = parentPID
             commit = args[2]
+            allowReconnect = args.count == 4
         }
     }
 
@@ -87,15 +90,17 @@ struct RelaunchConcertino {
         let root = URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true)
         var installed = root.appendingPathComponent("build/Concertino.app")
         var requester: pid_t?
-        if args.count == 3, args[0] == "--install-from-menu", let pid = pid_t(args[1]), pid > 1 {
-            let target = URL(fileURLWithPath: args[2]).standardizedFileURL
+        let reconnect = args.last == "--reconnect"
+        let command = reconnect ? Array(args.dropLast()) : args
+        if command.count == 3, command[0] == "--install-from-menu", let pid = pid_t(command[1]), pid > 1 {
+            let target = URL(fileURLWithPath: command[2]).standardizedFileURL
             let build = target.deletingLastPathComponent()
             guard target.lastPathComponent == "Concertino.app", build.lastPathComponent == "build",
                   fm.fileExists(atPath: build.deletingLastPathComponent().appendingPathComponent(".git").path)
             else { exit(64) }
             installed = target
             requester = pid
-        } else if args != ["--check"] && args != ["--install"] { exit(64) }
+        } else if args != ["--check"] && command != ["--install"] { exit(64) }
         serve(release: false) {
             let staged = root.appendingPathComponent(".build/local-update/Concertino.app")
             let lock = try claimUpdate()
@@ -103,7 +108,7 @@ struct RelaunchConcertino {
             let job = try Installation(installed: installed, staged: staged, origin: requester == nil ? .console : .menu,
                                        expectedInfo: Data(contentsOf: root.appendingPathComponent("Resources/Info.plist")))
             let old = try owner(of: job.installed, package: job.before, pid: requester)
-            try await run(job, old: old, install: args != ["--check"])
+            try await run(job, old: old, install: args != ["--check"], allowReconnect: reconnect)
         }
     }
     #endif
@@ -120,7 +125,11 @@ struct RelaunchConcertino {
             do { try await operation(); exit(0) }
             catch {
                 if release { exit(((error as? WorkerFailure) ?? .stopped).rawValue) }
-                if case ProxyFailure.connectivity = error {
+                if case UpdateConnections.Failure.inUse = error {
+                    print("Update paused. The proxy still has open connections. Retry when idle or explicitly choose to reconnect.")
+                } else if case UpdateConnections.Failure.unavailable = error {
+                    print("Update paused. Could not verify the proxy's active connections.")
+                } else if case ProxyFailure.connectivity = error {
                     print("Update stopped: Could not verify connectivity through the proxy.")
                 } else {
                     print("Update stopped:", (error as? ProxyFailure)?.message ?? "Local verification failed.")
@@ -168,7 +177,7 @@ struct RelaunchConcertino {
         } catch { throw WorkerFailure.verification }
         operation = job
         guard before == job.before else { throw WorkerFailure.stopped }
-        try await run(job, old: old, install: true)
+        try await run(job, old: old, install: true, allowReconnect: request.allowReconnect)
     }
 
     /// No path, URL, package or code requirement is supplied by the caller.
@@ -702,24 +711,24 @@ struct RelaunchConcertino {
             try await waitFor(library.port)
             guard NSDictionary(dictionary: try local.read(service.id).settings).isEqual(to: original)
             else { throw ProxyFailure.changed }
-            // Recovery hands back the same temporary listener as a normal
-            // update. Give clients time to finish on it in both paths.
-            await drain()
             try confirm(library.port)
             guard !app.isTerminated, ProxyBackground.listenerOwner(library.port) == app.processIdentifier
             else { throw ProxyFailure.changed }
         }
 
-        /// Allow clients that cached the temporary proxy to drain recent
-        /// TCP requests. Do not leave a second core behind indefinitely.
-        func drain() async {
-            let end = ContinuousClock.now.advanced(by: .seconds(25))
-            repeat {
-                try? await Task.sleep(for: .seconds(2))
-                let connections = try? LocalProxyHandoff.run("/usr/sbin/lsof",
-                    ["-nP", "-a", "-sTCP:ESTABLISHED", "-iTCP@127.0.0.1:\(relay.port)", "-Fp"])
-                if connections?.isEmpty != false { return }
-            } while ContinuousClock.now < end
+        var ports: [Int] { [library.port, library.additionalPort].compactMap { $0 } }
+
+        // Finish and verify the installation before waiting on clients.
+        // This is also the last step on a failed or rolled-back handoff.
+        func drain(_ runtime: MihomoRuntime) async {
+            await UpdateConnections.drain(busy: {
+                if referenced { return true }
+                return try await UpdateConnections.inUse(relay.port)
+            }, serving: {
+                guard await runtime.running else { return false }
+                if referenced { return true }
+                return local.listening(library.port)
+            })
         }
 
         var referenced: Bool {
@@ -739,7 +748,8 @@ struct RelaunchConcertino {
         _ = try owner(of: job.installed, package: job.before, pid: old.processIdentifier)
     }
 
-    static func replace(old: NSRunningApplication, job: Installation, route: Route) async throws {
+    static func replace(old: NSRunningApplication, job: Installation, route: Route,
+                        allowReconnect: Bool) async throws {
         let originalPID = old.processIdentifier
         let launch = Launch()
         func verifyReplacement(_ app: NSRunningApplication) throws {
@@ -752,8 +762,11 @@ struct RelaunchConcertino {
             _ = NSWorkspace.shared
             try checkOriginal(old, job: job)
             try await route.redirect()
-            print("Temporary listener verified. Requesting normal quit.")
             try checkOriginal(old, job: job)
+            // A connection can arrive between preflight and the route change.
+            // On refusal the recovery path returns traffic to the original app.
+            try await UpdateConnections.check(route.ports, allowReconnect: allowReconnect)
+            print("Temporary listener verified. Requesting normal quit.")
             guard try files.load() == route.library else { throw ProxyFailure.changed }
             let start = ContinuousClock.now
             guard try await route.retire(old) else { throw ProxyFailure.changed }
@@ -953,7 +966,8 @@ struct RelaunchConcertino {
         }, safeToRecover: { launch.canRecover })
     }
 
-    static func run(_ job: Installation, old: NSRunningApplication, install: Bool) async throws {
+    static func run(_ job: Installation, old: NSRunningApplication, install: Bool,
+                    allowReconnect: Bool = false) async throws {
         try checkOriginal(old, job: job)
         let local = LocalProxyHandoff()
         let library = try files.load()
@@ -1001,9 +1015,12 @@ struct RelaunchConcertino {
             else { throw ProxyFailure.connectivity }
             print("Preflight passed for builds", before.build, "and", next.build, "with an isolated HTTP and SOCKS listener.")
             if install {
-                // The first write is made only after both listeners have passed.
+                // Stay outside the handback path until a write is possible.
+                // A busy preflight must not touch the receipt or network settings.
+                try await UpdateConnections.check(route.ports, allowReconnect: allowReconnect,
+                                                  attempts: allowReconnect ? 2 : 7)
                 attempted = true
-                try await replace(old: old, job: job, route: route)
+                try await replace(old: old, job: job, route: route, allowReconnect: allowReconnect)
             }
         } catch {
             if attempted && route.referenced {
@@ -1011,7 +1028,6 @@ struct RelaunchConcertino {
                 // Observe only. A timed-out writer may still be waiting for
                 // macOS, even if its command-line process has already exited.
                 while route.referenced { try? await Task.sleep(for: .seconds(3)) }
-                await route.drain()
             }
             if attempted {
                 do {
@@ -1033,9 +1049,11 @@ struct RelaunchConcertino {
                     route.preserveBackup()
                 }
             }
+            if attempted { await route.drain(runtime) }
             await runtime.stop()
             throw error
         }
+        if attempted { await route.drain(runtime) }
         await runtime.stop()
     }
 }

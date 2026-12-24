@@ -435,6 +435,13 @@
 "Detected" = "已检测到";
 "5 min" = "5 分钟";
 "No readings" = "暂无记录";
+"Days start at local midnight. A server may count traffic again when forwarding it. 1 GiB ≈ 1.074 GB." = "按本机时区从零点起统计。服务器转发时可能同时统计流入和流出。1 GiB ≈ 1.074 GB。";
+"Some earlier records contain only the total." = "部分早期记录只保存了合计。";
+"Total transferred" = "合计";
+"Profile traffic on this Mac" = "本机当前配置流量";
+"Active chats and downloads may disconnect briefly. To keep them running, cancel and update when they finish." = "正在进行的对话和下载可能短暂中断。你可以先取消，等它们结束再更新。";
+"Update and reconnect" = "更新并重新连接";
+"Update while the proxy is in use?" = "要在使用代理时更新吗？";
 "Uploads and downloads recorded on this Mac for this profile. Your provider reports the balance separately." = "此处统计这台 Mac 使用当前配置时的上传和下载量。剩余流量由服务商提供。";
 "Traffic recorded across profiles on this Mac, including today. A dash means no readings." = "汇总这台 Mac 上各配置今天和前 6 天的流量。横线表示当天没有记录。";
 "Mihomo traffic" = "Mihomo 流量";
@@ -1559,6 +1566,12 @@
 "WhatsNew.TaskAlignment.detail" = "任务连线与图标中心对齐。分工方式和网络时间范围沿用用量图的文字切换方式。";
 "WhatsNew.EnsembleResults.title" = "分工与结果一目了然";
 "WhatsNew.EnsembleResults.detail" = "每个角色可直接选择 Codex 或 Antigravity，并能看到何时按额度分工。协奏会话用需求命名，汇总中的表格按列显示。";
+"WhatsNew.UpdateConnections.detail" = "更新前检查系统代理上仍在使用的连接，让下载和对话有时间完成。";
+"WhatsNew.UpdateConnections.title" = "更新时保护现有连接";
+"WhatsNew.LocalTraffic.detail" = "点网络页「今天」旁的信息按钮，查看这台 Mac 在当前配置下今天和最近七天的上传、下载与合计。";
+"WhatsNew.LocalTraffic.title" = "查看上传和下载分项";
+"WhatsNew.ProjectNote.detail" = "鼠标移到项目行，点右侧音符即可打开协奏，会话列表保持原来的展开状态。";
+"WhatsNew.ProjectNote.title" = "一键回到协奏";
 "WhatsNew.ShortUsageBars.title" = "短进度条也有圆角";
 "WhatsNew.ShortUsageBars.detail" = "剩余额度很少或应用使用时间很短时，进度条仍保持圆头。数值为零时只显示底槽。";
 "WhatsNew.TimeGlyph.title" = "统一总览图标";

@@ -75,6 +75,12 @@ import AppKit
         try expect(store.expandedFolders == [a] && store.route == .ensemble(a) && store.ensemble.draft == "A only",
                    "Expanding a project must restore its own workspace and draft")
         store.readFromTree(first, in: .project(a))
+        store.openProject(a)
+        try expect(store.route == .ensemble(a) && store.expandedFolders == [a] &&
+                   store.ensemble.draft == "A only" && store.ensemble.selectedSession == first.id &&
+                   store.activeReaderID == nil,
+                   "One click on the project note returns from a session without folding the project or losing its draft")
+        store.readFromTree(first, in: .project(a))
         store.renameProject(a, name: "  Strings  ")
         store.mergeProject(b, into: a)
         try expect(store.treeLabel(a) == "Strings" && store.treeLabel(b) == "Strings" &&

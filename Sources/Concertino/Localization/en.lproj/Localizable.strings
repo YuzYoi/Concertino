@@ -435,6 +435,13 @@
 "Detected" = "Detected";
 "5 min" = "5 min";
 "No readings" = "No readings";
+"Days start at local midnight. A server may count traffic again when forwarding it. 1 GiB ≈ 1.074 GB." = "Days start at local midnight. A server may count traffic again when forwarding it. 1 GiB ≈ 1.074 GB.";
+"Some earlier records contain only the total." = "Some earlier records contain only the total.";
+"Total transferred" = "Total transferred";
+"Profile traffic on this Mac" = "Profile traffic on this Mac";
+"Active chats and downloads may disconnect briefly. To keep them running, cancel and update when they finish." = "Active chats and downloads may disconnect briefly. To keep them running, cancel and update when they finish.";
+"Update and reconnect" = "Update and reconnect";
+"Update while the proxy is in use?" = "Update while the proxy is in use?";
 "Uploads and downloads recorded on this Mac for this profile. Your provider reports the balance separately." = "Uploads and downloads recorded on this Mac for this profile. Your provider reports the balance separately.";
 "Traffic recorded across profiles on this Mac, including today. A dash means no readings." = "Traffic recorded across profiles on this Mac, including today. A dash means no readings.";
 "Mihomo traffic" = "Mihomo traffic";
@@ -1559,6 +1566,12 @@
 "WhatsNew.TaskAlignment.detail" = "Task connections align with their icons. Role preferences and network time ranges now use the same controls as token activity.";
 "WhatsNew.EnsembleResults.title" = "Clearer assignments and results";
 "WhatsNew.EnsembleResults.detail" = "Choose Codex or Antigravity for each role and see when token estimates guide assignments. Session titles show the request and summaries display formatted tables.";
+"WhatsNew.UpdateConnections.detail" = "Updates now check for active proxy connections before switching versions, so a download or conversation can finish first.";
+"WhatsNew.UpdateConnections.title" = "Protect ongoing connections";
+"WhatsNew.LocalTraffic.detail" = "Click the info button beside Today to see traffic for this profile on this Mac, today and over the last seven days.";
+"WhatsNew.LocalTraffic.title" = "Check uploads and downloads";
+"WhatsNew.ProjectNote.detail" = "Hover over a project and click the note beside the menu. The session list stays open.";
+"WhatsNew.ProjectNote.title" = "Open Ensemble in one click";
 "WhatsNew.ShortUsageBars.title" = "Clearer usage bars";
 "WhatsNew.ShortUsageBars.detail" = "Even a small remaining quota or a short time in an app has a rounded marker. At zero, the track stays empty.";
 "WhatsNew.TimeGlyph.title" = "Balanced Overview icons";

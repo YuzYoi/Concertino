@@ -89,4 +89,4 @@ prepare-local: $(LOCAL_RELAUNCH)
 	$(MAKE) app APP=.build/local-update/Concertino.app
 
 update-local: prepare-local
-	$(LOCAL_RELAUNCH) --install
+	$(LOCAL_RELAUNCH) --install $(if $(filter 1,$(RECONNECT_PROXY)),--reconnect)

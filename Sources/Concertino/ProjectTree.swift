@@ -179,7 +179,7 @@ private struct TreeFolderRow: View {
 
     var body: some View {
         let showActions = hovering || focusedAction != nil
-        let ensembleShortcut = popoverFolders != nil && !path.isEmpty
+        let ensembleShortcut = !path.isEmpty
         Button {
             if let popoverFolders {
                 popoverFolders.wrappedValue.formSymmetricDifference([path])
@@ -195,7 +195,7 @@ private struct TreeFolderRow: View {
                     .font(.system(size: 13, weight: expanded || selected ? .medium : .regular))
             }
             .padding(.leading, 3)
-            // Reserve the menu slot so hovering never reflows the title.
+            // Reserve both action slots so hovering never reflows the title.
             .padding(.trailing, ensembleShortcut ? 60 : 32)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -207,6 +207,17 @@ private struct TreeFolderRow: View {
               (store.tree.sources[path] ?? []).map(displayPath)).joined(separator: "\n"))
         .overlay(alignment: .trailing) {
             HStack(spacing: 0) {
+                if ensembleShortcut {
+                    Button(action: openEnsemble) {
+                        Image(nsImage: ScoreMark.ensembleImage).renderingMode(.template).resizable()
+                            .frame(width: 20, height: 20)
+                            .foregroundStyle(Color.primary)
+                    }
+                    .buttonStyle(InlineActionStyle(inset: 4, minimumHeight: 26))
+                    .focused($focusedAction, equals: .ensemble)
+                    .accessibilityLabel(lang.text("Open Ensemble"))
+                    .help(lang.text("Open Ensemble"))
+                }
                 HeaderIconMenu(style: InlineActionStyle(inset: 4, minimumHeight: 26)) {
                     options
                 } label: {
@@ -215,21 +226,10 @@ private struct TreeFolderRow: View {
                 .focused($focusedAction, equals: .more)
                 .accessibilityLabel(lang.text("More options"))
                 .help(lang.text("More options"))
-                .opacity(showActions ? 1 : 0)
-                .allowsHitTesting(showActions)
-                if ensembleShortcut {
-                    Button(action: openEnsemble) {
-                        Image(nsImage: ScoreMark.ensembleImage).renderingMode(.template).resizable()
-                            .frame(width: 20, height: 20)
-                            .foregroundStyle(showActions ? Color.primary : Color.secondary)
-                    }
-                    .buttonStyle(InlineActionStyle(inset: 4, minimumHeight: 26))
-                    .focused($focusedAction, equals: .ensemble)
-                    .accessibilityLabel(lang.text("Open Ensemble"))
-                    .help(lang.text("Open Ensemble"))
-                }
             }
             .padding(.trailing, 4)
+            .opacity(showActions ? 1 : 0)
+            .allowsHitTesting(showActions)
         }
         .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Surface.selection : Color.primary.opacity(hovering ? 0.045 : 0)))
         .onHover { hovering = $0 }

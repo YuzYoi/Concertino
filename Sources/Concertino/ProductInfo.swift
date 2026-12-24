@@ -148,6 +148,7 @@ private struct UpdateDialog: View {
     @EnvironmentObject private var store: AppStore
     let version: String?
     @ViewState private var check: AppUpdate?
+    @ViewState private var confirmReconnect = false
 
     private var result: AppUpdate? { store.installation ?? check }
     private var busy: Bool { result == nil || result?.status == .preparing }
@@ -202,6 +203,14 @@ private struct UpdateDialog: View {
                 }
             }
         }
+        .alert(lang.text("Update while the proxy is in use?"), isPresented: $confirmReconnect) {
+            Button(lang.text("Cancel"), role: .cancel) {}
+            Button(lang.text("Update and reconnect")) {
+                if let result, canInstall, blocked == nil { store.installUpdate(result, allowReconnect: true) }
+            }
+        } message: {
+            Text(lang.text("Active chats and downloads may disconnect briefly. To keep them running, cancel and update when they finish."))
+        }
         .task {
             guard store.installation == nil else { return }
             check = nil
@@ -253,8 +262,9 @@ private struct UpdateDialog: View {
     private func performAction() {
         guard let result else { return }
         if offer && blocked == nil {
-            if canInstall { store.installUpdate(result) }
-            else { openURL(ReleaseCheck.page) }
+            if !canInstall { openURL(ReleaseCheck.page) }
+            else if network.active { confirmReconnect = true }
+            else { store.installUpdate(result) }
         } else if button == "Retry" {
             store.openProductPage(.updates)
         } else {

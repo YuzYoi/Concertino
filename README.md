@@ -225,6 +225,8 @@ For local builds, set the optional environment variable `CONCERTINO_SIGN_IDENTIT
 
 For a running development copy in `build/Concertino.app`, use `make update-local` from this checkout. This command requires a newer local build, Concertino’s active system proxy on the current network, automatic core startup, and TUN off. A separate local process verifies a temporary loopback proxy before asking the old app to quit. It opens the new app immediately on exit and checks HTTP and SOCKS before returning the network service to the original port. If startup fails, it attempts to reopen the previous build. Existing connections and apps with a fixed proxy port may need to reconnect.
 
+By default the updater pauses if the proxy still has open TCP connections. Retry when they finish. If a brief interruption to chats or downloads is acceptable, use `make update-local RECONNECT_PROXY=1` for that update only. The temporary proxy stays up while clients finish their requests.
+
 Before asking the old app to quit, the updater checks all three protocols and verifies that a fresh HTTPS request uses the temporary port through macOS. It holds the original proxy receipt during quit and restores it before launching the new app. If returning to the original port fails, the updater keeps the temporary listener available while macOS still references it and stops writing network settings. Local updates leave TUN authorization alone.
 
 </details>

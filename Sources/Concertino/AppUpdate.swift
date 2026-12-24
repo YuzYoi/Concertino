@@ -122,9 +122,9 @@ struct AppUpdate: Decodable, Equatable, Sendable {
         }
     }
 
-    static func install(commit: String) async -> Self {
+    static func install(commit: String, allowReconnect: Bool = false) async -> Self {
         guard validCommit(commit) else { return Self(status: .stopped) }
-        guard supportsLocalInstall else { return await PublicInstaller.start(commit: commit) }
+        guard supportsLocalInstall else { return await PublicInstaller.start(commit: commit, allowReconnect: allowReconnect) }
         // Authenticate the release revision before allowing the checkout to build any code.
         do {
             _ = try await PublicInstaller.verifiedRelease(commit: commit)
@@ -133,7 +133,8 @@ struct AppUpdate: Decodable, Equatable, Sendable {
         } catch {
             return Self(status: .buildFailed)
         }
-        let arguments = ["install", commit, String(ProcessInfo.processInfo.processIdentifier)]
+        let arguments = ["install", commit, String(ProcessInfo.processInfo.processIdentifier)] +
+            (allowReconnect ? ["--reconnect"] : [])
         let failed = Self(status: .stopped)
         guard let script = AppResources.bundle.url(forResource: "AppUpdates", withExtension: "py", subdirectory: "Probe")
         else { return failed }

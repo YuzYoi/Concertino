@@ -322,11 +322,11 @@ final class AppStore: ObservableObject {
         await updateChecks.check()
     }
 
-    func installUpdate(_ update: AppUpdate) {
+    func installUpdate(_ update: AppUpdate, allowReconnect: Bool = false) {
         guard update.status == .available, let commit = update.commit, installation == nil else { return }
         installation = AppUpdate(status: .preparing, version: update.version)
         Task {
-            installation = await AppUpdate.install(commit: commit)
+            installation = await AppUpdate.install(commit: commit, allowReconnect: allowReconnect)
         }
     }
 

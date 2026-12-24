@@ -193,7 +193,7 @@ struct SubscriptionUsage: View {
     var valueFont: Font?
 
     private func bytes(_ value: Int64) -> String {
-        value.formatted(.byteCount(style: .binary, spellsOutZero: false).locale(lang.locale))
+        trafficBytes(UInt64(clamping: value), in: lang)
     }
 
     private var detail: String? {
