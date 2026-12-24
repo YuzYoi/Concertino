@@ -34,7 +34,7 @@ public enum AntigravityWorkflow {
         }
     }
 
-    private static func caller(_ context: String?) throws -> Session {
+    static func caller(_ context: String?) throws -> Session {
         let env = ProcessInfo.processInfo.environment
         var uuid = env["CODEX_THREAD_ID"].flatMap(UUID.init(uuidString:))?.uuidString.lowercased()
         if let context {

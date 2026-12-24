@@ -138,8 +138,8 @@ struct ProfileAccentRow: View {
         .padding(.horizontal, 8).frame(width: Self.hexWidth, height: 30)
         .background { FieldSurface() }
         .overlay {
-            if showHexError || hexFocused {
-                Capsule().strokeBorder(showHexError ? Color.red : Color.accentColor, lineWidth: 1.5)
+            if showHexError {
+                Capsule().strokeBorder(Color.red, lineWidth: 1.5)
                     .allowsHitTesting(false)
             }
         }

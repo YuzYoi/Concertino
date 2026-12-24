@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ProxyTrafficPanel: View {
     @Environment(\.appLanguage) private var lang
+    @Environment(\.detailLayout) private var pageLayout
     @ScaledMetric(relativeTo: .callout) private var plotHeight: CGFloat = 122
     let monitor: ProxyTrafficMonitor
     let automatic: Bool
@@ -30,11 +31,12 @@ struct ProxyTrafficPanel: View {
             if week || hasTrace {
                 // Give both tabs one footprint. On narrow windows the live
                 // plot yields room to its second line of values inside it.
+                let extraHeight = 6 * pageLayout.extra
                 Group {
-                    if week { ProxyTrafficWeek(days: history.days) }
+                    if week { ProxyTrafficWeek(days: history.days, extraHeight: extraHeight) }
                     else { ProxyTrafficChart(history: history) }
                 }
-                .frame(height: plotHeight)
+                .frame(height: plotHeight + extraHeight)
             }
         }
         .font(.callout)
@@ -98,6 +100,7 @@ struct ProxyTrafficWeek: View {
     @Environment(\.appLanguage) private var lang
     @ViewState private var selected: Date?
     let days: [Date: ProxyTrafficHistory.Volume]
+    let extraHeight: CGFloat
 
     var body: some View {
         let dates = TokenActivity.lastSevenDays(through: Date())
@@ -139,12 +142,12 @@ struct ProxyTrafficWeek: View {
                 .font(.subheadline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.74)
                 .foregroundStyle(today || selected == date ? .primary : .secondary)
             DailyUsageBar(fraction: CGFloat(volume?.bytes ?? 0) / CGFloat(peak), tint: AppPalette.cobalt,
-                          height: 60, today: today, active: selected == date, dimmed: selected != nil && selected != date)
-                .frame(maxWidth: 54)
+                          height: 60 + extraHeight, today: today, active: selected == date, dimmed: selected != nil && selected != date)
+                .frame(maxWidth: 54 + extraHeight / 4)
             Text(today ? lang.text("Today") : date.formatted(.dateTime.weekday(.abbreviated).locale(lang.locale)))
                 .font(.caption).foregroundStyle(selected == date ? .primary : .secondary)
         }
-        .frame(maxWidth: .infinity, minHeight: 100, alignment: .bottom)
+        .frame(maxWidth: .infinity, minHeight: 100 + extraHeight, alignment: .bottom)
         .contentShape(Rectangle())
         .onHover { inside in
             if inside { selected = date } else if selected == date { selected = nil }

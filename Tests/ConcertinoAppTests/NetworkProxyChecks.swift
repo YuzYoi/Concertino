@@ -85,6 +85,10 @@ import Darwin
         await proxy.launchIfRequested()?.value
         try expect(proxy.failure == .coreRequired && prompts == 1 && !proxy.running,
                    "A missing or unverified core at login must wait for a user action")
+        let command = NetworkProxy.$offerCoreDownload.withValue(false) { proxy.start() }
+        await command?.value
+        try expect(command != nil && proxy.failure == .coreRequired && prompts == 1 && !proxy.running,
+                   "A control request cannot open a second prompt to install an executable")
         await proxy.start()?.value
         await proxy.testNodes()?.value
         await proxy.system(true)?.value

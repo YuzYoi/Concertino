@@ -22,7 +22,20 @@ struct EnsembleMark: View {
     }
 }
 
+/// Keep a full-size request editor beside the role settings only when
+/// both fit. Switching arrangements must preserve the draft and focus.
+struct EnsembleLayout {
+    let width: CGFloat
+    let gap: CGFloat
+    var sideBySide: Bool { width >= 1024 }
+    var settingsWidth: CGFloat? {
+        sideBySide ? max(360, ((width - 2 * DetailLayout.pageInset) / 3).rounded()) : nil
+    }
+    var workWidth: CGFloat { width - (settingsWidth.map { $0 + gap } ?? 0) }
+}
+
 struct EnsembleView: View {
+    @Environment(\.detailLayout) private var pageLayout
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     @ObservedObject var coordinator: EnsembleStore
@@ -34,42 +47,59 @@ struct EnsembleView: View {
     var body: some View {
         DetailScrollView {
             let selected = project
-            VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
+            let layout = EnsembleLayout(width: width, gap: pageLayout.gap)
+            VStack(alignment: .leading, spacing: pageLayout.gap) {
                 DetailTitleLabel(title: lang.text("Ensemble")) {
                     EnsembleMark(coordinator: coordinator, size: 30)
                 }
                 .frame(height: DetailLayout.pageTitleHeight)
                 TimelineView(.everyMinute) { _ in
                     let budgets = store.ensembleBudgets()
-                    VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
-                        if coordinator.path != path, let active = coordinator.path {
-                            SectionCard {
-                                Button(lang.text("Return to Ensemble in %@", store.treeLabel(active))) {
-                                    store.select(.ensemble(active))
+                    let columns = layout.sideBySide
+                        ? AnyLayout(HStackLayout(alignment: .top, spacing: pageLayout.gap))
+                        : AnyLayout(VStackLayout(alignment: .leading, spacing: pageLayout.gap))
+                    columns {
+                        VStack(alignment: .leading, spacing: pageLayout.gap) {
+                            if coordinator.path != path, let active = coordinator.path {
+                                SectionCard {
+                                    Button(lang.text("Return to Ensemble in %@", store.treeLabel(active))) {
+                                        store.select(.ensemble(active))
+                                    }
+                                    .buttonStyle(InlineActionStyle(appearance: .tinted))
                                 }
-                                .buttonStyle(InlineActionStyle(appearance: .tinted))
+                            } else if !coordinator.phase.locked {
+                                if let selected, store.canCollaborate, selected.ready, store.isProjectConnected(selected.path) {
+                                    composer(selected, budgets: budgets, layout: layout)
+                                } else {
+                                    connection(selected)
+                                }
                             }
-                        } else if !coordinator.phase.locked {
-                            if let selected, store.canCollaborate, selected.ready, store.isProjectConnected(selected.path) {
-                                composer(selected, budgets: budgets)
-                            } else {
-                                connection(selected)
+                            if coordinator.path == path, let run = coordinator.run {
+                                EnsembleProgress(coordinator: coordinator, run: run)
+                            }
+                            if layout.sideBySide {
+                                SectionCard {
+                                    EnsembleCapacity(budgets: budgets, usesClaude: coordinator.rules.usesClaude,
+                                                     width: layout.workWidth, standalone: true)
+                                }
                             }
                         }
-                        if coordinator.path == path, let run = coordinator.run {
-                            EnsembleProgress(coordinator: coordinator, run: run)
-                        }
-                        EnsemblePreferences(coordinator: coordinator, budgets: budgets, project: selected, width: width)
+                        EnsemblePreferences(coordinator: coordinator, budgets: budgets, project: selected, layout: layout)
+                            .frame(width: layout.settingsWidth)
                     }
+                    .fixedSize(horizontal: false, vertical: layout.sideBySide)
+                }
+                if store.workspace.disabledAgents.isEmpty, let root = coordinator.historyRoot,
+                   let archive = EnsembleHistory(path: path, connection: store.desktopConnections[path], root: root) {
+                    EnsembleHistoryList(coordinator: coordinator, archive: archive).id(archive.folder)
                 }
             }
-            .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
+            .frame(maxWidth: pageLayout.dashboardWidth, alignment: .leading)
             .padding(.horizontal, DetailLayout.pageInset)
-            .padding(.top, DetailLayout.pageTopInset)
+            .padding(.top, pageLayout.topInset)
             .padding(.bottom, 28)
             .frame(maxWidth: .infinity)
         }
-        .frame(width: width)
         .onChange(of: coordinator.phase.locked) { _, locked in
             if !locked, store.route == .ensemble(path) { coordinator.chooseProject(path) }
         }
@@ -79,7 +109,7 @@ struct EnsembleView: View {
         }
     }
 
-    @ViewBuilder private func projectMenu(_ selected: EnsembleProject?) -> some View {
+    @ViewBuilder private var workingFolder: some View {
         let title = displayPath(path)
         let group = store.tree.group[path] ?? path
         let paths = store.tree.sources[group] ?? [path]
@@ -88,12 +118,14 @@ struct EnsembleView: View {
                 ForEach(paths, id: \.self) { folder in
                     Button(displayPath(folder)) { store.select(.ensemble(folder)) }
                 }
-            } label: { EnsembleMenuLabel(title: title, symbol: "folder") }
-            .ensembleMenu(lang.text("Projects"), value: title)
+            } label: {
+                ProjectItemLabel(title: title, hasMenu: true).font(.callout).foregroundStyle(.secondary)
+            }
+            .ensembleMenu(lang.text("Working folder"), value: title)
             .disabled(coordinator.phase.locked)
-            .help(title)
+            .help(lang.text("Working folder") + " · " + title)
         } else {
-            Label(title, systemImage: "folder").lineLimit(1).truncationMode(.middle)
+            ProjectItemLabel(title: title)
                 .font(.callout).foregroundStyle(.secondary).help(title)
         }
     }
@@ -104,14 +136,14 @@ struct EnsembleView: View {
             : agent.map { lang.text("Open a conversation in this folder in %@ first.", $0.name) }
             ?? lang.text("Allow both apps to work in this folder before sending.")
         return SectionCard {
-            projectMenu(project).padding(.bottom, 6)
+            workingFolder.padding(.bottom, 6)
             HStack(spacing: 8) {
                 Text(message).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if !store.canCollaborate || agent == nil {
                     Button {
                         if !store.canCollaborate { store.openSettings(.sources) }
-                        else { store.libraryEditor = .access(store.tree.group[path] ?? path) }
+                        else { store.libraryEditor = .access(path) }
                     } label: {
                         HStack(spacing: 4) {
                             Text(lang.text(store.canCollaborate ? "Review access" : "Settings"))
@@ -124,7 +156,7 @@ struct EnsembleView: View {
         }
     }
 
-    private func composer(_ project: EnsembleProject, budgets: EnsembleStore.Budgets) -> some View {
+    private func composer(_ project: EnsembleProject, budgets: EnsembleStore.Budgets, layout: EnsembleLayout) -> some View {
         let preferred = coordinator.chosenDesigner ??
             coordinator.rules.assignments(budgets, transferIfEmpty: false)[.designer] ?? .antigravity
         let agent = EnsembleRules.available(preferred, in: budgets)
@@ -133,11 +165,17 @@ struct EnsembleView: View {
         let mismatch = agent == preferred && coordinator.selectedSession != nil && selected == nil
         let unavailable = budgets[agent]?.depleted == true
         let overLimit = coordinator.draft.utf8.count > 48_000
+        let canSend = !coordinator.phase.locked && !coordinator.quitting && !unavailable && !overLimit && !mismatch &&
+            !coordinator.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        func send() {
+            guard canSend else { return }
+            submit(project, preferred: preferred, agent: agent, selected: selected)
+        }
         let title = selected?.displayTitle(in: lang) ?? lang.text(mismatch ? "Choose a conversation" : "New conversation")
         return SectionCard {
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 10 + pageLayout.extra / 2) {
                 HStack {
-                    projectMenu(project)
+                    workingFolder
                     Spacer(minLength: 6)
                     HStack(spacing: 8) {
                         Text(lang.text("Confirm tasks before sending")).font(.callout).foregroundStyle(.secondary)
@@ -150,26 +188,29 @@ struct EnsembleView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     TextField("", text: $coordinator.draft,
                               prompt: Text(lang.text("What would you like %@ to coordinate?", agent.name)), axis: .vertical)
-                        .textFieldStyle(.plain).lineLimit(2...6)
+                        .textFieldStyle(.plain).lineLimit((layout.sideBySide ? 5 : 3)...8)
+                        .composerReturn(enabled: canSend, action: send)
+                        .help(lang.text("Return to send, Shift-Return for a new line"))
                         .accessibilityLabel(lang.text("Request for Designer"))
                         .padding(.horizontal, 4).padding(.top, 3)
+                        .frame(maxHeight: layout.sideBySide ? .infinity : nil, alignment: .topLeading)
                     HStack(spacing: 6) {
-                        if width >= 535 {
-                            Text(lang.text("Lead")).foregroundStyle(.secondary).padding(.leading, 4)
-                        }
+                        Text(verbatim: EnsembleRole.designer.rawValue)
+                            .font(.callout).foregroundStyle(.secondary).padding(.leading, 4).fixedSize()
                         DesignerPicker(coordinator: coordinator, agent: agent, automatic: coordinator.rules.assignments(budgets)[.designer] ?? .antigravity)
                             .fixedSize()
-                        if width >= 535 {
-                            Text(lang.text("Session")).foregroundStyle(.secondary).padding(.leading, 8)
-                        }
+                        Hairline(axis: .vertical).frame(height: 12)
                         DesignerConversationPicker(coordinator: coordinator, agent: agent, title: title,
                                                    sessions: sessions)
+                            .frame(minWidth: 104, alignment: .leading)
                         Spacer(minLength: 2)
-                        Button { submit(project, preferred: preferred, agent: agent, selected: selected) } label: { SendGlyph(agent: agent) }
-                            .buttonStyle(.plain).keyboardShortcut(.return, modifiers: .command)
+                        EnsembleModelButton(coordinator: coordinator, project: project, agent: agent,
+                                            session: selected, composer: true)
+                            .layoutPriority(1)
+                        Button(action: send) { SendGlyph(agent: agent) }
+                            .buttonStyle(.plain).fixedSize().keyboardShortcut(.return, modifiers: .command)
                             .help(lang.text("Send to Designer")).accessibilityLabel(lang.text("Send to Designer"))
-                            .disabled(coordinator.quitting || unavailable || overLimit || mismatch ||
-                                      coordinator.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(!canSend)
                     }
                 }
                 .padding(8).background(Surface.rule, in: RoundedRectangle(cornerRadius: 13))
@@ -182,9 +223,12 @@ struct EnsembleView: View {
                 } else if preferred != agent {
                     Text(lang.text("%@ is out of quota. %@ will take over in a new conversation.", preferred.name, agent.name))
                         .font(.callout).foregroundStyle(.secondary)
-                } else if !coordinator.confirm {
-                    Text(lang.text("This request can send tasks and results to both clients automatically."))
+                } else {
+                    Text(coordinator.confirm
+                         ? lang.text("Review %@’s plan before tasks are sent.", agent.name)
+                         : lang.text("This request can send tasks and results to both clients automatically."))
                         .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -192,14 +236,9 @@ struct EnsembleView: View {
 
     private func submit(_ project: EnsembleProject, preferred: Agent, agent: Agent, selected: Session?) {
         do {
-            let budgets = store.ensembleBudgets()
-            guard EnsembleRules.available(preferred, in: budgets) == agent else {
-                throw EnsembleIssue("Quota changed. Check both clients before continuing.")
-            }
-            var rules = coordinator.rules
-            rules[.designer] = preferred == .codex ? .codex : .antigravity
-            let request = try EnsembleRequest(project: project, designer: selected, rules: rules,
-                                              budgets: budgets, goal: coordinator.draft, confirm: coordinator.confirm)
+            let request = try coordinator.request(project: project, preferred: preferred, agent: agent, selected: selected,
+                                                  budgets: store.ensembleBudgets(), goal: coordinator.draft,
+                                                  confirm: coordinator.confirm)
             coordinator.start(request, access: store.ensembleAccess())
         } catch { store.alert = lang.text(error.localizedDescription) }
     }

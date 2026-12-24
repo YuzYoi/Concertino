@@ -132,7 +132,8 @@ public actor MCPSettingsReader {
     }
 
     public func snapshot(for agent: Agent, recheck: Bool)
-        -> (registration: Result<MCPRegistrationState, Error>, activity: MCPConnection.Activity) {
+        -> (registration: Result<MCPRegistrationState, Error>, activity: MCPConnection.Activity,
+            projectActivity: MCPConnection.Activity) {
         let current = FileStamp(registration.configFile(agent))
         let result: Result<MCPRegistrationState, Error>
         if !recheck, let entry = cached[agent], entry.isCurrent(for: [current], at: .now) {
@@ -146,6 +147,9 @@ public actor MCPSettingsReader {
             }
             cached[agent] = CachedRead(files: [current], value: result, failed: failed, at: .now)
         }
-        return (result, MCPConnection.activity(agent))
+        let activity = MCPConnection.activity(agent)
+        let projects = activity == .otherBuild || activity == .mixed
+            ? MCPConnection.activity(agent, projectToolsOnly: true) : activity
+        return (result, activity, projects)
     }
 }

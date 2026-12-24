@@ -199,7 +199,7 @@ import SystemConfiguration
         for agent in Agent.allCases {
             let one = presentation([agent])
             try expect(one.agents(on: .sidebar) == [agent] && one.shows(.activity, on: .overview) &&
-                       !one.shows(.handoffs, on: .overview) && !one.shows(.linked, on: .overview),
+                       one.items.allSatisfy { !["handoffs", "linked"].contains($0.key) },
                        "A single-agent library should not offer handoffs")
         }
         let owner = presentation(Agent.allCases, servers: true)
@@ -211,7 +211,7 @@ import SystemConfiguration
         try expect(WorkspaceItem.network.surfaces(in: prefs) == [.sidebar, .overview, .menu] &&
                    WorkspaceItem.agent(.codex).surfaces(in: prefs) == [.sidebar, .overview] &&
                    WorkspaceItem.insights.surfaces(in: prefs) == [.sidebar] && !owner.shows(.insights, on: .overview)
-                   && WorkspaceItem.linked.surfaces(in: prefs) == [.overview],
+                   && WorkspaceItem.activity.surfaces(in: prefs) == [.overview],
                    "Only offer locations supported by the item")
         var custom = prefs
         custom.set(.network, on: .menu, visible: false)
@@ -225,8 +225,12 @@ import SystemConfiguration
         custom.set(.network, on: .menu, visible: true)
         try expect(custom.showNetworkMenu && custom.choice(.network, on: .menu) == nil,
                    "Re-enabling the menu restores the default preference")
-        try expect(owner.shows(.network, on: .sidebar) && owner.shows(.handoffs, on: .overview),
-                   "Existing servers and handoffs disappeared")
+        try expect(owner.shows(.network, on: .sidebar) && owner.items.allSatisfy { !["handoffs", "linked"].contains($0.key) },
+                   "No retired Overview placement even with both assistants")
+        let retired = try JSONDecoder().decode(WorkspacePreferences.self, from: Data(
+            #"{"disabledAgents":[],"visibility":{"overview.handoffs":true,"overview.linked":false}}"#.utf8))
+        try expect(retired.isAutomaticLayout && retired.enabledAgents == Set(Agent.allCases),
+                   "Retired placements must not override defaults or change agents")
         prefs.set(.network, on: .sidebar, visible: false)
         prefs.set(.network, on: .overview, visible: true)
         prefs.set(.agent(.codex), on: .overview, visible: false)

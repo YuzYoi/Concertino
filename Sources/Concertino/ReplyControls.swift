@@ -130,8 +130,9 @@ extension ReplyCatalog.DesktopIssue {
     }
 }
 
-/// A color chosen for a quota ring can be almost invisible as small text.
-/// Keep the agent's hue, adjusting only the displayed label for the capsule.
+/// Keep the saved color intact whenever it can be read on the editor surface.
+/// Only the effort label needs a contrast floor. Outgoing messages use the
+/// original color mixed with the conversation background.
 struct EffortTint: ShapeStyle {
     let color: Color
 
@@ -139,13 +140,38 @@ struct EffortTint: ShapeStyle {
         let rgb = color.resolve(in: environment)
         let light = environment.colorScheme == .light
         let highContrast = environment.colorSchemeContrast == .increased
-        let limit: Float = light ? (highContrast ? 0.08 : 0.14) : (highContrast ? 0.57 : 0.39)
+        let limit: Float = light ? (highContrast ? 0.08 : 0.24) : (highContrast ? 0.57 : 0.24)
         let luminance = rgb.chartLuminance
         guard light ? luminance > limit : luminance < limit else { return color }
         let endpoint: Float = light ? 0 : 1
         let mix = (limit - luminance) / (endpoint - luminance)
         func adjust(_ value: Float) -> Double { Double(value + (endpoint - value) * mix) }
         return Color(.sRGBLinear, red: adjust(rgb.linearRed), green: adjust(rgb.linearGreen), blue: adjust(rgb.linearBlue))
+    }
+}
+
+/// Keep the model on the editor's own surface. Only the disclosure arrow
+/// changes on hover and while the picker is open.
+struct ModelChoiceLabel<Content: View>: View {
+    let presented: Bool
+    var compact = true
+    @ViewBuilder let content: Content
+    @ViewState private var hovered = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            content
+            Image(systemName: "chevron.down")
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(hovered || presented ? Color.primary : Color.secondary)
+                .frame(width: 10).accessibilityHidden(true)
+        }
+        .font(compact ? .callout : .body)
+        .lineLimit(1)
+        .padding(.horizontal, compact ? 6 : 4)
+        .frame(minHeight: compact ? 25 : 26)
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
     }
 }
 
@@ -180,7 +206,7 @@ struct ReplyControls: View {
         return Button {
             showing = true
         } label: {
-            HStack(spacing: 5) {
+            ModelChoiceLabel(presented: showing) {
                 if let symbol = current.speed?.symbol {
                     Image(systemName: symbol).font(.caption).fixedSize().accessibilityHidden(true)
                 }
@@ -198,12 +224,9 @@ struct ReplyControls: View {
                     if current.model != nil || effort != nil { Text("·").foregroundStyle(.tertiary) }
                     Text(verbatim: mode).foregroundStyle(.secondary).layoutPriority(1)
                 }
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .medium))
-                    .foregroundStyle(.secondary).accessibilityHidden(true).fixedSize()
             }
-            .font(.callout).lineLimit(1).frame(height: 25)
         }
-        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 9, minimumHeight: 25, presented: showing))
+        .buttonStyle(.plain)
         .accessibilityLabel(title).accessibilityValue(details)
         .help(title + "\n" + details)
         .popover(isPresented: $showing, arrowEdge: .bottom) { picker }

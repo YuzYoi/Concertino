@@ -31,8 +31,7 @@ struct LayoutSettings: View {
         let locations = choices.filter { layout.shows(item, on: $0) }
         let value = locations.isEmpty ? lang.text("Hidden") : locations.map { lang.text($0.title) }.joined(separator: " · ")
         return HStack(spacing: 9) {
-            OpticalIcon(source: icon(item), symbolSize: 13, weight: .regular, boxSize: 18)
-                .foregroundStyle(.secondary)
+            icon(item).foregroundStyle(.secondary)
             Text(verbatim: item.title(in: lang)).accessibilityHidden(true)
             Spacer(minLength: 6)
             // Only the trailing value is a control. Keep the spacer and
@@ -87,16 +86,14 @@ struct LayoutSettings: View {
                 set: { store.workspace.set(item, on: surface, visible: $0) })
     }
 
-    private func icon(_ item: WorkspaceItem) -> AppIconSource {
+    @ViewBuilder private func icon(_ item: WorkspaceItem) -> some View {
         switch item {
-        case .agent(let agent): .agent(agent)
-        case .insights: .symbol(InsightsView.symbol)
-        case .network: .symbol(NetworkTab.symbol)
-        case .projects: .symbol(CardIcon.Kind.projects.symbolName)
-        case .chats: .symbol("bubble.left.and.bubble.right")
-        case .activity: .symbol("calendar")
-        case .handoffs: .symbol(CardIcon.Kind.handoffs.symbolName)
-        case .linked: .symbol(CardIcon.Kind.links.symbolName)
+        case .agent(let agent): RailGlyph(icon: .agent(agent))
+        case .insights: RailGlyph(icon: .symbol(InsightsView.symbol))
+        case .network: RailGlyph(icon: .symbol(NetworkTab.symbol))
+        case .projects: ProjectFolderGlyph()
+        case .chats: RailGlyph(icon: .symbol("bubble.left.and.bubble.right"))
+        case .activity: ActivityIcon(tint: .secondary).scaleEffect(0.9)
         }
     }
 }
@@ -233,7 +230,7 @@ struct VPNSourcePicker: View {
             }
             if store.workspace.vpn.source == .mihomo {
                 TextField("/path/to/mihomo.sock", text: $store.workspace.vpn.socket)
-                    .textFieldStyle(.roundedBorder).accessibilityLabel(lang.text("Local socket path"))
+                    .textFieldStyle(FormFieldStyle()).accessibilityLabel(lang.text("Local socket path"))
                     .frame(minHeight: metrics.rowHeight)
             }
         }

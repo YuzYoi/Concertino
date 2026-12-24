@@ -146,6 +146,16 @@ public actor LocalIndex {
 
     /// Limit disk access at the source, before reading either agent's index or quota history.
     public func scan(now: Date = Date(), agents: Set<Agent> = Set(Agent.allCases)) async -> Library {
+        await load(now: now, agents: agents, includeUsage: true)
+    }
+
+    /// The command-line index only needs registered folders, placements and
+    /// session metadata. Leave the metering cache intact for the next scan.
+    public func catalog(now: Date = Date(), agents: Set<Agent> = Set(Agent.allCases)) async -> Library {
+        await load(now: now, agents: agents, includeUsage: false)
+    }
+
+    private func load(now: Date, agents: Set<Agent>, includeUsage: Bool) async -> Library {
         let calendar = Calendar.current
         let since = TokenActivity.lastSevenDays(through: now, calendar: calendar)[0]
         let priceWindow = APIEstimate.period(through: now, calendar: calendar)
@@ -162,7 +172,7 @@ public actor LocalIndex {
                 ? AntigravitySource.index(at: antigravityDir, reusing: mirrorChoices) : (SourceIndex(), [:])
         }.value
         async let antigravityQuotas = Task.detached(priority: .utility) {
-            agents.contains(.antigravity) ? QuotaHistory.read(quotaFile, through: now) : []
+            includeUsage && agents.contains(.antigravity) ? QuotaHistory.read(quotaFile, through: now) : []
         }.value
         let (antigravityIndex, choices) = await antigravityScan
         mirrorChoices = choices
@@ -176,6 +186,13 @@ public actor LocalIndex {
             library.originalNames[agent] = index.projectNames
             if agent == .codex { library.codexProjectIDs = index.projectIDs }
             for path in index.registered { registered[path, default: []].insert(agent) }
+            if !includeUsage {
+                library.sessions += index.sessions.filter {
+                    agent != .antigravity || FileManager.default.fileExists(atPath: $0.sourceFile.path)
+                        || FileManager.default.fileExists(atPath: $0.meteringFile.path)
+                }
+                continue
+            }
             var profile = Profile(), seen: Set<String> = [], priced: [String: Int] = [:]
             profile.available = index.available
             profile.usageIndexIncomplete = index.usageIndexIncomplete
@@ -283,7 +300,7 @@ public actor LocalIndex {
             profile.usageSchedule = UsageSchedule(profile: profile, through: now, calendar: calendar)
             library.profiles[agent] = profile
         }
-        cache = cache.filter { retained.contains($0.key) }
+        if includeUsage { cache = cache.filter { retained.contains($0.key) } }
         library.sessions.sort { $0.updated == $1.updated ? $0.id < $1.id : $0.updated > $1.updated }
         library.projects = groupProjects(library.sessions, registered: registered)
         return library

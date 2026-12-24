@@ -3,6 +3,7 @@ import SwiftUI
 struct MessageTable: View {
     let table: MessageDocument.Table
     let terms: [String]
+    let typography: TranscriptTypography
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -18,8 +19,8 @@ struct MessageTable: View {
                 ForEach(table.columns.indices, id: \.self) { column in
                     let align = table.columns[column].alignment
                     Text(MessageHighlight.marked(table.rows[row][column], terms: terms))
-                        .font(.callout.weight(row == 0 ? .medium : .regular))
-                        .lineSpacing(2)
+                        .font(typography.callout.weight(row == 0 ? .medium : .regular))
+                        .lineSpacing(2 + typography.increase)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity,
                                alignment: align == .right ? .trailing : align == .center ? .center : .leading)

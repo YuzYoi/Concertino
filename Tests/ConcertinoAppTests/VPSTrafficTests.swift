@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 @testable import ConcertinoCore
 #if !CONCERTINO_PORTABLE_TEST
 @testable import Concertino
@@ -148,6 +150,36 @@ enum VPSTrafficChecks {
             try snapshot(27, up: value, down: 7020)
             try expect(legacy.totals == nil, "Missing counters hide stale totals")
         }
+        try checkTrafficPanel(files)
+    }
+
+    @MainActor private static func checkTrafficPanel(_ files: MihomoFiles) throws {
+        let now = Date()
+        let sample = ProxyTrafficHistory.Sample(start: now.addingTimeInterval(-1), date: now, download: 200, upload: 80)
+        let file = ProxyTrafficFile(files: files)
+        file.save(.init(source: "managed", samples: [sample],
+                        days: [Calendar.current.startOfDay(for: now): .init(download: 200, upload: 80)]))
+        file.flush()
+        let meter = ProxyTrafficMonitor(files: files)
+        var workspace = WorkspacePreferences()
+        workspace.keepTrafficHistory = true
+        workspace.vpn.source = .system
+        meter.configure(workspace: workspace, managed: nil)
+        defer { meter.finish() }
+        try expect(!meter.history.samples.isEmpty && !meter.history.days.isEmpty, "Exercise both traffic tabs")
+        func height(_ width: CGFloat, _ height: CGFloat, weekly: Bool) -> CGFloat {
+            meter.weekly = weekly
+            let layout = DetailLayout(viewport: CGSize(width: width + 2 * DetailLayout.pageInset, height: height))
+            let panel = ProxyTrafficPanel(monitor: meter, automatic: false)
+                .environment(\.detailLayout, layout).frame(width: width)
+            return NSHostingView(rootView: panel).fittingSize.height
+        }
+        let compact = height(675, 880, weekly: false)
+        let tall = height(1200, 1080, weekly: false)
+        try expect(compact > 0 && compact == height(675, 880, weekly: true) &&
+                   compact == height(1200, 714, weekly: true) && tall > compact &&
+                   tall == height(1200, 1080, weekly: true),
+                   "Only grow traffic plots when both dimensions allow. Switching periods keeps the card stable")
     }
 
     static func outletOrder() throws {

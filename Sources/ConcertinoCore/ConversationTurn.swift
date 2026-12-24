@@ -125,12 +125,18 @@ public struct ConversationTurn: Sendable, Identifiable {
     /// A newer message in the same session is not necessarily this turn's
     /// answer. Resolve only the receipt's exact reply in the chosen directory.
     public func confirmedReply(_ receipt: AgentTurnStatus) throws -> (session: Session, text: String) {
+        try Self.confirmedReply(receipt, source: source, agent: agent, directory: directory,
+                                id: id, targetID: target?.id)
+    }
+
+    static func confirmedReply(_ receipt: AgentTurnStatus, source: Session, agent: Agent, directory: String,
+                               id: UUID, targetID: String?) throws -> (session: Session, text: String) {
         let home = LocalIndex.codexDirectory()
         guard receipt.requestID == id.uuidString.lowercased(), receipt.projectPath == directory,
               receipt.callerURI == source.link.absoluteString, receipt.status == "completed",
               receipt.surface == "desktop", let uri = receipt.uri, let url = URL(string: uri),
               let key = Session.id(from: url), let reference = receipt.replyRef,
-              target.map({ $0.id == key }) ?? (key != source.id) else {
+              targetID.map({ $0 == key }) ?? (key != source.id) else {
             throw SourceError.unavailable("Could not verify the destination of this message.")
         }
         let session = try SessionLinkReader.session(key, codexHome: home)

@@ -153,6 +153,7 @@ struct AppTimeDuration: View {
 }
 
 struct TimeDetails: View {
+    @Environment(\.detailLayout) private var pageLayout
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     let period: AppActivityPeriod
@@ -253,34 +254,41 @@ struct TimeDetails: View {
         return SectionCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
-                    Text(verbatim: periodLabel(on: activeDay))
+                    Text(verbatim: periodLabel(on: activeDay)).lineLimit(1).truncationMode(.middle)
+                        .help(periodLabel(on: activeDay))
                     if selected != nil {
                         Button { reset() } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.plain).help(lang.text("Show full period"))
                             .accessibilityLabel(lang.text("Show full period"))
                     }
-                    Spacer()
+                    Spacer(minLength: 0)
                     if activeDay != nil {
                         Text(verbatim: lang.duration(total.seconds, compact: true)).monospacedDigit()
                     }
+                    if rows.count > limit {
+                        let title = expanded ? lang.text("Show less") : lang.text("Show all %@ apps", lang.number(rows.count))
+                        Button { expanded.toggle() } label: {
+                            ViewThatFits(in: .horizontal) {
+                                Text(title).fixedSize()
+                                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            }
+                        }
+                        .buttonStyle(InlineActionStyle(inset: 6, minimumHeight: 26))
+                        .help(title).accessibilityLabel(title)
+                    }
                     Button(lang.text("Data sources")) { store.openSettings(.sources) }
                         .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 26))
+                        .fixedSize()
                 }
                 .font(.callout).foregroundStyle(.secondary)
                 if rows.isEmpty {
                     Text(lang.text("No app activity in this period."))
                         .font(.callout).foregroundStyle(.secondary).frame(minHeight: 36)
                 } else {
-                    Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 10) {
+                    Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 10 + pageLayout.extra / 2) {
                         ForEach(rows.prefix(expanded ? rows.count : limit), id: \.self) { app in
                             appRow(app, total: total.seconds)
                         }
-                    }
-                    if rows.count > limit {
-                        Button(expanded ? lang.text("Show less") : lang.text("Show all %@ apps", lang.number(rows.count))) {
-                            expanded.toggle()
-                        }
-                        .buttonStyle(TextActionStyle(color: .secondary))
                     }
                 }
             }
@@ -349,6 +357,7 @@ extension AppLanguage {
 }
 
 private struct TimePlot: View {
+    @Environment(\.detailLayout) private var pageLayout
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let period: AppActivityPeriod
@@ -356,7 +365,7 @@ private struct TimePlot: View {
     @Binding var hovered: Int?
     // The weekly labels sit above the bars, inside the same plot area as the scale labels.
     private var labelInset: CGFloat { isWeek ? 21 : 7 }
-    private var height: CGFloat { 135 - labelInset }
+    private var height: CGFloat { 135 + 8 * pageLayout.extra - labelInset }
     private var isWeek: Bool { period.range == .week }
 
     private var scale: TimeInterval {
@@ -423,7 +432,7 @@ private struct TimePlot: View {
         let day = period.total(on: date)
         let focus = selected ?? hovered
         let active = focus == index
-        let width = min(isWeek ? 22 : 16, stride * 0.68)
+        let width = min(isWeek ? 22 + 2 * pageLayout.extra : 16 + pageLayout.extra, stride * 0.68)
         let barHeight = max(2, height * day.seconds / limit)
         let label = period.range == .hours
             ? lang.clockInterval(date, date.addingTimeInterval(Double(AppTimeRange.binMinutes * 60)))

@@ -124,7 +124,7 @@ struct EnsembleRules: Codable, Equatable, Sendable {
 
 /// Estimates are local observations, never a conversion supplied by either
 /// provider. Never route by comparing raw percentages across subscriptions.
-struct EnsembleBudget: Equatable, Sendable {
+struct EnsembleBudget: Equatable, Codable, Sendable {
     var percent: Double?
     var tokens: Int?
     static let minimumSamples = 3
@@ -362,5 +362,40 @@ struct EnsembleCalibration {
     private func valid(_ q: Quota, for agent: Agent, at now: Date) -> Bool {
         eligible(q, for: agent) && (0...100).contains(q.usedPercent) &&
             !q.isLastKnown(at: now, cached: false) && !q.hasEnded(at: now)
+    }
+}
+
+/// The headless MCP server has no app timer. Share only short-lived numeric
+/// estimates, never plan names, account data, or expired provider readings.
+struct EnsembleBalance: Equatable, Codable {
+    let observed: Date
+    let reset: Date?
+    let budget: EnsembleBudget
+
+    static func key(_ agent: Agent, claude: Bool) -> String {
+        "ensemble.liveBalance.v1." + agent.rawValue + (claude ? ".claude" : "")
+    }
+
+    static func store(_ budget: EnsembleBudget, agent: Agent, claude: Bool, readings: [Quota], defaults: UserDefaults) {
+        let key = key(agent, claude: claude)
+        guard budget.percent != nil, let observed = readings.map(\.observed).min() else {
+            if defaults.data(forKey: key) != nil { defaults.removeObject(forKey: key) }
+            return
+        }
+        let next = Self(observed: observed, reset: readings.compactMap(\.resets).min(), budget: budget)
+        if let bytes = defaults.data(forKey: key), (try? JSONDecoder().decode(Self.self, from: bytes)) == next { return }
+        defaults.set(try? JSONEncoder().encode(next), forKey: key)
+    }
+
+    static func read(_ rules: EnsembleRules, defaults: UserDefaults, now: Date = Date()) -> [Agent: EnsembleBudget] {
+        var balances: [Agent: EnsembleBudget] = [:]
+        for agent in Agent.allCases {
+            let key = key(agent, claude: agent == .antigravity && rules.usesClaude)
+            if let raw = defaults.data(forKey: key), let value = try? JSONDecoder().decode(Self.self, from: raw),
+               (0...300).contains(now.timeIntervalSince(value.observed)), (value.reset ?? .distantFuture) > now {
+                balances[agent] = value.budget
+            }
+        }
+        return balances
     }
 }

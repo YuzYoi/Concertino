@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import SwiftUI
 
 /// The main window is retained across closes. Its lifetime is distinct from
 /// visibility (Hide, minimization and occlusion) and from menu bar ownership.
@@ -86,5 +87,47 @@ final class LibraryWindowLifecycle {
     func terminate() {
         isTerminating = true
         pendingClose = nil
+    }
+}
+
+extension NSWindow {
+    /// SwiftUI resets contentMinSize when its hosting view is the window's
+    /// content view, even with sizingOptions disabled. Keep AppKit in charge
+    /// of the window limits and let the hosted view follow its bounds.
+    func installLibraryContent<Content: View>(_ host: NSHostingController<Content>) {
+        host.sizingOptions = []
+        host.safeAreaRegions = []
+        let container = NSViewController()
+        container.view = NSView(frame: contentView?.bounds ?? NSRect(origin: .zero, size: frame.size))
+        container.addChild(host)
+        host.view.frame = container.view.bounds
+        host.view.autoresizingMask = [.width, .height]
+        container.view.addSubview(host.view)
+        contentViewController = container
+    }
+
+    /// AppKit adds the unified toolbar's extra height to minSize on some
+    /// macOS versions. Measure the frame constraint instead of guessing it.
+    func applyLibraryMinimum(in visible: NSRect?, restoringToolbar: Bool = false) {
+        guard !styleMask.contains(.fullScreen) else { return }
+        let saved = frame
+        // AppKit can grow a minimum-sized window as soon as the toolbar
+        // returns. Fit the frame from before that change, including on exit
+        // from full screen, so the extra height never accumulates.
+        if restoringToolbar && toolbar == nil {
+            toolbarStyle = .unifiedCompact
+            toolbar = NSToolbar(identifier: "LibraryToolbar")
+            titlebarSeparatorStyle = .none
+        }
+        let target = DesignTokens.windowMinimum(in: visible?.size)
+        if minSize != target {
+            minSize = target
+            let extra = minSize.height - target.height
+            if extra > 0 && extra < target.height {
+                minSize = NSSize(width: target.width, height: target.height - extra)
+            }
+        }
+        let fitted = visible.map { DesignTokens.restoredWindowFrame(saved, in: $0) } ?? saved
+        if fitted != frame { setFrame(fitted, display: isVisible) }
     }
 }

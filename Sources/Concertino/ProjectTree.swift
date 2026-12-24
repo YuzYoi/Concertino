@@ -2,6 +2,11 @@ import ConcertinoCore
 import SwiftUI
 
 struct TreeFilterMenu: View {
+    enum Scope {
+        case folders(Binding<Set<String>>)
+        case standalone(search: () -> Void)
+    }
+    let scope: Scope
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
 
@@ -31,7 +36,12 @@ struct TreeFilterMenu: View {
                 Button(lang.text("Reset filters")) { filter.wrappedValue = SessionFilter() }
             }
             Divider()
-            Button(lang.text("Collapse all")) { store.expandedFolders = [] }
+            switch scope {
+            case .folders(let folders):
+                Button(lang.text("Collapse all")) { folders.wrappedValue.removeAll() }
+            case .standalone(let search):
+                Button(SessionCommand.messages.menuTitle(in: lang), action: search)
+            }
             if store.previousOrganization != nil {
                 Button(lang.text("Undo last change")) { store.undoOrganization() }
             }
@@ -47,13 +57,39 @@ struct TreeFilterMenu: View {
     }
 }
 
+/// Lazy stacks estimate their offscreen content. Use the same row metrics for
+/// fitting the popover so the first frame also fits a short, filtered tree.
+enum ProjectTreeLayout {
+    static let folder: CGFloat = 32
+    static let session: CGFloat = 29
+    static let empty: CGFloat = 26
+    static let gap: CGFloat = 2
+    static let popoverWidth: CGFloat = 324
+    static let popoverLimit = 10 * (folder + gap) - gap
+
+    static func sessionHeight(count: Int) -> CGFloat {
+        guard count > 0 else { return empty }
+        // Eleven conversations are 1 pt taller than ten folders. Keep the last row whole.
+        return CGFloat(min(count, 11)) * (session + gap) - gap
+    }
+
+    static func popoverHeight(paths: [String], expanded: Set<String>, rowCount: (String) -> Int) -> CGFloat {
+        var height = max(0, CGFloat(paths.count) * (folder + gap) - gap)
+        for path in paths {
+            if height >= popoverLimit || expanded.isEmpty { break }
+            guard expanded.contains(path) else { continue }
+            height += gap + sessionHeight(count: rowCount(path))
+        }
+        return min(height, popoverLimit)
+    }
+}
+
 /// Always keep a single row per conversation. Rows are siblings in the
 /// outer LazyVStack so opening a large folder does not instantiate every menu.
 struct ProjectTree: View {
     @EnvironmentObject private var store: AppStore
-    @Environment(\.appLanguage) private var lang
     let paths: [String]
-    var searching = false
+    var popoverFolders: Binding<Set<String>>?
     var didSelect: () -> Void = {}
 
     var body: some View {
@@ -61,31 +97,45 @@ struct ProjectTree: View {
         let filter = store.treeFilter
         ForEach(paths, id: \.self) { path in
             let route = Route.folder(path)
-            let open = store.expandedFolders.contains(path) || searching
+            let open = (popoverFolders?.wrappedValue ?? store.expandedFolders).contains(path)
             let selected = store.route == route
             let home = store.route?.ensemblePath.flatMap { store.tree.group[$0] }
             TreeFolderRow(path: path, expanded: open, selected: home == path || (selected && (!open || selection == nil)),
-                          didSelect: didSelect)
+                          popoverFolders: popoverFolders, didSelect: didSelect)
             if open {
-                let list = store.sessionList(for: route, treeFilter: filter)
-                if list.rows.isEmpty {
-                    Button(lang.text(list.total == 0 ? "No sessions yet" : "Show all sessions")) {
-                        if list.total != 0 {
-                            var all = SessionFilter(includesAntigravityCLI: true)
-                            all.status = .all
-                            all.includesSubagents = true
-                            store.treeFilter = all
-                        }
-                    }
-                    .font(.callout).foregroundStyle(.secondary).buttonStyle(.plain)
-                    .padding(.leading, 36).frame(height: 26).disabled(list.total == 0)
-                } else {
-                    ForEach(list.rows) { session in
-                        TreeSessionRow(session: session, route: route,
-                                       selected: selected && selection == session.id, didSelect: didSelect)
-                            .id(TreeRowID(path: path, session: session.id))
-                    }
-                }
+                TreeSessionRows(path: path, list: store.sessionList(for: route, treeFilter: filter),
+                                inPopover: popoverFolders != nil, didSelect: didSelect)
+            }
+        }
+    }
+}
+
+struct TreeSessionRows: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.appLanguage) private var lang
+    let path: String
+    let list: AppStore.SessionList
+    let inPopover: Bool
+    let didSelect: () -> Void
+
+    var body: some View {
+        let route = Route.folder(path)
+        let selection = store.route == route ? store.activeReaderID : nil
+        if list.rows.isEmpty {
+            Button(lang.text(list.total == 0 ? "No sessions yet" : "Show all sessions")) {
+                var all = SessionFilter(includesAntigravityCLI: true)
+                all.status = .all
+                all.includesSubagents = true
+                store.treeFilter = all
+            }
+            .font(.callout).foregroundStyle(.secondary).buttonStyle(.plain)
+            .lineLimit(1).padding(.leading, inPopover && path.isEmpty ? 10 : 38)
+            .frame(height: ProjectTreeLayout.empty).disabled(list.total == 0)
+        } else {
+            ForEach(list.rows) { session in
+                TreeSessionRow(session: session, route: route, selected: selection == session.id,
+                               inPopover: inPopover, didSelect: didSelect)
+                    .id(TreeRowID(path: path, session: session.id))
             }
         }
     }
@@ -99,21 +149,25 @@ struct TreeRowID: Hashable {
 private struct TreeFolderRow: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let path: String
     let expanded: Bool
     let selected: Bool
+    let popoverFolders: Binding<Set<String>>?
     let didSelect: () -> Void
     @ViewState private var hovering = false
+    private enum Action { case ensemble, more }
+    @FocusState private var focusedAction: Action?
 
     private var title: String { store.treeLabel(path) }
-    private func toggle() {
-        if expanded { store.expandedFolders.remove(path) }
-        else { store.revealFolder(path) }
+
+    private func openEnsemble() {
+        store.openProject(path)
+        didSelect()
     }
+
     @ViewBuilder private var options: some View {
         if !path.isEmpty {
-            Button(lang.text("Open Ensemble")) { store.openProject(path); didSelect() }
+            Button(lang.text("Open Ensemble"), action: openEnsemble)
             Button(lang.text("Manage project…")) { didSelect(); store.libraryEditor = .project(path) }
         }
         Button(SessionCommand.messages.menuTitle(in: lang)) { didSelect(); store.openListSearch(for: .folder(path)) }
@@ -124,36 +178,58 @@ private struct TreeFolderRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 2) {
-            Button(action: toggle) {
-                RailGlyph(icon: .symbol(path.isEmpty ? "bubble.left.and.bubble.right" : "folder"),
-                          open: expanded || hovering).foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32).contentShape(Rectangle())
+        let showActions = hovering || focusedAction != nil
+        let ensembleShortcut = popoverFolders != nil && !path.isEmpty
+        Button {
+            if let popoverFolders {
+                popoverFolders.wrappedValue.formSymmetricDifference([path])
+            } else {
+                store.toggleFolder(path)
             }
-            .buttonStyle(.plain)
-            .padding(.leading, 3)
-            .accessibilityLabel(title)
-            .accessibilityValue(lang.text(expanded ? "Expanded" : "Collapsed"))
-            Button {
-                if path.isEmpty { toggle() }
-                else { store.openProject(path); didSelect() }
-            } label: {
+        } label: {
+            HStack(spacing: 3) {
+                RailGlyph(icon: .symbol(path.isEmpty ? "bubble.left.and.bubble.right" : "folder"), open: expanded)
+                    .foregroundStyle(hovering ? .primary : .secondary)
+                    .frame(width: 32, height: ProjectTreeLayout.folder)
                 Text(verbatim: title).lineLimit(1).truncationMode(.middle)
                     .font(.system(size: 13, weight: expanded || selected ? .medium : .regular))
-                    .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .help(path.isEmpty ? title : lang.text("Open Ensemble") + "\n" +
-                    (store.tree.sources[path] ?? [path]).map(displayPath).joined(separator: "\n"))
-            HeaderIconMenu(style: InlineActionStyle(inset: 4, minimumHeight: 24)) {
-                options
-            } label: {
-                Image(systemName: "ellipsis").font(.system(size: 12, weight: .medium)).frame(width: 16)
+            .padding(.leading, 3)
+            // Reserve the menu slot so hovering never reflows the title.
+            .padding(.trailing, ensembleShortcut ? 60 : 32)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(lang.text(expanded ? "Expanded" : "Collapsed"))
+        .help(([lang.text(expanded ? "Collapse %@" : "Expand %@", title)] +
+              (store.tree.sources[path] ?? []).map(displayPath)).joined(separator: "\n"))
+        .overlay(alignment: .trailing) {
+            HStack(spacing: 0) {
+                HeaderIconMenu(style: InlineActionStyle(inset: 4, minimumHeight: 26)) {
+                    options
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 12, weight: .medium)).frame(width: 16)
+                }
+                .focused($focusedAction, equals: .more)
+                .accessibilityLabel(lang.text("More options"))
+                .help(lang.text("More options"))
+                .opacity(showActions ? 1 : 0)
+                .allowsHitTesting(showActions)
+                if ensembleShortcut {
+                    Button(action: openEnsemble) {
+                        Image(nsImage: ScoreMark.ensembleImage).renderingMode(.template).resizable()
+                            .frame(width: 20, height: 20)
+                            .foregroundStyle(showActions ? Color.primary : Color.secondary)
+                    }
+                    .buttonStyle(InlineActionStyle(inset: 4, minimumHeight: 26))
+                    .focused($focusedAction, equals: .ensemble)
+                    .accessibilityLabel(lang.text("Open Ensemble"))
+                    .help(lang.text("Open Ensemble"))
+                }
             }
             .padding(.trailing, 4)
-            .opacity(hovering ? 1 : 0)
-            .accessibilityLabel(lang.text("More options"))
         }
         .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Surface.selection : Color.primary.opacity(hovering ? 0.045 : 0)))
         .onHover { hovering = $0 }
@@ -167,6 +243,7 @@ struct TreeSessionRow: View {
     let session: Session
     let route: Route?
     let selected: Bool
+    var inPopover = false
     let didSelect: () -> Void
     @ViewState private var hovering = false
 
@@ -196,7 +273,7 @@ struct TreeSessionRow: View {
         let title = session.displayTitle(in: lang)
         HStack(spacing: 0) {
             Button {
-                if let route { store.readFromTree(session, in: route) }
+                if let route { store.readFromTree(session, in: route, revealInSidebar: !inPopover) }
                 else { store.openSearchResult(session) }
                 didSelect()
             } label: {
@@ -204,10 +281,10 @@ struct TreeSessionRow: View {
                     AgentIcon(agent: session.agent, size: session.agent == .antigravity ? .standard : .inline)
                         .frame(width: 16).accessibilityHidden(true)
                     Text(verbatim: title).font(.system(size: 12.5, weight: selected ? .medium : .regular)).lineLimit(1)
-                    Spacer(minLength: 0)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.leading, route == nil ? 10 : 30)
-                .frame(height: 29).contentShape(Rectangle())
+                .padding(.leading, route == nil || (inPopover && route == .chats) ? 10 : 30)
+                .frame(height: ProjectTreeLayout.session).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(session.clientName + " · " + title)
@@ -226,85 +303,10 @@ struct TreeSessionRow: View {
                     }
                     .accessibilityLabel(lang.text("More options"))
                 }
-            }.frame(width: 28).padding(.trailing, 2)
+            }.frame(width: 28).padding(.trailing, 4)
         }
         .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Surface.selection : Color.primary.opacity(hovering ? 0.045 : 0)))
         .onHover { hovering = $0 }
         .contextMenu { options }
-    }
-}
-
-/// A folder in the title bar and a conversation in the composer have separate
-/// scopes. Opening either list never changes the selection or starts a turn.
-struct ProjectTitleMenu: View {
-    @EnvironmentObject private var store: AppStore
-    @Environment(\.appLanguage) private var lang
-    @ViewState private var showing = false
-    let path: String
-
-    var body: some View {
-        let title = store.treeLabel(path)
-        Button { showing.toggle() } label: {
-            EnsembleMenuLabel(title: title).font(.body).foregroundStyle(.secondary)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(lang.text("Project")).accessibilityValue(title)
-        .help(lang.text("Projects"))
-        .popover(isPresented: $showing, arrowEdge: .bottom) {
-            ProjectChoices(path: path, dismiss: { showing = false })
-        }
-        .onChange(of: path) { showing = false }
-    }
-}
-
-struct ProjectChoices: View {
-    @EnvironmentObject private var store: AppStore
-    @Environment(\.appLanguage) private var lang
-    let path: String
-    let dismiss: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(lang.text("Projects")).font(.caption).foregroundStyle(.secondary)
-                .padding(.horizontal, 9).padding(.top, 4)
-            let projects = store.tree.projects
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(projects) { item in
-                        let selected = item.path == path
-                        Button {
-                            dismiss()
-                            if !selected { store.openProject(item.path) }
-                        } label: {
-                            HStack(spacing: 8) {
-                                RailGlyph(icon: .symbol("folder"), open: selected).foregroundStyle(.secondary)
-                                Text(verbatim: store.treeLabel(item.path)).lineLimit(1).truncationMode(.middle)
-                                Spacer(minLength: 2)
-                                if selected { Image(systemName: "checkmark").font(.callout) }
-                            }
-                            .padding(.horizontal, 9).frame(height: 30)
-                        }
-                        .buttonStyle(DetailRowStyle())
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .help(displayPath(item.path))
-                    }
-                }
-            }
-            .frame(height: CGFloat(min(8, projects.count)) * 30)
-            .scrollBounceBehavior(.basedOnSize)
-            Divider()
-            Button {
-                dismiss()
-                store.libraryEditor = .project(path)
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "slider.horizontal.3").frame(width: 17).foregroundStyle(.secondary)
-                    Text(lang.text("Manage project…"))
-                    Spacer()
-                }.padding(.horizontal, 9).frame(height: 30)
-            }
-            .buttonStyle(DetailRowStyle())
-        }
-        .frame(width: 226).padding(6)
     }
 }

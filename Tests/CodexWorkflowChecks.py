@@ -89,6 +89,10 @@ def fake_app_server():
             result = {"thread": state, "model": "fixture-model"}
         else:
             assert params["threadId"] == state["id"]
+            if method == "thread/resume" and (home / "active-writer").exists():
+                send({"id": frame["id"], "error": {"code": -32600,
+                      "message": "thread " + params["threadId"] + " already has an active writer"}})
+                continue
             if method in ("thread/read", "thread/resume"):
                 result = {"thread": dict(state, turns=state["turns"] if params.get("includeTurns") else []),
                           "model": params.get("model", "fixture-model"), "reasoningEffort": "medium"}

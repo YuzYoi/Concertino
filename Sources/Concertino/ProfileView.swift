@@ -2,6 +2,7 @@ import SwiftUI
 import ConcertinoCore
 
 struct ProfileView: View {
+    @Environment(\.detailLayout) private var pageLayout
     @Environment(\.self) private var environment
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -20,6 +21,11 @@ struct ProfileView: View {
     @FocusState private var focusedHour: Int?
 
     private var twoColumns: Bool { availableWidth >= DesignTokens.profileTwoColumnBreakpoint }
+    private var threeColumns: Bool { availableWidth >= DesignTokens.profileThreeColumnBreakpoint }
+    private var rankingWidth: CGFloat {
+        let width = DetailLayout.contentWidth(in: availableWidth)
+        return threeColumns ? ((width - pageLayout.gap) * 0.57).rounded() : width
+    }
 
     var body: some View {
         DetailScrollView {
@@ -29,7 +35,7 @@ struct ProfileView: View {
                 let projects = store.projectsByAgent[agent] ?? []
                 let recent = store.recentSessionsByAgent[agent] ?? []
 
-                VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
+                VStack(alignment: .leading, spacing: pageLayout.gap) {
                     headerBar(profile: profile, projectCount: projects.count, tint: tint)
 
                     if !profile.available {
@@ -39,18 +45,20 @@ struct ProfileView: View {
                         }
                     }
 
-                    // Row 1: Token rhythm and remaining quota
-                    bentoRow {
+                    let metrics = twoColumns ? AnyLayout(HStackLayout(alignment: .top, spacing: pageLayout.gap))
+                                             : AnyLayout(VStackLayout(spacing: pageLayout.gap))
+                    metrics {
                         tokenMetricsCard(now: now, tint: tint)
-                    } right: {
                         TimelineView(.everyMinute) { _ in
                             usageWindowsCard(tint: tint, now: Date())
                         }
+                        if threeColumns { hourlyRhythmCard(profile: profile, tint: tint) }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
 
                     SectionCard {
                         let initialGridWidth = availableWidth > 0
-                            ? max(200, min(availableWidth, DesignTokens.profileMaxWidth) - DetailLayout.pageInset * 2 - DesignTokens.cardPadding * 2)
+                            ? max(200, DetailLayout.cardContentWidth(in: availableWidth))
                             : nil
                         TokenActivityGrid(
                             activity: store.activity[agent] ?? TokenActivity(asOf: now),
@@ -60,19 +68,23 @@ struct ProfileView: View {
                         )
                     }
 
-                    rankings(profile, recent: recent)
-
-                    bentoRow {
+                    // A wide table otherwise leaves a long gap between a
+                    // conversation title and its numbers. Keep related data in view.
+                    if !threeColumns { rankings(profile, recent: recent) }
+                    metrics {
+                        if threeColumns {
+                            rankings(profile, recent: recent).frame(width: rankingWidth)
+                        }
                         tokenBreakdownCard(profile: profile, tint: tint)
-                    } right: {
-                        hourlyRhythmCard(profile: profile, tint: tint)
+                        if !threeColumns { hourlyRhythmCard(profile: profile, tint: tint) }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
 
                     incompleteCard(profile)
                 }
-                .frame(maxWidth: DesignTokens.profileMaxWidth, alignment: .leading)
+                .frame(maxWidth: pageLayout.dashboardWidth, alignment: .leading)
                 .padding(.horizontal, DetailLayout.pageInset)
-                .padding(.top, DetailLayout.pageTopInset)
+                .padding(.top, pageLayout.topInset)
                 .padding(.bottom, 28)
                 .frame(maxWidth: .infinity)
             }
@@ -82,23 +94,6 @@ struct ProfileView: View {
         }
         .task(id: agent) {
             if agent == .antigravity { store.refreshGeminiQuotaIfStale(maxAge: 90) }
-        }
-    }
-
-    @ViewBuilder
-    private func bentoRow<Left: View, Right: View>(
-        @ViewBuilder left: () -> Left,
-        @ViewBuilder right: () -> Right
-    ) -> some View {
-        if twoColumns {
-            HStack(alignment: .top, spacing: 14) {
-                left()
-                right()
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        } else {
-            left()
-            right()
         }
     }
 
@@ -242,7 +237,7 @@ struct ProfileView: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    if ranking != .recent, availableWidth >= 510 {
+                    if ranking != .recent, rankingWidth >= 462 {
                         Text(lang.text("Last 7 Days")).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
@@ -292,6 +287,7 @@ struct ProfileView: View {
             }
             .padding(.horizontal, DesignTokens.cardPadding)
             .padding(.bottom, DesignTokens.cardPadding)
+            .frame(maxHeight: threeColumns ? .infinity : nil, alignment: .top)
         }
     }
 
@@ -316,7 +312,7 @@ struct ProfileView: View {
     private func rankingColumns(title: String, project: String = "", amount: String, share: String,
                                 timestamp: String = "", header: Bool = false, linked: Bool = false,
                                 connected: Bool = false) -> some View {
-        let compact = availableWidth < 570
+        let compact = rankingWidth < 620
         let amountWidth: CGFloat = compact ? 70 : 88
         let shareWidth: CGFloat = compact ? 45 : 60
         let gap: CGFloat = compact ? 8 : 16
@@ -332,7 +328,7 @@ struct ProfileView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if ranking != .projects {
                 Text(verbatim: project).truncationMode(project.contains("/") ? .middle : .tail).foregroundStyle(.secondary)
-                    .frame(width: min(220, max(82, availableWidth * 0.21)), alignment: .leading)
+                    .frame(width: min(220, max(82, rankingWidth * 0.21)), alignment: .leading)
             }
             if ranking == .recent {
                 Text(verbatim: timestamp).foregroundStyle(.secondary).minimumScaleFactor(0.86)
@@ -362,7 +358,7 @@ struct ProfileView: View {
         .monospacedDigit().fixedSize()
     }
 
-    // MARK: - Row 4: Token Breakdown & Models + 24-Hour Activity Rhythm
+    // MARK: - Token breakdown, models and hourly activity
 
     private func tokenBreakdownCard(profile: Profile, tint: Color) -> some View {
         let breakdown = profile.breakdown
@@ -487,6 +483,7 @@ struct ProfileView: View {
                     let incomplete = profile.hasIncompleteUsage(since: Calendar.current.startOfDay(for: end),
                                                                 through: end, includingStart: true)
                     emptyHint(incomplete ? "Usage unavailable" : "No tokens recorded today")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     GeometryReader { geometry in
                         HStack(alignment: .bottom, spacing: 3) {

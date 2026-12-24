@@ -27,14 +27,14 @@ struct EnsembleProject: Sendable {
     var ready: Bool { Agent.allCases.allSatisfy { reference(for: $0) != nil } }
 }
 
-struct EnsembleStep: Equatable, Identifiable, Sendable {
+struct EnsembleStep: Equatable, Identifiable, Codable, Sendable {
     var id: EnsembleRole { role }
     let role: EnsembleRole
     let after: [EnsembleRole]
     let task: String
 }
 
-struct EnsemblePlan: Equatable, Sendable {
+struct EnsemblePlan: Equatable, Codable, Sendable {
     let summary: String
     let steps: [EnsembleStep]
 

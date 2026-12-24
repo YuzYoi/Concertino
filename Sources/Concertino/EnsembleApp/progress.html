@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Concertino</title>
+<style>
+  :root {
+    color-scheme:light dark;
+    --paper:light-dark(#fff,#202124);
+    --ink:light-dark(#242426,#f1f1f3);
+    --soft:light-dark(#64646a,#b2b3b9);
+    --line:light-dark(#e5e5e8,#414247);
+    --wash:light-dark(#f4f4f6,#303136);
+    --codex:#a25bff;
+    --antigravity:#76d6ff;
+    --warn:light-dark(#aa5d15,#ffc980);
+  }
+  * {box-sizing:border-box}
+  body {margin:0;font:13px/1.38 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink)}
+  main {padding:15px 17px 12px;max-width:900px;margin:auto;container-type:inline-size}
+  header,footer,.lane,.left,.badge {display:flex;align-items:center;gap:7px}
+  header,footer {justify-content:space-between;flex-wrap:wrap}
+  strong {font-size:14px;font-weight:600}
+  .icon {width:17px;height:17px;flex-shrink:0;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+  .badge,.detail,footer {font-size:12px;color:var(--soft)}
+  .badge:before {content:"";width:6px;height:6px;background:currentColor;border-radius:50%}
+  .brand {display:block;width:24px;height:24px}
+  .brand svg {display:block;width:100%;height:100%;fill:currentColor;transform:translateX(2px)}
+  .brand g[mask] {stroke:currentColor}
+  .left {gap:6px}
+  .left strong {font-size:15px;letter-spacing:-.26px}
+  .live:before {background:var(--active,var(--soft));box-shadow:0 0 0 3px color-mix(in srgb,var(--active,var(--soft)) 12%,transparent)}
+  .live {color:var(--soft);gap:9px}
+  .end .icon:has(#client) {stroke:none}
+  .end .icon:not(:has(#client)) {stroke-width:1.4;color:var(--soft)}
+  .lane .role {width:16px;height:16px;color:var(--soft);flex-shrink:0}
+  .lane .name {letter-spacing:-.08px}
+  .lane.running .role {color:var(--ink)}
+
+  .warn {color:var(--warn)}
+  #map {position:relative;margin:12px 0;isolation:isolate}
+  #edges {width:100%;height:100%;position:absolute;inset:0;z-index:-1;pointer-events:none}
+  .end {position:absolute;top:50%;transform:translateY(-17px);width:21%;text-align:center;font-size:12px;line-height:1.3}
+  .end .icon {display:block;border:1px solid var(--line);border-radius:10px;background:var(--paper);width:34px;height:34px;padding:6px;margin:0 auto 5px}
+  #from {left:0}
+  #to {right:0}
+  .end .client {display:block;font-size:11px;color:var(--soft)}
+  #lanes {display:grid;justify-items:center;align-content:center;gap:9px;min-height:120px;padding:2px 0}
+  .lane {display:grid;grid-template-columns:16px max-content 1fr 14px;align-items:center;column-gap:6px;row-gap:4px;
+    width:min(56%,360px);background:var(--paper);padding:9px 11px;border-radius:13px;border:1px solid var(--line);
+    text-align:left;font-size:13px;white-space:nowrap}
+  .lane .name {font-weight:550}
+  .lane .client,.lane .client-icon {justify-self:end}
+  .lane .client {color:var(--soft);font-size:12px}
+  .lane .client-icon {display:none;width:16px;height:16px;color:var(--soft)}
+  .lane .task {grid-column:1/-1;font-size:12px;line-height:16px;color:var(--soft);white-space:normal;overflow-wrap:anywhere;
+    display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden}
+  .lane .icon {width:14px;height:14px;color:var(--soft)}
+  .lane .dot {width:6px;height:6px;background:var(--soft);justify-self:center;border-radius:50%;opacity:.38}
+  .lane.running {border-color:color-mix(in srgb,var(--active) 63%,var(--line))}
+  .lane.running .dot {background:var(--active);opacity:1}
+  .lane.running .task {color:var(--ink)}
+  .lane[aria-pressed=true] {background:var(--wash);border-color:var(--soft)}
+  [hidden] {display:none!important}
+  .detail {padding:9px 12px;margin:0 0 9px;border-radius:11px;line-height:1.5;background:var(--wash);
+    max-height:126px;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap}
+  .detail b {font-weight:520;color:var(--ink)}
+  .detail p {margin:5px 0 0}
+  #summary {color:var(--ink);max-height:180px}
+  #summary b {display:block;font-size:12px;font-weight:600}
+  #summary p {white-space:pre-wrap}
+  footer {border-top:1px solid var(--line);padding-top:8px;min-height:34px;font-variant-numeric:tabular-nums}
+  button {font:inherit;color:inherit;cursor:pointer;background:none;border:none;padding:0}
+  button:focus-visible {outline:2px solid var(--antigravity);outline-offset:1px}
+  #refresh {display:inline-flex;align-items:center;justify-content:center;gap:5px;border-radius:13px;
+    height:26px;padding:0 10px;color:var(--soft);font-weight:500;background:var(--wash);white-space:nowrap}
+  #refresh .icon {width:14px;height:14px;stroke-width:1.85}
+  #refresh:disabled {cursor:default}
+  #refresh:active {background:var(--line)}
+  @media(hover:hover) {#refresh:hover:not(:disabled) {color:var(--ink);background:var(--line)}}
+  @media(prefers-reduced-motion:no-preference) {
+    #refresh.feedback .icon {animation:refresh-once .48s cubic-bezier(.25,.55,.28,1)}
+  }
+  @keyframes refresh-once {to {transform:rotate(1turn)}}
+  @media(hover:hover){button:hover:not(:disabled) {background:var(--wash)}}
+  @container (width < 430px) {
+    .lane {font-size:12px;padding:8px;gap:4px;width:56%}
+    .lane .client {display:none}
+    .lane .client-icon {display:block}
+    .lane .task {font-size:11px;line-height:14px;-webkit-line-clamp:2}
+    .end,.end .client {font-size:10.5px}
+    .end {width:22%;overflow-wrap:anywhere}
+    .end .icon {width:30px;height:30px;padding:5px}
+    .detail {max-height:92px}
+  }
+  @container (width < 315px) {
+    .lane {grid-template-columns:14px max-content 1fr 11px;padding:7px;gap:3px}
+    .lane .role,.lane .client-icon {width:14px;height:14px}
+    .end .client {display:none}
+    .end {font-size:10px}
+  }
+  @media(max-width:360px) {main{padding:12px 9px 9px}header,footer{gap:5px}.badge,footer{font-size:11px}}
+</style>
+<!-- Outlines from ScoreMark (Bravura), EnsembleGlyph and the bundled client marks. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="note" viewBox="0 0 64 100" fill="currentColor"><path d="M44.617 28.441C39.675 20.785 35.605 12.839 34.055 3.537C33.764 1.986 32.989 1.405 31.148 1.405C30.663 1.405 30.275 1.599 30.179 2.277L30.179 74.566C28.337 72.918 25.624 72.046 22.426 72.046C10.508 72.046 0.914 80.864 0.914 90.264C0.914 95.981 5.566 99.372 11.477 99.372C21.167 99.372 33.086 90.361 33.086 81.155L33.086 26.793C39.094 30.475 46.264 41.135 49.268 48.208C50.722 51.503 51.594 57.026 51.594 62.744C51.594 67.104 50.915 71.659 49.268 76.019C49.074 76.601 48.977 77.085 48.977 77.473C48.977 79.023 49.946 79.895 50.528 80.283L50.722 80.38C51.594 80.477 52.757 80.089 53.241 78.442C53.241 78.442 55.761 69.236 55.761 61.678C55.761 49.565 50.722 38.131 44.617 28.441Z"/></symbol>
+<symbol id="Planner" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M1.6 3L2.8 3M5.9 3L14.4 3M1.6 8L2.8 8M5.9 8L14.4 8M1.6 13L2.8 13M5.9 13L14.4 13"/></symbol>
+<symbol id="Worker" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M14.75 8L14.75 10.025C14.75 11.17 14.75 11.742 14.555 12.358C14.31 13.031 13.781 13.56 13.108 13.805C12.492 14 11.92 14 10.775 14L5.225 14C4.08 14 3.508 14 2.892 13.805C2.219 13.56 1.69 13.031 1.445 12.358C1.25 11.742 1.25 11.17 1.25 10.025L1.25 5.975C1.25 4.83 1.25 4.258 1.445 3.642C1.69 2.969 2.219 2.44 2.892 2.195C3.508 2 4.08 2 5.225 2L10.775 2C11.92 2 12.492 2 13.108 2.195C13.781 2.44 14.31 2.969 14.555 3.642C14.75 4.258 14.75 4.83 14.75 5.975ZM4.25 5.75L6.5 8L4.25 10.25M8.25 10.25L11.5 10.25"/></symbol>
+<symbol id="Designer" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.25C-0.8 1.25 -1.25 14.75 8 14.75C9.4 14.75 10 13.65 9.4 12.45C8.7 11.1 9.45 9.8 11.05 9.8L12.2 9.8C13.85 9.8 14.75 8.85 14.75 7.25C14.75 3.9 11.55 1.25 8 1.25ZM4.66 8.3C4.66 8.554 4.454 8.76 4.2 8.76C3.946 8.76 3.74 8.554 3.74 8.3C3.74 8.046 3.946 7.84 4.2 7.84C4.454 7.84 4.66 8.046 4.66 8.3ZM6.91 4.9C6.91 5.154 6.704 5.36 6.45 5.36C6.196 5.36 5.99 5.154 5.99 4.9C5.99 4.646 6.196 4.44 6.45 4.44C6.704 4.44 6.91 4.646 6.91 4.9ZM11.06 5.4C11.06 5.654 10.854 5.86 10.6 5.86C10.346 5.86 10.14 5.654 10.14 5.4C10.14 5.146 10.346 4.94 10.6 4.94C10.854 4.94 11.06 5.146 11.06 5.4Z"/></symbol>
+<symbol id="QC" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1L14 3.5L14 7.45Q14 12.4 8 15Q2 12.4 2 7.45L2 3.5ZM5.35 7.85L7.15 9.65L10.85 5.95"/></symbol>
+<symbol id="Composer" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 14.5L2.5 10.35L10.85 2Q12.15 0.75 13.4 2L14 2.6Q15.25 3.85 14 5.15L5.65 13.5ZM9.55 3.3L12.7 6.45M9.25 14.5L14.5 14.5"/></symbol>
+<symbol id="codex" viewBox="0 0 16 16" fill="currentColor"><path fill-rule="evenodd" d="M11.263 9.713a.53.53 0 0 1-.526.525h-2.05a.53.53 0 0 1-.524-.525c0-.288.237-.525.524-.525h2.05c.288 0 .526.237.526.524M5.6 5.763c.175 0 .35.087.45.25l.925 1.55A.8.8 0 0 1 7.1 8c0 .15-.037.3-.125.438L6.05 9.974a.51.51 0 0 1-.45.263.528.528 0 0 1-.45-.8L6.012 8 5.15 6.562a.528.528 0 0 1 .45-.8"/><path fill-rule="evenodd" d="M7.125 1.138c.875 0 1.65.35 2.288.937Q9.788 2 10.2 2c.975 0 2 .35 2.725 1.075a3.66 3.66 0 0 1 1 3.337c.587.663.937 1.525.937 2.438a3.68 3.68 0 0 1-2.525 3.488c-.5 1.5-1.9 2.524-3.487 2.524-.913 0-1.775-.35-2.438-.937q-.375.075-.75.075A3.66 3.66 0 0 1 2 10.337q0-.375.075-.75a3.68 3.68 0 0 1-.938-2.437 3.68 3.68 0 0 1 2.525-3.488C4.15 2.175 5.55 1.137 7.125 1.137m0 1.05c-.212 0-.437.037-.662.1A2.58 2.58 0 0 0 4.6 4.213l-.075.312-.312.075a2.62 2.62 0 0 0-2.025 2.55c0 .725.312 1.413.825 1.9l.237.225c-.112.388-.2.65-.2 1.063a2.61 2.61 0 0 0 2.613 2.612c.4 0 .674-.087 1.062-.2l.225.238a2.64 2.64 0 0 0 1.9.825c.225 0 .45-.038.675-.1a2.6 2.6 0 0 0 1.875-1.925l.075-.313.313-.075a2.62 2.62 0 0 0 2.024-2.55c0-.725-.312-1.412-.824-1.9l-.238-.225c.113-.387.2-.65.2-1.062 0-.663-.25-1.338-.762-1.85-.513-.5-1.276-.763-2-.763-.413 0-.688.075-1.088.2l-.225-.237c-.5-.525-1.087-.825-1.75-.825"/></symbol>
+<symbol id="antigravity" viewBox="12 12 156 156" fill="currentColor"><path fill-rule="evenodd" d="M144.248 149.062C151.748 154.688 162.998 150.938 152.685 140.625C121.748 110.625 128.31 28.125 89.8727 28.125C51.4352 28.125 57.9977 110.625 27.0602 140.625C15.8102 151.875 27.9977 154.688 35.4977 149.062C64.5602 129.375 62.6852 94.6875 89.8727 94.6875C117.06 94.6875 115.185 129.375 144.248 149.062Z"/></symbol>
+</defs></svg>
+<main>
+  <header>
+    <div class="left"><span class="brand" aria-hidden="true"><!-- Concertino.svg --></span><strong id="title">Concertino</strong></div>
+    <div role="status" class="badge" id="stage">…</div>
+  </header>
+  <div id="map" hidden>
+    <svg id="edges" aria-hidden="true"></svg>
+    <div class="end" id="from"><svg class="icon" aria-hidden="true"><use id="client" href="#Designer"/></svg>Designer<span class="client" id="designer"></span></div>
+    <div id="lanes"></div>
+    <div class="end" id="to"><svg viewBox="0 0 20 20" class="icon" aria-hidden="true"><rect x="3.25" y="2.75" width="13.5" height="14.5" rx="2.7"/><path d="M10 7.8h3.6M10 12.6h3.6M6.4 7.2l.8.8L8.6 6.4M6.4 12l.8.8 1.4-1.6"/></svg><span id="result"></span></div>
+  </div>
+  <div class="detail" id="detail" hidden></div>
+  <section class="detail" id="summary" hidden><b></b><p></p></section>
+  <footer hidden><span id="count"></span><button type="button" id="refresh"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M20.1 9.2a8.5 8.5 0 1 0 .1 5.3M20.1 3.8v5.4h-5.4"/></svg><span id="refresh-label"></span></button></footer>
+</main>
+<script>
+"use strict";
+(() => {
+  const byId = id => document.getElementById(id);
+  const footer = document.querySelector("footer");
+  const words = {
+    task:["Task","任务","任務","タスク"],
+    output:["Result","结果","結果","結果"],
+    title:["Ensemble","协奏","協奏","アンサンブル"],
+    designing:["Planning","制定分工","規劃分工","計画中"],
+    confirming:["Review here","等待确认分工","等待確認分工","この会話で分担を確認"],
+    working:["In progress","执行中","執行中","実行中"],
+    summarizing:["Summarizing","汇总中","彙整中","集約中"],
+    done:["Completed","已完成","已完成","完了"],
+    stopped:["Stopped","已停止","已停止","停止"],
+    failed:["Check delivery in Concertino","在 Concertino 核对发送状态","在 Concertino 確認傳送狀態","Concertino で送信状況を確認"],
+    notSent:["Not sent","未发送","未傳送","未送信"],
+    unavailable:["Progress unavailable","暂时无法查看进度","暫時無法查看進度","進捗を取得できません"],
+    offline:["Refresh unavailable","暂时无法刷新","暫時無法重新整理","更新できません"],
+    refreshLabel:["Refresh","刷新","重新整理","更新"],
+    refresh:["Refresh progress","刷新进度","重新整理進度","進捗を更新"],
+    result:["Result","汇总结果","彙整結果","結果"],
+    waiting:["Waiting","待开始","待開始","待機中"],
+    running:["Running","执行中","執行中","実行中"],
+    after:["After ","接续","接續","先行タスク "],
+    relayed:["Taking over","已接力","已接手","引き継ぎ"],
+    completed:["tasks complete","项已完成","項已完成","件完了"],
+    Worker:["Worker","执行","執行","実装"], Planner:["Planner","规划","規劃","計画"],
+    QC:["QC","质检","品管","検証"], Composer:["Composer","润色","潤飾","推敲"]
+  };
+  const clients = {codex:"Codex",antigravity:"Antigravity"};
+  const locale = value => /^zh.*(?:TW|HK|MO|Hant)/i.test(value) ? 2 : /^zh/i.test(value) ? 1 : /^ja/i.test(value) ? 3 : 0;
+  let lang = locale(navigator.language), current, key, selected, lastWidth, lastHeight;
+  const t = name => words[name]?.[lang] || "";
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  const svg = (tag, attrs) => {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k,v] of Object.entries(attrs)) node.setAttribute(k,v);
+    return node;
+  };
+  function routes() {
+    const area = byId("map");
+    if (area.hidden || !area.offsetWidth || !current) return;
+    const surface = byId("edges");
+    surface.replaceChildren();
+    const center = node => {
+      const a = area.getBoundingClientRect(), b = node.getBoundingClientRect();
+      return {x:b.x-a.x+b.width/2,y:b.y-a.y+b.height/2,w:b.width};
+    };
+    const from = center(byId("from").firstChild), to = center(byId("to").firstChild);
+    const line = (x,y,u,v,active,done,client) => {
+      const m = (x+u)/2, d = "M"+x+" "+y+" C"+m+" "+y+" "+m+" "+v+" "+u+" "+v;
+      surface.append(svg("path",{d,stroke:active?"var(--ink)":done?"var(--soft)":"var(--line)",
+        "stroke-width":active?1.25:1,"stroke-dasharray":active?"3 4":"none","stroke-linecap":"round",fill:"none"}));
+      if (active && !document.hidden && !motion.matches && u-x>12) {
+        const note = svg("g",{color:"var(--"+client+")"});
+
+        note.append(svg("use",{href:"#note",x:-3,y:-15.48,width:11.52,height:18}),
+                    svg("animateMotion",{path:d,dur:"2.5s",repeatCount:"indefinite"}),
+                    svg("animate",{attributeName:"opacity",values:"0;1;1;0",keyTimes:"0;.16;.84;1",dur:"2.5s",repeatCount:"indefinite"}));
+        surface.append(note);
+      }
+    };
+    Array.from(byId("lanes").children).forEach((node,i) => {
+      const at = center(node), step = current.flow.steps[i], done = step.state === "done";
+      line(from.x+from.w/2+1,from.y,at.x-at.w/2,at.y,step.state === "running",done,step.client);
+      line(at.x+at.w/2,at.y,to.x-to.w/2-1,to.y,done && current.flow.stage==="summarizing",done,step.client);
+    });
+  }
+  function describe(step) {
+    return [t(step.role),clients[step.client],t(step.state),step.relayed?t("relayed"):"",
+      step.after.length?t("after")+step.after.map(t).join(" / "):""].filter(Boolean).join(" · ");
+  }
+  function details() {
+    const step = current.flow.steps.find(s => s.role === selected);
+    byId("detail").hidden = !step;
+    const detail=byId("detail");
+    const scroll=detail.scrollTop;
+    detail.replaceChildren();
+    if (step) {
+      const caption=document.createElement("b");
+      caption.textContent=describe(step);
+      detail.append(caption);
+      for (const [field,label] of [["task","task"],["result","output"]]) {
+        const value=current.cards?.[step.role]?.[field];
+        if (typeof value!=="string" || !value) continue;
+        const line=document.createElement("p");
+        line.textContent=t(label)+" · "+value;
+        detail.append(line);
+      }
+    }
+    detail.scrollTop=scroll;
+    for (const b of byId("lanes").children) b.setAttribute("aria-pressed",String(b.dataset.role===selected));
+  }
+  function draw() {
+    if (byId("title").textContent !== t("title")) byId("title").textContent = t("title");
+    if (!current) return;
+    const {flow,terminal} = current, stage = flow.stage, steps = flow.steps;
+    for (const name of Object.keys(clients)) {
+      const color=current.colors?.[name];
+      if (typeof color==="string" && /^#[0-9a-f]{6}$/i.test(color))
+        document.documentElement.style.setProperty("--"+name,color);
+    }
+    const active = steps.find(s=>s.state==="running")?.client || flow.designer;
+    byId("stage").style.setProperty("--active",active ? "var(--"+active+")" : "var(--soft)");
+    byId("client").setAttribute("href","#"+(flow.designer||"Designer"));
+    const label = error ? "offline" : stage;
+    if (byId("stage").textContent !== t(label)) byId("stage").textContent = t(label);
+    byId("stage").className = "badge " + (["failed","unavailable","notSent","offline"].includes(label) ? "warn" :
+      ["working","summarizing","designing"].includes(label) ? "live" : "");
+    // JSON object key order may change between calls. Never restart a note,
+    // reset a selection or move keyboard focus for an unchanged reading.
+    const fingerprint = JSON.stringify([lang,stage,flow.designer,terminal,current.summary,steps.map(step=>{
+      const card=current.cards?.[step.role];
+      return [step.role,step.client,step.state,step.after,step.relayed,card?.task,card?.result];
+    })]);
+    if (key === fingerprint) return;
+    key = fingerprint;
+    byId("refresh").hidden = terminal;
+    byId("refresh-label").textContent=t("refreshLabel");
+    byId("refresh").title = t("refresh");
+    byId("refresh").setAttribute("aria-label", t("refresh"));
+    footer.hidden = !steps.length && terminal;
+    byId("count").textContent = steps.length ?
+      steps.filter(s => s.state==="done").length+" / "+steps.length+" "+t("completed") :
+      flow.designer ? "Designer · "+clients[flow.designer] : "Concertino";
+    const summary=byId("summary");
+    const hasSummary=flow.stage==="done" && typeof current.summary==="string" && !!current.summary;
+    summary.hidden=!hasSummary;
+    if (hasSummary && summary.lastElementChild.textContent!==current.summary)
+      summary.lastElementChild.textContent=current.summary;
+    if (hasSummary) summary.firstElementChild.textContent="Designer · "+t("result");
+    byId("map").hidden = !steps.length;
+    byId("designer").textContent = clients[flow.designer] || "";
+    byId("result").textContent = t("result");
+    const focus = document.activeElement?.dataset?.role;
+    byId("lanes").replaceChildren();
+    for (const step of steps) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "lane "+step.state;
+      button.dataset.role = step.role;
+      button.style.setProperty("--active","var(--"+step.client+")");
+      button.title = describe(step);
+      button.setAttribute("aria-label",button.title);
+      const role = svg("svg",{class:"role","aria-hidden":"true"});
+      role.append(svg("use",{href:"#"+step.role}));
+      const name = document.createElement("span"), client = document.createElement("span");
+      name.className = "name";
+      name.textContent = t(step.role);
+      client.textContent = clients[step.client];
+      client.className = "client";
+      const agent = svg("svg",{class:"client-icon","aria-hidden":"true"});
+      agent.append(svg("use",{href:"#"+step.client}));
+      button.append(role,name,client,agent);
+      if (["done","stopped"].includes(step.state)) {
+        const mark = svg("svg",{class:"icon",viewBox:"0 0 20 20"});
+        mark.append(svg("path",{d:step.state==="done"?"M3 10l5 5 9-10":"M5 5l10 10M5 15L15 5"}));
+        button.append(mark);
+      } else {
+        const dot = document.createElement("span");
+        dot.className="dot";
+        button.append(dot);
+      }
+      const content = current.cards?.[step.role];
+      const text = (step.state==="done" && content?.result) || content?.task;
+      if (typeof text==="string" && text) {
+        const task=document.createElement("span");
+        task.className="task";
+        task.textContent=text;
+        button.append(task);
+        button.setAttribute("aria-label",describe(step)+" · "+text);
+        button.title=text;
+      }
+      button.onclick = () => {selected = selected===step.role ? null : step.role; byId("detail").scrollTop=0; details()};
+      byId("lanes").append(button);
+      if (focus === step.role) button.focus({preventScroll:true});
+    }
+    details();
+    routes();
+  }
+  function context(ctx) {
+    if (!ctx) return;
+    if (ctx.theme==="light" || ctx.theme==="dark") document.documentElement.style.colorScheme = ctx.theme;
+    if (typeof ctx.locale==="string") {lang=locale(ctx.locale);document.documentElement.lang=ctx.locale}
+    draw();
+  }
+  const roles = ["Worker","Planner","Composer","QC"];
+  const states = ["waiting","running","done","stopped"];
+  const stages = ["designing","confirming","working","summarizing","done","stopped","failed","notSent","unavailable"];
+  function valid(value) {
+    const flow = value?.flow;
+    return typeof value?.terminal==="boolean" && typeof value.handle==="string" &&
+      /^[a-f0-9-]{36}\.[a-f0-9-]{36}$/i.test(value.handle) && stages.includes(flow?.stage) &&
+      (!flow.designer || Object.hasOwn(clients,flow.designer)) && Array.isArray(flow.steps) &&
+      flow.steps.length<=4 && flow.steps.every(s => roles.includes(s?.role) && states.includes(s?.state) &&
+        Object.hasOwn(clients,s.client) && Array.isArray(s.after) && s.after.every(role=>roles.includes(role)));
+  }
+
+  // Only the parent host supplies state. The frame can request a read for the
+  // first handle it received. It never acts on tool-input or invokes a writer.
+  let ready=false, closed=false, error=false, sequence=1, pending, timeout, timer, failures=0;
+  let origin;
+  const send = packet => {
+    if (parent!==window && !closed)
+      parent.postMessage({jsonrpc:"2.0",...packet},origin && origin!=="null" ? origin : "*");
+  };
+  function measure() {
+    const main = document.querySelector("main");
+    if (main.offsetWidth!==lastWidth) {lastWidth=main.offsetWidth;routes()}
+    const height = main.offsetHeight;
+    if (ready && lastHeight!==height) {
+      send({method:"ui/notifications/size-changed",params:{height}});
+      lastHeight=height;
+    }
+  }
+  function schedule() {
+    clearTimeout(timer);
+    if (!current || closed || current.terminal || document.hidden || pending || failures>=3) return;
+    timer = setTimeout(refresh,failures ? 4000*failures : current.flow.stage==="confirming" ? 4500 : 1600);
+  }
+  function receive(value) {
+    if (closed || !valid(value) || (current && (current.handle!==value.handle || current.terminal))) return false;
+    current=value; error=false; failures=0; draw(); schedule(); return true;
+  }
+  function complete(id,value) {
+    if (id !== pending || closed) return;
+    pending=undefined;
+    clearTimeout(timeout);
+    byId("refresh").disabled=false;
+    if (!receive(value) && !current?.terminal) {failures++;error=true;draw();schedule()}
+  }
+  function refresh() {
+    if (closed || pending || document.hidden || !current || current.terminal) return;
+    clearTimeout(timer);
+    const id=++sequence;
+    pending=id;
+    byId("refresh").disabled=true;
+    const args={handle:current.handle};
+    timeout=setTimeout(()=>complete(id,null),10000);
+    if (ready) send({id,method:"tools/call",params:{name:"ensemble_progress",arguments:args}});
+    else if (window.openai?.callTool)
+      Promise.resolve().then(()=>window.openai.callTool("ensemble_progress",args))
+        .then(r=>complete(id,r?.structuredContent||r),()=>complete(id,null));
+    else complete(id,null);
+  }
+  function close() {
+    closed=true;clearTimeout(timer);clearTimeout(timeout);
+    byId("edges").replaceChildren();
+  }
+  addEventListener("message",event=>{
+    const m = event.data;
+    if (closed || window===parent || event.source!==parent || (origin!==undefined && origin!==event.origin)
+        || m?.jsonrpc!=="2.0") return;
+    if (m.id===1 && !m.method && !ready && m.result?.protocolVersion) {
+      origin=event.origin;
+      ready=true;
+      send({method:"ui/notifications/initialized",params:{}});
+      context(m.result.hostContext || {});
+      measure();schedule();
+      return;
+    }
+    if (!ready) return;
+    if (m.method==="ui/notifications/tool-result" && !current) {
+      if (!receive(m.params?.structuredContent)) byId("stage").textContent=t("unavailable");
+    } else if (m.method==="ui/notifications/host-context-changed") context(m.params);
+    else if (m.method==="ui/resource-teardown") {send({id:m.id,result:{}});close()}
+    else if (m.method==="ui/notifications/tool-cancelled") {byId("stage").textContent=t("stopped");close()}
+    else if (!m.method && pending && pending===m.id) complete(m.id,m.result?.structuredContent);
+  });
+  function legacy(globals) {
+    if (closed || ready || !globals) return;
+    context(globals); if (!current) receive(globals.toolOutput);
+  }
+  addEventListener("openai:set_globals",event=>legacy(event.detail?.globals));
+  document.addEventListener("visibilitychange",()=>{
+    if (closed) return;
+    routes();
+    if (document.hidden) clearTimeout(timer);
+    else {failures=0;refresh()}
+  });
+  motion.addEventListener("change",routes);
+  addEventListener("pagehide",event=>{if(!event.persisted)close()});
+  const refreshButton=byId("refresh");
+  refreshButton.addEventListener("animationend",()=>refreshButton.classList.remove("feedback"));
+  refreshButton.onclick=()=>{
+    if (closed || pending || current?.terminal) return;
+    if (!motion.matches) refreshButton.classList.add("feedback");
+    failures=0;
+    refresh();
+  };
+  new ResizeObserver(measure).observe(document.querySelector("main"));
+  draw();
+  send({id:1,method:"ui/initialize",params:{appInfo:{name:"Concertino",version:"1.0.0"},
+    appCapabilities:{availableDisplayModes:["inline"]},protocolVersion:"2026-01-26"}});
+  legacy(window.openai);
+})();
+</script>
+</html>

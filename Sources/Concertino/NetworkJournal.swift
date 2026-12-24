@@ -35,7 +35,7 @@ struct NetworkMoment: Identifiable, Sendable {
 /// One bounded journal shared by the IP and VPN pages. Saving across launches
 /// is opt-in and never backfills events that predate the user's choice.
 @MainActor @Observable final class NetworkJournal {
-    private struct Saved: Codable {
+    struct Saved: Codable, Sendable {
         let date: Date
         let change: NetworkChange
     }
@@ -49,7 +49,7 @@ struct NetworkMoment: Identifiable, Sendable {
     }
     @ObservationIgnored private var previousRound: [String: Symptom] = [:]
 
-    private static let key = "network.incidents.v1"
+    nonisolated static let key = "network.incidents.v1"
     private static let limit = 48
     private let defaults: UserDefaults?
     private(set) var entries: [NetworkMoment] = []

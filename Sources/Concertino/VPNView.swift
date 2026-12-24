@@ -2,6 +2,7 @@ import SwiftUI
 import ConcertinoCore
 
 struct NetworkVPNView: View {
+    @Environment(\.detailLayout) private var pageLayout
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var app: AppStore
     @ObservedObject var store: VPSStore
@@ -39,7 +40,7 @@ struct NetworkVPNView: View {
 
     var body: some View {
         let visible = visible && app.networkTab == .proxy
-        VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
+        VStack(alignment: .leading, spacing: pageLayout.gap) {
             if let phase = proxy.corePhase {
                 SectionCard { MihomoDownload.progress(phase, in: lang, cancel: proxy.cancelCoreDownload) }
             } else if let failure = proxy.failure {

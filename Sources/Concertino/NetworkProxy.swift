@@ -51,6 +51,9 @@ import ConcertinoCore
     private(set) var preparingUpdate = false
     enum CorePhase: String { case downloading = "Downloading Mihomo…", verifying = "Verifying Mihomo…" }
     private(set) var corePhase: CorePhase?
+    // The proxy operation inherits the launching task's policy. A control
+    // request must never escalate into a separate software installation.
+    @TaskLocal static var offerCoreDownload = true
     @ObservationIgnored var confirmCoreDownload: (@MainActor () -> Bool)?
     enum UsagePhase { case idle, loading, updated, unavailable, failed }
     private(set) var refreshingUsage: UUID?
@@ -251,7 +254,7 @@ import ConcertinoCore
     /// Local verification runs off the main actor. No login task, background
     /// refresh or recovery attempt may present a dialog or fetch an executable.
     private func prepareCore(interactive: Bool) async throws {
-        guard interactive else { return try await files.install() }
+        guard interactive, Self.offerCoreDownload else { return try await files.install() }
         defer { corePhase = nil }
         try await files.install {
             guard !self.quitting, !Task.isCancelled else { throw CancellationError() }

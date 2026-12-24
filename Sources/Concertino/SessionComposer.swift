@@ -2,10 +2,11 @@ import ConcertinoCore
 import SwiftUI
 
 /// A send belongs to its conversation, not the lifetime of the split view.
-/// Only an explicit click creates a request. Polls and retries reuse that ID.
+/// Only an explicit send creates a request. Polls and retries reuse that ID.
 @MainActor final class ConversationOutbox: ObservableObject {
     enum Phase: Equatable {
         case sending, syncing, received, unanswered, uncertain, error(String)
+        case notSent(CodexWorkflow.ReplyBlock)
 
         var active: Bool { self == .sending || self == .syncing }
         var title: String {
@@ -16,6 +17,7 @@ import SwiftUI
             case .unanswered: "Ended without a reply"
             case .uncertain: "Delivery unconfirmed"
             case .error: "Check delivery"
+            case .notSent: "Message not sent"
             }
         }
         var retryable: Bool {
@@ -30,6 +32,7 @@ import SwiftUI
         let turn: ConversationTurn
         var phase = Phase.sending
         var targetID: String?
+        var keptNewDraft = false
     }
 
     @Published private(set) var deliveries: [String: Delivery] = [:]
@@ -104,11 +107,23 @@ import SwiftUI
                     default: phase = .uncertain
                     }
                     if phase.active && started.duration(to: .now) >= .seconds(3600) { phase = .uncertain }
+                } catch let reason as CodexWorkflow.ReplyBlock where turn.isReply && turn.agent == .codex {
+                    phase = .notSent(reason)
                 } catch {
                     phase = .error(String(error.localizedDescription.prefix(600)))
                 }
                 guard !Task.isCancelled, let self, let store, store.sourceGeneration == generation,
                       var current = self.deliveries[source], current.turn.id == turn.id else { return }
+                if case .notSent = phase, !self.draft(source).isEmpty {
+                    current.keptNewDraft = self.draft(source) != turn.prompt
+                } else if case .notSent = phase {
+                    self.edit(turn.prompt, for: source)
+                    if let speed = turn.options.speed {
+                        var restored = self.selection(source)
+                        restored.speed = speed
+                        self.select(restored, for: source)
+                    }
+                }
                 if phase != current.phase || (targetID != nil && current.targetID != targetID) {
                     current.phase = phase
                     current.targetID = targetID ?? current.targetID
@@ -120,6 +135,9 @@ import SwiftUI
                         self.finished.append(source)
                         while self.finished.count > 12 { self.deliveries[self.finished.removeFirst()] = nil }
                     }
+                    // A refused resume cannot have written a message. Re-indexing
+                    // here would displace the very draft the user is editing.
+                    if case .notSent = phase { return }
                     store.refreshLocalRecords()
                     return
                 }
@@ -155,7 +173,35 @@ struct SendGlyph: View {
     }
 }
 
+/// Leave candidate confirmation and system shortcuts with the text system.
+/// Consume a held Return even when another draft becomes ready to send.
+@MainActor enum ComposerReturn {
+    static func handle(in editor: NSTextView?, modifiers: EventModifiers, repeating: Bool,
+                       enabled: Bool, send: () -> Void) -> KeyPress.Result {
+        guard let editor, !editor.hasMarkedText() else { return .ignored }
+        let keys = modifiers.intersection([.command, .option, .control, .shift])
+        if keys == .shift {
+            editor.insertText("\n", replacementRange: editor.selectedRange())
+            return .handled
+        }
+        guard keys.isEmpty else { return .ignored }
+        if enabled && !repeating { send() }
+        return .handled
+    }
+}
+
+extension View {
+    func composerReturn(enabled: Bool, action: @escaping () -> Void) -> some View {
+        onKeyPress(.return, phases: [.down, .repeat]) { press in
+            let window = NSApp.keyWindow ?? NSApp.currentEvent?.window
+            return ComposerReturn.handle(in: window?.firstResponder as? NSTextView, modifiers: press.modifiers,
+                                         repeating: press.phase == .repeat, enabled: enabled, send: action)
+        }
+    }
+}
+
 struct SessionComposer: View {
+    @Environment(\.detailLayout) private var layout
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     @ObservedObject var outbox: ConversationOutbox
@@ -167,7 +213,6 @@ struct SessionComposer: View {
     let followLatest: () -> Void
     @ViewState private var message = ""
     @ViewState private var showingReplySettings = false
-    @FocusState private var focused: Bool
 
     private var delivery: ConversationOutbox.Delivery? { outbox.deliveries[session.id] }
     private var desktopIssue: ReplyCatalog.DesktopIssue? {
@@ -178,6 +223,11 @@ struct SessionComposer: View {
         ensemble.owns(session.id) || outbox.busy(session.id) || store.agentLoops.contains {
             $0.phase.isActive && $0.targetURI == session.link.absoluteString
         }
+    }
+
+    private var canSend: Bool {
+        readable && !busy && delivery?.phase.retryable != true && message.utf8.count <= 64_000 &&
+            !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -194,7 +244,10 @@ struct SessionComposer: View {
                         message = value
                         outbox.edit(value, for: session.id)
                     }), prompt: Text(lang.text("Reply in %@", session.clientName)).foregroundColor(.secondary), axis: .vertical)
-                    .textFieldStyle(.plain).lineLimit(1...4).focused($focused)
+                    .font(layout.readerTypography.body)
+                    .textFieldStyle(.plain).lineLimit(1...4)
+                    .composerReturn(enabled: canSend, action: submit)
+                    .help(lang.text("Return to send, Shift-Return for a new line"))
                     .accessibilityLabel(lang.text("Reply in %@", session.clientName))
                     .padding(.horizontal, 7).padding(.top, 6)
                     HStack(spacing: 4) {
@@ -211,8 +264,7 @@ struct SessionComposer: View {
                         }
                         .buttonStyle(.plain)
                         .keyboardShortcut(.return, modifiers: .command)
-                        .disabled(!readable || busy || delivery?.phase.retryable == true ||
-                                  message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || message.utf8.count > 64_000)
+                        .disabled(!canSend)
                         .help(lang.text(desktopIssue?.errorDescription ?? "Send to this session"))
                         .accessibilityLabel(lang.text(desktopIssue?.action ?? "Send to this session"))
                     }
@@ -220,11 +272,14 @@ struct SessionComposer: View {
                 .padding(.horizontal, 6).padding(.vertical, 5)
                 .overlay {
                     RoundedRectangle(cornerRadius: 15, style: .continuous)
-                        .strokeBorder(focused ? Color.accentColor : Surface.rule, lineWidth: focused ? 1.4 : 1)
+                        .strokeBorder(Surface.rule, lineWidth: 1)
                         .allowsHitTesting(false)
                 }
             }
             .onAppear { message = outbox.draft(session.id) }
+            .onChange(of: delivery?.phase) { _, phase in
+                if case .notSent = phase, message.isEmpty { message = outbox.draft(session.id) }
+            }
             .onChange(of: session.id) { _, id in
                 showingReplySettings = false
                 message = outbox.draft(id)
@@ -233,7 +288,7 @@ struct SessionComposer: View {
     }
 
     private func submit() {
-        guard readable, !busy else { return }
+        guard canSend else { return }
         if desktopIssue != nil {
             showingReplySettings = true
             return
@@ -258,6 +313,14 @@ struct SessionComposer: View {
             if let id = delivery.targetID, id != session.id, let target = store.sessionsByID[id] {
                 Button(lang.text("View session")) { store.showLinked(target, from: session) }
             }
+            if case .notSent = phase {
+                if delivery.keptNewDraft {
+                    Button(lang.text("Copy unsent message")) { store.copy(delivery.turn.prompt, feedback: "Copied") }
+                }
+                if let destination = session.desktopDestination(in: lang) {
+                    Button(destination.title) { NSWorkspace.shared.open(destination.url) }
+                }
+            }
             if phase.retryable {
                 Button(lang.text("Retry")) {
                     if !outbox.send(delivery.turn, store: store) { store.alert = "Check the previous delivery first." }
@@ -274,6 +337,14 @@ struct SessionComposer: View {
                 .accessibilityLabel(lang.text("Dismiss"))
             }
         }.font(.caption).buttonStyle(.plain)
+        if case .notSent(let reason) = phase {
+            Text(lang.text(reason.rawValue)).font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if delivery.keptNewDraft {
+                Text(verbatim: delivery.turn.prompt).lineLimit(1).truncationMode(.tail)
+                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled).help(delivery.turn.prompt)
+            }
+        }
         if case .error(let reason) = phase {
             let detail = lang.diagnostic(reason)
             Text(verbatim: detail).lineLimit(2).help(detail).textSelection(.enabled).font(.caption).foregroundStyle(.secondary)

@@ -175,6 +175,7 @@ final class AppStore: ObservableObject {
     @Published private(set) var desktopConnections: [String: DesktopProjectConnection] = [:]
     @Published private(set) var projectLinks: [String: ProjectLinkStatus] = [:]
     @Published private(set) var autoHandoffs: AutoHandoffs
+    private var reviewDefaults: ProjectReviewDefaults
     @Published private(set) var pendingConnections: [String: ProjectConnectionAction] = [:]
     @Published private(set) var connectionErrors: [String: String] = [:]
     private var connectionRead = 0
@@ -269,6 +270,7 @@ final class AppStore: ObservableObject {
         self.appInstallations = appInstallations
         linkPreferences = SessionLinkPreferences(defaults: defaults)
         autoHandoffs = AutoHandoffs(in: defaults)
+        reviewDefaults = ProjectReviewDefaults(defaults: defaults)
         appearance = defaults.string(forKey: "interfaceAppearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
         activityChartStyle = defaults.string(forKey: "activityChartStyle").flatMap(ActivityChartStyle.init(rawValue:)) ?? .score
         let width = defaults.double(forKey: "sessionListWidth")
@@ -565,6 +567,14 @@ final class AppStore: ObservableObject {
             if agent == .antigravity { readings += claudeMenuQuotas }
             calibration.record(readings, for: agent, in: library, at: now)
         }
+        for agent in Agent.allCases {
+            for claude in (agent == .antigravity ? [false, true] : [false]) {
+                let live = workspace.enabledAgents.contains(agent) && !usesCachedQuota(for: agent)
+                let values = live ? (claude ? claudeMenuQuotas : readings(for: agent, at: now)) : []
+                let budget = calibration.budget(values, for: agent, cached: !live, at: now)
+                EnsembleBalance.store(budget, agent: agent, claude: claude, readings: values, defaults: defaults)
+            }
+        }
     }
 
     func ensembleBudgets(at now: Date = Date()) -> EnsembleStore.Budgets {
@@ -612,10 +622,6 @@ final class AppStore: ObservableObject {
             }) { throw EnsembleIssue("Check the previous delivery first.") }
             return ensembleBudgets()
         }, received: { [weak self] in self?.refreshLocalRecords() })
-    }
-
-    var connectedProjectCount: Int {
-        library.projects.filter { isProjectConnected($0.path) }.count
     }
 
     // Short names are sufficient unless several current projects share one.
@@ -941,9 +947,9 @@ final class AppStore: ObservableObject {
         navigate { $0.setRoute(new, recordHistory: recordHistory) }
     }
 
-    private func setRoute(_ requested: Route?, recordHistory: Bool = false) {
+    private func setRoute(_ requested: Route?, recordHistory: Bool = false, revealInSidebar: Bool = true) {
         let new = requested.map(treeRoute)
-        if let path = new?.folderPath ?? new?.ensemblePath { revealFolder(path) }
+        if revealInSidebar, let path = new?.folderPath { revealFolder(path) }
         pendingInsightReply = nil
         pendingMessage = nil
         pendingID = nil
@@ -979,7 +985,7 @@ final class AppStore: ObservableObject {
         if snapshot.values.contains(where: { $0.isConnected }) {
             for agent in Agent.allCases {
                 let status = await MCPSettingsReader.shared.snapshot(for: agent, recheck: recheckHooks)
-                if case .success(.ready) = status.registration { registeredClients[agent] = status.activity }
+                if case .success(.ready) = status.registration { registeredClients[agent] = status.projectActivity }
             }
         }
         guard !Task.isCancelled, generation == connectionRead else { return false }
@@ -994,7 +1000,17 @@ final class AppStore: ObservableObject {
         if projectLinks != links { projectLinks = links }
         if desktopConnections != snapshot { desktopConnections = snapshot }
         if errors != connectionErrors { connectionErrors = errors }
+        applyReviewDefaults()
         return true
+    }
+
+    private func applyReviewDefaults() {
+        guard canCollaborate else { return }
+        for (path, id) in reviewDefaults.pending where pendingConnections[path] == nil {
+            if reviewDefaults.consume(path: path, connection: desktopConnections[path], link: projectLinks[path]) {
+                setAutoHandoffs(true, path: path, project: id)
+            }
+        }
     }
 
     func setAutoHandoffs(_ enabled: Bool, path: String, project: String) {
@@ -1003,29 +1019,35 @@ final class AppStore: ObservableObject {
         }
         do {
             try autoHandoffs.set(enabled, path: path, project: project, in: defaults)
+            reviewDefaults.cancel(path: path, project: project)
         } catch {
-            alert = language.text("Could not save the handoff setting.")
+            alert = language.text("Could not save the review preference.")
         }
     }
 
     func setDesktopConnection(_ enabled: Bool, path: String, id: String?) async {
         guard pendingConnections[path] == nil else { return }
         pendingConnections[path] = enabled ? .connect : .disconnect
-        defer { pendingConnections.removeValue(forKey: path) }
         connectionErrors.removeValue(forKey: path)
         do {
             guard let helper = Self.desktopHelper else { throw CocoaError(.fileNoSuchFile) }
-            try await Task.detached(priority: .userInitiated) {
-                try DesktopProjectConnection.setEnabled(enabled, path: path, id: id, helper: helper)
+            let newProject = try await Task.detached(priority: .userInitiated) {
+                try DesktopProjectConnection.changeAuthorization(enabled, path: path, id: id, helper: helper)
             }.value
+            if let newProject { reviewDefaults.register(path: path, project: newProject) }
             if !enabled, let id { setAutoHandoffs(false, path: path, project: id) }
         } catch {
             let summary = language.text(enabled ? "Could not connect %@." : "Could not disconnect %@.", displayPath(path))
             connectionErrors[path] = error.localizedDescription
             alert = summary + "\n\n" + language.text(error.localizedDescription)
         }
-        await refreshDesktopConnections()
+        // Keep the project unavailable through the read-back. A stale status
+        // must never authorize a task while a grant is being changed.
+        let refreshed = await refreshDesktopConnections(recheckHooks: true)
+        pendingConnections.removeValue(forKey: path)
+        if refreshed { applyReviewDefaults() }
     }
+
     func showLinked(_ target: Session, from source: Session) {
         // A split pane selection is not normally in the navigation stack.
         // Push its actual identity, including a default selection or a filtered row.
@@ -1363,6 +1385,16 @@ final class AppStore: ObservableObject {
         persistLink(linked, pair: pair)
     }
 
+    /// A remote caller must not receive a success response before the
+    /// existing serial link writer and its main-thread callback finish.
+    func changeLink(_ linked: Bool, between a: Session, and b: Session) async -> Bool {
+        setLinked(linked, between: a, and: b)
+        await withCheckedContinuation { continuation in
+            linkPreferences.perform({ _ in () }) { _ in continuation.resume() }
+        }
+        return isLinked(a, b) == linked
+    }
+
     func unlink(_ pair: SessionPair) {
         if organization.readingLinks.contains(pair) {
             updateOrganization(remember: false) { $0.readingLinks.remove(pair) }
@@ -1515,6 +1547,20 @@ extension AppStore {
         if !expandedFolders.contains(id) { expandedFolders.insert(id) }
     }
 
+    /// Only opening a project in the full sidebar also opens its workspace.
+    /// Closing a folder leaves the current reader, draft and navigation intact.
+    func toggleFolder(_ path: String) {
+        let id = tree.group[path] ?? path
+        expandedFolders.formSymmetricDifference([id])
+        if !id.isEmpty && expandedFolders.contains(id) { openProject(id) }
+    }
+
+    /// Only the Projects popover has folders. Standalone opens directly to its sessions.
+    func initialProjectPopoverFolders() -> Set<String> {
+        guard let path = route?.folderPath ?? route?.ensemblePath, !path.isEmpty else { return [] }
+        return [tree.group[path] ?? path]
+    }
+
     var activeReaderID: String? {
         if let id = trail.last { return id }
         return currentSplitSession?.id
@@ -1537,7 +1583,7 @@ extension AppStore {
         }
     }
 
-    func readFromTree(_ session: Session, in route: Route) {
+    func readFromTree(_ session: Session, in route: Route, revealInSidebar: Bool = true) {
         guard sessionsByID[session.id] != nil else { return }
         let destination = treeRoute(route)
         if !visibleSessions(for: destination).contains(where: { $0.id == session.id }) {
@@ -1545,7 +1591,7 @@ extension AppStore {
             sessionFilters[destination] = treeFilter
         }
         selectedSessions[destination] = session.id
-        select(destination)
+        navigate { $0.setRoute(destination, revealInSidebar: revealInSidebar) }
     }
 
     func readingCandidates(for session: Session) -> [Session] {

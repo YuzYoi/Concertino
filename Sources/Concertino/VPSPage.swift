@@ -46,7 +46,11 @@ private struct VPSEditor: View {
     }
 
     private func field(_ label: String, _ text: Binding<String>, _ hint: String) -> some View {
-        GridRow { Text(lang.text(label)); TextField("", text: text, prompt: Text(verbatim: hint)).accessibilityLabel(lang.text(label)) }
+        GridRow {
+            Text(lang.text(label))
+            TextField("", text: text, prompt: Text(verbatim: hint))
+                .textFieldStyle(FormFieldStyle()).accessibilityLabel(lang.text(label))
+        }
     }
 
     private func save() {
@@ -85,6 +89,7 @@ struct VPSToolbar: View {
 }
 
 struct NetworkVPSView: View {
+    @Environment(\.detailLayout) private var pageLayout
     @Environment(\.appLanguage) private var lang
     @ObservedObject var store: VPSStore
     @ObservedObject var traffic: VPSLiveTraffic
@@ -96,19 +101,19 @@ struct NetworkVPSView: View {
 
     private var columns: [GridItem] {
         availableWidth >= 860 && store.servers.count > 1
-            ? [GridItem(.flexible(), spacing: 14, alignment: .top), GridItem(.flexible(), spacing: 14, alignment: .top)]
+            ? [GridItem(.flexible(), spacing: pageLayout.gap, alignment: .top), GridItem(.flexible(), spacing: pageLayout.gap, alignment: .top)]
             : [GridItem(.flexible(), alignment: .top)]
     }
 
     var body: some View {
         let lookups = visible && store.testing == nil ? store.routeLookups : []
-        VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
+        VStack(alignment: .leading, spacing: pageLayout.gap) {
             if store.servers.isEmpty {
                 SectionCard {
                     Text(lang.text("Enter a hostname, IP address or SSH alias.")).foregroundStyle(.secondary)
                 }
             } else {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: pageLayout.gap) {
                     ForEach(store.servers) { server in
                         SectionCard {
                             VPSPanel(server: server, store: store, traffic: traffic, visible: visible,

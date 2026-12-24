@@ -2,29 +2,25 @@ import ConcertinoCore
 import SwiftUI
 
 struct EnsembleProgress: View {
-    @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     @ObservedObject var coordinator: EnsembleStore
     let run: EnsembleStore.Run
 
-    private var status: String {
-        switch coordinator.phase {
-        case .designing: "Planning"
-        case .confirming: "Review tasks"
-        case .working: "In progress"
-        case .summarizing: "Summarizing"
-        case .done: "Completed"
-        case .stopped: "Stopped"
-        case .failed: "Check delivery"
-        case .idle: "Ensemble"
-        }
-    }
-
     var body: some View {
+        let record = EnsembleRecord(run, phase: coordinator.phase)
         SectionCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text(lang.text(status)).font(AppTypography.sectionTitle)
+                    Text(lang.text(record.flow.stage.title)).font(AppTypography.sectionTitle)
+                    if let designer = run.assignments[.designer] {
+                        Hairline(axis: .vertical).frame(height: 12)
+                        HStack(spacing: 5) {
+                            Text(verbatim: EnsembleRole.designer.rawValue).foregroundStyle(.secondary)
+                            AgentIcon(agent: designer, size: .inline)
+                            Text(verbatim: designer.name)
+                        }
+                        .font(.callout).accessibilityElement(children: .combine)
+                    }
                     Spacer()
                     if coordinator.phase.locked {
                         Button(lang.text(coordinator.phase == .confirming ? "Cancel" : "Stop next steps")) {
@@ -32,95 +28,202 @@ struct EnsembleProgress: View {
                         }.buttonStyle(InlineActionStyle(appearance: .tinted))
                     }
                 }
-                if coordinator.phase == .confirming {
-                    DisclosureGroup(lang.text("Original request")) {
-                        Text(verbatim: run.request.goal).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 4)
-                    }
-                    .foregroundStyle(.secondary)
-                } else {
-                    Text(verbatim: run.request.goal).foregroundStyle(.secondary).lineLimit(3)
-                }
-                if let plan = run.plan, !plan.steps.isEmpty {
-                    if !plan.summary.isEmpty { Text(verbatim: plan.summary).textSelection(.enabled) }
-                    ForEach(plan.steps) { step in
-                        Divider()
-                        taskRow(step)
-                    }
-                }
-                if case .failed(let message) = coordinator.phase {
+                EnsembleRecordBody(record: record).id(run.id)
+                if case .notSent(let reason) = coordinator.phase {
+                    Text(lang.text(reason.rawValue)).textSelection(.enabled)
+                } else if case .failed(let message) = coordinator.phase {
                     Text(lang.diagnostic(message)).textSelection(.enabled)
                 } else if coordinator.phase == .stopped {
                     Text(lang.text("Sent tasks may still finish in the original clients.")).foregroundStyle(.secondary)
                 }
-                if !run.final.isEmpty {
-                    if run.plan?.steps.isEmpty == false { Divider() }
-                    Text(verbatim: run.final).textSelection(.enabled)
-                }
                 if coordinator.phase == .confirming {
-                    Text(lang.text("Each client uses one conversation. Steps and results are shared as needed."))
-                        .font(.callout).foregroundStyle(.secondary)
-                    HStack {
-                        Spacer()
+                    Divider()
+                    HStack(spacing: 12) {
+                        Text(lang.text("Each client uses one conversation. Steps and results are shared as needed."))
+                            .font(.callout).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
                         Button(lang.text("Confirm and run")) { coordinator.approve() }
                             .buttonStyle(InlineActionStyle(appearance: .primary, inset: 12))
-                    }
-                }
-                if !run.sessions.isEmpty {
-                    Divider()
-                    HStack(spacing: 10) {
-                        ForEach(Agent.allCases, id: \.self) { agent in
-                            if let session = run.sessions[agent] {
-                                Button {
-                                    store.openInLibrary(session.id, rememberRoute: true)
-                                } label: {
-                                    HStack(spacing: 5) {
-                                        AgentIcon(agent: agent, size: .inline)
-                                        Text(verbatim: agent.name)
-                                        Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
-                                .buttonStyle(InlineActionStyle())
-                                .disabled(store.sessionsByID[session.id] == nil)
-                                .help(session.displayTitle(in: lang))
-                            }
-                        }
+                            .fixedSize()
                     }
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
         }
     }
+}
 
-    private func taskRow(_ step: EnsembleStep) -> some View {
-        let client = run.assignments[step.role]
-        return VStack(alignment: .leading, spacing: 6) {
+/// One in-place inspector for a live run and its read-only record. Keep
+/// every task visible before approval, including those waiting on others.
+private struct EnsembleRecordBody: View {
+    @Environment(\.appLanguage) private var lang
+    @ViewState private var selection: EnsembleDiagram.Selection?
+    let record: EnsembleRecord
+
+    private var review: Bool { record.flow.stage == .confirming }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if record.flow.steps.isEmpty {
+                Text(verbatim: record.goal).foregroundStyle(.secondary).textSelection(.enabled)
+            } else {
+                if review {
+                    if !record.summary.isEmpty { Text(verbatim: record.summary).textSelection(.enabled) }
+                    if selection != .brief {
+                        DisclosureGroup(lang.text("Original request")) {
+                            Text(verbatim: record.goal).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
+                        }
+                        .foregroundStyle(.secondary)
+                    }
+                }
+                EnsembleDiagram(record: record, selection: $selection)
+                if selection == .brief {
+                    detail("Original request", record.goal)
+                } else if case .role(let role) = selection, !review,
+                          let step = record.flow.steps.first(where: { $0.role == role }) {
+                    EnsembleTaskDetail(record: record, step: step)
+                } else if selection == .result && record.final.isEmpty {
+                    detail("Result", lang.text(record.flow.stage.title))
+                } else if !review && record.final.isEmpty {
+                    Text(verbatim: record.summary.isEmpty ? record.goal : record.summary)
+                        .textSelection(.enabled).foregroundStyle(.secondary)
+                }
+            }
+            if !record.final.isEmpty && (selection == nil || selection == .result || record.flow.steps.isEmpty) {
+                if !record.flow.steps.isEmpty { Divider() }
+                Text(verbatim: record.final).textSelection(.enabled)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func detail(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(lang.text(title)).fontWeight(.medium)
+            Text(verbatim: value).textSelection(.enabled)
+        }
+    }
+
+}
+
+struct EnsembleTaskDetail: View {
+    @Environment(\.appLanguage) private var lang
+    let record: EnsembleRecord
+    let step: EnsembleFlow.Step
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 EnsembleGlyph(role: step.role)
                 Text(lang.text(step.role.rawValue)).fontWeight(.medium)
-                if run.results[step.role] != nil {
-                    Image(systemName: "checkmark").foregroundStyle(.secondary)
-                        .accessibilityLabel(lang.text("Completed"))
-                } else if run.active.contains(step.role) {
-                    ProgressView().controlSize(.mini)
+                if record.flow.stage != .confirming {
+                    Text(lang.text(step.state.title)).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
-                if run.relayed.contains(step.role) {
-                    Text(lang.text("Taking over")).foregroundStyle(.secondary)
-                }
-                if let client {
-                    AgentIcon(agent: client, size: .inline)
-                    Text(verbatim: client.name)
-                }
+                if step.relayed { Text(lang.text("Taking over")).foregroundStyle(.secondary) }
+                AgentIcon(agent: step.client, size: .inline)
+                Text(verbatim: step.client.name)
             }
-            Text(verbatim: step.task).textSelection(.enabled)
-            if let output = run.results[step.role] {
-                DisclosureGroup(lang.text("Result")) { Text(verbatim: output).textSelection(.enabled) }
-            } else if !step.after.isEmpty {
+            if !step.after.isEmpty {
                 let names = step.after.map { lang.text($0.rawValue) }.joined(separator: " · ")
                 Text(lang.text("After %@", names)).font(.callout).foregroundStyle(.secondary)
             }
+            if let text = record.steps[step.role] { Text(verbatim: text).textSelection(.enabled) }
+            if let output = record.results[step.role] {
+                Text(lang.text("Result")).fontWeight(.medium)
+                Text(verbatim: output).textSelection(.enabled)
+            }
         }
+        .padding(.vertical, 2)
+    }
+}
+
+struct EnsembleHistoryList: View {
+    @Environment(\.appLanguage) private var lang
+    @ObservedObject var coordinator: EnsembleStore
+    let archive: EnsembleHistory
+    @ViewState private var records: [EnsembleRecord] = []
+    @ViewState private var expanded: UUID?
+    @ViewState private var deleting: UUID?
+    @ViewState private var issue = false
+
+    var body: some View {
+        let items = records.filter { $0.id != coordinator.run?.id }
+        VStack(alignment: .leading, spacing: 0) {
+            if !items.isEmpty || issue || coordinator.historyIssue {
+                SectionCard {
+                    VStack(alignment: .leading, spacing: 9) {
+                        Text(lang.text("Recent runs")).font(AppTypography.sectionTitle)
+                        if issue || coordinator.historyIssue {
+                            Text(lang.text("Could not update Ensemble history.")).foregroundStyle(.secondary)
+                        }
+                        ForEach(items) { record in
+                            Divider()
+                            row(record)
+                            if expanded == record.id {
+                                EnsembleRecordBody(record: record).id(record.id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .task(id: coordinator.historyRevision) { await refresh() }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: EnsembleHistory.didChange)
+            .receive(on: RunLoop.main)) { _ in coordinator.refreshHistory() }
+        .confirmationDialog(lang.text("Delete this Ensemble record?"),
+                            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible, presenting: deleting) { id in
+            Button(lang.text("Delete"), role: .destructive) {
+                Task { await refresh(removing: id) }
+            }
+            Button(lang.text("Cancel"), role: .cancel) {}
+        } message: { _ in
+            Text(lang.text("The original conversations will be kept."))
+        }
+    }
+
+    private func row(_ record: EnsembleRecord) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                expanded = expanded == record.id ? nil : record.id
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: expanded == record.id ? "chevron.down" : "chevron.forward")
+                        .font(.caption).frame(width: 12).foregroundStyle(.secondary)
+                    Text(verbatim: record.goal).lineLimit(1)
+                    Spacer(minLength: 6)
+                    Text(lang.text(record.flow.stage.title)).foregroundStyle(.secondary)
+                    Text(record.started, format: .dateTime.month().day().hour().minute())
+                        .foregroundStyle(.secondary).monospacedDigit()
+                }
+                .frame(minHeight: 26)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button { deleting = record.id } label: {
+                Image(systemName: "trash").frame(width: 24, height: 24).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain).help(lang.text("Delete")).accessibilityLabel(lang.text("Delete"))
+        }
+        .font(.callout)
+    }
+
+    @MainActor private func refresh(removing id: UUID? = nil) async {
+        do {
+            let loaded: [EnsembleRecord] = try await withCheckedThrowingContinuation { continuation in
+                EnsembleHistory.io.async { [archive] in
+                    continuation.resume(with: Result {
+                        if let id { try archive.remove(id) }
+                        return try archive.read()
+                    })
+                }
+            }
+            guard !Task.isCancelled else { return }
+            records = loaded
+            issue = false
+        } catch { if !Task.isCancelled { issue = true } }
     }
 }

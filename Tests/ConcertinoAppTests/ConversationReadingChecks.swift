@@ -13,14 +13,43 @@ import WebKit
         defer { try? FileManager.default.removeItem(at: home) }
         try documents()
         try tableLayout()
+        try transcriptLayout()
         try scrollRouting()
         try await previewVisibility()
         try await attachments(in: home)
         try files(in: home)
         try positions()
         try readingLine()
+        try await followingDuringResize()
+        try composerKeys()
         try await delivery(in: home)
         try await render()
+    }
+
+    private static func composerKeys() throws {
+        let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 280, height: 60))
+        var sends = 0
+        func handled(_ modifiers: EventModifiers = [], repeating: Bool = false, enabled: Bool = true) -> Bool {
+            let result = ComposerReturn.handle(in: editor, modifiers: modifiers, repeating: repeating,
+                                               enabled: enabled) { sends += 1 }
+            if case .handled = result { return true }
+            return false
+        }
+        editor.string = "a替换b"
+        editor.setSelectedRange(NSRange(location: 1, length: 2))
+        try expect(handled(.shift) && editor.string == "a\nb" && sends == 0,
+                   "Shift-Return inserts one newline at the selection")
+        try expect(handled() && handled(repeating: true) && handled(enabled: false) && sends == 1,
+                   "Only the initial enabled Return sends")
+        try expect(!handled(.command) && !handled(.option) && !handled(.control) && sends == 1,
+                   "Leave modified editor commands and the send shortcut to AppKit")
+        for candidate in ["拼音", "にほん"] {
+            editor.setMarkedText(candidate, selectedRange: NSRange(location: candidate.utf16.count, length: 0),
+                                 replacementRange: NSRange(location: NSNotFound, length: 0))
+            try expect(editor.hasMarkedText() && !handled() && !handled(.shift) && sends == 1,
+                       "A marked candidate must not be submitted or replaced by a newline")
+            editor.unmarkText()
+        }
     }
 
     private static func attachments(in home: URL) async throws {
@@ -173,11 +202,12 @@ import WebKit
     private static func tableLayout() throws {
         _ = NSApplication.shared
         let text = String(repeating: "保留这段跨行的**校验结果**，检查窄窗口中每一行的底部。", count: 4)
-        func height(_ rows: Int, _ width: CGFloat) throws -> CGFloat {
+        func height(_ rows: Int, _ width: CGFloat, window: CGFloat = 970) throws -> CGFloat {
             let document = MessageDocument("| 文件 | 说明 | 修改 |\n|---|---|---|\n" +
                 String(repeating: "| **A.txt** | 正文 185 词 | \(text) |\n", count: rows))
             guard case .table(let table) = document.blocks.first else { throw AppCheckFailure("Missing table") }
-            let view = NSHostingView(rootView: MessageTable(table: table, terms: [])
+            let view = NSHostingView(rootView: MessageTable(table: table, terms: [],
+                typography: TranscriptTypography(windowWidth: window))
                 .frame(width: width).fixedSize(horizontal: false, vertical: true))
             return view.fittingSize.height
         }
@@ -186,6 +216,33 @@ import WebKit
         let wide = try height(3, 720)
         try expect(narrow > 85 && threeRows > 2 * narrow && threeRows > wide + 50,
                    "Wrap at the final column width and reserve the full height of every row")
+        let desktop = try height(3, 720, window: 1920)
+        let expanded = try height(3, 1440, window: 1920)
+        try expect(desktop > wide && expanded < desktop,
+                   "Tables must follow the text size and wrap again as the reader widens")
+    }
+
+    private static func transcriptLayout() throws {
+        let documents = MessageDocuments()
+        let longReply = String(repeating: "A paragraph with **emphasis**, 中文和日本語の文章。", count: 28)
+        func reply(_ window: CGFloat) -> MessageBody {
+            MessageBody(text: longReply, terms: [], documents: documents,
+                        typography: TranscriptTypography(windowWidth: window), assistantSession: "reader")
+        }
+        func height(_ message: MessageBody, _ width: CGFloat) -> CGFloat {
+            NSHostingView(rootView: message.frame(width: width)
+                .fixedSize(horizontal: false, vertical: true)).fittingSize.height
+        }
+        let compact = reply(970)
+        let wide = reply(1920)
+        let limit = DesignTokens.maximumParagraphWidth
+        try expect(compact != wide && height(compact, 700) < height(wide, 700),
+                   "Equatable messages must change type when the window moves between reading sizes")
+        try expect(height(wide, 840) > height(wide, limit) && height(wide, limit) == height(wide, 2800),
+                   "Use more space for prose on a desktop, but stop lengthening lines on ultrawide displays")
+        let short = NSHostingView(rootView: MessageBody(text: "OK", terms: [], documents: documents,
+            typography: wide.typography, assistantSession: nil))
+        try expect(short.fittingSize.width < 80, "A short user message should still hug its text")
     }
 
     private final class ScrollReceiver: NSScrollView {
@@ -303,6 +360,35 @@ import WebKit
         state.followLatest()
         try expect(state.reading.highlight == nil && state.pinnedID == nil &&
                    SessionTranscriptState(sessionID: id).restoring == nil, "Jump to latest should clear a remembered position")
+    }
+
+    private static func followingDuringResize() async throws {
+        final class Document: NSView { override var isFlipped: Bool { true } }
+        let frame = NSRect(x: 0, y: 0, width: 420, height: 400)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let scroll = NSScrollView(frame: frame)
+        window.contentView = scroll
+        let document = Document(frame: NSRect(x: 0, y: 0, width: 420, height: 2_000))
+        scroll.documentView = document
+        let end = TranscriptEnd.Marker()
+        document.addSubview(end)
+        end.install(.constant(true), revision: 1)
+        defer { end.stop() }
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        let clip = scroll.contentView
+        try expect(abs(clip.bounds.maxY - document.frame.height) < 1, "Start on the last line")
+        // Do not pump the run loop. A deferred-only correction shows the
+        // old bottom for a frame each time the window height changes.
+        clip.setFrameSize(NSSize(width: 420, height: 365))
+        try expect(abs(clip.bounds.maxY - document.frame.height) < 1, "Keep the last line visible during a resize")
+        document.setFrameSize(NSSize(width: 420, height: 2_120))
+        try expect(abs(clip.bounds.maxY - document.frame.height) < 1, "Follow newly measured rows without a gap")
+        end.install(.constant(false), revision: 1)
+        clip.scroll(to: CGPoint(x: 0, y: 520))
+        clip.setFrameSize(NSSize(width: 420, height: 320))
+        try expect(abs(clip.bounds.minY - 520) < 1, "Resizing while reading history must not jump to the end")
     }
 
     private static func readingLine() throws {
@@ -563,6 +649,27 @@ import WebKit
         let duplicate = try ConversationTurn(source: parent, project: home.path, destination: .original, prompt: "Next")
         try expect(!outbox.send(duplicate, store: store) && outbox.send(turn, store: store), "Retry only the previous delivery ID")
         outbox.reset()
+        let blockedStore = AppStore(defaults: defaults, localIndex: LocalIndex(home: home))
+        blockedStore.library = library
+        let blocked = ConversationOutbox { _ in throw CodexWorkflow.ReplyBlock.activeWriter }
+        blocked.select(ReplySelection(speed: .fast), for: parent.id)
+        try expect(blocked.send(turn, store: blockedStore), "Start an isolated writer refusal")
+        for _ in 0..<100 where blocked.busy(parent.id) { try await Task.sleep(for: .milliseconds(10)) }
+        try expect(blocked.deliveries[parent.id]?.phase == .notSent(.activeWriter) &&
+                   blocked.deliveries[parent.id]?.keptNewDraft == false &&
+                   blocked.draft(parent.id) == turn.prompt && blocked.selection(parent.id).speed == .fast,
+                   "Restore drafts and one-turn options after an explicit pre-submit refusal")
+        try expect(blocked.send(duplicate, store: blockedStore), "An unsent message can be edited and submitted again")
+        blocked.edit("A newer draft", for: parent.id)
+        for _ in 0..<100 where blocked.busy(parent.id) { try await Task.sleep(for: .milliseconds(10)) }
+        try expect(blocked.draft(parent.id) == "A newer draft" &&
+                   blocked.deliveries[parent.id]?.keptNewDraft == true &&
+                   blocked.deliveries[parent.id]?.turn.prompt == duplicate.prompt && blocked.draft(child.id).isEmpty,
+                   "A concurrent edit must survive a refused turn without losing its original text")
+        blocked.dismiss(parent.id)
+        try expect(blocked.draft(parent.id) == "A newer draft" && blocked.deliveries[parent.id] == nil,
+                   "Clearing a refusal never clears the next draft")
+        blocked.reset()
         await Task.yield()
         try expect(outbox.deliveries.isEmpty && outbox.draft(parent.id).isEmpty &&
                    outbox.selection(parent.id) == ReplySelection(), "Changing sources drops pending UI state")

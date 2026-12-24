@@ -13,11 +13,16 @@ public final class MCPConnection {
 
     /// Bump only when MCP tool schemas, stdio framing, or worker contracts change incompatibly.
     /// Avoids invalidating running Codex/Antigravity MCP transports on UI-only app rebuilds.
-    // Older transports cannot guarantee proposal approval, prompt revalidation or work summaries.
-    public static let protocolVersion = "concertino-mcp-protocol-2026-12-14-v3"
+    // Older transports cannot present or advance an in-chat Ensemble.
+    public static let protocolVersion = "concertino-mcp-protocol-2026-12-24-v4"
 
-    private static let currentBuild: String? = {
-        let hash = Array(SHA256.hash(data: Data(protocolVersion.utf8)))
+    private static let currentBuild: String? = buildIdentifier(for: protocolVersion)
+    // v3 already verifies callers, scoped projects and review consent. Keep
+    // those workflows available during a rolling update, but never claim it
+    // supports the in-chat Ensemble or control tools introduced in v4.
+    static let projectBuild = buildIdentifier(for: "concertino-mcp-protocol-2026-12-14-v3")
+    private static func buildIdentifier(for version: String) -> String {
+        let hash = Array(SHA256.hash(data: Data(version.utf8)))
         var bytes = Array(hash.prefix(16))
         bytes[6] = (bytes[6] & 0x0f) | 0x50
         bytes[8] = (bytes[8] & 0x3f) | 0x80
@@ -28,7 +33,7 @@ public final class MCPConnection {
             bytes[12], bytes[13], bytes[14], bytes[15]
         )
         return UUID(uuid: tuple).uuidString
-    }()
+    }
 
     private static let executablePath: String = {
         let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
@@ -63,14 +68,14 @@ public final class MCPConnection {
         close(descriptor)
     }
 
-    public static func activity(_ agent: Agent) -> Activity {
+    public static func activity(_ agent: Agent, projectToolsOnly: Bool = false) -> Activity {
         guard let currentBuild else { return .inactive }
-        let active = activity(in: directory(agent), currentBuild: currentBuild)
+        let active = activity(in: directory(agent), currentBuild: currentBuild, projectToolsOnly: projectToolsOnly)
         guard active == .current || active == .inactive, legacyTransportIsLive(agent) else { return active }
         return active == .current ? .mixed : .otherBuild
     }
 
-    static func activity(in hostDirectory: URL, currentBuild: String) -> Activity {
+    static func activity(in hostDirectory: URL, currentBuild: String, projectToolsOnly: Bool = false) -> Activity {
         guard let current = UUID(uuidString: currentBuild),
               let files = try? FileManager.default.contentsOfDirectory(at: hostDirectory,
                   includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else { return .inactive }
@@ -85,7 +90,9 @@ public final class MCPConnection {
                 pruneStaleMarker(file, olderThan: staleBefore)
                 continue
             }
-            if build == current { hasCurrent = true } else { hasOther = true }
+            if build == current || (projectToolsOnly && build.uuidString == projectBuild) {
+                hasCurrent = true
+            } else { hasOther = true }
             if hasCurrent && hasOther { return .mixed }
         }
         if hasCurrent { return .current }

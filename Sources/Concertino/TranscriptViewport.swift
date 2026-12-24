@@ -1,26 +1,53 @@
 import SwiftUI
 
+/// Use the window for type and the pane for margins. Opening a sidebar
+/// must never change the size of the text being read.
+struct TranscriptTypography: Equatable {
+    let increase: CGFloat
+
+    init(windowWidth: CGFloat) {
+        // Quarter-point steps avoid a full point of reflow at a breakpoint
+        // without invalidating the editor's font at every drag event.
+        let steps = ((windowWidth - 1100) / 100).rounded()
+        increase = min(3, max(0, steps * 0.25))
+    }
+
+    private static let calloutSize = NSFont.preferredFont(forTextStyle: .callout).pointSize
+    var body: Font { increase == 0 ? .body : .system(size: NSFont.systemFontSize + increase) }
+    var callout: Font { increase == 0 ? .callout : .system(size: Self.calloutSize + increase) }
+    var lineSpacing: CGFloat { 2.5 + increase }
+    var bubbleWidth: CGFloat { 680 + 80 * increase }
+}
+
+private struct TranscriptMeasure: Equatable {
+    let width: CGFloat
+    let typography: TranscriptTypography
+}
+
 /// Let the window track the pointer without measuring every paragraph at
 /// every intermediate width. The title, controls and scroll bars remain live.
 struct TranscriptViewport<Content: View>: View {
+    @Environment(\.detailLayout) private var layout
+    let inset: CGFloat
     @Binding var following: Bool
     let revision: Int
     let position: SessionTranscriptState.Position
     let didScroll: (SessionReading.Anchor) -> Void
     let willReflow: () -> Void
-    @ViewBuilder let content: () -> Content
-    @ViewState private var settledWidth: CGFloat?
+    @ViewBuilder let content: (TranscriptTypography) -> Content
+    @ViewState private var settled: TranscriptMeasure?
 
     static var reflowDelay: Duration { .milliseconds(105) }
 
     var body: some View {
         GeometryReader { frame in
-            let inset = max(DetailLayout.pageInset, (frame.size.width - DesignTokens.maximumTranscriptWidth) / 2)
-            let width = min(DesignTokens.maximumTranscriptWidth, max(1, frame.size.width - 2 * DetailLayout.pageInset))
+            let proposed = TranscriptMeasure(width: max(1, frame.size.width - 2 * inset),
+                                             typography: layout.readerTypography)
+            let measure = settled ?? proposed
             DetailScrollView {
-                content()
+                content(measure.typography)
                     .environment(\.transcriptLandmarks, position)
-                    .frame(width: settledWidth ?? width, alignment: .leading)
+                    .frame(width: measure.width, alignment: .leading)
                     .padding(.horizontal, inset).padding(.vertical, 14)
                     .frame(width: max(1, frame.size.width), alignment: .topLeading)
                     .frame(minHeight: frame.size.height, alignment: .topLeading)
@@ -34,15 +61,15 @@ struct TranscriptViewport<Content: View>: View {
             .modifier(InitialTranscriptAnchor(atEnd: following))
             .frame(width: frame.size.width, height: frame.size.height)
             .clipped()
-            .onAppear { if width > 1 { settledWidth = width } }
-            .task(id: width) {
-                guard width > 1, settledWidth != width else { return }
-                if settledWidth != nil {
+            .onAppear { if proposed.width > 1 { settled = proposed } }
+            .task(id: proposed) {
+                guard proposed.width > 1, settled != proposed else { return }
+                if settled != nil {
                     do { try await Task.sleep(for: Self.reflowDelay) } catch { return }
                 }
                 guard !Task.isCancelled else { return }
-                if settledWidth != nil { willReflow() }
-                settledWidth = width
+                if settled != nil { willReflow() }
+                settled = proposed
             }
         }
     }
@@ -137,7 +164,9 @@ struct TranscriptEnd: NSViewRepresentable {
                 center.removeObserver(self)
                 scroller = scroll
                 clip.postsBoundsChangedNotifications = true
+                clip.postsFrameChangedNotifications = true
                 document.postsFrameChangedNotifications = true
+                center.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: clip)
                 center.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: document)
                 center.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: clip)
                 center.addObserver(self, selector: #selector(userScrolled), name: NSScrollView.didLiveScrollNotification, object: scroll)
@@ -165,12 +194,17 @@ struct TranscriptEnd: NSViewRepresentable {
             settle()
         }
 
-        @objc private func resized() { schedule() }
+        @objc private func resized() {
+            // Keep the last line attached to a live-resizing clip. The final
+            // document height can arrive later, after lazy rows are measured.
+            if following, hasPosition, !moving { settle() }
+            schedule()
+        }
 
         @objc private func scrolled() {
             guard !moving, let scroll = scroller, let document = scroll.documentView else { return }
             if document.frame.height != documentHeight || scroll.contentView.bounds.height != clipHeight {
-                schedule()
+                resized()
             } else if hasPosition || !following {
                 let event = NSApp.currentEvent?.type
                 if event == .scrollWheel || event == .leftMouseDragged || event == .keyDown {

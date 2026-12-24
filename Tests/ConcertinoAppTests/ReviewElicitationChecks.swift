@@ -11,7 +11,7 @@ enum ReviewElicitationChecks {
         defer { defaults.removePersistentDomain(forName: suite) }
         let path = "/Projects/One", project = UUID().uuidString
         var options = AutoHandoffs(in: defaults)
-        try expect(!options.isEnabled(path: path, project: project), "Auto must be opt-in.")
+        try expect(!options.isEnabled(path: path, project: project), "Opening an unverified project cannot opt it into review suggestions.")
         try options.set(true, path: path, project: project, in: defaults)
         let stored = AutoHandoffs(in: defaults)
         try expect(stored.switchTarget(path: path, connection: .offline(project)) == project
@@ -22,24 +22,36 @@ enum ReviewElicitationChecks {
         try expect(stored.isEnabled(path: path, project: project)
                    && !stored.isEnabled(path: path + "/nested", project: project)
                    && !stored.isEnabled(path: path, project: UUID().uuidString), "Auto escaped its project.")
-        let shared = Project(path: path, agents: [.codex, .antigravity], sessions: [])
-        let another = Project(path: "/Projects/Two", agents: [.codex, .antigravity], sessions: [])
-        let connections: [String: DesktopProjectConnection] = [path: .offline(project), another.path: .connected("two")]
-        let links: [String: ProjectLinkStatus] = [path: .connected, another.path: .connected]
-        func rows(_ projects: [Project]) -> [HandoffSetup.Row] {
-            HandoffSetup(projects: projects, connections: connections, links: links)
-                .rows(projects: projects, connections: connections, links: links, auto: options)
+        let second = "/Projects/Two", other = UUID().uuidString
+        var fresh = ProjectReviewDefaults(defaults: defaults)
+        try expect(!fresh.consume(path: second, connection: .connected(other), link: .connected) &&
+                   !fresh.consume(path: path, connection: .connected(project), link: .connected),
+                   "Discovery overwrote a previously manual or automatic project")
+        fresh.register(path: second, project: other)
+        fresh = ProjectReviewDefaults(defaults: defaults)
+        try expect(!fresh.consume(path: path, connection: .connected(other), link: .connected) &&
+                   !fresh.consume(path: second, connection: .offline(other), link: .connected) &&
+                   !fresh.consume(path: second, connection: .connected(other), link: .waitingForClients) &&
+                   !fresh.consume(path: second, connection: .connected(other), link: .otherBuild(.codex)) &&
+                   fresh.consume(path: second, connection: .connected(other), link: .connected),
+                   "Only fully verified first grants can initialize suggestions")
+        try options.set(true, path: second, project: other, in: defaults)
+        try options.set(false, path: second, project: other, in: defaults)
+        fresh = ProjectReviewDefaults(defaults: defaults)
+        try expect(!fresh.consume(path: second, connection: .connected(other), link: .connected)
+                   && !AutoHandoffs(in: defaults).isEnabled(path: second, project: other)
+                   && AutoHandoffs(in: defaults).isEnabled(path: path, project: project),
+                   "A manual choice changed after reopening, or escaped the project")
+        for state in [DesktopProjectConnection.conflict, .available(other), .missing, .connected(project)] {
+            fresh.register(path: second, project: other)
+            try expect(!fresh.consume(path: second, connection: state, link: .connected)
+                       && !fresh.consume(path: second, connection: .connected(other), link: .connected),
+                       "Revoking or replacing the project must discard a pending default")
         }
-        let offline = rows([shared])
-        try expect(offline.count == 1 && offline.first?.target == project &&
-                   offline.first?.status == .project(path: path, reason: "Offline", agent: .antigravity),
-                   "The offline explanation and Auto switch must share one project entry.")
-        let mixed = rows([shared, another])
-        try expect(mixed.map(\.id) == [path, another.path] && mixed.first?.status == offline.first?.status &&
-                   mixed.last?.status == .ready, "A connected project hid another project's offline status.")
+        fresh.register(path: second, project: other)
+        fresh.cancel(path: second, project: other)
+        try expect(ProjectReviewDefaults(defaults: defaults).pending.isEmpty, "Disconnect revived a pending preference")
         try options.set(false, path: path, project: project, in: defaults)
-        try expect(rows([shared]).count == 1 && rows([shared]).first?.target == nil,
-                   "After disabling Auto, the offline project must remain openable without a switch.")
         try expect(options.switchTarget(path: path, connection: .offline(project)) == nil
                    && options.switchTarget(path: path, connection: .connected(project)) == project,
                    "An offline project must not offer to turn Auto on")

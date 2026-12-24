@@ -2368,6 +2368,68 @@ private enum LibraryChecks {
         try check(library.searchSessions("shared search term") == matches, "global search exposes every match in library order")
     }
 
+    private static func ensembleCommands(_ directory: URL, defaults: UserDefaults) throws {
+        let goal = "Local only · /concertino \nsecond line"
+        let path = directory.standardizedFileURL.resolvingSymlinksInPath().path
+        let now = Date()
+        try check(EnsembleCommand.command(in: "/concertino") == "" &&
+                  EnsembleCommand.command(in: "Common /concertino example") == nil &&
+                  EnsembleCommand.command(in: "/concertino-extra") == nil &&
+                  EnsembleCommand.command(in: " $concertino request  ") == "request" &&
+                  EnsembleCommand.command(in: "@concertino\nrequest") == "request",
+                  "Only an exact leading command or explicit skill invocation may start Ensemble")
+        for agent in Agent.allCases {
+            let uuid = UUID().uuidString.lowercased()
+            let textKey = agent == .codex ? "prompt" : "lastUserInput"
+            var event: [String: Any] = agent == .codex ?
+                ["session_id": uuid, "hook_event_name": "UserPromptSubmit", "cwd": path, "turn_id": "a"] :
+                ["conversationId": uuid, "workspacePaths": [path], "invocationNum": 0, "initialNumSteps": 2]
+            event[textKey] = "/concertino " + goal
+            let hook = try SessionLinkHook.response(agent: agent, input: JSONSerialization.data(withJSONObject: event),
+                 preferences: defaults, deliveryDirectory: directory.appendingPathComponent("notices"), callerDirectory: directory)
+            let identity = try JSONSerialization.data(withJSONObject: hook)
+            let hookText = String(decoding: identity, as: UTF8.self)
+            func offer(_ event: [String: Any], enabled: Bool = true) -> String? {
+                EnsembleCommand.offer(client: agent, uuid: uuid, event: event, callers: directory, enabled: enabled)
+            }
+            guard let offered = offer(event), let id = UUID(uuidString: offered) else {
+                throw CheckFailed("Missing Ensemble hook")
+            }
+            try check(hookText.contains("start_ensemble") && hookText.contains(offered) && !hookText.contains("Local only"),
+                      "The prompt hook supplies a stable ID without quoting the goal")
+            let file = directory.appendingPathComponent("EnsembleOffers/\(agent.rawValue)-\(uuid).json")
+            let contents = try Data(contentsOf: file)
+            try check(!String(decoding: contents, as: UTF8.self).contains("Local only"), "Do not persist plain text in the hook")
+            func verified(_ request: UUID, _ text: String, _ path: String, _ offset: TimeInterval = 1) -> Bool {
+                (try? EnsembleCommand.verified(client: agent, uuid: uuid, request: request, goal: text,
+                                              path: path, callers: directory, now: now.addingTimeInterval(offset))) == true
+            }
+            try check(verified(id, goal, path) && !verified(id, goal+"!", path) &&
+                      !verified(id, goal, path+"/other") && !verified(id, goal, path, 620) &&
+                      !verified(UUID(), goal, path), "Bind consent to one exact turn, goal, project, and short time window")
+            if agent == .antigravity { event["invocationNum"] = 1 }
+            try check(offer(event) == offered, "Repeated prompt events cannot duplicate a command")
+            event["turn_id"] = "b"
+            event["invocationNum"] = 0
+            event["initialNumSteps"] = 13
+            try check(offer(event) != offered && !verified(id, goal, path), "A different turn invalidates the previous one")
+            event[textKey] = "ordinary prompt"
+            try check(offer(event) == nil && !FileManager.default.fileExists(atPath: file.path),
+                      "An unrelated turn clears the command")
+            event[textKey] = "/concertino"
+            try check(offer(event, enabled: false) == nil, "Disabled clients cannot issue commands")
+            if agent == .antigravity {
+                event["workspacePaths"] = [path, path+"/other"]
+                try check(offer(event) == nil, "Do not guess the active Antigravity project")
+            } else {
+                event["agent_id"] = "nested"
+                let nested = try SessionLinkHook.response(agent: agent, input: JSONSerialization.data(withJSONObject: event),
+                    preferences: defaults, deliveryDirectory: directory, callerDirectory: directory)
+                try check(nested.isEmpty, "Ignore subagent commands")
+            }
+        }
+    }
+
     static func linkCandidates() throws {
         func session(_ agent: Agent, roots: [String] = ["/project"], archived: Bool = false,
                      child: Bool = false, side: Bool = false) -> Session {
@@ -2410,6 +2472,7 @@ private enum LibraryChecks {
         try SessionLinks.set(true, pair: other, sessions: [], in: UserDefaults(suiteName: suite)!, directory: directory)
         let afterRemoval = try SessionLinks.set(false, pair: other, sessions: [], in: defaults, directory: directory)
         try check(afterRemoval == [pair], "removing a pair preserves another writer's link")
+        try ensembleCommands(home.appendingPathComponent("command-tests"), defaults: defaults)
         let callerDir = home.appendingPathComponent("caller-contexts")
         let hookInput = try JSONEncoder().encode(["session_id": codex, "hook_event_name": "UserPromptSubmit"])
         let bound = try SessionLinkHook.response(agent: .codex, input: hookInput, preferences: defaults,
@@ -2621,6 +2684,9 @@ private enum LibraryChecks {
         defer { try? FileManager.default.removeItem(at: config) }
         let file = config.appendingPathComponent("config.json")
         let id = UUID().uuidString.lowercased(), name = "concertino-" + id
+        try check(DesktopProjectConnection.isFirstAuthorization(id: id, config: config), "First authorization without a sidecar")
+        try Data("invalid".utf8).write(to: file)
+        try check(!DesktopProjectConnection.isFirstAuthorization(id: id, config: config), "Unknown legacy settings cannot opt in")
         let entry: [String: Any] = ["projectId": id, "enabled": true, "custom": "keep"]
         let settings: [String: Any] = ["sidecars": [name: entry, "other": entry], "theme": "light"]
         try JSONSerialization.data(withJSONObject: settings).write(to: file)
@@ -2650,6 +2716,9 @@ private enum LibraryChecks {
                   "Update should remove only earlier automatic reads and retain explicitly permitted tools")
         try DesktopProjectConnection.disable(id: id, in: config)
         try DesktopProjectConnection.disable(id: id, in: config)
+        try check(!DesktopProjectConnection.isFirstAuthorization(id: id, config: config) &&
+                  DesktopProjectConnection.isFirstAuthorization(id: UUID().uuidString, config: config),
+                  "Reconnect is not a new authorization and does not change manual review choices")
         let restored = try JSONSerialization.jsonObject(with: Data(contentsOf: projectFile)) as? NSDictionary
         try check(restored == project as NSDictionary, "Disconnect should preserve existing user permissions and project settings")
         let updated = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? NSDictionary
@@ -2874,6 +2943,18 @@ private enum LibraryChecks {
         try check(activity() == .current, "an idle marker for the older build does not require an update")
         try new.close()
         try check(activity() == .inactive, "with all transports closed, remaining marker files are inactive")
+        let project = try marker(MCPConnection.projectBuild, lock: LOCK_EX)
+        defer { try? project.close() }
+        func projects() -> MCPConnection.Activity {
+            MCPConnection.activity(in: host, currentBuild: current, projectToolsOnly: true)
+        }
+        try check(activity() == .otherBuild && projects() == .current, "v3 offers project tools only")
+        let active = try marker(current, lock: LOCK_EX)
+        defer { try? active.close() }
+        try check(activity() == .mixed && projects() == .current, "v3 and v4 still share project tools")
+        let unknown = try marker(older, lock: LOCK_EX)
+        defer { try? unknown.close() }
+        try check(projects() == .mixed, "unknown transports cannot authorize project work")
     }
 
     static func hookReadiness() throws {

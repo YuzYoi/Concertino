@@ -188,7 +188,7 @@ def check_mcp_connections(exe, env, directory):
     image_id = next(line.split()[1] for line in images if "(" + os.uname().machine + ")" in line)
     # This is the public Concertino compatibility identifier, independent of a
     # particular Mach-O. Update the contract assertion for a breaking MCP change.
-    protocol_version = b"concertino-mcp-protocol-2026-12-14-v3"
+    protocol_version = b"concertino-mcp-protocol-2026-12-24-v4"
     protocol_id = str(uuid.UUID(bytes=hashlib.sha256(protocol_version).digest()[:16], version=5)).upper()
 
     def canonical_path(binary):
@@ -214,9 +214,42 @@ def check_mcp_connections(exe, env, directory):
             assert select.select([child.stdout], [], [], 5)[0], "MCP reply timed out"
             return json.loads(child.stdout.readline())["result"]
 
-    def initialized(child, name):
-        send(child, "initialize", 1, {"protocolVersion": "2025-11-25", "capabilities": {},
-                                      "clientInfo": {"name": name, "version": "1"}})
+    def initialized(child, name, ui=False):
+        caps = {"extensions": {"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}} if ui else {}
+        hello = send(child, "initialize", 1, {"protocolVersion": "2025-11-25", "capabilities": caps,
+                                               "clientInfo": {"name": name, "version": "1"}})
+        assert "resources" in hello["capabilities"]
+
+    def check_ensemble(child):
+        tools = {t["name"]: t for t in send(child, "tools/list", 10)["tools"]}
+        start = tools["start_ensemble"]
+        status = tools["ensemble_progress"]
+        assert start["_meta"]["ui"]["visibility"] == ["model"]
+        assert set(start["inputSchema"]["required"]) == {"goal", "plan", "request_id", "caller_context"}
+        assert tools["advance_ensemble"]["_meta"]["ui"]["visibility"] == ["model"]
+        assert set(tools["advance_ensemble"]["inputSchema"]["required"]) == {"action", "handle", "caller_context"}
+        assert status["annotations"]["readOnlyHint"] and "app" in status["_meta"]["ui"]["visibility"]
+        assert status["inputSchema"]["required"] == ["handle"]
+        uri = start["_meta"]["ui"]["resourceUri"]
+        assert uri.startswith("ui://concertino/") and uri == start["_meta"]["ui/resourceUri"]
+        listed = send(child, "resources/list", 11)["resources"]
+        assert [r["uri"] for r in listed] == [uri]
+        html, = send(child, "resources/read", 12, {"uri": uri})["contents"]
+        assert html["mimeType"] == "text/html;profile=mcp-app"
+        assert html["_meta"]["ui"]["csp"] == {"resourceDomains": [], "connectDomains": []}
+        page = html["text"]
+        assert "ScoreMark.swift" in page and "<!-- Concertino.svg -->" not in page
+        assert "current.cards" in page and "textContent" in page and "advance_ensemble" not in page
+        assert all(k in page for k in ['id="refresh-label"', 't("refreshLabel")', "prefers-reduced-motion",
+                                       'byId("refresh").hidden = terminal', "visibilitychange"])
+        assert all(k in page for k in ["ui/initialize", "ui/notifications/tool-result", "ensemble_progress", "ui/resource-teardown"])
+        assert all(k not in page for k in ["start_ensemble", "caller_context", "fetch(", "localStorage"])
+        for method, args in [("ensemble_progress", {"handle": "invalid"}),
+                             ("start_ensemble", {"caller_context": "invalid", "request_id": str(uuid.uuid4()), "goal": "bad"}),
+                             ("ensemble_progress", {"handle": "invalid", "goal": "bad"})]:
+            denied = send(child, "tools/call", 13, {"name": method, "arguments": args})
+            assert denied.get("isError") and "structuredContent" not in denied
+
 
     def finish(child):
         send(child, "notifications/initialized")
@@ -258,8 +291,9 @@ def check_mcp_connections(exe, env, directory):
         # Reinstalling the exact same build must still recognize existing transports.
         original.replace(exe)
         second = start("codex")
-        initialized(second, "stdio")
+        initialized(second, "stdio", ui=True)
         send(second, "tools/list", 3)  # Some clients proceed directly to tool discovery.
+        check_ensemble(second)
         assert len(live("codex")) == 2
         # A second installation of the identical executable shares the support
         # directory but can neither claim nor invalidate this app's transports.
@@ -278,6 +312,7 @@ def check_mcp_connections(exe, env, directory):
         initialized(ag, "stdio")
         finish(ag)
         assert live("antigravity")
+        check_ensemble(ag)
         tools = {t["name"] for t in send(ag, "tools/list", 3)["tools"]}
         assert "read_session" in tools and "propose_review" not in tools
         denied = send(ag, "tools/call", 4, {"name": "propose_review", "arguments": {}})
@@ -311,6 +346,8 @@ def check(bundle, home):
     (contents / "MacOS").mkdir(parents=True)
     exe = contents / "MacOS/Concertino"
     shutil.copy2(bundle / "Contents/MacOS/Concertino", exe)
+    shutil.copytree(bundle / "Contents/Resources/EnsembleApp", contents / "Resources/EnsembleApp")
+    shutil.copytree(bundle / "Contents/Resources/Marks", contents / "Resources/Marks")
     domain = "io.github.idealstarry.concertino.check." + uuid.uuid4().hex
     (contents / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": domain, "CFBundleExecutable": "Concertino"}))
     project = home / "project"
@@ -514,6 +551,73 @@ def check(bundle, home):
 
     desktop = home / ".gemini/antigravity"
     (desktop / "conversations").mkdir(parents=True)
+    def check_chat_designer(client, session_id, local_role):
+        # Real stdio server, hooks, receipts and history in an isolated home. No
+        # window, new Designer session, or cross-client delivery is needed.
+        task = "Describe this check."
+        if client == "codex":
+            hook = dict(session_id=session_id, hook_event_name="UserPromptSubmit", agent_id=None,
+                        cwd=str(project), prompt="/concertino " + task, turn_id=str(uuid.uuid4()))
+        else:
+            hook = dict(conversationId=session_id, workspacePaths=[str(project)], lastUserInput="/concertino " + task,
+                        initialNumSteps=1, invocationNum=0)
+        result = subprocess.run([exe, "--session-hook", client], input=json.dumps(hook), text=True, capture_output=True,
+                                cwd=project, env=shared, timeout=12, check=True)
+        event = json.loads(result.stdout)
+        msg = (event["hookSpecificOutput"]["additionalContext"] if client == "codex"
+               else event["injectSteps"][0]["systemMessage"]["systemMessage"])
+        assert "start_ensemble" in msg and "advance_ensemble" in msg and "propose_review" not in msg
+        ctx = msg.split("caller_context ")[1].split()[0].rstrip(".")
+        req = msg.split("request_id ")[1].split(",")[0]
+        def call(tool, **args):
+            packet = dict(jsonrpc="2.0", id=1, method="tools/call", params=dict(name=tool, arguments=args))
+            proc = subprocess.run([exe, "--mcp", client], input=json.dumps(packet) + "\n", text=True, capture_output=True,
+                                  cwd=project, env=shared, timeout=12, check=True)
+            response = json.loads(proc.stdout)
+            assert ctx not in proc.stdout and ctx not in proc.stderr and not response.get("error"), response
+            return response["result"]
+        plan = f"- [{local_role}] Only this sentence"
+        start = dict(caller_context=ctx, goal=task, plan=plan, request_id=req)
+        assert call("start_ensemble", **dict(start, goal="Changed")).get("isError")
+        result = call("start_ensemble", **start)
+        assert "structuredContent" in result, result
+        ticket = result["structuredContent"]
+        assert ticket["flow"]["designer"] == client and ticket["flow"]["stage"] == "working", result
+        assert ticket["cards"][local_role]["task"] == "Only this sentence"
+        handle = ticket["handle"]
+        assert call("start_ensemble", **start)["structuredContent"]["handle"] == handle
+        act = dict(caller_context=ctx, handle=handle)
+        assert call("advance_ensemble", action="finish", text="No", **act)["isError"]
+        running = call("advance_ensemble", action="next", role=local_role, **act)["structuredContent"]
+        assert running["flow"]["steps"][0]["state"] == "running"
+        assert call("ensemble_progress", handle=handle)["structuredContent"]["flow"] == running["flow"]
+        ready = call("advance_ensemble", action="report", role=local_role, text="Ready", **act)["structuredContent"]
+        assert ready["flow"]["stage"] == "summarizing" and ready["cards"][local_role]["result"] == "Ready"
+        closed = call("advance_ensemble", action="finish", text="All done", **act)["structuredContent"]
+        assert closed["terminal"] and closed["summary"] == "All done"
+        assert call("ensemble_progress", handle=handle)["structuredContent"] == closed
+        assert "Only this sentence" not in json.dumps(call("ensemble_progress", handle=str(uuid.uuid4()) + handle[36:]))
+        assert len(list((home / "Library/Application Support" / domain / "Ensemble/History").glob("*/runs.json"))) == 1
+        # Both client hooks may query their own archive without opening a window.
+        read = dict(action="history", project=str(project), caller_context=ctx)
+        history = call("concertino_query", **read)
+        assert history.get("structuredContent", {}).get("items", [{}])[0].get("result") == "All done", history
+        assert "colors" in call("concertino_query", action="settings", caller_context=ctx)["structuredContent"]
+        assert call("concertino_query", **dict(read, caller_context="bad"))["isError"]
+        assert call("concertino_control", **read)["isError"]
+        assert call("concertino_query", action="open", target="overview", caller_context=ctx)["isError"]
+        assert call("concertino_control", action="network.system", value="off", caller_context=ctx)["isError"]
+        def command(args, stdin=None, valid=True):
+            proc = subprocess.run([exe, "--cli", *args], text=True, input=stdin, capture_output=True,
+                                  cwd=project, env=shared, timeout=15)
+            assert (proc.returncode == 0) == valid and ctx not in proc.stdout + proc.stderr, args
+            return json.loads(proc.stdout if valid else proc.stderr)
+        assert command(["history", "--project", str(project)])["items"] == history["structuredContent"]["items"]
+        assert "colors" in command(["-"], '{"action":"settings"}\n')
+        assert "error" in command(["projects", "--limit", "0"], valid=False)
+        assert "error" in command(["network.system", "--value", "off", "--force", "yes"], valid=False)
+        assert "error" in command(["status"], valid=False)
+
     native_id, project_id = str(uuid.uuid4()), str(uuid.uuid4())
     name = "concertino-" + project_id
     (config / (project_id + ".json")).write_text(json.dumps({"id": project_id, "sidecar": {"sidecarId": name},
@@ -540,6 +644,7 @@ def check(bundle, home):
         second = {"model": "gemini-4-neon-high", "request_id": str(uuid.uuid4()), "prompt": "What did we discuss?", "uri": native_uri, "wait_seconds": 10}
         online = subprocess.run(installer, env=runtime, capture_output=True, text=True, timeout=20)
         assert online.returncode == 0 and "Enabled" in online.stdout, online
+        check_chat_designer("codex", owner, "Worker")
         # Recover an old catalog-only failure, then a new preflight failure, all under one ID.
         queue = data / "concertino-turns"
         old_ticket = queue / (owner + "_" + first["request_id"])
@@ -583,6 +688,7 @@ def check(bundle, home):
         transcript = json.loads(rpc("read_session", {"uri": native_uri})["content"][0]["text"])
         assert [m["text"] for m in transcript["messages"]] == [first["prompt"], "answer", second["prompt"], "answer"]
         assert (home / "desktop-launches").read_text().splitlines() == ["new-conversation", "send-message"]
+        check_chat_designer("antigravity", native_id, "Composer")
         # A desktop index entry remains authoritative while the body is missing.
         native_body = desktop / "conversations" / (native_id + ".db")
         delayed = native_body.with_suffix(".delayed")

@@ -2,38 +2,58 @@ import SwiftUI
 import ConcertinoCore
 
 enum DesignTokens {
-    static let defaultWindowSize = NSSize(width: 963, height: 799)
-    static let minimumWindowSize = NSSize(width: 640, height: 480)
-    // Keep an ordinary first launch roomy even when the user can tile much smaller.
+    static let minimumWindowSize = NSSize(width: 970, height: 880)
     static let expandedWindowWidth: CGFloat = 780
 
-    // Only the first window uses this aspect ratio. AppKit owns subsequent
-    // resizing and restores the user's saved frame without an aspect lock.
+    static func windowMinimum(in available: NSSize?) -> NSSize {
+        guard let available, available.width > 0, available.height > 0 else { return minimumWindowSize }
+        return NSSize(width: min(minimumWindowSize.width, available.width),
+                      height: min(minimumWindowSize.height, available.height))
+    }
+
+    // Only the first window uses this aspect ratio. Larger saved windows
+    // retain their dimensions. A short display must still show the footer.
     static func initialWindowSize(in available: NSSize?) -> NSSize {
-        let reference = defaultWindowSize
-        guard let available, available.width > 0, available.height > 0 else { return reference }
-        let aspect = reference.width / reference.height
-        // Allow 75 points per edge at the reference size, scaling the
-        // margins with the display in both portrait and landscape.
+        let minimum = windowMinimum(in: available)
+        guard let available, available.width > 0, available.height > 0 else { return minimum }
+        let reference = minimumWindowSize
         let margin: CGFloat = 75
-        let scale = min(available.width / (reference.width + 2 * margin),
-                        available.height / (reference.height + 2 * margin))
-        let firstWidth = min(expandedWindowWidth, available.width)
-        let targetHeight = max(reference.height * scale, firstWidth / aspect)
-        let height = max(minimumWindowSize.height, min(available.height, targetHeight.rounded()))
-        let width = max(minimumWindowSize.width, firstWidth, min(available.width, (height * aspect).rounded()))
-        return NSSize(width: width, height: height)
+        let scale = max(1, min(available.width / (reference.width + 2 * margin),
+                               available.height / (reference.height + 2 * margin)))
+        return NSSize(width: min(available.width, (reference.width * scale).rounded()),
+                      height: min(available.height, (reference.height * scale).rounded()))
+    }
+
+    // Preserve the top left corner of a saved frame, including on secondary displays.
+    static func restoredWindowFrame(_ frame: CGRect, in visible: CGRect) -> CGRect {
+        guard !visible.isEmpty else { return frame }
+        let minimum = windowMinimum(in: visible.size)
+        let width = min(visible.width, max(minimum.width, frame.width))
+        let height = min(visible.height, max(minimum.height, frame.height))
+        let x = max(visible.minX, min(frame.minX, visible.maxX - width))
+        let y = max(visible.minY, min(frame.maxY, visible.maxY) - height)
+        return CGRect(x: x, y: y, width: width, height: height)
     }
 
     static let railExpandedWidth: CGFloat = 220
     static let railCompactWidth: CGFloat = 54
     static let minimumConversationWidth: CGFloat = 384
-    static let maximumTranscriptWidth: CGFloat = 840
+    // Only bound a run of prose. A conversation also contains a toolbar,
+    // outgoing messages, code, tables and a composer that can use more room.
+    static let maximumParagraphWidth: CGFloat = 1320
     static let twoColumnBreakpoint: CGFloat = 700
     static let profileTwoColumnBreakpoint: CGFloat = 720
+    // Three cards with at least 330 pt each, two gaps and the page insets.
+    static let profileThreeColumnBreakpoint: CGFloat = 1080
     static let networkTwoColumnBreakpoint: CGFloat = 800
-    static let contentMaxWidth: CGFloat = 1120
-    static let profileMaxWidth: CGFloat = 1020
+    static let standardDashboardWidth: CGFloat = 1080
+    static let contentMaxWidth: CGFloat = 1240
+
+    // Scale dashboards modestly on large displays. Use the whole window so
+    // collapsing a sidebar on a wide screen doesn't move data between columns.
+    static func dashboardWidth(in windowWidth: CGFloat) -> CGFloat {
+        min(contentMaxWidth, max(standardDashboardWidth, (windowWidth * 5 / 8).rounded(.down)))
+    }
 
     static let cardRadius: CGFloat = 14
     static let cardPadding: CGFloat = 15
@@ -56,9 +76,18 @@ enum AppTypography {
 
 enum AppMotion {
     static let page = Animation.easeOut(duration: 0.17)
-    // Let the outgoing text clear before the incoming page becomes legible.
-    static let pageOut = Animation.easeOut(duration: 0.045)
-    static let pageIn = Animation.easeOut(duration: 0.12).delay(0.025)
+    // Remove the old text immediately. Even when a second selection arrives
+    // mid-transition, the new page stays legible and its layout never slides.
+    static var replacement: AnyTransition {
+        let reveal = AnyTransition.modifier(active: Reveal(opacity: 0.88), identity: Reveal(opacity: 1))
+        return .asymmetric(insertion: reveal.animation(.easeOut(duration: 0.11)), removal: .identity)
+    }
+
+    private struct Reveal: ViewModifier {
+        let opacity: Double
+        func body(content: Content) -> some View { content.opacity(opacity) }
+    }
+
     static let branch = Animation.smooth(duration: 0.22)
     static let sidebar = Animation.easeInOut(duration: 0.23)
     static let interactive = Animation.spring(response: 0.22, dampingFraction: 0.84)
@@ -114,6 +143,15 @@ extension Surface {
             ? NSColor(white: 1.0, alpha: 0.055)
             : NSColor(srgbRed: 0.958, green: 0.963, blue: 0.974, alpha: 1)
     })
+}
+
+/// Text entry keeps its neutral surface when the insertion point appears.
+struct FormFieldStyle: TextFieldStyle {
+    func _body(configuration: TextField<Self._Label>) -> some View {
+        configuration.textFieldStyle(.plain)
+            .padding(.horizontal, 9).frame(minHeight: 28)
+            .background(Surface.rule, in: RoundedRectangle(cornerRadius: 7))
+    }
 }
 
 /// Give search and editable color fields the same quiet background.
@@ -236,14 +274,11 @@ struct SectionCard<Content: View>: View {
 /// and hierarchical rendering so every card header shares crisp native macOS refinement.
 struct CardIcon: View {
     enum Kind: CaseIterable {
-        case projects, links, handoffs, network, vpn, connection, profiles, nodes, subagents
+        case network, vpn, connection, profiles, nodes, subagents
         case windows, recent, breakdown, rhythm, traffic, latency
 
         var symbolName: String {
             switch self {
-            case .projects: "folder"
-            case .links: "link"
-            case .handoffs: "arrow.left.arrow.right"
             case .network: NetworkTab.symbol
             case .connection: "shield.lefthalf.filled"
             case .nodes: "point.3.connected.trianglepath.dotted"
@@ -874,6 +909,7 @@ struct SevenDayBarChart: View {
             }
             DailyUsageBar(fraction: CGFloat(count) / CGFloat(peak), tint: tint, height: barHeight,
                           width: barWidth, today: isToday, active: isActive, dimmed: activeIndex != nil && !isActive)
+                .frame(maxWidth: showDayLabels ? 48 : nil)
             if showDayLabels {
                 Text(interval.day.formatted(.dateTime.weekday(.narrow).locale(lang.locale)))
                     .font(.subheadline.weight(isActive || isToday ? .medium : .regular))
@@ -882,6 +918,7 @@ struct SevenDayBarChart: View {
             }
         }
         .frame(maxHeight: .infinity, alignment: .bottom)
+        .frame(maxWidth: showDayLabels ? .infinity : nil)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(dayLabel(interval))

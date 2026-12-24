@@ -27,20 +27,62 @@ enum SessionCommand: String, CaseIterable {
     }
 }
 
-enum DetailLayout {
+struct DetailLayout: EnvironmentKey, Equatable {
+    static let defaultValue = DetailLayout(viewport: .zero)
     static let pageInset: CGFloat = 24
-    static let pageTopInset: CGFloat = 18
     static let pageTitleHeight: CGFloat = 34
-    static let pageSpacing: CGFloat = 14
+    // Use both dimensions. A short, wide display should keep the compact
+    // spacing. Only publish changes at whole-point steps during live resizing.
+    let extra: CGFloat
+    let dashboardWidth: CGFloat
+    let readerTypography: TranscriptTypography
+    var topInset: CGFloat { 18 + extra * 2 }
+    var gap: CGFloat { 14 + (extra / 2).rounded() }
+
+    init(viewport: CGSize, windowWidth: CGFloat = 0) {
+        dashboardWidth = DesignTokens.dashboardWidth(in: windowWidth)
+        readerTypography = TranscriptTypography(windowWidth: windowWidth)
+        let widthRoom = (viewport.width - 760) / 40
+        let heightRoom = (viewport.height - DesignTokens.minimumWindowSize.height) / 20
+        extra = max(0, min(8, widthRoom, heightRoom).rounded(.down))
+    }
+
     // The refresh control and the network actions share a trailing centerline.
     static let trailingControlCenter: CGFloat = 28
     static let networkControlSize = DesignTokens.iconButtonSize
+
+    // Page children receive a width including the two standard insets. Extra
+    // space outside the centered column must never affect a graph or a split.
+    static func pageWidth(in pane: CGFloat, limit: CGFloat) -> CGFloat {
+        min(pane, limit + 2 * pageInset)
+    }
+
+    static func contentWidth(in pane: CGFloat) -> CGFloat {
+        max(0, pageWidth(in: pane, limit: DesignTokens.contentMaxWidth) - 2 * pageInset)
+    }
+
+    static func cardContentWidth(in pane: CGFloat) -> CGFloat {
+        max(0, contentWidth(in: pane) - 2 * DesignTokens.cardPadding)
+    }
+
+    // A narrow reader uses the same margins as the other pages. Above 900 pt
+    // the transcript keeps three quarters of every additional point of space.
+    static func readerInset(in pane: CGFloat) -> CGFloat {
+        pageInset + max(0, pane - 900) / 8
+    }
 
     // Center the divider and controls around the native traffic lights. In full
     // screen the native toolbar retracts, so use the compact window height.
     static func titleBarHeight(controlsCenterY: CGFloat, fullScreen: Bool) -> CGFloat {
         guard !fullScreen, (18...26).contains(controlsCenterY) else { return 40 }
         return 2 * controlsCenterY
+    }
+}
+
+extension EnvironmentValues {
+    var detailLayout: DetailLayout {
+        get { self[DetailLayout.self] }
+        set { self[DetailLayout.self] = newValue }
     }
 }
 
@@ -215,11 +257,6 @@ struct LibrarySearchField: View {
             .padding(.trailing, 10).frame(height: DesignTokens.iconButtonSize)
         field
             .background { FieldSurface() }
-            .overlay {
-                if focused {
-                    Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5).allowsHitTesting(false)
-                }
-            }
     }
 }
 
@@ -238,7 +275,9 @@ struct ProjectFolderOutline: Shape {
         let edge = 8.75 - t * 1.25
         let hinge = CGPoint(x: 1.5, y: 13)
         var path = Path()
-        path.move(to: hinge)
+        // When closed, the front panel already draws the left edge below the seam.
+        // Start the back at the seam so the two strokes meet without retracing it.
+        path.move(to: t == 0 ? CGPoint(x: hinge.x, y: edge) : hinge)
         path.addLine(to: CGPoint(x: 1.5, y: 5))
         path.addQuadCurve(to: CGPoint(x: 3.5, y: 3), control: CGPoint(x: 1.5, y: 3))
         path.addLine(to: CGPoint(x: 6, y: 3))
@@ -266,16 +305,31 @@ struct ProjectFolderOutline: Shape {
     }
 }
 
+struct ProjectFolderGlyph: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var open = false
+
+    var body: some View {
+        ProjectFolderOutline(opening: open ? 1 : 0)
+            .stroke(style: ProjectFolderOutline.stroke)
+            .frame(width: RailGlyph.side, height: RailGlyph.side)
+            .animation(reduceMotion ? nil : AppMotion.hover, value: open)
+            .accessibilityHidden(true)
+    }
+}
+
 /// The two sidebar layouts share optical sizes. In particular, the paired
 /// bubbles are much wider than a square symbol at the same SF font size.
 struct RailGlyph: View {
+    static let side: CGFloat = 18
+    static let labelSpacing: CGFloat = 7
     let icon: AppIconSource
     var open = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var symbolSize: CGFloat {
         switch icon {
-        case .symbol("bubble.left.and.bubble.right"): 12.5
+        case .symbol("bubble.left.and.bubble.right"), .symbol(CardIcon.Kind.subagents.symbolName): 12.5
+        case .symbol("arrow.turn.up.left"): 13
         case .symbol("magnifyingglass"), .symbol("gearshape"): DesignTokens.headerIconSize
         case .symbol(UsageOverview.symbol): 15
         default: DesignTokens.railSymbolSize
@@ -284,16 +338,31 @@ struct RailGlyph: View {
 
     var body: some View {
         if case .symbol("folder") = icon {
-            ProjectFolderOutline(opening: open ? 1 : 0)
-                .stroke(style: ProjectFolderOutline.stroke)
-                .frame(width: 18, height: 18)
-                .animation(reduceMotion ? nil : AppMotion.hover, value: open)
-                .accessibilityHidden(true)
+            ProjectFolderGlyph(open: open)
         } else {
             // The Antigravity artwork has more internal whitespace than the Codex mark.
             let padded = if case .agent(.antigravity) = icon { true } else { false }
             OpticalIcon(source: icon, symbolSize: symbolSize, agentSize: padded ? .rail : .standard,
-                        weight: .medium, boxSize: 18)
+                        weight: .medium, boxSize: Self.side)
+        }
+    }
+}
+
+/// Match project paths and pickers to the outline in the sidebar, including
+/// the hinge and the spacing reserved for a selected folder.
+struct ProjectItemLabel: View {
+    let title: String
+    var open = false
+    var hasMenu = false
+
+    var body: some View {
+        HStack(spacing: RailGlyph.labelSpacing) {
+            RailGlyph(icon: .symbol("folder"), open: open)
+            Text(verbatim: title).lineLimit(1).truncationMode(.middle)
+            if hasMenu {
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium))
+                    .accessibilityHidden(true)
+            }
         }
     }
 }
@@ -303,14 +372,15 @@ struct RailIconButton: View {
     let label: String
     var badgeColor: Color? = nil
     var selected = false
+    var presented = false
     let action: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var hovered = false
 
     var body: some View {
         Button(action: action) {
-            RailGlyph(icon: icon, open: selected || hovered)
-                .foregroundStyle(selected ? Color.primary : .secondary)
+            RailGlyph(icon: icon, open: selected || presented || hovered)
+                .foregroundStyle(selected || presented ? Color.primary : .secondary)
                 .frame(width: 36, height: 32)
                 .overlay(alignment: .topTrailing) {
                     if let badgeColor {
@@ -320,7 +390,7 @@ struct RailIconButton: View {
                 }
                 .background {
                     RoundedRectangle(cornerRadius: DesignTokens.controlRadius, style: .continuous)
-                        .fill(selected ? Surface.selection : hovered ? Color.primary.opacity(0.05) : .clear)
+                        .fill(selected ? Surface.selection : hovered && !presented ? Color.primary.opacity(0.05) : .clear)
                         .frame(width: 32, height: 32)
                         .animation(reduceMotion ? nil : AppMotion.hover, value: selected)
                         .animation(reduceMotion ? nil : AppMotion.hover, value: hovered)
@@ -475,6 +545,7 @@ struct LibraryColumns {
     let expanded: CGFloat
     let railWidth: CGFloat
     let detailWidth: CGFloat
+    let dashboardWidth: CGFloat
 
     // Change navigation content only after the other layout has faded away.
     // The mark stays outside both layouts, including when a toggle reverses.
@@ -492,8 +563,18 @@ struct LibraryColumns {
         return max(minimum, railWidth - DetailLayout.trailingControlCenter - DesignTokens.iconButtonSize / 2)
     }
 
-    func titleLeading(back: Bool, toggleLeading: CGFloat) -> CGFloat {
-        let edge = DetailLayout.pageInset - (back ? DesignTokens.iconButtonSize / 2 - 4 : 0)
+    var dashboardPageWidth: CGFloat {
+        DetailLayout.pageWidth(in: detailWidth, limit: dashboardWidth)
+    }
+
+    func gutter(for page: LibraryView.Page) -> CGFloat {
+        let margin = page.isReader ? DetailLayout.readerInset(in: detailWidth) - DetailLayout.pageInset
+                                   : (detailWidth - dashboardPageWidth) / 2
+        return (margin / pixel).rounded() * pixel
+    }
+
+    func titleLeading(back: Bool, toggleLeading: CGFloat, gutter: CGFloat = 0) -> CGFloat {
+        let edge = gutter + DetailLayout.pageInset - (back ? DesignTokens.iconButtonSize / 2 - 4 : 0)
         let toggleEnd = toggleLeading + DesignTokens.iconButtonSize
         return max(edge, toggleEnd + (back ? 8 : 12) - railWidth - pixel)
     }
@@ -502,6 +583,7 @@ struct LibraryColumns {
         self.expanded = expanded
         func aligned(_ width: CGFloat) -> CGFloat { (width / pixel).rounded() * pixel }
         self.pixel = pixel
+        dashboardWidth = DesignTokens.dashboardWidth(in: windowWidth)
         railWidth = min(expanded, max(DesignTokens.railCompactWidth, aligned(rail)))
         detailWidth = max(0, windowWidth - railWidth - pixel)
     }
@@ -562,6 +644,13 @@ struct LibraryView: View {
         case root(Route?)
         case session(String, depth: Int)
 
+        var isReader: Bool {
+            switch self {
+            case .session, .root(.project), .root(.chats): true
+            default: false
+            }
+        }
+
         var quotaAgents: Set<Agent> {
             switch self {
             case .root(.overview), .root(.ensemble): Set(Agent.allCases)
@@ -583,11 +672,12 @@ struct LibraryView: View {
     private var sidebar: Bool {
         sidebarChoice ?? (!compactWindow || searchFocus || !searching.isEmpty)
     }
+    @ViewState private var popoverFolders = Set<String>()
     @ViewState private var showProjectsPopover = false
     @ViewState private var showChatsPopover = false
     @ViewState private var refreshSpinStart = -TimeInterval.infinity
     private var layout: WorkspaceLayout { store.layout(hasServers: !vps.servers.isEmpty) }
-    private var showActiveHandoff: Bool { layout.shows(.handoffs, on: .overview) && store.hasActiveAgentLoop }
+
     private var canSearch: Bool { SessionCommand.titles.available(in: layout) }
     @ViewState private var ipRevision = 0
     @ViewState private var overviewRevision = 0
@@ -627,10 +717,9 @@ struct LibraryView: View {
 
     private func setSidebar(_ visible: Bool) {
         guard sidebar != visible else { return }
-        if !visible {
-            searchFocus = false
-            showProjectsPopover = false
-        }
+        if !visible { searchFocus = false }
+        showProjectsPopover = false
+        showChatsPopover = false
         withAnimation(reduceMotion ? nil : AppMotion.sidebar) {
             sidebarChoice = visible
         }
@@ -763,17 +852,9 @@ struct LibraryView: View {
             DetailScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
                     if query.isEmpty {
-                        RailButton(icon: .symbol(UsageOverview.symbol), connected: showActiveHandoff,
+                        RailButton(icon: .symbol(UsageOverview.symbol),
                                    selected: store.route == .overview && store.trail.isEmpty, action: { store.select(.overview) }) {
-                            HStack(spacing: 6) {
-                                Text(lang.text("Overview"))
-                                if showActiveHandoff {
-                                    let active = store.agentLoops.filter(\.phase.isActive).count
-                                    Text(verbatim: String(active))
-                                        .font(.caption2).monospacedDigit()
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
+                            Text(lang.text("Overview"))
                         }
                         .padding(.top, 2)
                         if layout.shows(.insights, on: .sidebar) {
@@ -796,7 +877,7 @@ struct LibraryView: View {
                         HStack {
                             Text(lang.text("Projects")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                             Spacer()
-                            TreeFilterMenu()
+                            TreeFilterMenu(scope: .folders($store.expandedFolders))
                         }.padding(.leading, 10).padding(.trailing, 2).padding(.top, 9)
                         ProjectTree(paths: matchingProjects.map(\.path) + (showsChats ? [""] : []))
                     }
@@ -843,7 +924,6 @@ struct LibraryView: View {
                     }
                     RailIconButton(icon: .symbol(UsageOverview.symbol),
                                    label: lang.text("Overview"),
-                                   badgeColor: showActiveHandoff ? .green : nil,
                                    selected: store.route == .overview && store.trail.isEmpty) {
                         store.select(.overview)
                     }
@@ -865,21 +945,22 @@ struct LibraryView: View {
                     if layout.shows(.projects, on: .sidebar) {
                         RailIconButton(icon: .symbol("folder"),
                                        label: lang.text("All projects"),
-                                       selected: projectSelected || showProjectsPopover) {
+                                       selected: projectSelected, presented: showProjectsPopover) {
+                            if !showProjectsPopover { popoverFolders = store.initialProjectPopoverFolders() }
                             showProjectsPopover.toggle()
                         }
                         .popover(isPresented: $showProjectsPopover, arrowEdge: .trailing) {
-                            projectsPopover(standalone: false)
+                            railPopover(standalone: false)
                         }
                     }
                     if layout.shows(.chats, on: .sidebar) {
                         RailIconButton(icon: .symbol("bubble.left.and.bubble.right"),
                                        label: lang.text("Standalone"),
-                                       selected: store.route == .chats && store.trail.isEmpty) {
+                                       selected: store.route == .chats && store.trail.isEmpty, presented: showChatsPopover) {
                             showChatsPopover.toggle()
                         }
                         .popover(isPresented: $showChatsPopover, arrowEdge: .trailing) {
-                            projectsPopover(standalone: true)
+                            railPopover(standalone: true)
                         }
                     }
                 }
@@ -891,32 +972,44 @@ struct LibraryView: View {
         .frame(width: compactRailWidth)
     }
 
-    private func projectsPopover(standalone: Bool) -> some View {
-        let paths = standalone ? [""] : store.tree.projects.map(\.path)
-        return VStack(alignment: .leading, spacing: 6) {
+    private func railPopover(standalone: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(lang.text(standalone ? "Standalone" : "Projects")).font(AppTypography.sectionTitle)
                 Spacer()
-                TreeFilterMenu()
+                if standalone {
+                    TreeFilterMenu(scope: .standalone {
+                        showChatsPopover = false
+                        store.openListSearch(for: .chats)
+                    })
+                } else {
+                    TreeFilterMenu(scope: .folders($popoverFolders))
+                }
             }.padding(.horizontal, 8).padding(.top, 4)
-            if paths.isEmpty {
+            if standalone {
+                let list = store.sessionList(for: .chats, treeFilter: store.treeFilter)
+                railList(height: ProjectTreeLayout.sessionHeight(count: list.rows.count)) {
+                    TreeSessionRows(path: "", list: list, inPopover: true) { showChatsPopover = false }
+                }
+            } else if store.tree.projects.isEmpty {
                 Text(lang.text("No projects yet")).font(.callout).foregroundStyle(.secondary).padding(8)
             } else {
-                DetailScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ProjectTree(paths: paths) {
-                            showProjectsPopover = false
-                            showChatsPopover = false
-                        }
-                    }
-                }.frame(height: 310)
+                let paths = store.tree.projects.map(\.path)
+                let height = ProjectTreeLayout.popoverHeight(paths: paths, expanded: popoverFolders) { path in
+                    store.sessionList(for: .folder(path), treeFilter: store.treeFilter).rows.count
+                }
+                railList(height: height) {
+                    ProjectTree(paths: paths, popoverFolders: $popoverFolders) { showProjectsPopover = false }
+                }
             }
         }
-        .padding(10).frame(width: 268)
-        .onAppear {
-            if standalone { store.revealFolder("") }
-            else if let path = store.route?.folderPath, !path.isEmpty { store.revealFolder(path) }
-        }
+        .padding(10).frame(width: ProjectTreeLayout.popoverWidth)
+    }
+
+    private func railList(height: CGFloat, @ViewBuilder content: () -> some View) -> some View {
+        DetailScrollView {
+            LazyVStack(alignment: .leading, spacing: ProjectTreeLayout.gap, content: content)
+        }.frame(height: height)
     }
 
     private func section(_ title: String) -> some View {
@@ -927,7 +1020,7 @@ struct LibraryView: View {
         store.trail.isEmpty ? (store.route?.sectionTitle ?? "Overview") : "Sessions"
     }
 
-    private func topHeaderBar(leadingInset: CGFloat) -> some View {
+    private func topHeaderBar(leadingInset: CGFloat, gutter: CGFloat) -> some View {
         HStack(spacing: 0) {
             if store.canGoBack {
                 HeaderIconButton(action: store.back) {
@@ -950,7 +1043,11 @@ struct LibraryView: View {
             }
             if let folder = store.route?.folderPath ?? store.route?.ensemblePath, !folder.isEmpty,
                let path = store.tree.group[folder] {
-                ProjectTitleMenu(path: path)
+                let title = store.treeLabel(path)
+                Text(verbatim: title)
+                    .font(.body).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle)
+                    .help(title)
             } else {
                 Text(lang.text(crumb)).font(.body).foregroundStyle(.secondary)
             }
@@ -968,12 +1065,13 @@ struct LibraryView: View {
             }
         }
         .padding(.leading, leadingInset)
-        .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
+        .padding(.trailing, gutter + DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
     }
 
     private func columns(_ sizes: LibraryColumns) -> some View {
         let toggleX = sizes.toggleLeading(fullScreen: store.isFullScreen)
-        let headerLeading = sizes.titleLeading(back: store.canGoBack, toggleLeading: toggleX)
+        let gutter = sizes.gutter(for: page)
+        let headerLeading = sizes.titleLeading(back: store.canGoBack, toggleLeading: toggleX, gutter: gutter)
 
         return LibraryPanes(railWidth: sizes.railWidth, headerHeight: headerHeight) {
             VStack(alignment: .leading, spacing: 0) {
@@ -988,7 +1086,7 @@ struct LibraryView: View {
                 .transition(.identity)
             }
         } header: {
-            topHeaderBar(leadingInset: headerLeading)
+            topHeaderBar(leadingInset: headerLeading, gutter: gutter)
         } detail: {
             detailPane(sizes)
         }
@@ -1002,6 +1100,10 @@ struct LibraryView: View {
             LibrarySplit(animatableData: sidebar ? expanded : compactRailWidth,
                          windowWidth: window.size.width, expanded: expanded) { sizes in
                 columns(sizes)
+                    .environment(\.detailLayout, DetailLayout(
+                        viewport: CGSize(width: sizes.detailWidth, height: window.size.height),
+                        windowWidth: window.size.width
+                    ))
             }
             .overlay(alignment: .leading) {
                 if sidebar {
@@ -1107,18 +1209,6 @@ struct LibraryView: View {
         }
     }
 
-    private var pageTransition: AnyTransition {
-        guard !reduceMotion else { return .identity }
-        let delta: CGFloat
-        switch store.navigationDirection {
-        case .forward: delta = 6
-        case .back: delta = -6
-        case .lateral: return .opacity
-        }
-        return .asymmetric(insertion: .opacity.combined(with: .offset(x: delta)).animation(AppMotion.pageIn),
-                           removal: .opacity.animation(AppMotion.pageOut))
-    }
-
     private func detailPane(_ sizes: LibraryColumns) -> some View {
         let overview = page == .root(.overview)
         return ZStack {
@@ -1130,17 +1220,15 @@ struct LibraryView: View {
                     .allowsHitTesting(overview)
                     .accessibilityHidden(!overview)
                     .opacity(overview ? 1 : 0)
-                    .animation(reduceMotion ? nil : (overview ? AppMotion.pageIn : AppMotion.pageOut), value: overview)
-                    .transition(pageTransition)
+                    .transition(reduceMotion ? .identity : AppMotion.replacement)
             }
             if !overview {
                 detail(for: page, sizes: sizes)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .id(page)
-                    .transition(pageTransition)
+                    .transition(reduceMotion ? .identity : AppMotion.replacement)
             }
         }
-        .animation(reduceMotion ? nil : AppMotion.page, value: page)
         .onAppear { store.syncSplitSelection(isSplit: true) }
     }
 
@@ -1161,10 +1249,10 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private func rootPage(_ route: Route?, sizes: LibraryColumns) -> some View {
-        let layoutWidth = sizes.detailWidth
+        let layoutWidth = sizes.dashboardPageWidth
         switch route {
         case .ensemble(let path):
-            EnsembleView(coordinator: store.ensemble, path: path, width: layoutWidth)
+            EnsembleView(coordinator: store.ensemble, path: path, width: layoutWidth).frame(width: sizes.detailWidth)
         case .chats: LibraryReader(route: .chats).frame(width: sizes.detailWidth)
         case .project(let path):
             LibraryReader(route: .project(path)).frame(width: sizes.detailWidth)

@@ -2,6 +2,16 @@ import CryptoKit
 import Foundation
 
 public enum CodexWorkflow {
+    /// Only a refusal *before* turn/start may return a draft to the editor.
+    /// Loss of a receipt still requires recovery with the same request ID.
+    public enum ReplyBlock: String, LocalizedError, CustomStringConvertible {
+        case activeWriter = "Codex is using this conversation. Open it there or try again when it’s free."
+        case runningTurn = "The Codex chat already has a running turn."
+
+        public var errorDescription: String? { rawValue }
+        public var description: String { rawValue }
+    }
+
     private typealias Object = [String: Any]
     private static let fm = FileManager.default
     private static var storage: URL { SessionLinks.supportDirectory.appendingPathComponent("CodexTurns") }
@@ -35,7 +45,7 @@ public enum CodexWorkflow {
         var model: String?
         var answer: String?
     }
-    private static func source(_ id: UUID, projectPath: String?) throws -> (chat: Session, root: String) {
+    static func source(_ id: UUID, projectPath: String?) throws -> (chat: Session, root: String) {
         let directory = fm.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity")
         guard let chat = AntigravitySource.index(at: directory, conversation: id).sessions.first,
               chat.uuid == id.uuidString.lowercased(), chat.canLink, chat.antigravityOrigin == .desktop,
@@ -52,7 +62,7 @@ public enum CodexWorkflow {
         return (chat, root)
     }
 
-    private static func callerID(_ context: String?) throws -> UUID {
+    static func callerID(_ context: String?) throws -> UUID {
         let parts = context?.components(separatedBy: ".") ?? []
         guard parts.count == 2, let id = UUID(uuidString: parts[0]), UUID(uuidString: parts[1]) != nil,
               let token = try? String(contentsOf: SessionLinks.supportDirectory.appendingPathComponent("CallerContexts/antigravity/" + id.uuidString.lowercased()), encoding: .utf8),
@@ -86,10 +96,21 @@ public enum CodexWorkflow {
               turn.target.map({ linked($0.uuid, source: chat) }) != false else {
             throw SourceError.unavailable("The calling project or session link has changed.")
         }
-        return try submit(chat: chat, root: turn.directory, key: turn.id.uuidString.lowercased(),
-                          prompt: turn.preview, target: turn.target?.uuid, model: turn.options.model, effort: turn.options.effort,
-                          replyMode: turn.options.mode, replySpeed: turn.options.speed,
-                          independentReview: turn.review, approval: nil, waitSeconds: waitSeconds, onProgress: nil)
+        let key = turn.id.uuidString.lowercased()
+        do {
+            return try submit(chat: chat, root: turn.directory, key: key,
+                              prompt: turn.preview, target: turn.target?.uuid, model: turn.options.model, effort: turn.options.effort,
+                              replyMode: turn.options.mode, replySpeed: turn.options.speed,
+                              independentReview: turn.review, approval: nil, waitSeconds: waitSeconds, onProgress: nil)
+        } catch SourceError.unavailable(let reason) {
+            // Worker errors cross a process boundary. Never classify a free-form
+            // RPC error, a changed chat or a partially recorded send as unsent.
+            let job = storage.appendingPathComponent("Replies/\(chat.uuid)/\(key)")
+            guard turn.isReply, let block = ReplyBlock(rawValue: reason),
+                  let progress = try? load(job), !progress.submitting, progress.turn == nil,
+                  !progress.creating, progress.thread == nil else { throw SourceError.unavailable(reason) }
+            throw block
+        }
     }
 
     public static func run(prompt: String, requestID: String, callerContext: String?, projectPath: String?,
@@ -197,7 +218,7 @@ public enum CodexWorkflow {
         do {
             let ticket = try JSONDecoder().decode(Ticket.self, from: Data(contentsOf: file))
             let lock = storage.appendingPathComponent("Locks/" + (ticket.target ?? request))
-            try SessionLinks.withLock(at: lock, wait: !reply, busyError: SourceError.unavailable("The Codex chat already has a running turn.")) {
+            try SessionLinks.withLock(at: lock, wait: !reply, busyError: ReplyBlock.runningTurn) {
                 let chat: Session
                 if reply {
                     guard (ticket.projectStart == true ? ticket.target == nil && ticket.replyCLI == false : ticket.target == owner),
@@ -449,10 +470,16 @@ public enum CodexWorkflow {
                       guard reply, let id = row["id"] as? String else { return true }
                       return try !unconfirmedInterruption(row, thread: target, turn: id)
                   }) ?? true,
-                  (info?["status"] as? Object)?["type"] as? String != "active" else { throw SourceError.unavailable("The Codex chat already has a running turn.") }
+                  (info?["status"] as? Object)?["type"] as? String != "active" else { throw ReplyBlock.runningTurn }
             params["excludeTurns"] = true
             params["threadId"] = target
-            let response = try rpc.request("thread/resume", params, timeout: 45)
+            let response: Object
+            do {
+                response = try rpc.request("thread/resume", params, timeout: 45)
+            } catch let refusal as CodexAppServer.RequestError
+                where refusal.code == -32600 && refusal.message == "Codex thread/resume: thread \(target) already has an active writer" {
+                throw ReplyBlock.activeWriter
+            }
             guard let resumed = response["thread"] as? Object, resumed["id"] as? String == target,
                   !reply || ((resumed["cwd"] as? String).flatMap(canonicalRoot) == ticket.root &&
                       resumed["projectId"] as? String == project) else { throw SourceError.unavailable("Codex resumed a different chat.") }

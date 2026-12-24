@@ -283,11 +283,6 @@ private struct ProxyPortField: View {
             .background {
                 FieldSurface().contentShape(Capsule()).onTapGesture { focused = true }
             }
-            .overlay {
-                if focused {
-                    Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5).allowsHitTesting(false)
-                }
-            }
             .accessibilityLabel(title)
     }
 }
@@ -445,17 +440,25 @@ struct ProxySettingsView: View {
     }
 
     private var startup: some View {
-        HStack {
-            Text(lang.text("When Concertino opens"))
-            Spacer(minLength: 4)
-            InlineValueMenu(title: lang.text("When Concertino opens"), value: lang.text(draft.startup.rawValue)) {
-                Picker(lang.text("When Concertino opens"), selection: $draft.startup) {
+        let title = lang.text("When Concertino opens")
+        let value = lang.text(draft.startup.rawValue)
+        let width = SettingsMenuLabel.controlWidth(fitting: [value], font: .preferredFont(forTextStyle: .body))
+        return HStack {
+            Text(title)
+            Spacer(minLength: 6)
+            Menu {
+                Picker(title, selection: $draft.startup) {
                     ForEach(ProxySettingsDraft.Startup.allCases, id: \.self) { mode in
                         Text(lang.text(mode.rawValue)).tag(mode)
                             .disabled(mode == .resume && !draft.canResume)
                     }
                 }.pickerStyle(.inline).labelsHidden()
+            } label: {
+                SettingsMenuLabel(title: value, width: max(width, SettingsMenuLabel.columnWidth),
+                                  height: SettingsMetrics.controlHeight)
             }
+            .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0)).menuIndicator(.hidden)
+            .accessibilityLabel(title).accessibilityValue(value)
             .help(lang.text("Enable the system proxy first. Turning it off also cancels automatic resumption."))
         }
     }

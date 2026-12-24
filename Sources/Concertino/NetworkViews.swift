@@ -26,6 +26,7 @@ struct NetworkHeading<Title: View, Actions: View>: View {
 /// The same fixed title and selector used in Insights. All three sections
 /// keep one header and keyboard focus while their scroll views change.
 struct NetworkPage<Content: View>: View {
+    @Environment(\.detailLayout) private var pageLayout
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -54,23 +55,20 @@ struct NetworkPage<Content: View>: View {
                     }
                 }
             }
-            .frame(maxWidth: DesignTokens.contentMaxWidth)
+            .frame(maxWidth: pageLayout.dashboardWidth)
             .padding(.horizontal, DetailLayout.pageInset)
-            .padding(.top, DetailLayout.pageTopInset)
+            .padding(.top, pageLayout.topInset)
             ZStack(alignment: .top) {
                 DetailScrollView {
-                    VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) { content() }
-                        .frame(maxWidth: DesignTokens.contentMaxWidth, alignment: .leading)
+                    VStack(alignment: .leading, spacing: pageLayout.gap) { content() }
+                        .frame(maxWidth: pageLayout.dashboardWidth, alignment: .leading)
                         .padding(.horizontal, DetailLayout.pageInset)
-                        .padding(.top, DetailLayout.pageSpacing).padding(.bottom, 28)
+                        .padding(.top, pageLayout.gap).padding(.bottom, 28)
                         .frame(maxWidth: .infinity)
                 }
                 .id(tab)
-                .transition(reduceMotion ? .identity : .asymmetric(
-                    insertion: .opacity.animation(AppMotion.pageIn), removal: .opacity.animation(AppMotion.pageOut)
-                ))
+                .transition(reduceMotion ? .identity : AppMotion.replacement)
             }
-            .animation(reduceMotion ? nil : AppMotion.page, value: tab)
         }
     }
 }
@@ -568,6 +566,7 @@ struct IPAddressBlock: View {
 }
 
 struct NetworkIPView: View {
+    @Environment(\.detailLayout) private var pageLayout
     @Environment(\.appLanguage) private var lang
     let measurements: IPMeasurements
     let journal: NetworkJournal
@@ -585,10 +584,10 @@ struct NetworkIPView: View {
         let selectedEntry = entries.first { $0.ip == selectedIP } ?? entries.first
         let selectedQuality = selectedEntry.flatMap { measurements.quality[$0.ip] }
         let selectedServer = selectedEntry.flatMap { IPQualityService.savedVPS(ip: $0.ip, servers: servers) }
-        VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
+        VStack(alignment: .leading, spacing: pageLayout.gap) {
             if wideLayout {
-                HStack(alignment: .top, spacing: 14) {
-                    VStack(spacing: 14) {
+                HStack(alignment: .top, spacing: pageLayout.gap) {
+                    VStack(spacing: pageLayout.gap) {
                         SectionCard {
                             IPAddressBlock(servers: servers, observations: measurements.addresses, quality: measurements.quality,
                                            selectedIP: $selectedIP, equalColumns: true, lastAddressCheck: measurements.addressStatus(in: lang),

@@ -19,7 +19,7 @@ enum WorkspaceSurface: String, CaseIterable {
 
 /// Preferences contain explicit choices only. Unchanged rows follow the local setup.
 enum WorkspaceItem: Hashable {
-    case agent(Agent), projects, chats, handoffs, linked, activity, insights
+    case agent(Agent), projects, chats, activity, insights
     case network
 
     var key: String {
@@ -30,8 +30,6 @@ enum WorkspaceItem: Hashable {
         case .chats: "chats"
         case .activity: "activity"
         case .insights: "insights"
-        case .handoffs: "handoffs"
-        case .linked: "linked"
         }
     }
 
@@ -43,8 +41,6 @@ enum WorkspaceItem: Hashable {
         case .chats: lang.text("Standalone")
         case .activity: lang.text("Token activity")
         case .insights: lang.text("Insights")
-        case .handoffs: lang.text("Handoffs")
-        case .linked: lang.text("Linked sessions")
         }
     }
 
@@ -53,7 +49,7 @@ enum WorkspaceItem: Hashable {
         case .network: WorkspaceSurface.allCases
         case .chats: [.sidebar]
         case .insights: preferences.hasTimeSources ? [.sidebar, .overview] : [.sidebar]
-        case .handoffs, .activity, .linked: [.overview]
+        case .activity: [.overview]
         case .agent, .projects: [.sidebar, .overview]
         }
     }
@@ -103,6 +99,8 @@ struct WorkspacePreferences: Equatable, Codable {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         visibility = (try? fields.decode([String: Bool].self, forKey: .visibility)) ?? [:]
         // Retired placements must not override the surviving sidebar and card choices.
+        visibility.removeValue(forKey: "overview.handoffs")
+        visibility.removeValue(forKey: "overview.linked")
         visibility.removeValue(forKey: "overview.insights")
         visibility.removeValue(forKey: "sidebar.appActivity")
         // A visible legacy card keeps Network available. Never resume a hidden IP lookup.
@@ -193,7 +191,6 @@ struct WorkspaceLayout {
         if !agents.isEmpty || preferences.hasTimeSources { result.append(.insights) }
         result.append(.network)
         if !agents.isEmpty { result += [.projects, .chats, .activity] }
-        if agents.count > 1 { result += [.handoffs, .linked] }
         return result
     }
 
@@ -203,7 +200,6 @@ struct WorkspaceLayout {
         case .agent(let agent): guard agents.contains(agent) else { return false }
         case .insights: guard !agents.isEmpty || preferences.hasTimeSources else { return false }
         case .projects, .chats, .activity: guard !agents.isEmpty else { return false }
-        case .handoffs, .linked: guard agents.count > 1 else { return false }
         case .network: break
         }
         if let explicit = preferences.choice(item, on: surface) { return explicit }

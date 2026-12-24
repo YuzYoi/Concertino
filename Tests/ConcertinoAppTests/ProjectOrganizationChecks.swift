@@ -29,6 +29,7 @@ import AppKit
         let store = AppStore(defaults: defaults)
         store.library = library
         store.syncSplitSelection(isSplit: true)
+        let initialFolders = store.expandedFolders
         store.openProject(a, designer: first)
         try expect(store.route == .ensemble(a) && store.ensemble.selectedSession == first.id &&
                    store.activeReaderID == nil && store.ensemble.run == nil, "Only the named project opens, without a send")
@@ -38,8 +39,41 @@ import AppKit
         try expect(store.ensemble.path == b && store.ensemble.draft.isEmpty && store.ensemble.confirm &&
                    store.ensemble.selectedSession == nil, "No prompt, consent or Designer can cross folders")
         store.openProject(a)
-        try expect(store.ensemble.draft == "A only" && store.ensemble.selectedSession == first.id,
-                   "Return to the right Designer draft after changing projects")
+        try expect(store.ensemble.draft == "A only" && store.ensemble.selectedSession == first.id &&
+                   store.expandedFolders == initialFolders,
+                   "Restore the right Designer draft without changing the initial sidebar disclosure")
+        store.readFromTree(first, in: .project(a))
+        store.toggleFolder(a)
+        store.toggleFolder("")
+        try expect(store.expandedFolders == [""] && store.activeReaderID == first.id && store.route == .project(a),
+                   "Closing a project or toggling Standalone must keep the current reader")
+        store.toggleFolder(b)
+        try expect(store.expandedFolders == [b, ""] && store.route == .ensemble(b) && store.ensemble.draft.isEmpty,
+                   "Opening a project from the sidebar shows only its own Ensemble workspace")
+        let reopened = AppStore(defaults: defaults)
+        reopened.library = library
+        try expect(reopened.expandedFolders == [b, ""], "Remember each folder independently, including Standalone")
+        store.toggleFolder("")
+        store.toggleFolder(b)
+        try expect(store.expandedFolders.isEmpty && store.route == .ensemble(b),
+                   "Closing an expanded project must leave Ensemble visible")
+        try expect(store.initialProjectPopoverFolders() == [b] && store.expandedFolders.isEmpty,
+                   "The compact picker can reveal only its current project without writing sidebar state")
+        let ungrouped = store.sessionList(for: .chats, treeFilter: store.treeFilter)
+        try expect(ungrouped.rows.map(\.id) == [alone.id], "Standalone lists sessions directly even with all folders closed")
+        store.readFromTree(alone, in: .chats, revealInSidebar: false)
+        try expect(store.route == .chats && store.activeReaderID == alone.id &&
+                   store.initialProjectPopoverFolders().isEmpty && store.expandedFolders.isEmpty,
+                   "Opening a standalone session changes neither the full sidebar nor the project picker")
+        store.readFromTree(first, in: .project(a), revealInSidebar: false)
+        try expect(store.activeReaderID == first.id && store.expandedFolders.isEmpty,
+                   "Opening a session from a popover must preserve the full sidebar")
+        store.openProject(a)
+        try expect(store.expandedFolders.isEmpty && store.ensemble.draft == "A only",
+                   "The compact Ensemble shortcut must not expand a collapsed folder or lose its draft")
+        store.toggleFolder(a)
+        try expect(store.expandedFolders == [a] && store.route == .ensemble(a) && store.ensemble.draft == "A only",
+                   "Expanding a project must restore its own workspace and draft")
         store.readFromTree(first, in: .project(a))
         store.renameProject(a, name: "  Strings  ")
         store.mergeProject(b, into: a)

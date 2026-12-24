@@ -12,7 +12,7 @@ struct LibraryEditorView: View {
         case .project(let path):
             if store.tree.byPath[path] != nil { ProjectManager(path: path) } else { missing }
         case .access(let path):
-            if store.tree.byPath[path] != nil { ProjectManager(path: path, showAccess: true) } else { missing }
+            if let group = store.tree.group[path] { ProjectManager(path: group, focusPath: path) } else { missing }
         case .move(let id):
             if let session = store.sessionsByID[id] { SessionMover(session: session) } else { missing }
         case .link(let id):
@@ -34,13 +34,8 @@ private struct ProjectManager: View {
     @Environment(\.dismiss) private var dismiss
     @ViewState private var name = ""
     @ViewState private var mergePath: String?
-    @ViewState private var permissions = false
     let path: String
-
-    init(path: String, showAccess: Bool = false) {
-        self.path = path
-        _permissions = ViewState(initialValue: showAccess)
-    }
+    var focusPath: String? = nil
 
     private var sources: [String] { store.tree.sources[path] ?? [path] }
     private var others: [Project] { store.tree.projects.filter { $0.path != path } }
@@ -51,44 +46,33 @@ private struct ProjectManager: View {
                 Text(lang.text("Manage project")).font(AppTypography.dialogTitle)
                 Spacer()
                 GitHistoryButton(paths: sources, labeled: true)
-            }
+            }.frame(minHeight: DesignTokens.sessionMetadataHeight)
             TextField(lang.text("Project name"), text: $name)
                 .textFieldStyle(.plain).font(.body).padding(.horizontal, 10).frame(height: 32)
                 .background(Surface.rule, in: RoundedRectangle(cornerRadius: 8))
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(lang.text("Original projects")).font(.headline)
-                    ForEach(sources, id: \.self) { source in
-                        sourceRow(source)
-                    }
-                    Divider()
-                    if !others.isEmpty {
-                        Menu {
-                            ForEach(others) { other in
-                                Button(store.treeLabel(other.path)) { mergePath = other.path }
-                            }
-                        } label: {
-                            Label(lang.text("Merge another project…"), systemImage: "arrow.triangle.merge")
+                .accessibilityLabel(lang.text("Project name"))
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
+                    Text(lang.text("Original projects")).font(AppTypography.sectionTitle)
+                    Spacer(minLength: 0)
+                    if !others.isEmpty { mergeMenu }
+                }.frame(minHeight: 28)
+                if sources.count <= 2 {
+                    sourceList
+                } else {
+                    ScrollViewReader { reader in
+                        ScrollView {
+                            sourceList.padding(.trailing, 8)
                         }
-                        .fixedSize()
-                    }
-                    if store.canCollaborate {
-                        DisclosureGroup(lang.text("Collaboration access"), isExpanded: $permissions) {
-                            ForEach(sources, id: \.self) { source in
-                                let agents = store.projectsByPath[source]?.agents ?? []
-                                HStack {
-                                    Text(displayPath(source)).lineLimit(1).truncationMode(.middle)
-                                    Spacer()
-                                    DesktopConnectionButton(path: source, agents: Agent.allCases.filter(agents.contains))
-                                }
-                            }
+                        .frame(height: 270)
+                        .onAppear {
+                            if let focusPath { reader.scrollTo(focusPath, anchor: .top) }
                         }
                     }
-                    Text(lang.text("Names and groups are local to Concertino. Folders and permissions stay unchanged."))
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 4)
             }
+            Text(lang.text("Names and groups are local to Concertino. Folders and permissions stay unchanged."))
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button(lang.text("Reset name")) {
                     store.renameProject(path, name: "")
@@ -102,7 +86,7 @@ private struct ProjectManager: View {
                 }.keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20).frame(width: 466, height: 376)
+        .padding(.horizontal, 22).padding(.vertical, 20).frame(width: 506)
         .onAppear { name = store.tree.label(path) }
         .confirmationDialog(lang.text("Merge projects"), isPresented: Binding(
             get: { mergePath != nil }, set: { if !$0 { mergePath = nil } }
@@ -119,29 +103,93 @@ private struct ProjectManager: View {
         }
     }
 
-    private func sourceRow(_ source: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(displayPath(source)).font(.callout).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.middle).help(source).textSelection(.enabled)
-                Spacer()
-                if store.organization.mergedInto[source] != nil {
-                    Button(lang.text("Separate")) { store.separateProject(source); dismiss() }
-                }
-            }
-            ForEach(Agent.allCases, id: \.self) { agent in
-                if store.projectsByPath[source]?.agents.contains(agent) == true || (agent == .codex && store.library.codexProjectIDs[source] != nil) {
-                    let names = store.library.originalNames[agent]?[source]?.sorted() ?? []
-                    HStack(spacing: 8) {
-                        AgentIcon(agent: agent).frame(width: 17)
-                        Text(agent.name)
-                        Spacer()
-                        Text(verbatim: names.isEmpty ? (source as NSString).lastPathComponent : names.joined(separator: " · "))
-                            .multilineTextAlignment(.trailing).foregroundStyle(.secondary)
-                    }
-                }
+    private var sourceList: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(sources, id: \.self) { source in
+                if source != sources.first { Divider() }
+                sourceRow(source).id(source)
             }
         }
+    }
+
+    private var mergeMenu: some View {
+        let label = lang.text("Merge another project…")
+        return HeaderIconMenu(style: InlineActionStyle(inset: 6)) {
+            ForEach(others) { other in
+                Button(store.treeLabel(other.path)) { mergePath = other.path }
+            }
+        } label: {
+            HStack(spacing: 7) {
+                MergeFoldersIcon().foregroundStyle(.secondary)
+                Text(label).font(.callout)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
+            }
+        }
+        .fixedSize()
+        .accessibilityLabel(label)
+    }
+
+    private func sourceRow(_ source: String) -> some View {
+        let agents = Agent.allCases.filter { agent in
+            store.projectsByPath[source]?.agents.contains(agent) == true ||
+                (agent == .codex && store.library.codexProjectIDs[source] != nil)
+        }
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                RailGlyph(icon: .symbol("folder"))
+                Text(displayPath(source)).lineLimit(1).truncationMode(.middle).help(source).textSelection(.enabled)
+                Spacer(minLength: 0)
+                if store.organization.mergedInto[source] != nil {
+                    Button(lang.text("Separate")) { store.separateProject(source); dismiss() }
+                        .buttonStyle(InlineActionStyle(inset: 8))
+                }
+            }
+            .font(.callout).foregroundStyle(.secondary).frame(minHeight: 26)
+            ForEach(agents, id: \.self) { agent in
+                let names = store.library.originalNames[agent]?[source]?.sorted() ?? []
+                let original = names.isEmpty ? (source as NSString).lastPathComponent : names.joined(separator: " · ")
+                HStack(spacing: 8) {
+                    RailGlyph(icon: .agent(agent))
+                    Text(agent.name).fixedSize()
+                    Spacer(minLength: 4)
+                    Text(verbatim: original).lineLimit(1).truncationMode(.middle)
+                        .foregroundStyle(.secondary).help(original)
+                }
+                .frame(minHeight: 26)
+            }
+            if store.canCollaborate, let connection = store.desktopConnections[source],
+               connection != .missing || agents.contains(.antigravity) {
+                Divider().padding(.vertical, 6)
+                HStack(spacing: 8) {
+                    OpticalIcon(source: .symbol("key"), symbolSize: 15, weight: .regular, boxSize: RailGlyph.side)
+                        .rotationEffect(.degrees(45))
+                        .foregroundStyle(.secondary)
+                    Text(lang.text("Collaboration access"))
+                    Spacer(minLength: 4)
+                    DesktopConnectionButton(path: source, agents: agents)
+                }.frame(minHeight: 28)
+            }
+        }
+    }
+}
+
+/// Keep the rear folder open where the front folder overlaps it.
+private struct MergeFoldersIcon: View {
+    var body: some View {
+        Path { path in
+            path.move(to: CGPoint(x: 4.5, y: 3))
+            path.addQuadCurve(to: CGPoint(x: 6, y: 2), control: CGPoint(x: 5, y: 2))
+            path.addLine(to: CGPoint(x: 8, y: 2))
+            path.addCurve(to: CGPoint(x: 11, y: 3.5), control1: CGPoint(x: 9.5, y: 2),
+                          control2: CGPoint(x: 9.5, y: 3.5))
+            path.addLine(to: CGPoint(x: 15, y: 3.5))
+            path.addQuadCurve(to: CGPoint(x: 17, y: 5.5), control: CGPoint(x: 17, y: 3.5))
+            path.addLine(to: CGPoint(x: 17, y: 11))
+            path.addQuadCurve(to: CGPoint(x: 16, y: 12.5), control: CGPoint(x: 17, y: 12))
+            path.addPath(ProjectFolderOutline(opening: 0).path(in: CGRect(x: 0, y: 3.5, width: 15, height: 15)))
+        }
+        .stroke(style: ProjectFolderOutline.stroke)
+        .frame(width: 18, height: 18).accessibilityHidden(true)
     }
 }
 
@@ -166,10 +214,13 @@ private struct SessionMover: View {
             }
             List(selection: $selection) {
                 ForEach(store.tree.projects) { project in
-                    Label(store.treeLabel(project.path), systemImage: "folder")
-                        .lineLimit(1).truncationMode(.middle).tag(project.path).help(displayPath(project.path))
+                    ProjectItemLabel(title: store.treeLabel(project.path), open: selection == project.path)
+                        .tag(project.path).help(displayPath(project.path))
                 }
-                Label(lang.text("Standalone"), systemImage: "bubble.left.and.bubble.right").tag("")
+                HStack(spacing: 7) {
+                    RailGlyph(icon: .symbol("bubble.left.and.bubble.right"))
+                    Text(lang.text("Standalone"))
+                }.tag("")
             }
             .listStyle(.inset)
             if session.agent == .codex, !session.isCodexCLI, session.replyDirectory() != nil {

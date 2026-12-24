@@ -137,6 +137,11 @@ public struct ReplyCatalog: Sendable {
             }
             try DesktopAgentTurn.checkReplySupport(project: id)
         }
+        return try antigravityModelsForClient(desktop: session.isAntigravityDesktop)
+    }
+
+    static func antigravityModelsForClient(desktop: Bool) throws -> Self {
+        let unavailable = SourceError.unavailable("Couldn’t load models from the original client.")
         guard let command = AntigravityCLI.executable, let cli = AntigravityCLI.physicalPath(command) else { throw unavailable }
         let environment = AntigravityCLI.quotaEnvironment
         // A positional "models" must never reach a client which would
@@ -148,11 +153,11 @@ public struct ReplyCatalog: Sendable {
               list.status == 0 else { throw unavailable }
         // Desktop accepts full variant IDs. Older CLI clients that lack
         // --effort can also use those exact IDs, but not a separate flag.
-        let separate = session.isAntigravityDesktop ||
+        let separate = desktop ||
             help.text.range(of: #"(?m)^\s*--effort\b"#, options: .regularExpression) != nil
         let models = antigravityModels(list.text, separateEffort: separate)
         guard !models.isEmpty else { throw unavailable }
-        let plan = session.isAntigravityCLI &&
+        let plan = !desktop &&
             help.text.range(of: #"(?m)^\s*--mode\b[^\n]*\bplan\b"#, options: .regularExpression) != nil
         return Self(models: models, modes: plan ? [.plan] : [], currentModel: nil, currentEffort: nil)
     }

@@ -158,10 +158,21 @@ public enum SessionLinkHook {
             let directory = agent == .codex ? callerDirectory : callerDirectory.appendingPathComponent("antigravity")
             let key = try AntigravityWorkflow.hookContext(uuid: uuid, in: directory)
             let target = agent == .codex ? "Antigravity" : "Codex"
+            let command = EnsembleCommand.offer(client: agent, uuid: uuid, event: event, callers: callerDirectory,
+                                                enabled: allowProposals)
             let proposal = AutoHandoffs(in: preferences).opportunity(agent: agent, owner: uuid, event: event,
-                                                                     contexts: callerDirectory, enabled: allowProposals)
+                                                                     contexts: callerDirectory, enabled: allowProposals && command == nil)
             identity = "Your Concertino session is \(uri). For user-requested \(target) turns, use caller_context \(key)."
-                + "\n" + IndependentReview.guidance(for: agent, proposal: proposal)
+            if let command {
+                identity? += """
+                \nThis conversation is the Designer for /concertino. Do not open an app or create another Designer.
+                For a confirmation prompt, use advance_ensemble next on the prior handle and role, never start another run. If there is no task, ask for one here.
+                For a new task call start_ensemble once with this caller_context, request_id \(command), the exact text after the command as goal, and your plan. Use only necessary roles, one line each, e.g. "- [Worker] …" and "- [QC after Worker] …". Keep private context out.
+                Follow advance_ensemble next for each role. Do local steps in this chat and report them. Poll peer steps with the same handle and role. Never authorize yourself or send a separate turn. Stop on refusal or failure. Use finish for your synthesis and give the result here.
+                """
+            } else {
+                identity? += "\n" + IndependentReview.guidance(for: agent, proposal: proposal)
+            }
             if recordWork {
                 identity? += "\nIf record_work_summary is available, use this caller_context once for a meaningful milestone in this chat. Write a short topic and one factual sentence in the user's language. Reserve completed for concrete outcomes. Skip routine updates, private details and read-only reviews."
             }

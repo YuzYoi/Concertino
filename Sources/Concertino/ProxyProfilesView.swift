@@ -262,11 +262,11 @@ private struct ProfileEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(lang.text(profile == nil ? "Add subscription" : "Edit profile")).font(AppTypography.dialogTitle)
-            TextField(lang.text("Name"), text: $name).textFieldStyle(.roundedBorder)
+            TextField(lang.text("Name"), text: $name).textFieldStyle(FormFieldStyle())
             if profile == nil || profile?.subscription != nil {
                 SecureField(lang.text(profile == nil ? "HTTPS subscription address" : "Leave blank to keep the saved address"),
                             text: $address)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(FormFieldStyle())
                 if profile != nil {
                     HStack {
                         Text(lang.text("Update while running"))
@@ -491,7 +491,7 @@ struct ProxyRulesView: View {
                 Text(lang.text("One Mihomo rule per line. These rules run first and survive subscription updates."))
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Text("DOMAIN-SUFFIX,example.org,DIRECT").font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                TextEditor(text: $text).compactScroller().font(.system(.body, design: .monospaced)).frame(height: 190)
+                TextEditor(text: $text).focusEffectDisabled().compactScroller().font(.system(.body, design: .monospaced)).frame(height: 190)
                     .border(Surface.rule.opacity(0.5))
                 if failed { Text(lang.text(proxy.failure?.message ?? "Check the profile, group names and rules.")).foregroundStyle(.red) }
                 HStack {

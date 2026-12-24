@@ -317,7 +317,7 @@ private struct RouteLayout {
     }
 }
 
-private struct RouteEdge {
+struct RouteEdge {
     let path: Path
     private let samples: [(distance: CGFloat, point: CGPoint)]
     let length: CGFloat
@@ -633,7 +633,7 @@ struct TransferColor: ShapeStyle {
     }
 }
 
-private enum RouteNote {
+enum RouteNote {
     static let sequence: [ScoreMark.Note] = [.half, .quarter, .eighth, .sixteenth, .dottedQuarter]
     // Center each Bravura notehead on the route.
     private static let glyphs = ScoreMark.Note.allCases.map { note in
@@ -645,13 +645,17 @@ private enum RouteNote {
 
     static func draw(_ note: ScoreMark.Note, direction: VPSTransferFlow.Direction,
                      at point: CGPoint, opacity: Double, dark: Bool, in context: inout GraphicsContext) {
+        draw(note, color: TransferColor.color(direction: direction, dark: dark), at: point, opacity: opacity, in: &context)
+    }
+
+    static func draw(_ note: ScoreMark.Note, color: Color, at point: CGPoint, opacity: Double, in context: inout GraphicsContext) {
         guard opacity > 0.005 else { return }
         var layer = context
         layer.opacity = opacity
         layer.translateBy(x: point.x, y: point.y)
         let glyph = glyphs[note.rawValue]
         layer.stroke(glyph, with: .color(Surface.paper), lineWidth: 1.6)
-        layer.fill(glyph, with: .color(TransferColor.color(direction: direction, dark: dark)))
+        layer.fill(glyph, with: .color(color))
     }
 }
 

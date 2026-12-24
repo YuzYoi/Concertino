@@ -325,25 +325,37 @@ struct SessionMetadata: View {
     var body: some View {
         let status = session.statusLabels(in: lang)
         let date = lang.timestamp(session.updated)
-        HStack(alignment: .top, spacing: 7) {
-            AgentIcon(agent: session.agent)
+        HStack(alignment: .top, spacing: RailGlyph.labelSpacing) {
+            RailGlyph(icon: .agent(session.agent))
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 7) {
                     Text(verbatim: ([session.clientName] + status).joined(separator: " · ")).fixedSize()
                     Spacer(minLength: 0)
                     Text(verbatim: date).fixedSize()
-                }
+                }.frame(minHeight: RailGlyph.side)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 7) {
                         Text(verbatim: session.clientName).lineLimit(1)
                         Spacer(minLength: 0)
                         Text(verbatim: date).fixedSize()
-                    }
+                    }.frame(minHeight: RailGlyph.side)
                     if !status.isEmpty { Text(verbatim: status.joined(separator: " · ")) }
                 }
             }
         }
         .font(.callout).foregroundStyle(.secondary)
+    }
+}
+
+struct MessageBubbleTint: ShapeStyle {
+    let color: Color
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        let light = environment.colorScheme == .light
+        let level = color.resolve(in: environment).chartLuminance
+        // White on paper and black on dark surfaces still need a visible bubble.
+        if light ? level > 0.93 : level < 0.012 { return Color.primary.opacity(light ? 0.06 : 0.09) }
+        return color.opacity(light ? 0.095 : 0.16)
     }
 }
 
@@ -360,7 +372,6 @@ struct SessionDetail: View {
         let visit: Int
     }
     @ViewState private var choosing = false
-    @ViewState private var planningHandoff = false
     @ViewState private var followingLatest: Bool
     @ViewState private var documents = MessageDocuments()
 
@@ -374,8 +385,7 @@ struct SessionDetail: View {
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SessionToolbar(session: session, project: projectPath,
-                           link: { choosing = true }, handoff: { planningHandoff = true })
+            SessionToolbar(session: session, project: projectPath, link: { choosing = true })
             Hairline()
             if let readError = transcript.readError {
                 HStack {
@@ -398,7 +408,7 @@ struct SessionDetail: View {
         store.sessionProject(for: session, route: splitRoute ?? store.route)
     }
 
-    private func bubble(_ message: Message) -> some View {
+    private func bubble(_ message: Message, typography: TranscriptTypography) -> some View {
         let browserStatus = message.annotations?.isBrowserStatus == true
         return VStack(alignment: .leading, spacing: 5) {
             if message.isDelegatedTask {
@@ -430,7 +440,7 @@ struct SessionDetail: View {
                     }
                     .font(.callout).foregroundStyle(.secondary)
                 } else if !message.bodyText.isEmpty {
-                    MessageBody(text: message.bodyText, terms: terms, documents: documents,
+                    MessageBody(text: message.bodyText, terms: terms, documents: documents, typography: typography,
                                 assistantSession: message.isUser ? nil : session.id)
                         .equatable()
                 }
@@ -440,13 +450,18 @@ struct SessionDetail: View {
         }
         .padding(.horizontal, message.isUser ? 14 : 0)
         .padding(.vertical, message.isUser ? 10 : 3)
-        .background(message.isUser ? Surface.selection : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background {
+            if message.isUser {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(MessageBubbleTint(color: store.profileColor(for: session.agent)))
+            }
+        }
         .contextMenu {
             if !message.displayText.isEmpty {
                 Button(lang.text("Copy message")) { store.copy(message.displayText, feedback: "Copied") }
             }
         }
-        .frame(maxWidth: message.isUser ? 680 : .infinity, alignment: message.isUser ? .trailing : .leading)
+        .frame(maxWidth: message.isUser ? typography.bubbleWidth : .infinity, alignment: message.isUser ? .trailing : .leading)
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
     }
 
@@ -458,15 +473,15 @@ struct SessionDetail: View {
         return store.trail.last == session.id
     }
 
-    private func trackedBubble(_ message: Message) -> some View {
-        bubble(message)
+    private func trackedBubble(_ message: Message, typography: TranscriptTypography) -> some View {
+        bubble(message, typography: typography)
             .background {
                 TranscriptLandmark(position: transcript.alignment, messageID: message.id)
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
     }
 
-    @ViewBuilder private func rows(_ messages: ArraySlice<Message>) -> some View {
+    @ViewBuilder private func rows(_ messages: ArraySlice<Message>, typography: TranscriptTypography) -> some View {
         let range = transcript.measuredRange(in: messages)
         let groupSize = 8
         ForEach(Array(stride(from: messages.startIndex, to: messages.endIndex, by: groupSize)), id: \.self) { start in
@@ -474,7 +489,7 @@ struct SessionDetail: View {
             TranscriptBand(count: block.count, required: range.overlaps(block.indices)) {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(block) { message in
-                        trackedBubble(message)
+                        trackedBubble(message, typography: typography)
                             .background {
                                 if message.id == transcript.pinnedID {
                                     ReadingAlignment(messageID: message.id, position: transcript.alignment,
@@ -493,15 +508,15 @@ struct SessionDetail: View {
         followingLatest = true
     }
 
-    private var conversation: some View {
-        TranscriptViewport(following: Binding(get: { followingLatest }, set: { value in
+    private func conversation(inset: CGFloat) -> some View {
+        TranscriptViewport(inset: inset, following: Binding(get: { followingLatest }, set: { value in
             if value { latest() }
             else { followingLatest = false }
         }), revision: transcript.entry?.messages.count ?? 0, position: transcript.alignment, didScroll: { anchor in
             if tracksReading { transcript.reading.anchor = anchor }
         }, willReflow: {
             if tracksReading { transcript.restoreReadingPosition() }
-        }) {
+        }) { typography in
             VStack(alignment: .leading, spacing: 14) {
                 if let messages = transcript.entry?.messages {
                     let earlier = transcript.earlierCount
@@ -512,7 +527,7 @@ struct SessionDetail: View {
                             transcript.showEarlier()
                         }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).font(.callout)
                     }
-                    rows(messages.dropFirst(earlier))
+                    rows(messages.dropFirst(earlier), typography: typography)
                 } else if transcript.readError == nil { DetailLoadingIndicator() }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -524,39 +539,32 @@ struct SessionDetail: View {
                         .overlay(Circle().strokeBorder(Surface.rule))
                 }
                 .buttonStyle(.plain).help(lang.text("Jump to latest")).accessibilityLabel(lang.text("Jump to latest"))
-                .padding(.trailing, 16).padding(.bottom, 8)
-                .frame(maxWidth: DesignTokens.maximumTranscriptWidth + 2 * DetailLayout.pageInset, alignment: .trailing)
-                .frame(maxWidth: .infinity)
+                .padding(.trailing, inset - 8).padding(.bottom, 8)
             }
         }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            heading
-                .frame(maxWidth: DesignTokens.maximumTranscriptWidth, alignment: .leading)
-                .padding(.horizontal, DetailLayout.pageInset).padding(.top, 15).padding(.bottom, 4)
-                .frame(maxWidth: .infinity)
-            // A loading indicator must not consume the initial scroll anchor.
-            // A new reading marker must not destroy the scroll view and its
-            // live WebKit content while the window is changing width.
-            conversation.id(transcript.entry != nil)
-            if session.replyDirectory(in: projectPath) != nil {
-                SessionComposer(outbox: store.conversationOutbox, ensemble: store.ensemble, session: session,
-                                recorded: transcript.entry?.snapshot?.replySettings, project: projectPath,
-                                readable: transcript.entry != nil && transcript.readError == nil,
-                                followLatest: latest)
-                    .frame(maxWidth: DesignTokens.maximumTranscriptWidth).padding(.horizontal, DetailLayout.pageInset)
-                    .padding(.top, 7).padding(.bottom, 14)
-                    .frame(maxWidth: .infinity)
+        GeometryReader { frame in
+            let inset = DetailLayout.readerInset(in: frame.size.width)
+            VStack(spacing: 0) {
+                heading
+                    .padding(.horizontal, inset).padding(.top, 15).padding(.bottom, 4)
+                // A loading indicator must not consume the initial scroll anchor.
+                // A new reading marker must not destroy the scroll view and its
+                // live WebKit content while the window is changing width.
+                conversation(inset: inset).id(transcript.entry != nil)
+                if session.replyDirectory(in: projectPath) != nil {
+                    SessionComposer(outbox: store.conversationOutbox, ensemble: store.ensemble, session: session,
+                                    recorded: transcript.entry?.snapshot?.replySettings, project: projectPath,
+                                    readable: transcript.entry != nil && transcript.readError == nil,
+                                    followLatest: latest)
+                        .padding(.horizontal, inset)
+                        .padding(.top, 7).padding(.bottom, 14)
+                }
             }
         }
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
-        .sheet(isPresented: $planningHandoff) {
-            if let path = projectPath {
-                HandoffAdvisor(path: path, session: session).environmentObject(store).environment(\.appLanguage, lang)
-            }
-        }
         // Validate on navigation and each scan. A retry after a failed read always goes to disk.
         .task(id: ReadRequest(refreshed: store.library.refreshed, retryCount: retryCount, visit: store.messageVisitID)) {
             let generation = store.sourceGeneration
@@ -640,6 +648,7 @@ private struct ReadingAlignment: NSViewRepresentable {
     final class Marker: NSView {
         var alignment: ReadingAlignment?
         private var scheduled = false
+        private var aligning = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -648,19 +657,34 @@ private struct ReadingAlignment: NSViewRepresentable {
             guard window != nil, let document = enclosingScrollView?.documentView else { return }
             for source in [self, document] {
                 source.postsFrameChangedNotifications = true
-                center.addObserver(self, selector: #selector(schedule),
+                center.addObserver(self, selector: #selector(frameChanged),
                                    name: NSView.frameDidChangeNotification, object: source)
             }
             schedule()
         }
 
-        @objc func schedule() {
+        @objc private func frameChanged() {
+            // Reposition an already pinned row in this layout pass. A new
+            // bookmark still needs the next turn to clear its SwiftUI binding.
+            guard !aligning else { return }
+            if let alignment, alignment.pending == nil, alignment.position.holding { align() }
+            schedule()
+        }
+
+        private func align() {
+            guard !aligning else { return }
+            aligning = true
+            defer { aligning = false }
+            alignment?.align(self)
+        }
+
+        func schedule() {
             guard !scheduled else { return }
             scheduled = true
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 scheduled = false
-                alignment?.align(self)
+                align()
             }
         }
     }
@@ -677,7 +701,7 @@ private struct ReadingAlignment: NSViewRepresentable {
             position.forget()
             position.pin = pending
         } else {
-            guard position.clip === clip, position.holding else { return }
+            guard position.clip === clip, position.pin?.messageID == messageID else { return }
         }
         var bounds = clip.bounds
         guard let y = position.origin(for: frame, in: bounds, documentHeight: document.frame.height) else { return }

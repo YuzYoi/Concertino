@@ -39,7 +39,7 @@ struct DesignerPicker: View {
             EnsembleMenuLabel(title: agent.name, agent: agent)
         }
         .buttonStyle(InlineActionStyle(inset: 4, minimumHeight: 26, presented: showing))
-        .accessibilityLabel(lang.text("Lead")).accessibilityValue(agent.name)
+        .accessibilityLabel(EnsembleRole.designer.rawValue).accessibilityValue(agent.name)
         .help(lang.text("The Designer receives your request and coordinates the work."))
         .popover(isPresented: $showing, arrowEdge: .bottom) {
             DesignerChoices(coordinator: coordinator, automatic: automatic) { showing = false }
@@ -56,7 +56,7 @@ struct DesignerChoices: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(lang.text("Lead")).font(.caption).foregroundStyle(.secondary)
+            Text(verbatim: EnsembleRole.designer.rawValue).font(.caption).foregroundStyle(.secondary)
                 .padding(.horizontal, 9).padding(.top, 4)
             ChoiceRow(title: lang.text("Automatic"), detail: automatic.name, checked: coordinator.chosenDesigner == nil) {
                 dismiss()
@@ -122,7 +122,7 @@ struct DesignerConversationChoices: View {
             if !sessions.isEmpty {
                 Divider()
                 if sessions.count > 8 {
-                    TextField(lang.text("Search titles"), text: $search).textFieldStyle(.roundedBorder)
+                    TextField(lang.text("Search titles"), text: $search).textFieldStyle(FormFieldStyle())
                         .padding(.horizontal, 6)
                 }
                 ViewThatFits(in: .vertical) {

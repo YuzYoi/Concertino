@@ -115,6 +115,7 @@ import Security
         let resources = bundle.appendingPathComponent("Contents/Resources")
         try fm.createDirectory(at: resources, withIntermediateDirectories: true)
         try fm.copyItem(at: URL(fileURLWithPath: "Sources/Concertino/Marks"), to: resources.appendingPathComponent("Marks"))
+        try fm.copyItem(at: URL(fileURLWithPath: "Sources/Concertino/EnsembleApp"), to: resources.appendingPathComponent("EnsembleApp"))
         try fm.copyItem(at: URL(fileURLWithPath: "Sources/Concertino/KaTeX"), to: resources.appendingPathComponent("KaTeX"))
         for name in ["LICENSE", "NOTICE"] {
             try fm.copyItem(at: URL(fileURLWithPath: name), to: resources.appendingPathComponent(name + ".txt"))

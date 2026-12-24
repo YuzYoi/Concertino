@@ -37,6 +37,7 @@ enum NetworkAccess: String, Identifiable {
 }
 
 struct ProxyDashboard: View {
+    @Environment(\.detailLayout) private var pageLayout
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var app: AppStore
     let proxy: NetworkProxy
@@ -47,10 +48,10 @@ struct ProxyDashboard: View {
     private var wide: Bool { availableWidth >= DesignTokens.twoColumnBreakpoint }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DetailLayout.pageSpacing) {
+        VStack(alignment: .leading, spacing: pageLayout.gap) {
             if let profile = proxy.current {
-                let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: DetailLayout.pageSpacing))
-                                  : AnyLayout(VStackLayout(spacing: DetailLayout.pageSpacing))
+                let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: pageLayout.gap))
+                                  : AnyLayout(VStackLayout(spacing: pageLayout.gap))
                 layout {
                     connection(profile)
                     routing(profile)

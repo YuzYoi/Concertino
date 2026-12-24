@@ -121,7 +121,6 @@ struct WeeklySourcesPanel: View {
     @ViewState private var commit: LocalCommit?
     @ViewState private var lookup: String?
     @ViewState private var failed = false
-    @FocusState private var editingHash: Bool
 
     private var canLookup: Bool {
         lookup == nil && LocalCommit.accepts(revision.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -277,12 +276,9 @@ struct WeeklySourcesPanel: View {
         }
         HStack {
             TextField("", text: $revision, prompt: Text(lang.text("Commit hash")).foregroundColor(.secondary))
-                .focused($editingHash).accessibilityLabel(lang.text("Commit hash")).onSubmit(viewChanges)
+                .accessibilityLabel(lang.text("Commit hash")).onSubmit(viewChanges)
                 .textFieldStyle(.plain).padding(.horizontal, 10).frame(height: 30)
                 .background { FieldSurface() }
-                .overlay {
-                    if editingHash { Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5).allowsHitTesting(false) }
-                }
                 .onChange(of: revision) { lookup = nil; commit = nil; failed = false }
             if lookup != nil { ProgressView().controlSize(.small) }
             Button(lang.text("View changes"), action: viewChanges)

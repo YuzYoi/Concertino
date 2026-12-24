@@ -151,7 +151,7 @@ enum SessionMCP {
                     pending = nil
                     let activeHost = host
                     let tool = (request["params"] as? Object)?["name"] as? String
-                    let question = offersForms && tool == "propose_review" ? forms.register(parent: id) : nil
+                    let question = offersForms && (tool == "propose_review" || tool == "advance_ensemble") ? forms.register(parent: id) : nil
                     inFlight.enter()
                     toolQueue.async {
                         defer { forms.remove(question); inFlight.leave() }
@@ -203,13 +203,20 @@ enum SessionMCP {
         case "initialize":
             let version = params["protocolVersion"] as? String ?? ""
             result = ["protocolVersion": protocols.contains(version) ? version : protocols[0],
-                      "capabilities": ["tools": [:] as Object],
+                      "capabilities": ["tools": [:] as Object, "resources": [:] as Object],
                       "serverInfo": ["name": "concertino", "version": AppRelease.current?.version ?? "0.1.0"],
                       "instructions": "When the user asks about a concertino://session/ link, call read_session with that link to retrieve the referenced conversation."]
         case "ping": result = [:]
+        case "resources/list": result = ["resources": [EnsembleMCP.resource]]
+        case "resources/templates/list": result = ["resourceTemplates": []]
+        case "resources/read":
+            guard params["uri"] as? String == EnsembleMCP.uri, let value = try? EnsembleMCP.content() else {
+                return rpcError(id, -32002, "Resource not found")
+            }
+            result = ["contents": [value]]
         case "tools/list":
             let turns = client == .antigravity ? [codexTool(resume: false), codexTool(resume: true)] : [turnTool(resume: false), turnTool(resume: true)]
-            result = ["tools": [readTool, linksTool] + (client == nil ? [] : [summaryTool]) + turns + (offersForms ? [proposalTool] : [])]
+            result = ["tools": [readTool, linksTool] + (client == nil ? [] : [summaryTool] + EnsembleMCP.tools + LocalConsole.tools) + turns + (offersForms ? [proposalTool] : [])]
         case "tools/call":
             guard let name = params["name"] as? String, let arguments = params["arguments"] as? Object else { return rpcError(id, -32602, "Expected tool arguments") }
             do {
@@ -217,6 +224,15 @@ enum SessionMCP {
                 encoder.keyEncodingStrategy = .convertToSnakeCase
                 let data: Data
                 switch name {
+                case "concertino_query", "concertino_control":
+                    guard let client else { return rpcError(id, -32602, "A desktop MCP client is required.") }
+                    result = try LocalConsole.mcp(name, arguments: arguments, client: client)
+                    return ["jsonrpc": "2.0", "id": id, "result": result]
+                case "start_ensemble", "advance_ensemble", "ensemble_progress":
+                    guard let client else { return rpcError(id, -32602, "A desktop MCP client is required.") }
+                    result = try EnsembleMCP.call(name, client: client, arguments: arguments,
+                                                  question: question, write: writer.write)
+                    return ["jsonrpc": "2.0", "id": id, "result": result]
                 case "record_work_summary":
                     guard let client, Set(arguments.keys) == ["caller_context", "topic", "summary", "status"],
                           let context = arguments["caller_context"] as? String, context.utf8.count == 73,

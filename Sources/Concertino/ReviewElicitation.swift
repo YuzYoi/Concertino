@@ -58,8 +58,13 @@ final class ReviewElicitation: @unchecked Sendable {
                 lang.text("This sends the scope below and uses %@’s quota.", target.name),
                 "", scope
             ].joined(separator: "\n")
-            let decision: Object = ["type": "string", "title": lang.text("Review request"),
-                                    "enum": [lang.text("Skip"), approve]]
+            try ask(message: message, title: lang.text("Review request"), reject: lang.text("Skip"), approve: approve,
+                    write: write, timeout: timeout, heartbeat: heartbeat)
+        }
+
+        func ask(message: String, title: String, reject: String, approve: String, write: (Object) -> Void,
+                 timeout: TimeInterval = 45, heartbeat: (() -> Void)? = nil) throws {
+            let decision: Object = ["type": "string", "title": title, "enum": [reject, approve]]
             let schema: Object = ["type": "object", "properties": ["decision": decision], "required": ["decision"]]
             try lock.withLock {
                 guard result == nil else { throw Failure.closed }

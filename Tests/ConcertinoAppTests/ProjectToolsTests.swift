@@ -39,19 +39,6 @@ enum ProjectToolsChecks {
                     sourceFile: URL(fileURLWithPath: "/dev/null"))
         }
         let origin = make(.codex), peer = make(.antigravity)
-        func capacity(_ agent: Agent, _ left: Double, minutes: Int = 300, age: Double = 0,
-                      cached: Bool = false, group: String = "Gemini") -> HandoffCapacity {
-            let reading = Quota(minutes: minutes, usedPercent: 100 - left, resets: now.addingTimeInterval(30),
-                                observed: now.addingTimeInterval(-age), group: agent == .codex ? "" : group)
-            return HandoffCapacity([reading], agent: agent, cached: cached, now: now)
-        }
-        let ample = capacity(.antigravity, 75)
-        let low = capacity(.codex, 9)
-        try expect(ample.hasRoom(comparedTo: low) && !ample.hasRoom(comparedTo: capacity(.codex, 5, minutes: 10080)) &&
-                   !ample.hasRoom(comparedTo: capacity(.codex, 55)), "Only compare like windows when one is low")
-        try expect(capacity(.codex, 90, age: 901).remaining == nil && capacity(.codex, 40, age: -10).remaining == nil &&
-                   capacity(.antigravity, 98, cached: true).remaining == nil &&
-                   capacity(.antigravity, 98, group: "Claude").remaining == nil, "Stale or unrelated model quota")
         func turn(_ phase: AgentLoopRecord.Phase, review: Bool = false, at root: String = "/tmp/Sample") -> AgentLoopRecord {
             var row = AgentLoopRecord(id: "turn", requestID: "one", direction: .codexToAntigravity, phase: phase,
                                       surface: "desktop", callerURI: origin.link.absoluteString, targetURI: peer.link.absoluteString,
@@ -60,45 +47,7 @@ enum ProjectToolsChecks {
             row.isIndependentReview = review
             return row
         }
-        func advice(_ task: HandoffTask, connected: Bool = true, linked: Bool = true,
-                    left: Double = 62, right: Double = 75, turns: [AgentLoopRecord] = []) -> HandoffAdvice {
-            HandoffAdvice(task: task, session: origin, path: path, connected: connected, peers: linked ? [peer] : [],
-                          capacity: [.codex: capacity(.codex, left), .antigravity: capacity(.antigravity, right)], loops: turns)
-        }
-        try expect(advice(.resume).recipient == .codex && advice(.resume, left: 5).recipient == .antigravity &&
-                   advice(.review).recipient == .antigravity && advice(.review, connected: false).recipient == nil &&
-                   advice(.review, right: 0).recipient == nil && advice(.review, right: 0.5).recipient == nil &&
-                   advice(.resume, left: 0, right: 0).recipient == nil,
-                   "Continuity, reviewer, disconnected and exhausted decisions")
-        try expect(advice(.resume, turns: [turn(.endedWithoutReply)]).reason == "The last handoff ended without a reply." &&
-                   advice(.resume, turns: [turn(.failed)]).reason == "The most recent handoff to this assistant failed." &&
-                   advice(.resume, left: 5, turns: [turn(.failed, review: true)]).recipient == .antigravity,
-                   "A missing reply is not a delivery failure, and reviews do not change continuation history")
-        let otherSession = HandoffAdvice(task: .resume, session: make(.codex), path: path, connected: true, peers: [],
-                                         capacity: [.codex: low, .antigravity: ample], loops: [turn(.failed)])
-        try expect(otherSession.recipient == .antigravity, "A failure from another chat must not block this handoff")
-        try expect(HandoffChoice.original.quotaWarning(current: 0, other: 10) == "The current assistant has no quota left." &&
-                   HandoffChoice.fresh.quotaWarning(current: 0, other: 20) == nil &&
-                   HandoffChoice.linked(peer.id).quotaWarning(current: 50, other: 0.5) == "The other assistant has less than 1% left.",
-                   "A quota change while editing should not be reported as a broken session link")
-        for phase in [AgentLoopRecord.Phase.running, .syncing, .deliveryUnconfirmed, .awaitingRetry] {
-            try expect(advice(.review, turns: [turn(phase)]).recipient == nil, "Duplicate handoff while \(phase)")
-        }
         let incoming = turn(.completed, review: true)
-        let response = HandoffAdvice(task: .review, session: peer, path: path, connected: true, peers: [],
-                                     capacity: [:], loops: [incoming])
-        try expect(response.recipient == nil, "A reviewer must never suggest another review")
-        let ambiguous = HandoffAdvice(task: .investigate, session: origin, path: path, connected: true,
-                                      peers: [peer, make(.antigravity)], capacity: [.antigravity: ample],
-                                      loops: [turn(.completed)])
-        try expect(ambiguous.recipient == .codex && ambiguous.continuation == nil &&
-                   advice(.investigate, turns: [turn(.completed)]).continuation == peer.link.absoluteString &&
-                   advice(.review, turns: [turn(.completed)]).continuation == nil,
-                   "Only an unambiguous peer gets a linked draft and an independent review always starts fresh")
-        try expect(advice(.investigate, turns: [turn(.completed)]).recipient == .antigravity &&
-                   advice(.investigate, turns: [turn(.failed)]).recipient == .codex &&
-                   advice(.investigate, linked: false, turns: [turn(.completed)]).recipient == .codex &&
-                   advice(.review, turns: [turn(.completed)]).model == nil, "Respect task, link and model history")
         var library = Library(refreshed: now)
         library.sessions = [origin, peer]
         let both = Set(Agent.allCases)

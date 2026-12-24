@@ -94,6 +94,10 @@ def check(binary, home):
     assert catalog(source)["speed"] == "default"
     state.write_text(json.dumps(thread))
     assert not (home / "resume-options").exists() and json.loads(state.read_text()) == thread
+    (home / "active-writer").touch()
+    send(source, "This draft must not be sent", error="Codex is using this conversation")
+    assert json.loads(state.read_text()) == thread and not (home / "thread-start-attempted").exists()
+    (home / "active-writer").unlink()
     (home / "reject-turn").touch()
     send(source, "Retry overloaded")
     send(source, "Same thread")

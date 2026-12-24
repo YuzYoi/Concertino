@@ -1,107 +1,157 @@
 import ConcertinoCore
 import SwiftUI
 
-/// Catalogs are loaded only while this popover is open. A missing model
-/// remains visible until the user chooses a replacement or clears it.
-struct EnsembleModels: View {
+/// The composer edits the active Designer's client setting, the same value as
+/// the corresponding preferences row. There are at most two threads per run.
+struct EnsembleModelButton: View {
+    @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     @ObservedObject var coordinator: EnsembleStore
     let project: EnsembleProject?
-    @ViewState private var catalogs: [Agent: ReplyCatalog] = [:]
-    @ViewState private var failed = Set<Agent>()
-    @ViewState private var retry = 0
+    let agent: Agent
+    let session: Session?
+    var designWork = true
+    var composer = false
+    @ViewState private var showing = false
 
     var body: some View {
-        // Give both menus stable trailing edges while catalogs load or change.
-        VStack(spacing: 3) {
-            ForEach(Agent.allCases, id: \.self) { agent in
-                if agent != Agent.allCases.first { Divider() }
-                HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        AgentIcon(agent: agent, size: .inline)
-                        Text(verbatim: agent.name).fontWeight(.medium)
-                    }
-                    .frame(width: 110, alignment: .leading)
-                    modelPicker(agent)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                    effortPicker(agent)
-                        .frame(width: 88, alignment: .trailing)
-                }
-                .frame(height: 32)
-                .lineLimit(1)
-                .task(id: retry) { await load(agent) }
-                if let message = issue(for: agent) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(lang.text(message)).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if failed.contains(agent) {
-                            Button(lang.text("Retry")) { retry += 1 }.buttonStyle(.plain)
-                        }
-                    }
-                    .font(.callout)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.bottom, 5)
+        let selected = coordinator.rules.models?[agent]
+        let level = coordinator.rules.defaultEffort(for: agent)
+        let inherit = session?.isAntigravityDesktop == true && selected == nil
+        let recorded = selected == nil ? session.map {
+            ReplySummary(session: $0, recorded: nil, catalog: nil, selection: ReplySelection())
+        } : nil
+        let label = selected.map { ReplySummary.displayName($0.title) } ?? recorded?.model
+            ?? lang.text(inherit ? "Use session settings" : "Automatic")
+        let effort: String? = if let selected {
+            selected.effort.map(lang.replyEffort)
+        } else if inherit || !designWork || level == .inherited {
+            recorded?.effort.map(lang.replyEffort)
+        } else {
+            lang.text(level == .high ? "High" : "Max")
+        }
+        let title = agent.name + " · " + lang.text("Models & effort")
+        let details = [label, effort].compactMap { $0 }.joined(separator: " · ")
+        Button { showing.toggle() } label: {
+            ModelChoiceLabel(presented: showing, compact: composer) {
+                Text(verbatim: label).truncationMode(.middle)
+                if let effort {
+                    Text(verbatim: effort)
+                        .foregroundStyle(EffortTint(color: store.profileColor(for: agent)))
+                        .fixedSize()
                 }
             }
         }
-        .frame(width: 368)
-        .padding(.horizontal, 13).padding(.vertical, 7)
+        .buttonStyle(.plain)
+        .accessibilityLabel(title).accessibilityValue(details)
+        .help(title + "\n" + details)
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            EnsembleModels(coordinator: coordinator, project: project, agent: agent, session: session, designWork: designWork)
+        }
+        .onChange(of: agent) { showing = false }
+        .onChange(of: session?.id) { showing = false }
+        .onChange(of: project?.path) { showing = false }
+        .onChange(of: coordinator.phase.locked) { showing = false }
+    }
+}
+
+/// Read just the requested client's catalog. The reference for a new
+/// conversation identifies the project but must not supply the last model.
+private struct EnsembleModels: View {
+    @Environment(\.appLanguage) private var lang
+    @ObservedObject var coordinator: EnsembleStore
+    let project: EnsembleProject?
+    let agent: Agent
+    let session: Session?
+    let designWork: Bool
+    @ViewState private var catalog: ReplyCatalog?
+    @ViewState private var failed = false
+    @ViewState private var retry = 0
+
+    private var selected: EnsembleRules.ModelSetting? { coordinator.rules.models?[agent] }
+    private var inherit: Bool { session?.isAntigravityDesktop == true && selected == nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                AgentIcon(agent: agent, size: .inline)
+                Text(verbatim: agent.name).fontWeight(.medium)
+                Spacer(minLength: 4)
+                if failed {
+                    Button(lang.text("Retry")) { retry += 1 }.buttonStyle(.plain)
+                } else if catalog == nil {
+                    ProgressView().controlSize(.small)
+                }
+            }.frame(height: 22)
+            Grid(horizontalSpacing: 12, verticalSpacing: 3) {
+                GridRow {
+                    Text(lang.text("Model"))
+                    modelPicker.frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                GridRow {
+                    Text(lang.text("Reasoning effort"))
+                    effortPicker.frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }
+            .lineLimit(1)
+            Divider()
+            Text(lang.text(issue ?? (inherit ? "Existing Antigravity conversations keep their desktop model and effort."
+                : selected == nil && designWork ? "Automatic effort applies to Designer and Planner. Choose a model to set effort for all roles on this client."
+                : "Roles on the same client share one conversation and its model settings.")))
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(width: 312)
+        .padding(14)
         .disabled(coordinator.phase.locked)
+        .task(id: retry) {
+            guard let project, let source = session ?? project.reference(for: agent) else { failed = true; return }
+            failed = false
+            do {
+                let value = try await EnsembleDelivery().catalog(source, project.path)
+                if !Task.isCancelled { catalog = value }
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
+        }
     }
 
-    private func issue(for agent: Agent) -> String? {
-        if failed.contains(agent) || project?.reference(for: agent) == nil {
-            return "Couldn’t load models from the original client."
-        }
-        if let selected = coordinator.rules.models?[agent], let catalog = catalogs[agent],
-           (try? selected.options(in: catalog)) == nil {
+    private var issue: String? {
+        if failed { return "Couldn’t load models from the original client." }
+        if let selected, let catalog, (try? selected.options(in: catalog)) == nil {
             return "The selected model or effort is no longer available. Check Models & effort."
         }
         return nil
     }
 
-    private func load(_ agent: Agent) async {
-        guard let project, let reference = project.reference(for: agent), catalogs[agent] == nil else { return }
-        failed.remove(agent)
-        do {
-            let source = project.conversations(for: agent).first { $0.id == coordinator.selectedSession } ?? reference
-            let catalog = try await EnsembleDelivery().catalog(source, project.path)
-            if !Task.isCancelled { catalogs[agent] = catalog }
-        } catch {
-            if !Task.isCancelled { failed.insert(agent) }
-        }
-    }
-
-    @ViewBuilder private func modelPicker(_ agent: Agent) -> some View {
-        let options = catalogs[agent]?.models ?? []
-        let selected = coordinator.rules.models?[agent]
-        let name = selected.map { ReplySummary.displayName($0.title) } ?? lang.text("Client default")
-        if catalogs[agent] == nil, issue(for: agent) == nil, selected == nil {
-            ProgressView().controlSize(.small).padding(.trailing, 5)
-        } else {
-            let label = agent.name + " · " + lang.text("Model")
-            Menu {
-                Button(lang.text("Client default")) { coordinator.rules.select(nil, for: agent) }
-                if !options.isEmpty { Divider() }
-                ForEach(options) { model in
-                    Button {
-                        coordinator.rules.select(.init(model, preferred: selected?.effort), for: agent)
-                    } label: {
-                        let title = ReplySummary.displayName(model.title)
-                        if selected?.id == model.id { Label(title, systemImage: "checkmark") }
-                        else { Text(verbatim: title) }
-                    }
+    private var modelPicker: some View {
+        let options = catalog?.models ?? []
+        let automatic = lang.text(inherit ? "Use session settings" : "Automatic")
+        let name = selected.map { ReplySummary.displayName($0.title) } ?? automatic
+        let label = agent.name + " · " + lang.text("Model")
+        return Menu {
+            Button { coordinator.rules.select(nil, for: agent) } label: {
+                let title = lang.text(session?.isAntigravityDesktop == true ? "Use session settings" : "Automatic")
+                if selected == nil { Label(title, systemImage: "checkmark") }
+                else { Text(title) }
+            }
+            if !options.isEmpty { Divider() }
+            ForEach(options) { model in
+                Button {
+                    coordinator.rules.select(.init(model, preferred: selected?.effort), for: agent)
+                } label: {
+                    let title = ReplySummary.displayName(model.title)
+                    if selected?.id == model.id { Label(title, systemImage: "checkmark") }
+                    else { Text(verbatim: title) }
                 }
-            } label: { EnsembleMenuLabel(title: name) }
-            .ensembleMenu(label, value: name)
-            .help(label + " · " + name)
-            .disabled(options.isEmpty && selected == nil)
-        }
+            }
+        } label: { EnsembleMenuLabel(title: name) }
+        .ensembleMenu(label, value: name)
+        .help(label + " · " + name)
+        .disabled(options.isEmpty && selected == nil)
     }
 
-    @ViewBuilder private func effortPicker(_ agent: Agent) -> some View {
-        let selected = coordinator.rules.models?[agent]
-        let current = catalogs[agent]?.models.first { $0.id == selected?.id }
+    @ViewBuilder private var effortPicker: some View {
+        let current = catalog?.models.first { $0.id == selected?.id }
         let label = agent.name + " · " + lang.text("Reasoning effort")
         if let selected {
             if let current, !current.efforts.isEmpty {
@@ -122,10 +172,14 @@ struct EnsembleModels: View {
                 .ensembleMenu(label, value: title)
                 .help(label + " · " + title)
             } else {
-                Text(verbatim: current == nil ? selected.effort.map(lang.replyEffort) ?? "–" : "–")
+                Text(current == nil ? selected.effort.map(lang.replyEffort) ?? lang.text("Default") : lang.text("Unavailable"))
                     .foregroundStyle(.secondary).padding(.trailing, 19)
-                    .accessibilityLabel(label).accessibilityValue(lang.text("Unavailable"))
+                    .accessibilityLabel(label).frame(height: 26)
             }
+        } else if inherit || !designWork {
+            Text(lang.text(inherit ? "Use session settings" : "Client default"))
+                .foregroundStyle(.secondary).padding(.trailing, 19)
+                .accessibilityLabel(label).frame(height: 26)
         } else {
             let effort = coordinator.rules.defaultEffort(for: agent)
             let title = effort == .inherited ? lang.text("Default") : level(effort)
@@ -139,8 +193,7 @@ struct EnsembleModels: View {
                 }
             } label: { EnsembleMenuLabel(title: title) }
             .ensembleMenu(label + " · " + scope, value: title)
-            .help(agent == .antigravity ? lang.text("Existing Antigravity conversations keep their desktop model and effort.")
-                                        : label + " · " + scope)
+            .help(label + " · " + scope)
         }
     }
 

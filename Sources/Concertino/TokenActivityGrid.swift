@@ -200,9 +200,8 @@ private struct ActivityCalendar: View {
                 .accessibilityHidden(true)
             }
             .id(mode)
-            .transition(reduceMotion ? .identity : .opacity)
+            .transition(reduceMotion ? .identity : AppMotion.replacement)
         }
-        .animation(reduceMotion ? nil : AppMotion.page, value: mode)
     }
 
     private func pageButton(earlier: Bool) -> some View {
@@ -323,32 +322,44 @@ private struct ActivityCalendar: View {
 // even at peak usage, and keep pale or dark custom swatches legible.
 struct ActivityNotePalette {
     private let rgb: Color.Resolved
-    private let scale: Double
-    private let fade: Double
-    private let minimumWhite: Double
-    let selected: Color
+    private let peak: Double
+    private let faint: Double
+    private let focus: Double
+    var selected: Color { tone(focus) }
 
     init(tint: Color, environment: EnvironmentValues) {
         let dark = environment.colorScheme == .dark
         let highContrast = environment.colorSchemeContrast == .increased
         let rgb = tint.resolve(in: environment)
-        let limit = dark ? 0.56 : (highContrast ? 0.23 : 0.38)
         let luma = Double(rgb.chartLuminance)
-        let scale = min(1, sqrt(limit / max(0.001, luma)))
-        let focus = scale * (dark ? 0.82 : 0.68)
-        selected = Color(.sRGB, red: Double(rgb.red) * focus, green: Double(rgb.green) * focus,
-                         blue: Double(rgb.blue) * focus)
         self.rgb = rgb
-        self.scale = scale
-        // Leave room for hover even when the swatch itself is black.
-        minimumWhite = max(0.05, 0.22 - sqrt(max(0, luma)))
-        fade = highContrast ? 0.28 : (dark ? 0.36 : 0.52)
+        // Thin stems need contrast even for a pale custom accent. The lightest
+        // note has at least 3:1 against white. Reserve a separate hover tone.
+        if dark {
+            peak = min(0.56, max(highContrast ? 0.40 : 0.30, luma))
+            faint = peak + 0.21
+            focus = peak * 0.65
+        } else {
+            peak = min(highContrast ? 0.10 : 0.14, max(0.032, luma))
+            faint = peak + (highContrast ? 0.11 : 0.15)
+            focus = peak * 0.38
+        }
     }
 
     func color(intensity: Double) -> Color {
-        let white = minimumWhite + (1 - intensity) * fade
+        tone(faint + (peak - faint) * min(1, max(0, intensity)))
+    }
+
+    // Scale linear components together to preserve the hue. Only mix in
+    // white after one channel reaches its maximum (including neutral ink).
+    private func tone(_ target: Double) -> Color {
+        let brightest = max(rgb.linearRed, rgb.linearGreen, rgb.linearBlue)
+        let luma = Double(rgb.chartLuminance)
+        let scale = min(1 / max(0.001, Double(brightest)), target / max(0.001, luma))
+        let white = max(0, (target - luma * scale) / (1 - luma * scale))
         func channel(_ value: Float) -> Double { Double(value) * scale * (1 - white) + white }
-        return Color(.sRGB, red: channel(rgb.red), green: channel(rgb.green), blue: channel(rgb.blue))
+        return Color(.sRGBLinear, red: channel(rgb.linearRed), green: channel(rgb.linearGreen),
+                     blue: channel(rgb.linearBlue))
     }
 }
 

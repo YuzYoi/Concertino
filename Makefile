@@ -63,7 +63,7 @@ ci: test test-workflow
 	bash Tests/BundleChecks.sh "$(APP)" .build/PackageApp
 
 test-app-state: $(APP_CHECK_DIR)/ConcertinoAppChecks
-	cp -R Sources/Concertino/Marks Sources/Concertino/KaTeX Sources/Concertino/Localization/*.lproj $(APP_CHECK_DIR)/
+	cp -R Sources/Concertino/Marks Sources/Concertino/KaTeX Sources/Concertino/EnsembleApp Sources/Concertino/Localization/*.lproj $(APP_CHECK_DIR)/
 	$(APP_CHECK_DIR)/ConcertinoAppChecks
 
 $(APP_CHECK_DIR)/libConcertinoCore.a: $(wildcard Sources/ConcertinoCore/*.swift) $(wildcard Sources/CTOML/include/* Sources/CZstd/include/*) Makefile

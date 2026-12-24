@@ -19,6 +19,7 @@ import AppKit
     static func run() async throws {
         try capacity()
         try planning()
+        try await command()
         try await dispatch()
         try await safeguards()
     }
@@ -189,6 +190,127 @@ import AppKit
         }
     }
 
+    private static func command() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let bridge = EnsembleBridge(root: home)
+        let archive = EnsembleHistory(path: path, projectID: pid, root: home)
+        for client in Agent.allCases {
+            let peer: Agent = client == .codex ? .antigravity : .codex
+            let caller = EnsembleCommand.Identity(client: client, sessionID: session(client).id, path: path, project: pid)
+            let linked = session(peer).link.absoluteString
+            var rules = EnsembleRules()
+            rules[.designer] = client == .codex ? .antigravity : .codex
+            rules[.worker] = .followDesigner
+            rules[.qc] = .crossCheck
+            rules[.planner] = peer == .codex ? .codex : .antigravity
+            func input(_ verified: Bool = true) -> EnsembleCommand {
+                EnsembleCommand(identity: caller, goal: "Only this task", request: UUID(), verified: verified, created: Date())
+            }
+            let task = input()
+            let long = String(repeating: "Only some context. ", count: 25) + "Last word."
+            let plan = "- [Planner] Make a plan\n- [Worker after Planner] \(long)\n- [QC after Worker] Check the result"
+            let ticket = try bridge.start(task, plan: plan, rules: rules, balances: [:])
+            let handle = ticket.handle
+            let again = try bridge.start(task, plan: plan, rules: rules, balances: [:])
+            try expect(again.handle == handle && ticket.flow.designer == client && ticket.flow.stage == .confirming &&
+                       ticket.flow.steps.map(\.client) == [peer, client, peer], "Current chat stays Designer, with one immutable plan")
+            try expect((try? bridge.start(task, plan: "- [QC] Different", rules: rules, balances: [:])) == nil &&
+                       (try? bridge.start(input(), plan: "No roles", rules: rules, balances: [:])) == nil &&
+                       (try? bridge.progress(.init(request: task.request))) == nil, "Reject changes, no-op plans and invalid tokens")
+            let payload = try EnsembleMCP.result(ticket, handle: handle)["structuredContent"] as! [String: Any]
+            let cards = payload["cards"] as? [String: [String: String]]
+            let raw = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+            try expect(cards?["Worker"]?["task"] == long && !raw.contains(path) && !raw.contains(caller.sessionID)
+                       && !raw.contains(task.goal) && !raw.contains("caller_context") && !raw.contains("owner"),
+                       "Show the full task on demand, without unrelated private context")
+            var approvals = 0, reads = 0
+            var active = caller
+            var left: [Agent: EnsembleBudget] = [:]
+            var deliveries: [(UUID, String?, String, ReplyOptions)] = []
+            func access(_ allow: Bool?) -> EnsembleBridge.Access {
+                let approval: ((EnsembleBridge.Ticket, EnsembleCommand.Identity) throws -> Bool)?
+                if let allow { approval = { _, _ in approvals += 1; return allow } }
+                else { approval = nil }
+                return .init(identity: { active }, balances: { _ in left }, confirm: approval,
+                             options: { _, _, _, _ in reads += 1; return ReplyOptions(effort: "high") },
+                             deliver: { identity, prompt, target, id, settings in
+                    try expect(identity == caller, "The original conversation owns the peer")
+                    deliveries.append((id, target, prompt, settings))
+                    return deliveries.count == 1 ? .init(uri: nil, output: nil) : .init(uri: linked, output: "Peer result")
+                })
+            }
+            active = .init(client: client, sessionID: session(client).id, path: path, project: pid)
+            try expect((try? bridge.advance(handle, action: .next(.planner), access: access(true))) == nil,
+                       "Another chat cannot advance even when given the handle")
+            active = caller
+            let manual = try bridge.advance(handle, action: .next(.planner), access: access(nil))
+            try expect(manual.message.contains("/concertino confirm ") && manual.ticket.flow.stage == .confirming,
+                       "Without forms require a user command in the original session")
+            try expect((try? bridge.advance(handle, action: .next(.worker), access: access(true))) == nil &&
+                       approvals == 0 && deliveries.isEmpty, "Out-of-order actions never ask or send")
+            let pending = try bridge.advance(handle, action: .next(.planner), access: access(true))
+            try expect(pending.ticket.flow.steps[0].state == .running &&
+                       (try? bridge.advance(handle, action: .report(.planner, "Fake"), access: access(true))) == nil,
+                       "A local report cannot impersonate the peer")
+            let done = try bridge.advance(handle, action: .next(.planner), access: access(true))
+            try expect(approvals == 1 && reads == 1 && deliveries.count == 2 && deliveries[0].0 == deliveries[1].0 &&
+                       deliveries[1].1 == nil && deliveries[0].3 == deliveries[1].3 &&
+                       done.ticket.cards["Planner"]?["result"] == "Peer result", "Poll the same turn and update its card")
+            let local = try bridge.advance(handle, action: .next(.worker), access: access(true))
+            try expect(local.message.contains("Peer result") && deliveries.count == 2, "The Designer works in the calling chat")
+            _ = try bridge.advance(handle, action: .report(.worker, "Local work"), access: access(true))
+            let repeatReport = try bridge.advance(handle, action: .report(.worker, "Changed"), access: access(true))
+            try expect(repeatReport.output == "Local work", "A duplicate report never overwrites work")
+            let ready = try bridge.advance(handle, action: .next(.qc), access: access(true))
+            try expect(ready.ticket.flow.stage == .summarizing && deliveries.count == 3 && deliveries[2].1 == linked &&
+                       deliveries[2].0 != deliveries[1].0 && deliveries[2].2.contains("Local work") && approvals == 1,
+                       "Only one peer conversation for all roles. Forward only prerequisites")
+            let final = try bridge.advance(handle, action: .finish("Summary"), access: access(true))
+            _ = try bridge.advance(handle, action: .next(.qc), access: access(true))
+            let history = try archive.read()
+            try expect(final.ticket.flow.stage == .done && final.ticket.work == nil && final.ticket.summary == "Summary" &&
+                       history.first?.id == task.request && history.first?.results[.worker] == "Local work" &&
+                       history.first?.steps[.worker] == long && deliveries.count == 3, "Read results in one shared project record")
+            try expect(try EnsembleHistory(path: path, projectID: "different", root: home).read().isEmpty,
+                       "Never reuse a record for another project at the same path")
+            try archive.remove(task.request)
+            try expect(try archive.read().isEmpty, "Delete only the local record")
+            let forgotten = try bridge.progress(handle)
+            let replay = try bridge.start(task, plan: plan, rules: rules, balances: [:])
+            try expect(forgotten.flow.stage == .unavailable && forgotten.cards.isEmpty && forgotten.summary == nil &&
+                       forgotten.work == nil && replay.flow.stage == .unavailable && replay.handle == handle &&
+                       deliveries.count == 3, "Removing history clears progress without enabling replay")
+            let oldFile = bridge.directory.appendingPathComponent(handle.request.uuidString).appendingPathComponent("run.json")
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-86_500)], ofItemAtPath: oldFile.path)
+            let denied = try bridge.start(input(false), plan: plan, rules: rules, balances: [:])
+            try expect(!FileManager.default.fileExists(atPath: oldFile.path), "Headless runs also retire expired receipts")
+            let stopped = try bridge.advance(denied.handle, action: .next(.planner), access: access(false))
+            try expect(stopped.ticket.flow.stage == .stopped && deliveries.count == 3, "No fallback after refusal")
+            try archive.remove(denied.handle.request)
+            let relay = try bridge.start(input(false), plan: "- [Worker] Local task", rules: rules, balances: [:])
+            left = [client: .init(percent: 0), peer: .init(percent: 80)]
+            let moved = try bridge.advance(relay.handle, action: .next(.worker), access: access(true))
+            try expect(moved.ticket.flow.stage == .confirming && moved.ticket.flow.steps[0].client == peer &&
+                       moved.ticket.work?.confirmation != relay.work?.confirmation && deliveries.count == 3,
+                       "Exhaustion needs a new approval tied to the changed destination")
+            _ = try bridge.advance(relay.handle, action: .stop, access: access(true))
+            try archive.remove(relay.handle.request)
+            bridge.prune(now: Date().addingTimeInterval(86_500))
+            try expect((try? bridge.progress(relay.handle)) == nil, "Expired handles do not retain access to history")
+        }
+        for count in 1...4 {
+            for width: CGFloat in [378, 624, 840, 1240] {
+                let layout = EnsembleDiagram.Geometry(width: width, count: count)
+                for index in 0..<count {
+                    let edges = layout.edges(index)
+                    try expect(edges.inlet.length > 14 && edges.outlet.length > 14 &&
+                               abs(edges.inlet.length - edges.outlet.length) < 1, "Preserve the task lanes at every supported width")
+                }
+            }
+        }
+    }
+
     private static func dispatch() async throws {
         let suite = "EnsembleChecks." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -201,6 +323,18 @@ import AppKit
         try expect(EnsembleStore(defaults: defaults).rules[.composer] == .codex, "Restore preferences")
         let sessions = Agent.allCases.map(session)
         let project = EnsembleProject(Project(path: path, agents: Set(Agent.allCases), sessions: sessions))
+        let originalDesigner = project.reference(for: .codex)!
+        store.ensemble.chooseDesigner(.codex, session: originalDesigner)
+        store.ensemble.prefer(.antigravity, for: .worker)
+        store.ensemble.prefer(.codex, for: .designer)
+        try expect(store.ensemble.chosenDesigner == .codex && store.ensemble.selectedSession == originalDesigner.id,
+                   "Changing another role or pinning the same client preserves the Designer conversation")
+        store.ensemble.prefer(.antigravity, for: .designer)
+        try expect(store.ensemble.chosenDesigner == nil && store.ensemble.selectedSession == nil
+                   && store.ensemble.rules.assignments([:])[.designer] == .antigravity,
+                   "A new Designer client must not inherit the previous client's session")
+        store.ensemble.prefer(.automatic, for: .designer)
+        store.ensemble.prefer(.automatic, for: .worker)
         var rules = EnsembleRules()
         rules.effort = .inherited
         let model = ReplyCatalog.Model(id: "example", title: "Example", efforts: ["high", "low"], requiredEffort: "high")
@@ -218,6 +352,25 @@ import AppKit
                        "The saved client model and effort reach both new and resumed turns")
         }
         try expect(pinned.models[.antigravity] == nil, "A handoff must use the destination client's own model")
+        let peer = ReplyCatalog.Model(id: "peer", title: "Peer", efforts: ["medium"], requiredEffort: "medium")
+        let peerCatalog = ReplyCatalog(models: [peer], modes: [], currentModel: nil, currentEffort: nil)
+        var shared = restored
+        shared.select(.init(peer), for: .antigravity)
+        let choices = try EnsembleRequest(project: project, designer: sessions[0], rules: shared, budgets: [:],
+                                          goal: "Shared model per client", confirm: true)
+        models.catalog = { source, _ in source.agent == .codex ? catalog : peerCatalog }
+        for role in EnsembleRole.allCases {
+            for session in sessions {
+                let turn = try await choices.turn(role, agent: session.agent, prompt: "Check", resume: session, via: models)
+                let codex = session.agent == .codex
+                try expect(turn.target?.id == session.id && turn.options.model == (codex ? "example" : "peer")
+                           && turn.options.effort == (codex ? "low" : "medium"),
+                           "Changing roles must keep the client's own conversation and selected model/effort pair")
+            }
+        }
+        let original = try await pinned.turn(.designer, agent: .antigravity, prompt: "Check", resume: sessions[1], via: models)
+        try expect(original.options.model == nil && original.options.effort == nil,
+                   "Automatic mode preserves the settings of a resumed Antigravity Desktop thread")
         models.catalog = { _, _ in ReplyCatalog(models: [], modes: [], currentModel: nil, currentEffort: nil) }
         do {
             _ = try await pinned.turn(.worker, agent: .codex, prompt: "Check", via: models)
@@ -228,7 +381,9 @@ import AppKit
         let stub = Stub()
         var delivery = EnsembleDelivery()
         delivery.deliver = { try await stub.send($0) }
-        let desk = EnsembleStore(defaults: defaults, delivery: delivery)
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let desk = EnsembleStore(defaults: defaults, delivery: delivery, historyRoot: home)
         let allow = EnsembleStore.Access(refresh: {}, validate: { _, _ in [:] }, received: {})
         func wait() async throws {
             for _ in 0..<250 where desk.phase.running { try await Task.sleep(for: .milliseconds(8)) }
@@ -252,6 +407,11 @@ import AppKit
                    !sent[3].prompt.contains("Only for this run"), "Send only the requested prerequisite")
         try expect(!defaults.dictionaryRepresentation().values.contains { String(describing: $0).contains(request.goal) },
                    "Do not store the prompt in preferences")
+
+        for _ in 0..<250 where desk.historyRevision == 0 { try await Task.sleep(for: .milliseconds(8)) }
+        let recorded = try EnsembleHistory(project: project, root: home)?.read()
+        try expect(recorded?.first?.final == "Done" && recorded?.first?.flow.steps.count == 4,
+                   "Native runs keep tasks and results in the same archive as inline runs")
 
         let relayStub = Stub()
         delivery.deliver = { try await relayStub.send($0) }
@@ -387,6 +547,40 @@ import AppKit
         try expect(exhausted == turns.count && !parallel.phase.locked, "Two depleted clients must never start a turn")
 
         let rejected = Stub()
+        let occupied = try EnsembleRequest(project: project, designer: sessions[0], rules: rules,
+                                           budgets: [:], goal: "Keep this draft", confirm: true)
+        for reason in [CodexWorkflow.ReplyBlock.activeWriter, .runningTurn] {
+            let log = Stub()
+            delivery.deliver = { turn in
+                _ = try await log.send(turn)
+                throw reason
+            }
+            let blocked = EnsembleStore(defaults: defaults, delivery: delivery)
+            blocked.chooseProject(path)
+            blocked.chooseDesigner(.codex, session: sessions[0])
+            blocked.draft = occupied.goal
+            blocked.start(occupied, access: allow)
+            try await wait(blocked)
+            blocked.approve()
+            let attempts = await log.turns
+            try expect(blocked.phase == .notSent(reason) && !blocked.phase.locked &&
+                       blocked.draft == occupied.goal && blocked.selectedSession == sessions[0].id &&
+                       attempts.count == 1 && attempts.first?.target?.id == sessions[0].id,
+                       "A refused Designer must preserve the draft, without retrying or changing clients")
+        }
+        let later = Stub()
+        delivery.deliver = { turn in
+            let result = try await later.send(turn)
+            if await later.turns.count > 1 { throw CodexWorkflow.ReplyBlock.runningTurn }
+            return result
+        }
+        let partial = EnsembleStore(defaults: defaults, delivery: delivery)
+        partial.start(occupied, access: allow)
+        try await wait(partial)
+        partial.approve()
+        try await wait(partial)
+        try expect(partial.phase == .failed(CodexWorkflow.ReplyBlock.runningTurn.rawValue),
+                   "A refusal after planning cannot mark the whole run unsent")
         delivery.deliver = { turn in
             _ = try await rejected.send(turn)
             throw EnsembleIssue("Delivery unconfirmed")

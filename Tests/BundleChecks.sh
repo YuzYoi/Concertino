@@ -38,6 +38,7 @@ cmp Sources/CTOML/LICENSE "$resources/tomlc17-LICENSE.txt"
 cmp Sources/CZstd/LICENSE "$resources/zstd-LICENSE.txt"
 cmp Scripts/ConfigureSessionHooks.py "$resources/ConfigureSessionHooks.py"
 diff -r Sources/Concertino/Marks "$resources/Marks"
+diff -r Sources/Concertino/EnsembleApp "$resources/EnsembleApp"
 diff -r Sources/Concertino/KaTeX "$resources/KaTeX"
 for script in Sources/Concertino/Probe/*.{py,rb}; do
     cmp "$script" "$resources/Probe/${script##*/}"

@@ -125,6 +125,9 @@ struct ActivitySeries {
 /// Grid cells remain square. Scores use the same height as the grid but
 /// leave space for the outermost flags, even at a compact width.
 struct ActivityGridLayout {
+    private static let minimumPitch: CGFloat = 13.25
+    static let minimumYearWidth = CGFloat(TokenActivity.historyWeeks) * minimumPitch
+
     let weeks: Int
     let columns: Int
     let width: CGFloat
@@ -141,7 +144,7 @@ struct ActivityGridLayout {
         self.width = width.isFinite ? max(1, width) : 1
         self.style = style
         dailyNotes = style == .score && mode == .daily
-        let capacity = max(1, Int(min(CGFloat(TokenActivity.historyWeeks), self.width / 13.25)))
+        let capacity = max(1, Int(min(CGFloat(TokenActivity.historyWeeks), self.width / Self.minimumPitch)))
         weeks = dailyNotes ? max(1, capacity / 7) : capacity
         columns = dailyNotes ? weeks * 7 - min(6, max(0, futureDays)) : weeks
         pitch = self.width / (CGFloat(columns) + (style == .score ? 0.4 : -0.22))

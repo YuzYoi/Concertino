@@ -676,7 +676,7 @@ enum UsageChecks {
             return NSHostingView(rootView: view).fittingSize.height
         }
 
-        for width in [DesignTokens.profileTwoColumnBreakpoint, DesignTokens.profileMaxWidth] {
+        for width in [DesignTokens.profileTwoColumnBreakpoint, DesignTokens.contentMaxWidth] {
             let heights = [nil, 0, 25, 85, 100].map { height(width: width, used: $0) }
                 + [height(width: width, used: 3, early: true, weeklyOnly: true), height(width: width, used: 3, early: true)]
             try expect(heights[0] > 0 && Set(heights).count == 1,
@@ -746,84 +746,51 @@ enum UsageChecks {
                 }
                 try expect(Set(heights).count == 1, "Time range moved the next card at \(width) in \(lang): \(heights)")
             }
+            // One more app adds an expansion control but still shows six rows.
+            // Crossing that threshold used to push the whole stack down one row.
+            let limit = AppActivityPeriod.visibleAppCount
+            let apps = (0...limit).map { PersonalApp.mac("test.foreground.\($0)") }
+            let active = AppActivityDay(seconds: 36, switches: 1)
+            let day = AppActivityDay.key(now, calendar: .current)
+            for size in [CGSize(width: 582, height: 880), CGSize(width: 1080, height: 1080)] {
+                let layout = DetailLayout(viewport: size)
+                let heights = AppTimeRange.allCases.map { range in
+                    let enabled = Set(apps.prefix(range == .month ? limit + 1 : limit))
+                    let key = range == .hours ? ForegroundCounter.minute(now) - 1 : day
+                    let history = Dictionary(uniqueKeysWithValues: enabled.map { ($0, [key: active]) })
+                    let period = AppActivityPeriod(history, enabled: enabled, range: range, now: now)
+                    let view = VStack(spacing: layout.gap) {
+                        TimeDetails(period: period, today: today, range: .constant(range))
+                    }
+                    .environment(\.detailLayout, layout)
+                    .frame(width: size.width).modifier(AppEnvironment(store: store))
+                    return NSHostingView(rootView: view).fittingSize.height
+                }
+                try expect(Set(heights).count == 1, "The all-apps control changed the card height at \(size) in \(lang)")
+            }
         }
     }
 
-    @MainActor static func handoffLayout() throws {
-        @MainActor func height(_ width: CGFloat, name: String = "Concertino", status: String = "Connected",
-                               auto: Bool? = false, expanded: Bool = false) -> CGFloat {
-            let row = HandoffProjectRow(label: name, path: "/Projects/Concertino", status: status,
-                                        ready: status == "Connected", automatic: auto.map { .constant($0) },
-                                        expanded: expanded, open: {})
-                .environment(\.appLanguage, .english)
-                .frame(width: width)
-            return NSHostingView(rootView: row).fittingSize.height
-        }
+    @MainActor static func projectLayout() throws {
         for lang in AppLanguage.allCases {
-            func width(on: Bool) -> CGFloat {
-                let row = HandoffProjectRow(label: "Concertino", path: "/Projects/Concertino", status: "Connected",
-                                            ready: true, automatic: .constant(on), open: {})
+            func size(_ value: Bool, online: Bool = true) -> NSSize {
+                let row = ProjectReviewSwitch(enabled: .constant(value), available: online)
                     .environment(\.appLanguage, lang)
-                return NSHostingView(rootView: row).fittingSize.width
+                return NSHostingView(rootView: row).fittingSize
             }
-            try expect(lang.text("Auto") != lang.text("Manual") && width(on: true) == width(on: false),
-                       "Switching review mode changed the project column in \(lang)")
+            let off = size(false)
+            try expect(off == size(true) && off == size(true, online: false) && off.width < 278 && off.height <= 34,
+                       "Review toggle must stay aligned, including offline and in narrow layouts: \(lang) \(off)")
+            let glyph = NSHostingView(rootView: ProjectFolderGlyph()).fittingSize
+            try expect(glyph == NSSize(width: RailGlyph.side, height: RailGlyph.side) &&
+                       glyph == NSHostingView(rootView: ProjectFolderGlyph(open: true)).fittingSize,
+                       "Project folder outline moved on expansion")
         }
-        let single = height(480, name: "JP", auto: nil)
-        try expect(height(662, expanded: true) < single && height(210, expanded: true) == single &&
-                   height(310, name: "/Projects/Research and Planning/Concertino", expanded: true) == single,
-                   "Expanded projects should share a line with their status only when both fit")
-        try expect((32...42).contains(single) && height(310) == single && height(310, auto: true) == single,
-                   "The project and its status should stay on two aligned lines with or without Auto")
-        try expect(height(210) == single && height(310, name: "/Projects/Research and Planning/Concertino") == single,
-                   "Long paths and narrow cards should keep a stable project height")
-        try expect(height(210, status: "Codex · Hook trust verification required") > height(210),
-                   "Long status messages should wrap without clipping")
-        for lang in AppLanguage.allCases {
-            let row = HandoffProjectRow(label: "A very long project name that should wrap",
-                                        path: "/Projects/Review", status: lang.text("Hook trust verification required"),
-                                        ready: false, automatic: .constant(false), compact: true, open: {})
-                .environment(\.appLanguage, lang).frame(width: 300)
-            let measured = NSHostingView(rootView: row).fittingSize.height
-            try expect(measured + 2 * LiveLoopsCard.compactSpacing + 0.5 + LiveLoopsCard.compactRowHeight <= OverviewDisclosure.previewHeight,
-                       "The project and handoff do not fit in the paired preview for \(lang)")
-            for width in [240.0, 300.0, 412.0] {
-                func preview(route: Bool) -> CGFloat {
-                    let item = HandoffProjectRow(label: "A long connected project with a descriptive name",
-                        path: "/Projects/Review", status: lang.text("Connected"), ready: true, automatic: .constant(true),
-                        compact: !route, showRoute: route, open: {})
-                        .environment(\.appLanguage, lang).frame(width: width)
-                    return NSHostingView(rootView: item).fittingSize.height
-                }
-                try expect(preview(route: true) <= OverviewDisclosure.previewHeight &&
-                           2 * preview(route: false) + 4 <= OverviewDisclosure.previewHeight,
-                           "A single connection or two compact projects must fit at \(width) in \(lang)")
-            }
-        }
+        let columns = [260, 405, 560, 748, 1290, 2400].map { UsageOverview.projectColumns(in: CGFloat($0)) }
+        try expect(columns == [1, 2, 3, 4, 4, 4], "Overview must fit the pane and cap the project grid: \(columns)")
     }
 
     static func dashboardStates() throws {
-        let first = Project(path: "/first", agents: [.codex], sessions: [])
-        let shared = Project(path: "/shared", agents: [.codex, .antigravity], sessions: [])
-        func setup(_ connection: DesktopProjectConnection?, _ link: ProjectLinkStatus? = nil) -> HandoffSetup {
-            var connections: [String: DesktopProjectConnection] = [first.path: .missing, "/removed": .connected("old")]
-            connections[shared.path] = connection
-            var links: [String: ProjectLinkStatus] = ["/removed": .connected]
-            links[shared.path] = link
-            return HandoffSetup(projects: [first, shared], connections: connections, links: links)
-        }
-        try expect(setup(nil) == .checking && setup(.missing) == .needsSharedFolder,
-                   "Removed projects and folders without the other agent cannot be handoff targets")
-        try expect(setup(.available("project")) == .project(path: shared.path, reason: "Connect a project"),
-                   "The connection action must open the eligible project")
-        try expect(setup(.connected("project"), .hookIssue(.needsTrust)) ==
-                   .project(path: shared.path, reason: "Trust required", agent: .codex),
-                   "A project awaiting hook approval must explain which agent needs trust")
-        try expect(setup(.offline("project"), .connected) ==
-                   .project(path: shared.path, reason: "Offline", agent: .antigravity),
-                   "Old MCP state cannot mask a disconnected desktop project")
-        try expect(setup(.connected("project"), .connected) == .ready, "A fully connected project should be usable")
-
         let measured = VPSRouteReading(name: "one", kind: "AnyTLS", port: 9443, downloads: [], uploads: [9], attempts: 4)
         let failed = VPSRouteReading(name: "two", kind: "VLESS", port: 443, downloads: [], uploads: [], attempts: 4)
         var run = VPSSample(id: Date(), pingLoss: 100, tcpMilliseconds: [], downloadMbps: nil, uploadMbps: nil,
@@ -1116,7 +1083,7 @@ enum UsageChecks {
         var environment = EnvironmentValues()
         for scheme in [ColorScheme.light, .dark] {
             environment.colorScheme = scheme
-            for swatch in [Color.black, .white, .yellow, .purple, AppPalette.cobalt] {
+            for swatch in [Color.black, .white, .yellow, .purple, AppPalette.cobalt, Color(profileRGB: 0x76D6FF)] {
                 let palette = ActivityNotePalette(tint: swatch.chartTint(in: environment), environment: environment)
                 let tones = [0.0, 0.5, 1.0].map { palette.color(intensity: $0) } + [palette.selected]
                 let lightness = tones.map { $0.resolve(in: environment).chartLuminance }
@@ -1124,6 +1091,8 @@ enum UsageChecks {
                            "Busier notes should be darker, with a distinct darkest tone for hover")
                 try expect(scheme == .light || lightness.last! > 0.15,
                            "Selected notes should remain visible against the dark canvas")
+                try expect(scheme == .dark || 1.05 / (lightness[0] + 0.05) >= 3,
+                           "Thin note stems need contrast against white even with a pale accent")
             }
         }
         environment.colorScheme = .dark
@@ -1155,13 +1124,21 @@ enum UsageChecks {
                    "Reply labels must keep their own agent color after editing combined activity")
         for scheme in [ColorScheme.dark, .light] {
             environment.colorScheme = scheme
-            for rgb in [0x000000, 0xFFFFFF, 0x018673, 0x6266CE, 0xFCE729, codex.rgb, antigravity.rgb] {
+            for rgb in [0x000000, 0xFFFFFF, 0x018673, 0x6266CE, 0xFCE729, 0x77D7FF, 0x1379E8, codex.rgb, antigravity.rgb] {
                 let tint = Color(profileRGB: rgb)
                 let label = EffortTint(color: tint).resolve(in: environment)
                 let level = label.resolve(in: environment).chartLuminance
-                try expect(scheme == .dark ? level >= 0.389 : level <= 0.141,
+                try expect(scheme == .dark ? level >= 0.239 : level <= 0.241,
                            "A custom accent must remain legible as an effort label")
-                if (scheme == .light && rgb == 0) || (scheme == .dark && rgb == 0xFFFFFF) {
+                let original = tint.resolve(in: environment).chartLuminance
+                let background = MessageBubbleTint(color: tint).resolve(in: environment)
+                if original > 0.012 && original < 0.93 {
+                    try expect(background == tint.opacity(scheme == .light ? 0.095 : 0.16),
+                               "Bubbles use the saved hue at low opacity, independently of effort label contrast")
+                }
+                try expect(background.resolve(in: environment).opacity > 0 && background.resolve(in: environment).opacity <= 0.17,
+                           "Even black and white custom accents need subtle, visible outgoing bubbles")
+                if scheme == .light ? original <= 0.24 : original >= 0.24 {
                     try expect(label == tint, "An already legible effort must retain the original color")
                 }
                 let badge = SidebarFooter.UpdateBadge(tint: tint) {}

@@ -127,6 +127,11 @@ enum ActivitySeriesChecks {
         try expect(ActivitySeries(activity.recentWeeks(2), mode: .weekly).samples[0].coverage == .loading,
                    "A loading range should not be mistaken for a completed week")
 
+        let minimumYear = ActivityGridLayout.minimumYearWidth
+        try expect(ActivityGridLayout(width: minimumYear - 0.5).weeks == TokenActivity.historyWeeks - 1 &&
+                   ActivityGridLayout(width: minimumYear).weeks == TokenActivity.historyWeeks &&
+                   ActivityGridLayout(width: minimumYear, style: .score, mode: .cumulative).weeks == TokenActivity.historyWeeks,
+                   "Putting totals beside the activity chart must leave room for the full year")
         let full = ActivityGridLayout(width: 1042)
         try expect(full.weeks == 52 && full.side > 15 && full.gap > 3,
                    "On wide screens cells and gutters should grow together")

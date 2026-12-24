@@ -382,8 +382,8 @@ struct ForegroundCounter {
 final class AppActivityMonitor: ObservableObject {
     private let defaults: UserDefaults
     private let frontmost: () -> (identifier: String?, regular: Bool)
-    private static let key = "personalAppActivity.v1"
-    private static let minutesKey = "personalAppMinutes.v1"
+    nonisolated private static let key = "personalAppActivity.v1"
+    nonisolated private static let minutesKey = "personalAppMinutes.v1"
     private var observers: [AnyCancellable] = []
     private var selection = ForegroundSelection()
     // Live display metadata is never stored in the usage history.
@@ -405,6 +405,18 @@ final class AppActivityMonitor: ObservableObject {
     }) {
         self.defaults = defaults
         self.frontmost = frontmost
+        history = Self.recorded(in: defaults)
+        recent = Self.recorded(in: defaults, minutes: true)
+        counter.history = history
+        counter.recent = recent
+        publish(at: Date())
+    }
+
+    // Read the same validated records from a headless query. No tracker
+    // or frontmost-application observer is started by a read.
+    nonisolated static func recorded(in defaults: UserDefaults, minutes: Bool = false) -> ForegroundCounter.History {
+        let key = minutes ? Self.minutesKey : Self.key
+        let maxSeconds: TimeInterval = minutes ? 60.001 : 48 * 3600
         func load(_ key: String, maxSeconds: TimeInterval) -> ForegroundCounter.History {
             guard let data = defaults.data(forKey: key),
                   let saved = try? JSONDecoder().decode(ForegroundCounter.History.self, from: data) else { return [:] }
@@ -417,18 +429,11 @@ final class AppActivityMonitor: ObservableObject {
             }
         }
         // Allow for long local days and changes of time zone.
-        func combined(_ key: String, maxSeconds: TimeInterval) -> ForegroundCounter.History {
-            var result = load(key, maxSeconds: maxSeconds)
-            for (app, data) in load(key + ".mac", maxSeconds: maxSeconds) where app.additional {
-                result[app] = data
-            }
-            return result
+        var result = load(key, maxSeconds: maxSeconds)
+        for (app, data) in load(key + ".mac", maxSeconds: maxSeconds) where app.additional {
+            result[app] = data
         }
-        history = combined(Self.key, maxSeconds: 48 * 3600)
-        recent = combined(Self.minutesKey, maxSeconds: 60.001)
-        counter.history = history
-        counter.recent = recent
-        publish(at: Date())
+        return result
     }
 
     func label(for app: PersonalApp, installedAt installed: URL?) -> (name: String, url: URL?) {
