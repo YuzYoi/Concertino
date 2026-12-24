@@ -1,0 +1,4 @@
+interface:
+  display_name: "Concertino"
+  short_description: "Coordinate Codex and Antigravity in this chat"
+  default_prompt: "Use $concertino to plan and coordinate this task in the current conversation."
