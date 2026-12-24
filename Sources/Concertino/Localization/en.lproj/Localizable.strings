@@ -403,11 +403,9 @@
 "Test this server" = "Test this server";
 "History" = "History";
 "Recent tests" = "Recent tests";
-"Two-way handoff configured" = "Two-way handoff enabled";
 "Codex to CLI only" = "Codex to CLI only";
 "Turn in progress" = "Turn in progress";
 "Session source unverified" = "Session source unverified";
-"Either agent can continue the linked chat on request. Approval may still be required." = "Either agent can continue the linked conversation. Some actions may require approval.";
 "Only Codex can continue this Antigravity CLI chat. It does not open in the desktop app." = "Only Codex can continue this Antigravity CLI conversation. It can’t be opened in the desktop app.";
 "Retry with the original request_id to avoid sending the prompt twice." = "Retry with the original request_id to avoid sending the prompt twice.";
 "Refresh after Antigravity syncs the session source." = "Refresh after Antigravity syncs the session source.";
@@ -1529,6 +1527,12 @@
 "Confirm to share the listed tasks and required results. Assigned clients use quota." = "Confirm to share the listed tasks and required results. Assigned clients use quota.";
 "Codex conversation in use" = "Codex conversation in use";
 "Codex has this conversation open. The blocked message was not sent. Check completed tasks before continuing in Codex." = "Codex has this conversation open. The blocked message was not sent. Check completed tasks before continuing in Codex.";
+"WhatsNew.ClientPalette.title" = "Consistent client colors";
+"WhatsNew.ClientPalette.detail" = "Charts, Ensemble and chat bubbles now use the colors you choose for Codex and Antigravity.";
+"WhatsNew.ActivityNotes.title" = "Cleaner activity charts";
+"WhatsNew.ActivityNotes.detail" = "Notes no longer have a dark outline. Overview uses monochrome headings and regular-weight token totals.";
+"WhatsNew.LinkedList.title" = "Compact linked sessions";
+"WhatsNew.LinkedList.detail" = "The list resizes to fit and hides the status line for connected sessions. Connection issues, retries and CLI limits stay visible.";
 "WhatsNew.EnsembleContinuity.title" = "Keep Ensemble in one Codex chat";
 "WhatsNew.EnsembleContinuity.detail" = "Concertino keeps its Codex connection open while you review the plan and the other client works. If the conversation is busy, you can see what was sent.";
 "WhatsNew.EnsembleConsent.title" = "Know where to confirm";

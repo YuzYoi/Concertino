@@ -65,10 +65,11 @@ enum SessionContinuation: Equatable {
         self = issue ?? .differentProject
     }
 
-    var title: String {
+    /// A working Desktop link is already represented by the linked session row.
+    var title: String? {
         switch self {
         case .readingOnly: "Navigation only"
-        case .desktop: "Two-way handoff configured"
+        case .desktop: nil
         case .cli: "Codex to CLI only"
         case .busy: "Turn in progress"
         case .syncing: "Syncing"
@@ -93,7 +94,6 @@ enum SessionContinuation: Equatable {
 
     var detail: String? {
         switch self {
-        case .desktop: "Either agent can continue the linked chat on request. Approval may still be required."
         case .cli: "Only Codex can continue this Antigravity CLI chat. It does not open in the desktop app."
         case .retry: "Retry with the original request_id to avoid sending the prompt twice."
         case .sourceUnknown: "Refresh after Antigravity syncs the session source."
@@ -111,15 +111,13 @@ struct SessionContinuationLabel: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     @ViewState private var diagnosing = false
-    let pair: IndexedSessionPair
+    let status: SessionContinuation
+    let title: String
 
     var body: some View {
-        let status = SessionContinuation(pair: pair, connections: store.desktopConnections,
-                                         links: store.projectLinks, turns: store.agentLoops)
-        let title = lang.text(status.title)
         Group {
-            if status == .desktop || status == .cli {
-                Label(title, systemImage: status == .desktop ? "arrow.left.arrow.right" : "arrow.right")
+            if status == .cli {
+                Label(title, systemImage: "arrow.right")
                     .foregroundStyle(.secondary)
                     .help(lang.text(status.detail ?? ""))
                     .accessibilityHint(lang.text(status.detail ?? ""))
@@ -134,7 +132,7 @@ struct SessionContinuationLabel: View {
                 .buttonStyle(.plain)
                 .accessibilityHint(lang.text("Connection details"))
                 .popover(isPresented: $diagnosing) {
-                    diagnostics(status, detail: detail)
+                    diagnostics(detail: detail)
                 }
             } else {
                 SummaryLabel(text: title)
@@ -143,9 +141,9 @@ struct SessionContinuationLabel: View {
         .font(.callout)
     }
 
-    private func diagnostics(_ status: SessionContinuation, detail: String) -> some View {
+    private func diagnostics(detail: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(lang.text(status.title)).font(AppTypography.sectionTitle)
+            Text(title).font(AppTypography.sectionTitle)
             Text(lang.text(detail)).fixedSize(horizontal: false, vertical: true)
             if case .retry(let requestID) = status {
                 Text(verbatim: requestID).font(.caption.monospaced()).textSelection(.enabled)

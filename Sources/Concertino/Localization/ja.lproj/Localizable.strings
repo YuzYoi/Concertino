@@ -403,11 +403,9 @@
 "Test this server" = "個別測定";
 "History" = "履歴";
 "Recent tests" = "最近の測定結果";
-"Two-way handoff configured" = "双方向の引き継ぎが有効です";
 "Codex to CLI only" = "Codex から CLI への引き継ぎのみ";
 "Turn in progress" = "応答中";
 "Session source unverified" = "セッションの作成元が未確認です";
-"Either agent can continue the linked chat on request. Approval may still be required." = "どちらのエージェントからもリンクした会話を続けられます。操作によっては承認が必要です。";
 "Only Codex can continue this Antigravity CLI chat. It does not open in the desktop app." = "この Antigravity CLI の会話は Codex からのみ再開できます。デスクトップアプリでは開けません。";
 "Retry with the original request_id to avoid sending the prompt twice." = "二重送信を防ぐため、元の request_id で再試行してください。";
 "Refresh after Antigravity syncs the session source." = "Antigravity が作成元を同期した後に更新してください。";
@@ -1529,6 +1527,12 @@
 "Confirm to share the listed tasks and required results. Assigned clients use quota." = "確認すると、表示中のタスクと必要な結果だけを共有し、担当アプリの利用枠を消費します。";
 "Codex conversation in use" = "Codex の会話は使用中です";
 "Codex has this conversation open. The blocked message was not sent. Check completed tasks before continuing in Codex." = "Codex がこの会話を使用中のため、該当のメッセージは未送信です。完了済みのタスクを確認してから Codex で続けてください。";
+"WhatsNew.ClientPalette.title" = "アプリごとの色を統一";
+"WhatsNew.ClientPalette.detail" = "Codex と Antigravity に設定した色が、使用量グラフ、アンサンブル、自分のメッセージの吹き出しに反映されます。";
+"WhatsNew.ActivityNotes.title" = "使用量グラフを見やすく";
+"WhatsNew.ActivityNotes.detail" = "音符の暗い縁取りをなくしました。概要の見出しアイコンを単色に統一し、トークン合計は通常の太さで表示します。";
+"WhatsNew.LinkedList.title" = "関連セッションをコンパクトに";
+"WhatsNew.LinkedList.detail" = "接続済みの表示を省き、一覧の高さを内容に合わせました。接続エラーや再試行、CLI の制限は引き続き表示します。";
 "WhatsNew.EnsembleContinuity.title" = "協奏で同じ Codex の会話を使用";
 "WhatsNew.EnsembleContinuity.detail" = "分担の確認中やもう一方のアプリの作業中も Codex との接続を保ちます。会話が使用中の場合は完了済みのタスクを確認できます。";
 "WhatsNew.EnsembleConsent.title" = "分担の確認方法がわかりやすく";

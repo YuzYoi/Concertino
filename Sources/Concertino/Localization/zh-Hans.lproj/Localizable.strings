@@ -403,11 +403,9 @@
 "Test this server" = "仅测此台";
 "History" = "历史";
 "Recent tests" = "最近测速";
-"Two-way handoff configured" = "已启用双向交接";
 "Codex to CLI only" = "仅限从 Codex 转交给 CLI";
 "Turn in progress" = "正在回复";
 "Session source unverified" = "会话来源待确认";
-"Either agent can continue the linked chat on request. Approval may still be required." = "两个智能体都可以继续关联的会话。部分操作需要批准。";
 "Only Codex can continue this Antigravity CLI chat. It does not open in the desktop app." = "此 Antigravity CLI 会话只能从 Codex 继续，无法在桌面应用中打开。";
 "Retry with the original request_id to avoid sending the prompt twice." = "使用原来的 request_id 重试，避免重复发送。";
 "Refresh after Antigravity syncs the session source." = "等 Antigravity 同步会话来源后刷新。";
@@ -1529,6 +1527,12 @@
 "Confirm to share the listed tasks and required results. Assigned clients use quota." = "确认后仅共享列出的任务和必要的结果，并使用相应客户端的额度。";
 "Codex conversation in use" = "Codex 会话占用中";
 "Codex has this conversation open. The blocked message was not sent. Check completed tasks before continuing in Codex." = "Codex 正在使用这个会话，受阻的消息未发出。请先核对已完成的任务，再到 Codex 继续。";
+"WhatsNew.ClientPalette.title" = "统一客户端配色";
+"WhatsNew.ClientPalette.detail" = "用量图表、协奏和你的消息气泡都沿用你为 Codex 和 Antigravity 选择的颜色。";
+"WhatsNew.ActivityNotes.title" = "更清晰的用量图表";
+"WhatsNew.ActivityNotes.detail" = "五线谱音符去掉了深色描边。总览的标题图标统一为单色，Token 总量改用常规字重。";
+"WhatsNew.LinkedList.title" = "精简关联会话列表";
+"WhatsNew.LinkedList.detail" = "连接正常时不再重复提示，浮窗随内容调整高度。连接异常、待重试和 CLI 单向限制仍会显示。";
 "WhatsNew.EnsembleContinuity.title" = "协奏沿用同一条 Codex 会话";
 "WhatsNew.EnsembleContinuity.detail" = "等待你确认分工或另一端返回结果时，Concertino 会保持与 Codex 的连接。会话被占用时，可以查看哪些任务已完成。";
 "WhatsNew.EnsembleConsent.title" = "明确分工确认方式";

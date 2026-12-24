@@ -806,6 +806,10 @@ import SwiftUI
                                        links: [path: link], turns: turns)
         }
         try expect(status() == .desktop && other.clientName == "Antigravity Desktop", "Missing two-way desktop handoff")
+        try expect(status().title == nil && status().detail == nil,
+                   "A ready desktop pair should not repeat its connection status in the linked list")
+        try expect(status(.waitingForClients).title != nil && status(desktop: .offline(project)).detail != nil,
+                   "Removing the ready label must keep connection diagnostics visible")
         try expect(status(.hookIssue(.needsTrust)) == .client(path, .hookIssue(.needsTrust))
                    && status(.waitingForClients) == .client(path, .waitingForClients)
                    && status(.otherBuild(.antigravity)) == .client(path, .otherBuild(.antigravity)),
@@ -818,11 +822,13 @@ import SwiftUI
                                    targetURI: codex.link.absoluteString, projectPath: path, promptPreview: nil,
                                    model: nil, error: nil, startedAt: .now, updatedAt: .now)
         try expect(status(turns: [turn]) == .retry("request"), "Unknown delivery must not suggest a new send")
+        try expect(status(turns: [turn]).title != nil, "A pending retry must remain visible")
         other.antigravityOrigin = nil
         try expect(status() == .sourceUnknown && other.desktopDestination(in: .english) == nil, "An unresolved surface was treated as Desktop")
         other.antigravityOrigin = .cli
         try expect(status(desktop: .missing) == .cli && other.originalLink == nil && !other.canLink,
                    "A CLI-only target was advertised as a two-way desktop pairing")
+        try expect(status(desktop: .missing).title != nil, "The CLI direction limit must remain visible")
         var cli = codex
         cli.isCodexCLI = true
         try expect(cli.clientName == "Codex CLI" && !cli.canLink, "Codex CLI identity was hidden")

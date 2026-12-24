@@ -155,28 +155,43 @@ struct SessionToolbar: View {
                     }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 26))
                 }
             }
-            DetailScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(pairs, id: \.id) { pair in
-                        HStack(spacing: 8) {
-                            if let other = session.agent == .codex ? pair.antigravity : pair.codex {
-                                Button {
-                                    showingLinks = false
-                                    store.showLinked(other, from: session)
-                                } label: { SessionRow(session: other, compact: true) }.buttonStyle(DetailRowStyle())
-                            } else {
-                                let codex = session.agent == .antigravity
-                                UnavailableLinkedSession(id: codex ? pair.codexID : pair.antigravityID,
-                                                         agent: codex ? .codex : .antigravity)
-                            }
-                            UnlinkSessionButton { store.unlink(pair.id) }
-                        }.contextMenu { Button(lang.text("Unlink session")) { store.unlink(pair.id) } }
-                        if pair.codex != nil && pair.antigravity != nil {
-                            SessionContinuationLabel(pair: pair).padding(.leading, 10)
-                        }
+            let links = pairs
+            ViewThatFits(in: .vertical) {
+                if links.count <= 8 {
+                    linkedRows(links).fixedSize(horizontal: false, vertical: true)
+                }
+                DetailScrollView { linkedRows(links) }.frame(height: 310)
+            }
+            .frame(maxHeight: 310, alignment: .top)
+            .fixedSize(horizontal: false, vertical: true)
+        }.padding(14).frame(width: 360)
+    }
+
+    private func linkedRows(_ pairs: [IndexedSessionPair]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(pairs, id: \.id) { pair in
+                HStack(spacing: 8) {
+                    if let other = session.agent == .codex ? pair.antigravity : pair.codex {
+                        Button {
+                            showingLinks = false
+                            store.showLinked(other, from: session)
+                        } label: { SessionRow(session: other, compact: true) }.buttonStyle(DetailRowStyle())
+                    } else {
+                        let codex = session.agent == .antigravity
+                        UnavailableLinkedSession(id: codex ? pair.codexID : pair.antigravityID,
+                                                 agent: codex ? .codex : .antigravity)
+                    }
+                    UnlinkSessionButton { store.unlink(pair.id) }
+                }.contextMenu { Button(lang.text("Unlink session")) { store.unlink(pair.id) } }
+                if pair.codex != nil && pair.antigravity != nil {
+                    let status = SessionContinuation(pair: pair, connections: store.desktopConnections,
+                                                     links: store.projectLinks, turns: store.agentLoops)
+                    if let key = status.title {
+                        SessionContinuationLabel(status: status, title: lang.text(key))
+                            .padding(.leading, 10)
                     }
                 }
-            }.frame(height: min(310, CGFloat(pairs.count) * 88))
-        }.padding(14).frame(width: 360)
+            }
+        }
     }
 }
