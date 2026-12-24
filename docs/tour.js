@@ -8,7 +8,7 @@ const locale = ['zh', 'ja', 'en'].includes(requested) ? requested : (['zh', 'ja'
 const tr = (en, cn, ja) => ({ en, zh: cn, ja })[locale]
 
 document.documentElement.lang = tr('en', 'zh-Hans', 'ja')
-document.title = tr('Concertino — A native Mac workspace for AI agents', 'Concertino — 在 Mac 上管理 AI 编程会话', 'Concertino — Mac で AI コーディングの会話を管理')
+document.title = tr('Concertino — Codex and Antigravity on Mac', 'Concertino — 在 Mac 上使用 Codex 和 Antigravity', 'Concertino — Mac で Codex と Antigravity を連携')
 if (locale !== 'en') {
   all('[data-' + locale + ']').forEach(el => { el.textContent = el.dataset[locale] })
   all('[data-' + locale + '-label]').forEach(el => el.setAttribute('aria-label', el.dataset[locale + 'Label']))
@@ -119,11 +119,11 @@ const chats = [
 ]
 const quotas = [
   { agent: 'Codex', windows: [
-    { weekly: true, percent: 64, minutes: 4 * 1440 + 8 * 60, speed: 11.4 }
+    { weekly: true, percent: 31, minutes: 4 * 1440 + 3 * 60, speed: 11.4 }
   ] },
   { agent: 'Antigravity', windows: [
-    { weekly: false, percent: 73, minutes: 4 * 60 + 36, speed: 8.6 },
-    { weekly: true, percent: 57, minutes: 2 * 1440 + 7 * 60, speed: 14.3 }
+    { weekly: false, percent: 92, minutes: 148, speed: 8.6 },
+    { weekly: true, percent: 63, minutes: 2 * 1440 + 5 * 60 + 15, speed: 14.3 }
   ] }
 ]
 

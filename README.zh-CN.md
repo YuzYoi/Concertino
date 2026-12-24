@@ -4,40 +4,39 @@
 
 <h1 align="center">Concertino</h1>
 
-<p align="center">在 Mac 上管理项目记忆、任务接力和智能体用量。</p>
+<p align="center">在 Mac 上，让 Codex 和 Antigravity 一起做项目。</p>
 
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong> · <a href="README.ja.md">日本語</a></p>
 
 <p align="center">
   <a href="https://yuzyoi.github.io/Concertino/?lang=zh">官网</a> ·
   <a href="https://yuzyoi.github.io/Concertino/?lang=zh#product">在线体验</a> ·
-  <a href="https://github.com/YuzYoi/Concertino/releases/download/0.1.0/Concertino-0.1.0-arm64.dmg"><strong>下载 Mac 版</strong></a>
+  <a href="https://github.com/YuzYoi/Concertino/releases/download/0.2.0/Concertino-0.2.0-arm64.dmg"><strong>下载 Mac 版</strong></a>
 </p>
 
-[![Mac 上的 Concertino 总览，显示智能体的额度、接力记录和项目](docs/assets/overview.webp)](https://yuzyoi.github.io/Concertino/?lang=zh#product)
+[![总览中的两端额度、项目与用量曲线](docs/assets/zh/overview.webp)](https://yuzyoi.github.io/Concertino/?lang=zh#product)
 
 ## 为什么做 Concertino？
 
-上周你让 Codex 修了一个问题，又请 Antigravity 复核。今天还记得文件名，却忘了当时为什么这样改。该去哪段对话里找？
+下载离线地图时突然断网，旧地图还能用吗？把问题交给「**协奏**」，可以让 Codex 实现更新流程，Antigravity 检查中断后能否恢复。最后，Designer 把结果带回你发问的那段对话。
 
-Concertino 按项目整理智能体的对话，目前支持 Codex 和 Antigravity。搜文件名，回到当时的回复，再把下一步交给合适的助手。Concertino 是一款原生 macOS 应用，采用 Swift、SwiftUI 和 AppKit 开发。
+点开项目就能开始协奏，点会话则接着上次聊。只用一个客户端时，也能搜索本机历史、查 Git 改动和看剩余额度。
 
 ## 快速上手
 
-1. [下载 DMG](https://github.com/YuzYoi/Concertino/releases/download/0.1.0/Concertino-0.1.0-arm64.dmg)，将 **Concertino** 拖入「应用程序」后打开。支持搭载 Apple 芯片、运行 macOS 14 或更高版本的 Mac。
+1. [下载 DMG](https://github.com/YuzYoi/Concertino/releases/download/0.2.0/Concertino-0.2.0-arm64.dmg)，将 **Concertino** 拖入「应用程序」后打开。支持搭载 Apple 芯片、运行 macOS 14 或更高版本的 Mac。公开版采用临时签名（ad hoc），未经 Apple 公证。
 2. 点击菜单栏里的音符查看剩余额度，点「打开」浏览项目。
-3. 在「设置 → 数据来源」选择需要的智能体。需要接力时，在两个客户端打开同一文件夹，再到「设置 → 通用 → Concertino MCP」完成配置。
+3. 在「**设置 → 数据来源**」选一个或两个客户端。要试用协奏，请在两端打开同一个项目文件夹，按下方说明完成配置。
 
 ## 主要功能
 
-- **聚焦搜索**。在本地问答里搜一句话或一个文件路径，点开结果就能回到原文。
-- **项目记忆**。记下决定、解决办法和下一步，每条笔记都能找到当时的讨论。
-- **跨助手接力**。请另一位助手独立复核。选好要带上的笔记，先看草稿再决定是否发送。
-- **菜单栏和用量**。随时看剩余额度和重置时间，按项目、会话或模型查看本机记录的 token。
-- **周报**。从一条成果追溯到提问、回复、独立复核和已关联的 Git 提交。
-- **可选的网络工具**。查看连接、比较线路。需要代理时单独下载 Mihomo，也可以在设置中隐藏整个网络模块。
+- **协奏**。按职责或预估可用额度分工，在同一页跟踪方案、任务和结果。
+- **会话**。跨客户端搜索、关联会话，直接通过原客户端回复。正文支持公式、表格和部分交互图表。
+- **项目**。整理会话、查看子智能体，在项目内核对 Git 提交和文件改动。
+- **用量和洞察**。在菜单栏看额度和重置时间，对比 token 用量，按需记录前台使用时长，导出能回到原文的周报。
+- **网络**。查看流量、管理规则、对比线路。需要代理时可单独安装 Mihomo。
 
-[![在 Atlas 项目中查看原始对话和关联的复核记录](docs/assets/project.webp)](https://yuzyoi.github.io/Concertino/?lang=zh#demo)
+[![协奏中的地图更新任务，从规划到复核](docs/assets/zh/ensemble.webp)](https://yuzyoi.github.io/Concertino/?lang=zh#demo)
 
 | 想做什么 | 在哪里点 | 快捷键 |
 | --- | --- | --- |
@@ -46,7 +45,7 @@ Concertino 按项目整理智能体的对话，目前支持 Codex 和 Antigravit
 | 搜索对话正文 | 放大镜菜单 → 聚焦搜索 | `⇧⌘F` |
 | 调整显示内容 | 设置 → 布局 | `⌘,` |
 
-对话记录和项目笔记可离线查看。查询实时额度、发送已确认的接力请求和网络检测会连接相应服务。应用使用时间默认不记录。
+截图和[在线演示](https://yuzyoi.github.io/Concertino/?lang=zh#product)使用示例数据。本地历史可离线查看。回复和协奏通过已登录的客户端发送，可能消耗对应的额度。查询实时额度或检测网络时会访问相关服务。
 
 ## 使用 Concertino
 
@@ -58,7 +57,7 @@ Concertino 读取当前 macOS 用户保存在本机的会话记录。
 - **Codex** 的记录默认位于 `~/.codex`。如果 Concertino 启动时继承了 `CODEX_HOME` 环境变量，就从它指定的目录读取。普通会话和经 Zstandard 压缩的会话都能直接打开，无需安装 Homebrew。
 - **Antigravity** 的桌面端和命令行记录分别位于 `~/.gemini/antigravity` 和 `~/.gemini/antigravity-cli`。已登录的 `agy` 命令行工具会提供 Gemini 额度。如果还能获取 Claude 额度，这部分信息只在菜单栏显示。将指针移到 Claude 对应行上，即可查看它是否与 GPT 共享额度。
 
-本地历史记录可以离线浏览。要查询实时额度，请先在这台 Mac 上登录对应的助手。向 Antigravity 桌面端交接项目任务还需要 Xcode 或其命令行工具提供的 `/usr/bin/python3`。
+查询实时额度前，请在这台 Mac 上登录对应的客户端。Antigravity 桌面端的集成还需要 Xcode 或其命令行工具提供的 `/usr/bin/python3`。
 
 </details>
 
@@ -67,7 +66,7 @@ Concertino 读取当前 macOS 用户保存在本机的会话记录。
 
 在 **设置 → 布局** 中，每个模块只列一次。点按模块右侧的菜单，可以选择在侧边栏、总览或两处同时显示，也可以将它隐藏。Concertino 会自动检测本机的 Codex 和 Antigravity 记录。你可以只用其中一位助手，也可以只显示网络工具，或在 **数据来源** 中分别关闭扫描。
 
-总览显示今天和最近 7 天的 token 用量。你可以在「每日」「每周」和「累计」视图间切换，展开「项目」或「跨 Agent 协作」查看完整列表。
+可以在五线谱和热力图之间切换，查看每日、每周和累计 token 用量。小时图按 Mac 本地时区统计今天的数据。展开「项目」可查看完整列表。
 
 点按美元金额，可以按助手和模型查看最近 30 个自然日（含今天）的 API 等值估算。没有对应价格的记录不计入估算。实际订阅费用以账单为准。
 
@@ -95,46 +94,48 @@ Concertino 会结合近期工作习惯和额度变化，估算额度何时用完
 </details>
 
 <details>
-<summary><strong>搜索会话，保存项目记忆</strong></summary>
+<summary><strong>查找、整理和继续会话</strong></summary>
 
-按文件夹浏览两位助手的对话，或打开 **独立会话** 查看不属于任何项目的记录。你可以按助手或归档状态筛选，并将相关会话关联起来。按 **⌘F** 搜索标题或会话 ID，按 **⌘L** 打开会话链接。
+展开项目时右侧进入协奏。收起项目只隐藏列表，右侧内容保留。没有归入项目的对话在「**独立会话**」里。按 **⌘F** 搜标题或 ID，按 **⇧⌘F** 在消息里搜短语或路径，按 **⌘L** 打开 Concertino 会话链接。还可以按项目、客户端、发言人和日期筛选。
 
-在侧边栏输入文字，即可筛选项目名称、路径、会话标题和 ID。要在消息中查找文字、文件名或路径，点搜索框左侧的放大镜，选择 **聚焦搜索**。从侧边栏打开时，默认搜索全部会话。从会话列表打开时，默认只搜当前项目或 **独立会话**。两处都会保留已输入的关键词。
+项目菜单里的改名和合并只影响 Concertino。移动会话时，如果有可用的 Codex 目标项目，还可以同步修改 Codex 里的归属，保留会话 ID 和原工作目录。关联会话则保留双方原来的位置。
 
-你还可以按项目、助手、发言者或日期缩小范围。点选结果即可回到原文，查看前后对话。按日期筛选时，不会显示缺少时间戳的消息。搜索会按需读取已启用的数据来源，只在内存中保留有限的缓存。
-
-右键点按项目会话中的消息，可以把决定、解决办法或下一步保存到项目记忆。点按项目的书签图标，可以查看建议、编辑记录，或将旧决定标记为「已被取代」。这些记录会一直保存在这台 Mac 上，直到你主动删除。你可以为每条记录指定哪些助手能在接力草稿中使用它，准备接力时再勾选要带上的记录。
+在支持回复的会话里，发送键旁可选择模型和推理强度。消息会发回原客户端。如果另一个窗口正在写入这条会话，请等它完成后再试。
 
 </details>
 
+[![在 Concertino 中回复原来的 Codex 会话](docs/assets/zh/project.webp)](https://yuzyoi.github.io/Concertino/?lang=zh#session-d3e00000-0000-4000-8000-000000000001)
+
 <details>
-<summary><strong>设置跨助手接力和独立复核</strong></summary>
+<summary><strong>配置协奏和复核建议</strong></summary>
 
-在已连接的项目中，任一助手都可以请另一位复核改动或运行测试。复核方可以新建会话，也可以继续已有的关联会话。发起方可以读取回复，对照双方的发现。
-
-在项目会话中选择 **安排接力**，Concertino 会根据任务、关联会话、近期接力记录和最新额度给出建议。横线表示额度未知。检查草稿后，复制并粘贴到原会话即可。生成草稿不会发送请求。
-
-为已连接的项目开启 **自动** 后，遇到功能回退、测试结果矛盾，或涉及权限、数据完整性、同步的改动时，两位助手都可以主动建议复核。你可以在原会话中逐条批准或跳过。展开协作列表，就能看到已批准的建议标有「自动」。你也可以直接发起复核。
-
-要启用接力，请在两个桌面客户端中打开同一个文件夹，再到 **设置 → 通用 → Concertino MCP**，分别为两位助手选择 **配置**。如果 Concertino 安装在「应用程序」文件夹，运行以下命令即可安装或修复两个提示词钩子。
+1. 在 Codex 和 Antigravity 桌面端打开同一个项目文件夹。前往「**设置 → 通用 → Concertino MCP**」，为两端分别点「**配置**」。
+2. 在终端运行以下命令，分别安装提示词钩子和链接随应用提供的技能。如果应用装在其他位置，请先修改第一行路径。
 
 ```sh
 app="/Applications/Concertino.app"
-/usr/bin/python3 "$app/Contents/Resources/ConfigureSessionHooks.py" "$app"
+hooks="$app/Contents/Resources/ConfigureSessionHooks.py"
+/usr/bin/python3 "$hooks" "$app"
+/usr/bin/python3 "$hooks" "$app" --skill
 ```
 
-如果安装位置不同，请替换第一行中的路径。在 Codex 的「设置 → Hooks」中，找到 **UserPromptSubmit** 下的 **Check Concertino session links**，选择 Trust。配置完成后，在两个客户端中分别重启 Concertino MCP 服务器，再在共享项目中选择 **连接**。如果设置中显示 **连到其他版本**，请等提示中对应的服务器完成当前任务后再重启它。
+3. 在 Codex 的「Settings → Hooks → UserPromptSubmit」中信任 **Check Concertino session links**。重启两端的 Concertino MCP 服务，再发一条新消息。若显示「连到其他版本」，等当前任务完成后重启提示中对应的服务。
+4. 在项目菜单检查「**协作权限**」。从 Concertino 展开项目，给 Designer 新建或选用一条会话，输入需求。在 Codex 里也可以输入 `@concertino` 并选中 **Concertino** 技能。Codex CLI 用 `$concertino`，Antigravity 用 `/concertino`。从会话里发起时，当前会话担任 Designer。
 
-如果安装的版本包含「协奏」技能，在上面的命令末尾加上 `--skill` 再运行一次，即可把技能链接到 `~/.agents/skills/concertino`。已有的同名技能会保留。在 Codex 桌面端的项目会话里输入 `@concertino`，选中 **Concertino**，再写任务。桌面端的 `/` 命令菜单不列出本地技能。Codex CLI 用 `$concertino`，Antigravity 用 `/concertino`。当前会话担任 Designer，你可以直接在这里查看和确认分工。使用 `--skill --remove` 只会移除该命令创建的链接。
+同一端的角色共用一条会话和一套模型设置。可以指定由哪一端执行，也可以结合最近消耗和剩余比例估算可用额度。还不能估算时按职责设置分工。一端额度用完，另一端可接手尚未发出的任务。
+
+提交需求就会使用 Designer 的额度。开启分派前确认后，先核对每项任务及接收方，再点「**确认并执行**」。在客户端里，允许调用工具和确认分工是两次独立操作。如果客户端阻止弹出确认，请查看它的审批策略。开启「**MCP 复核建议**」后，两端都可以提出复核，是否执行由你在原会话中决定。
+
+技能链接位于 `~/.agents/skills/concertino`，已有技能会保留。要单独移除 Concertino 创建的链接，在最后一条命令后加 `--remove`。
 
 </details>
 
 <details>
 <summary><strong>统计应用使用时间，回看一天的工作，导出周报</strong></summary>
 
-**统计数据** 可以对比 ChatGPT（含 Codex）、Antigravity、Muse 和 Gemini 在这台 Mac 上的前台时长。选择最近 5 小时、7 天或 30 天，点按柱状图中的一根柱子，就能看到各应用的时长、占比和切入次数。点按总览中的 **使用时间** 卡片也能打开统计数据。在 **设置 → 布局 → 洞察** 中，可以分别选择 **侧边栏** 和 **总览（使用时间）**。至少启用一款应用的时间统计后，才会出现总览选项。
+「**统计数据**」按最近 5 小时、7 天或 30 天对比前台应用时长。点柱子可查看每个应用的时长、占比和切入次数。从总览的「使用时间」可以进入统计。在「**设置 → 布局 → 洞察**」可分别选择「侧边栏」和「总览（使用时间）」。
 
-在 **设置 → 数据来源 → 使用时间** 中选择要统计的应用。时间统计默认关闭，可与 **会话** 分别设置。Concertino 运行时会在本机按分钟汇总最近 5 小时的数据，按天汇总最近 30 个自然日的数据。根据近期使用情况，图表下方有时会提醒你稍作休息。
+在「**设置 → 数据来源 → 使用时间**」选择个别应用或所有应用。记录默认关闭，开启后开始统计。最近 5 小时按分钟、最近 30 天按天保存在这台 Mac 上。会话扫描可以单独设置。
 
 对于 Muse 和 Gemini，Concertino 只统计前台时长和切入次数，不会打开应用，也不会读取其中的聊天记录、token 用量或账户额度。
 
@@ -172,7 +173,7 @@ Concertino 不内置 Mihomo，首次启动时也不会自动下载。需要时�
 - **管理后台权限。** 在 **设置 → 网络** 中，**登录时打开 Concertino** 和 **系统代理后台服务** 分别向 macOS 注册。后台服务按需以当前登录用户的身份运行，使用该账户的 macOS 网络权限切换无需认证的本地代理。停用后会保留本地回环地址，方便下次复用。标准账户、受管理的 Mac 或自定义代理配置仍可能需要管理员批准。你可以在这里或 **系统设置 → 通用 → 登录项与扩展** 中撤销授权。
 - **更新应用后检查后台服务。** Concertino 会检查已获授权的系统代理后台服务能否响应。如果旧版本可以正常工作，但新签名与已注册的服务不再匹配，Concertino 可以重新注册服务。已停用的服务会保持关闭，需要 macOS 批准时会等待授权。
 - **登录后恢复连接。** 启用后台服务和系统代理，选择 **恢复此网络的系统代理**，然后关闭面板。Concertino 会核对退出时记录的网络服务和已停用的代理地址与端口。手动关闭系统代理会取消自动恢复。如果还配置了第二个本地端口，两个地址会共用同一内核。要移除额外端口，请停止内核，再清空附加端口字段。
-- **编辑规则。** 在 **规则** 中搜索当前生效的规则，或逐行输入优先规则。优先规则会先执行，更新订阅后仍然保留。应用新配置前，Concertino 会先进行测试。
+- 在「**规则**」里按域名、类型或策略搜索。点「**+**」新增，选中一条规则后点「**−**」移除。更多菜单里可以恢复订阅规则。应用新配置前会先测试。
 
 打开总览时，**网络** 卡片会查询你的公网 IPv4 地址。你可以在 **设置 → 布局 → 网络 → 在总览中查询出口 IP** 单独关闭这项查询。打开 **IP** 可查看当前出口和各网站的响应时间。既可以只显示有问题的站点，也可以点选站点，查看 DNS 解析、建立连接、TLS 握手和收到首字节各用了多久。Concertino 会区分首次请求较慢、持续延迟、HTTP 错误和连接失败，并建议下一步检查什么。
 

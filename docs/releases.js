@@ -6,10 +6,10 @@
   const releases = [
     {
       version: '0.2.0',
-      date: null,
+      date: '2026-12-24',
       changes: [
         [
-          tr('Ensemble', '协奏', '協奏'),
+          tr('Ensemble', '协奏', 'アンサンブル'),
           tr('Open a project, describe the work to the Designer and review the proposed tasks. Choose who plans, implements, checks or edits. Follow the work and read the final answer on the same page.',
              '展开项目，把需求告诉 Designer，查看分工建议。你可以指定谁来规划、执行、质检和润色，在同一页跟进进度、查看结果。',
              'プロジェクトを開き、Designer に依頼すると、分担案を確認できます。計画、実装、検証、推敲の担当を選び、進捗から最終結果まで同じ画面で確認できます。')

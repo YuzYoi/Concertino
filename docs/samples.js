@@ -1,6 +1,6 @@
 'use strict'
 
-// The same conversations drive the sidebar, message search, memory and reports.
+// The same conversations drive the sidebar, message search, activity and reports.
 // Each localized story has a title, pairs of messages, then a suggested follow-up.
 function installMoreSamples(chats) {
   const C = 'Codex', A = 'Antigravity'

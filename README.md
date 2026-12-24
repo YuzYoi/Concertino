@@ -4,40 +4,39 @@
 
 <h1 align="center">Concertino</h1>
 
-<p align="center">A native Mac workspace for AI agents, project memory and code review.</p>
+<p align="center">Bring Codex and Antigravity together in one native Mac app.</p>
 
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a></p>
 
 <p align="center">
   <a href="https://yuzyoi.github.io/Concertino/?lang=en">Website</a> ·
   <a href="https://yuzyoi.github.io/Concertino/?lang=en#product">Try Concertino</a> ·
-  <a href="https://github.com/YuzYoi/Concertino/releases/download/0.1.0/Concertino-0.1.0-arm64.dmg"><strong>Download for Mac</strong></a>
+  <a href="https://github.com/YuzYoi/Concertino/releases/download/0.2.0/Concertino-0.2.0-arm64.dmg"><strong>Download for Mac</strong></a>
 </p>
 
-[![Concertino on macOS with agent quotas, handoffs and projects](docs/assets/overview.webp)](https://yuzyoi.github.io/Concertino/?lang=en#product)
+[![Overview with both clients’ quotas, projects and token activity](docs/assets/overview.webp)](https://yuzyoi.github.io/Concertino/?lang=en#product)
 
 ## Why Concertino?
 
-You wrote a fix with Codex. Antigravity reviewed it. A week later you remember the file, but which chat explained the decision?
+A hiker loses signal halfway through a map update. Can they still use the old map? Give that question to **Ensemble**. Codex can implement the change while Antigravity checks interrupted downloads. The Designer brings the findings back to the same conversation.
 
-Concertino groups conversations by project on your Mac. It currently supports Codex and Antigravity. Search for the file, open the original reply and hand the next task to either agent. The app is built in Swift with SwiftUI and AppKit.
+Open a project to start a run, or pick a session to continue where you left off. If you use just one client, you can still search local history, follow Git changes and check your limits.
 
 ## Quick start
 
-1. [Download the DMG](https://github.com/YuzYoi/Concertino/releases/download/0.1.0/Concertino-0.1.0-arm64.dmg) for Apple silicon and macOS 14 or later. Drag **Concertino** into **Applications** and open it.
+1. [Download the DMG](https://github.com/YuzYoi/Concertino/releases/download/0.2.0/Concertino-0.2.0-arm64.dmg) for Apple silicon and macOS 14 or later. Drag **Concertino** into **Applications** and open it. The public app uses an ad hoc signature and has not been notarized by Apple.
 2. Click the music notes in the menu bar to see your limits. Choose **Open** to browse projects.
-3. Choose either or both agents in **Settings → Data sources**. For handoffs, open the same folder in both clients and set up **Settings → General → Concertino MCP**.
+3. Choose either or both clients in **Settings → Data sources**. To try Ensemble, open the same folder in both desktop clients and follow the setup below.
 
 ## Features
 
-- **Search across agents.** Find a phrase or file path in local questions and replies, then jump to the exact message.
-- **Project memory.** Save a decision, a fix or the next step alongside a link to the discussion.
-- **Handoffs.** Ask the other agent for an independent review. Choose the notes to include and read the draft first.
-- **Menu bar and usage.** Check remaining quotas and reset times. Break down local token counts by project, session or model.
-- **Weekly review.** Trace an outcome to the question, answer, review or Git commit behind it.
-- **Optional network tools.** Inspect connections or compare routes with Mihomo. Download the core separately or hide Network in Settings.
+- **Ensemble.** Assign work by role or estimated capacity. Follow the plan, tasks and result in one view.
+- **Conversations.** Search across clients, link sessions and reply through the original client. Read equations, tables and supported interactive figures inline.
+- **Projects.** Organize sessions, browse subagents and inspect a commit or file diff without leaving the project.
+- **Usage and Insights.** Check quota resets in the menu bar. Compare token activity, opt into local app time and export a weekly review with source links.
+- **Network.** Inspect traffic, manage rules and compare routes. The optional Mihomo core is installed separately.
 
-[![An Atlas conversation and its linked review in Concertino](docs/assets/project.webp)](https://yuzyoi.github.io/Concertino/?lang=en#demo)
+[![Ensemble tracking a map update from planning through review](docs/assets/ensemble.webp)](https://yuzyoi.github.io/Concertino/?lang=en#demo)
 
 | To | Where to go | Shortcut |
 | --- | --- | --- |
@@ -46,7 +45,7 @@ Concertino groups conversations by project on your Mac. It currently supports Co
 | Search messages | Magnifying glass → Search chat history | `⇧⌘F` |
 | Choose visible sections | Settings → Layout | `⌘,` |
 
-Conversation history and project notes are available offline. Live quota checks, approved handoffs and network checks use their respective services. App time tracking is opt-in.
+The screenshots and [interactive demo](https://yuzyoi.github.io/Concertino/?lang=en#product) use sample data. Local history works offline. Replies and Ensemble use your signed-in clients and can consume their quotas. Live quota and network checks contact the relevant services.
 
 ## Using Concertino
 
@@ -58,7 +57,7 @@ Concertino reads the current macOS user’s local history.
 - **Codex** reads `~/.codex` or the `CODEX_HOME` directory inherited when Concertino starts. Both plain and Zstandard-compressed sessions work without Homebrew.
 - **Antigravity** reads Desktop and CLI records in `~/.gemini/antigravity` and `~/.gemini/antigravity-cli`. The signed-in `agy` CLI provides Gemini quotas and, when available, Claude quotas. Claude appears only in the menu bar. Hover over a Claude row to see if the quota is shared with GPT.
 
-You can browse local history offline. For live quotas, sign in to the corresponding agent on this Mac. Project handoffs to Antigravity Desktop also require `/usr/bin/python3` from Xcode or its Command Line Tools.
+Sign in to each client on this Mac to see live quotas. The Antigravity Desktop integration also uses `/usr/bin/python3` from Xcode or its Command Line Tools.
 
 </details>
 
@@ -67,7 +66,7 @@ You can browse local history offline. For live quotas, sign in to the correspond
 
 In **Settings → Layout**, each section appears once. Use the menu to the right of a section to choose where it appears. You can show the same section in both the sidebar and Overview, or hide it. Concertino detects local Codex and Antigravity records. You can use either agent on its own, show just the network tools, or turn off individual scans in **Data sources**.
 
-See token usage for today and the last seven days. Switch between daily, weekly, and cumulative views. Expand Projects or Handoffs to see the full list.
+Use sheet music or a heatmap to explore daily, weekly and cumulative token usage. The hourly chart groups today’s tokens by your Mac’s local time. Expand Projects to see the full list.
 
 Select the dollar amount to see the last 30 calendar days at API rates, including today, broken down by agent and model. Unpriced records are excluded. This estimate is separate from your subscription bill.
 
@@ -91,46 +90,48 @@ Compare projects, sessions, and models to find where your tokens went. Each agen
 </details>
 
 <details>
-<summary><strong>Search conversations and save project notes</strong></summary>
+<summary><strong>Find, organize and continue a session</strong></summary>
 
-Browse both agents’ chats by folder or open **Standalone** for sessions outside a project. Filter by agent or archive status and link related conversations. Press **⌘F** to search by title or session ID, or **⌘L** to open a session link.
+Expand a project to open Ensemble. Collapse it to hide the list and keep the current page. Choose **Standalone** for conversations outside projects. Use **⌘F** for a title or ID, **⇧⌘F** for a phrase or path in messages, and **⌘L** to open a Concertino session link. Filters narrow matches by project, client, author and date.
 
-Type in the sidebar to filter projects and sessions by name, path, title or ID. To find text, filenames or paths in messages, click the magnifying glass on the left of either search field and choose **Search chat history**. The sidebar searches all conversations. A session list starts with the current project or **Standalone**. Both keep what you typed.
+Use the project menu to rename or group projects locally. Moving a conversation changes its place in Concertino. When a Codex destination is available, you can also update its project in Codex without changing the session ID or working folder. Linking two sessions leaves both in place.
 
-Narrow results by project, assistant, author or date. Select a result to see the original message in context. Date filters exclude messages without timestamps. Search reads enabled sources on demand and keeps a limited cache in memory.
-
-Right-click a message in a project to save a decision, a fix or a next step. Open the project bookmark to review suggestions, edit notes or mark a decision as superseded. Saved notes stay on this Mac until you delete them. Choose which assistants can use each note in a draft, then select the notes to include when you prepare a handoff.
+Open a supported conversation to reply in its original client. Choose the model and reasoning effort beside Send. If another window is writing to that session, wait for it to finish before retrying.
 
 </details>
 
+[![Replying in the original Codex session from Concertino](docs/assets/project.webp)](https://yuzyoi.github.io/Concertino/?lang=en#session-d3e00000-0000-4000-8000-000000000001)
+
 <details>
-<summary><strong>Set up handoffs and independent reviews</strong></summary>
+<summary><strong>Set up Ensemble and review suggestions</strong></summary>
 
-In a connected project, either agent can ask the other to review a change or run tests. The reviewer can start a new chat or continue a linked one. The original agent can read the reply and compare findings.
-
-Choose **Plan a handoff** in a project conversation for a recommendation based on the task, linked conversations, recent handoffs and fresh quota readings. A dash means the quota is unknown. Review the draft, copy it and paste it into the original conversation when ready. Preparing a draft never sends a request.
-
-Enable **Auto** for a connected project to let either agent suggest a review for regressions, conflicting tests or changes to permissions, data integrity or sync. Approve or skip each suggestion in the original chat. Approved proposals appear as **Auto** in the expanded handoff list. You can also request a review directly.
-
-To set up handoffs, open the same folder in both desktop clients and choose **Set up** for both agents under **Settings → General → Concertino MCP**. To install or repair the two prompt hooks for a copy in Applications, run
+1. Open the same project folder in Codex and Antigravity Desktop. In **Settings → General → Concertino MCP**, choose **Set up** for both clients.
+2. Install the prompt hooks and link the bundled skill. Adjust the path if you installed the app elsewhere. The two commands handle hooks and the skill separately.
 
 ```sh
 app="/Applications/Concertino.app"
-/usr/bin/python3 "$app/Contents/Resources/ConfigureSessionHooks.py" "$app"
+hooks="$app/Contents/Resources/ConfigureSessionHooks.py"
+/usr/bin/python3 "$hooks" "$app"
+/usr/bin/python3 "$hooks" "$app" --skill
 ```
 
-Use your installation path if it differs. Trust **Check Concertino session links** under **UserPromptSubmit** in Codex Settings → Hooks. Restart each client’s Concertino MCP server after configuration, then select **Connect** in the shared project. If Settings shows **Other build**, restart the indicated server after its tasks finish.
+3. In Codex Settings → Hooks, trust **Check Concertino session links** under **UserPromptSubmit**. Restart the clients’ Concertino MCP servers and send a fresh prompt. If you see **Other build**, restart the indicated server after its tasks finish.
+4. Check **Collaboration access** in the project menu. In Concertino, open the project, choose a new or existing Designer conversation and describe the task. In Codex, type `@concertino` and choose the **Concertino** skill. Use `$concertino` in Codex CLI or `/concertino` in Antigravity. When invoked in a chat, that conversation stays the Designer.
 
-On builds that include the Ensemble skill, run the hook command a second time with `--skill` appended to link it in `~/.agents/skills/concertino`. Existing skills are left intact. In the Codex desktop app, type `@concertino` in a project chat, select **Concertino**, then enter your task. The desktop `/` menu lists commands and omits local skills. In Codex CLI, use `$concertino`. In Antigravity, start with `/concertino`. The current conversation is the Designer. Review the plan and confirm in that same chat. To remove just the managed link, use `--skill --remove`.
+Each client shares one session and model across its roles. You can pin assignments or let recent consumption and remaining quota guide them. When an estimate is unavailable, the role settings apply. If a client runs out of quota, the other can take over unsent work.
+
+Sending the request uses the Designer’s quota. With confirmation enabled, inspect each task and recipient before choosing **Confirm and run**. In a client chat, a tool permission request and the plan confirmation are separate. If the approval policy blocks prompts, check it in that client. **MCP review suggestions** lets either client propose a review. You approve or skip each suggestion in the original conversation.
+
+The managed link lives at `~/.agents/skills/concertino`. Existing skills are left intact. Run the second command with `--remove` appended to remove just that link.
 
 </details>
 
 <details>
 <summary><strong>Track app time, revisit a day or export a weekly review</strong></summary>
 
-**Statistics** compares foreground time for ChatGPT (including Codex), Antigravity, Muse and Gemini on this Mac. Choose 5 hours, 7 days or 30 days. Select a bar to see each app’s time, share and switches. The **Time** card on Overview opens Statistics. In **Settings → Layout → Insights**, choose **Sidebar** and **Overview (Time)** independently. The Overview option appears when you track at least one app.
+**Statistics** compares the time your foreground apps were active over 5 hours, 7 days or 30 days. Select a bar to see each app’s time, share and switches. The **Time** card on Overview opens Statistics. In **Settings → Layout → Insights**, choose **Sidebar** and **Overview (Time)** independently.
 
-Choose apps under **Settings → Data sources → Time**. Tracking is off by default and independent of **Sessions**. While Concertino runs, it keeps local totals by minute for five hours and by day for 30 calendar days. Recent patterns can suggest a short break below the chart.
+Choose individual apps or all apps in **Settings → Data sources → Time**. Recording is off by default and starts when enabled. Concertino keeps the last five hours by minute and the last 30 days by day on this Mac. Session scanning has its own setting.
 
 For Muse and Gemini, Concertino only counts foreground time and switches. It never opens either app or reads chats, tokens or account quotas from them.
 
@@ -168,7 +169,7 @@ The menu bar icon shows **S** for the system proxy alone and **T** whenever TUN 
 - Under **Settings → Network**, **Open Concertino at login** and **Background proxy service** are independent macOS registrations. The service runs on demand as the signed-in user. It uses macOS network permissions to switch an unauthenticated local proxy and leaves disabled loopback addresses available for reuse. Standard accounts, managed Macs and custom proxy configurations may still require administrator approval. You can revoke access here or in **System Settings → General → Login Items & Extensions**.
 - After an app update, Concertino checks that the approved background proxy service can still respond. If the previous version worked and the new signature no longer matches the registered service, Concertino can refresh the registration. It leaves disabled services off and waits for any required macOS approval.
 - To reconnect after signing in, enable the background service and the system proxy, then choose **Resume proxy on this network** and close the panel. Concertino checks the network service and inactive endpoints recorded on quit. Turning off the system proxy cancels resumption. If you have a second local port configured, both addresses use the same core. To remove the extra port, stop the core and clear the additional port field.
-- In **Rules**, search the active rule list or enter priority rules, one per line. Priority rules run first and survive subscription updates. Concertino tests new configurations before applying them.
+- In **Rules**, search by domain, type or policy. Use **+** to add a rule or select a rule and use **−** to remove it. You can restore subscription rules from the More menu. Concertino tests the configuration before applying it.
 
 The **Network** card checks your public IPv4 address while Overview is open. Turn this lookup off separately in **Settings → Layout → Network → Check exit IP on Overview**. Open **IP** to inspect your exit and website response times. Filter the list to affected sites or select a site to inspect DNS, connection, TLS and first-byte timings. Concertino distinguishes a slow first request from persistent delays, an HTTP error or a connection failure. It suggests what to check next.
 

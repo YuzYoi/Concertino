@@ -15,7 +15,7 @@
   const main = $('#desk-view')
   const rail = $('#desk-rail')
   const bar = $('#desk-bar')
-  const shade = $('#desk-shade')
+  const sizeButton = $('#demo-size')
   const overlay = $('#desk-overlay')
   const status = $('#desk-status')
   const names = {
@@ -25,7 +25,7 @@
     search: tr('Search chat history', '聚焦搜索', 'チャット履歴を検索'),
     titles: tr('Search titles', '搜索标题', 'タイトルを検索'), close: tr('Close', '关闭', '閉じる'),
     back: tr('Back', '返回', '戻る'), refresh: tr('Refresh', '刷新', '更新'),
-    handoffs: tr('Handoffs', '跨 Agent 协作', 'エージェント連携'),
+
     links: tr('Linked sessions', '已关联的会话', '関連付けたセッション'),
     tokens: tr('Token activity', 'Token 活动', 'トークンの推移')
   }
@@ -118,22 +118,12 @@
     inProject: name => chats.filter(chat => chat.project === name),
     chats: () => chats.filter(normal),
     page: 'overview', hit: null, scale: 1,
-    connected: new Set(['Atlas', 'Orbit']), auto: new Set(),
-    notes: new Set(), memory: new Map(), links: new Map(),
-    session: { pairs: new Map(), records: [] }, insights: {}, network: {}, stats: {}
+    expanded: new Set(), selected: null, filter: '', runs: new Map(), links: new Map(),
+    session: { pairs: new Map(), drafts: new Map() }, insights: {}, network: {}, stats: {}
   }
-  for (const [a, b] of [[chats[0],chats[1]], [chats[3],chats[8]]]) {
+  for (const [a, b] of [[chats[0], chats[1]], [chats[3], chats[8]], [chats[4], chats[10]], [chats[11], chats[12]]]) {
     ui.links.set(a, b).set(b, a)
     ui.session.pairs.set(a, new Set([b])).set(b, new Set([a]))
-  }
-  // Give each project a starting note with a real source in the demo library.
-  for (const i of [0, 2, 3, 5, 6, 7]) {
-    const chat = chats[i]
-    const turn = chat.turns.findIndex(pair => pair.reply === chat.reply)
-    const item = { chat, text: chat.reply, kind: 'decision', role: 'reply', turn: Math.max(turn, 0), recipients: agents }
-    ui.notes.add(chat)
-    ui.memory.set(chat, item)
-    ui.session.records.push(item)
   }
 
   let onDismiss, previousFocus
@@ -150,7 +140,6 @@
   }
   function dialog(title, content, { width = 476, height = 520, onClose } = {}) {
     closeMenu()
-    drawer(false)
     if (overlay.hidden) previousFocus = document.activeElement
     onDismiss = onClose
     const heading = node('h3', title)
@@ -173,9 +162,8 @@
   }
   function showPopup(kind, item, project) {
     closeMenu()
-    drawer(false)
     if (kind === 'search') showMessageSearch(ui, item, project)
-    else if (kind === 'handoff') showHandoff(ui, item)
+
   }
   overlay.addEventListener('click', e => { if (e.target === overlay) closePopup() })
   overlay.addEventListener('keydown', e => {
@@ -204,54 +192,55 @@
   const headRight = box('desk-right')
   const fold = tool('sidebar', '', () => {
     desktop.classList.add('rail-motion')
-    if (small) drawer(shade.hidden)
-    else {
-      folded = !folded
-      layout()
-    }
+    folded = !folded
+    layout()
   }, 'desk-fold')
   const detail = icon('sidebar-detail')
   detail.classList.add('desk-detail')
   fold.append(detail)
   fold.setAttribute('aria-controls', rail.id)
   bar.append(lights, headLeft, title, headRight)
-  let folded = false, small = false
+  let folded = false
   let header = {}
   const stack = []
-  function drawer(open) {
-    const shown = small && open
-    shade.hidden = !shown
-    desktop.classList.toggle('has-drawer', shown)
-    rail.inert = small && !shown
-    main.inert = shown
-    fold.setAttribute('aria-expanded', String(small ? shown : !folded))
-  }
   function layout() {
     closeMenu()
-    desktop.classList.toggle('is-folded', folded && !small)
-    desktop.classList.toggle('is-small', small)
-    drawer(false)
+    desktop.classList.toggle('is-folded', folded)
+    fold.setAttribute('aria-expanded', String(!folded))
     named(fold, tr('Toggle sidebar', '切换侧边栏', 'サイドバーを切り替える'))
     drawSidebar()
   }
-  shade.onclick = () => drawer(false)
-  let lastWidth = 0
-  // Scale the Mac layout with its frame. Phone layouts use unscaled controls.
-  function fitPreview(width) {
-    // The height can change on its own when the preview reaches its width limit.
-    closeMenu(true)
-    if (!width || width === lastWidth) return
-    lastWidth = width
-    const compact = width < 760
-    ui.scale = compact ? 1 : Math.max(7 / 8, width / 963)
-    desktop.style.zoom = ui.scale
-    if (compact !== small) {
-      desktop.classList.remove('rail-motion')
-      small = compact
-      layout()
-    }
+  // Fit the same 970 × 880 minimum as DesignTokens.minimumWindowSize.
+  // A narrow browser never changes the app into a single-column phone UI.
+  let enlarged = false
+  function fitPreview() {
+    const width = preview.clientWidth
+    if (!width) return
+    if (enlarged && width >= 970) enlarged = false
+    preview.classList.toggle('enlarged', enlarged)
+    const height = preview.clientHeight
+    const scale = enlarged ? 1 : Math.min(1, width / 970, height / 880)
+    const newWidth = Math.max(970, width / scale)
+    const newHeight = Math.max(880, height / scale)
+    if (scale !== ui.scale || Math.abs(newWidth - desktop.offsetWidth) > .5) closeMenu(true)
+    ui.scale = scale
+    desktop.style.width = newWidth + 'px'
+    desktop.style.height = newHeight + 'px'
+    preview.style.setProperty('--window-scale', scale)
+    sizeButton.hidden = width >= 970 || (!enlarged && scale >= .95)
+    sizeButton.setAttribute('aria-pressed', String(enlarged))
+    sizeButton.querySelector('span').textContent = enlarged
+      ? tr('Fit window', '查看完整窗口', 'ウインドウ全体を表示')
+      : tr('View at actual size', '按原始大小查看', '実際のサイズで表示')
   }
-  const resize = new ResizeObserver(([entry]) => fitPreview(entry.contentRect.width))
+  sizeButton.addEventListener('click', () => {
+    enlarged = !enlarged
+    fitPreview()
+    preview.scrollLeft = enlarged ? main.offsetLeft : 0
+    preview.scrollTop = 0
+    preview.scrollIntoView({ block: 'nearest' })
+  })
+  const resize = new ResizeObserver(fitPreview)
   const previous = () => {
     const entry = stack.pop()
     if (entry) load(entry.page, entry.chat, undefined, null, entry.y)
@@ -282,35 +271,44 @@
   }
   const section = page => projects.includes(page) ? names.projects : agents.includes(page) ? names.usage : names[page] || page
   function load(page, chat, tab, hit = null, y = 0) {
-    const changing = page !== ui.page && main.childElementCount > 0
+    const changing = (page !== ui.page || chat !== ui.selected) && main.childElementCount > 0
+    if (ui.cleanup) {
+      ui.cleanup()
+      ui.cleanup = null
+    }
+    if (changing) {
+      clearTimeout(feedback)
+      status.textContent = ''
+    }
+    if (chat) page = chat.project
+    if (page === standalone && !chat) chat = ui.chats().find(c => c.project === standalone)
+    ui.selected = chat || null
+    if ((projects.includes(page) || page === standalone) && !folded) ui.expanded.add(page)
     closePopup()
     closeMenu()
-    drawer(false)
     ui.page = page
     ui.hit = hit
     header = {}
     setHeader({ crumb: section(page), refresh: redraw })
-    selectSidebar()
+    drawSidebar()
     main.setAttribute('aria-label', names[page] || page)
     main.replaceChildren()
     if (page === 'insights') renderInsights(ui, tab)
     else if (page === 'network') renderNetwork(ui, tab)
     else if (agents.includes(page)) renderUsage(ui, quotas.find(q => q.agent === page))
     else if (page === 'overview') renderOverview(ui)
-    else renderProject(ui, chat)
+    else if (chat) renderProject(ui, chat)
+    else renderEnsemble(ui)
     main.scrollTop = y
     if (changing) enter(main.firstElementChild)
   }
   function redraw() {
-    const current = ui.page
-    const narrow = main.querySelector('.pj-workspace[data-layout="detail"]')
-    const chat = narrow && ui.session.routes?.get(current)?.selected
+    const current = ui.page, chat = ui.selected
     load(current, chat, undefined, null, main.scrollTop)
   }
   function navigate(page, chat, tab, hit) {
-    if (page !== ui.page) {
-      const selected = ui.session.routes?.get(ui.page)?.selected
-      stack.push({ page: ui.page, chat: selected, y: main.scrollTop })
+    if (page !== ui.page || (chat || null) !== ui.selected) {
+      stack.push({ page: ui.page, chat: ui.selected, y: main.scrollTop })
       if (stack.length > 30) stack.shift()
     }
     load(page, chat, tab, hit)
@@ -344,20 +342,21 @@
     desktop.append(menu)
     const frame = desktop.getBoundingClientRect()
     const rect = owner.getBoundingClientRect()
-    const right = folded && !small && rail.contains(owner)
+    const right = folded && rail.contains(owner)
     const x = ((right ? rect.right : rect.left) - frame.left) / ui.scale + (right ? 5 : 0)
     const y = ((right ? rect.top : rect.bottom) - frame.top) / ui.scale + (right ? 0 : 5)
     menu.style.left = Math.max(6, Math.min(x, desktop.clientWidth - menu.offsetWidth - 8)) + 'px'
     menu.style.top = Math.max(6, Math.min(y, desktop.clientHeight - menu.offsetHeight - 8)) + 'px'
     menu.addEventListener('keydown', e => {
-      const buttons = [...e.currentTarget.children]
+      const buttons = [...e.currentTarget.querySelectorAll('button:enabled')]
       const direction = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0
       if (direction) {
         e.preventDefault()
         buttons[(buttons.indexOf(e.target) + direction + buttons.length) % buttons.length].focus()
       }
     })
-    entries[0].focus({ preventScroll: true })
+    menu.querySelector('button, select')?.focus({ preventScroll: true })
+    return menu
   }
   document.addEventListener('pointerdown', e => {
     if (menu && !menu.contains(e.target) && !menuOwner.contains(e.target)) closeMenu()
@@ -414,31 +413,84 @@
     return { element: box('desk-search', leading, input, clear), input, clear }
   }
 
-  function projectIcon(project, monogram = false) {
-    const tile = box('desk-project-icon', monogram ? project.slice(0, 1) : icon('folder'))
-    if (monogram) tile.classList.add('monogram')
-    if (ui.connected.has(project)) {
-      const dot = node('i')
-      dot.title = tr('Connected', '已连接', '接続済み')
-      tile.append(dot)
-    }
-    return tile
+  function projectIcon(open) {
+    return box('desk-project-icon', icon(open ? 'folder-open' : 'folder'))
   }
-  // Keep sidebar focus and scroll position between routes. Search, folding
-  // and connection changes still rebuild the rows when their contents change.
-  let listedQuery = ''
-  function selectSidebar() {
-    if (listedQuery !== searchQuery) return drawSidebar()
-    const item = Array.from(rail.querySelectorAll('[data-page]')).find(row => row.dataset.page === ui.page)
-    if (!item) return drawSidebar()
-    const previous = rail.querySelector('[aria-current="page"]')
-    if (previous === item) return
-    previous?.removeAttribute('aria-current')
-    item.setAttribute('aria-current', 'page')
+  const filterOptions = [['', tr('All', '全部', 'すべて')], ...agents.map(name => [name, name])]
+  const filterName = tr('Filter by client', '按客户端筛选', 'クライアントで絞り込む')
+  function sessionRow(chat, flat) {
+    const control = named(button('desk-row desk-chat', () => openChat(chat),
+      symbol(chat.agent), node('span', chat.title)), chat.title)
+    if (flat) control.classList.add('flat')
+    if (ui.session.pairs.get(chat)?.size) control.append(icon('link'))
+    if (ui.selected === chat) control.setAttribute('aria-current', 'page')
+    return control
+  }
+  function projectRows(list, names, expanded, floating = false) {
+    for (const name of names) {
+      const isSolo = name === standalone
+      const open = expanded.has(name)
+      const items = ui.chats().filter(c => c.project === name && (!ui.filter || c.agent === ui.filter))
+        .sort((a, b) => a.days - b.days || b.time.localeCompare(a.time))
+      if (!items.length && ui.filter) continue
+      if (!(floating && isSolo)) {
+        const toggleRow = () => {
+          if (open) expanded.delete(name)
+          else expanded.add(name)
+          if (!floating && !open && !isSolo) {
+            go(name)
+            return
+          }
+          const previous = list.scrollTop
+          const keyboard = row.matches(':focus-visible')
+          if (floating) {
+            list.replaceChildren()
+            projectRows(list, names, expanded, true)
+          } else drawList(list)
+          list.scrollTop = previous
+          if (keyboard) [...list.querySelectorAll('[data-project]')].find(r => r.dataset.project === name)?.focus({preventScroll: true})
+        }
+        const row = button('desk-row desk-folder', toggleRow,
+          isSolo ? icon('bubbles') : projectIcon(open), node('span', name))
+        row.dataset.project = name
+        row.setAttribute('aria-expanded', String(open))
+        if (ui.page === name && (!ui.selected || !open)) row.setAttribute('aria-current', 'page')
+        if (floating) {
+          const logo = node('img')
+          logo.src = 'assets/Concertino.svg'
+          logo.alt = ''
+          const launch = named(button('desk-tool desk-ensemble', () => go(name), logo),
+            tr('Open Ensemble', '打开协奏', 'アンサンブルを開く') + ' · ' + name)
+          list.append(box('desk-folder-wrap', row, launch))
+        } else list.append(row)
+      }
+      if (open || (floating && isSolo)) {
+        for (const chat of items) list.append(sessionRow(chat, floating && isSolo))
+      }
+    }
+    if (!list.childElementCount) list.append(node('div', tr('No sessions', '暂无会话', 'セッションなし'), 'desk-missing'))
+  }
+  function projectMenu(solo) {
+    const label = solo ? standalone : names.projects
+    const open = () => {
+      const list = box('desk-fly-list')
+      const expanded = new Set()
+      const draw = () => {
+        list.replaceChildren()
+        projectRows(list, solo ? [standalone] : projects, expanded, true)
+      }
+      const filter = valueMenu(ui, filterName, filterOptions, ui.filter, value => { ui.filter = value; draw() })
+      draw()
+      const title = box('desk-fly-title', node('strong', label), filter)
+      popover(pick, [box('desk-fly', title, list)])
+    }
+    const pick = named(button('desk-row', open, icon(solo ? 'bubbles' : 'folder')), label)
+    pick.setAttribute('aria-expanded', 'false')
+    if (solo ? ui.page === standalone : projects.includes(ui.page)) pick.setAttribute('aria-current', 'page')
+    return pick
   }
   function drawList(list) {
-    listedQuery = searchQuery
-    const compact = folded && !small
+    const compact = folded
     const term = searchQuery.trim().toLowerCase()
     list.replaceChildren()
     const group = label => list.append(node('div', label, 'desk-group'))
@@ -456,7 +508,7 @@
       const matches = text => text.toLowerCase().includes(term)
       const folders = projects.filter(p => matches('/Projects/' + p))
       if (folders.length) group(names.projects)
-      for (const folder of folders) entry(folder, projectIcon(folder))
+      for (const folder of folders) entry(folder, projectIcon(false))
       const results = ui.chats().filter(c => matches(c.title) || matches(c.id))
         .sort((a, b) => a.days - b.days || b.time.localeCompare(a.time))
       if (results.length) group(tr('Sessions', '会话', 'セッション'))
@@ -468,33 +520,31 @@
         tr('No matching titles', '没有匹配的标题', '一致するタイトルがありません'), 'desk-missing'))
       return
     }
+    if (compact) list.append(named(button('desk-row desk-mini-find',
+      () => showPopup('search', searchQuery), icon('magnifier')), names.search))
     entry('overview', icon('grid'))
     entry('insights', icon('history'))
     entry('network', icon('globe'))
     if (!compact) group(names.usage)
     for (const agent of agents) entry(agent, symbol(agent))
     if (compact) {
-      list.append(box('desk-mini-rule'), named(button('desk-row desk-mini-find',
-        () => showPopup('search', searchQuery), icon('magnifier')), names.search))
-      const pick = named(button('desk-row', () => popover(pick, projects.map(name => {
-        const mark = name === ui.page ? icon('check') : node('i')
-        return button('desk-menu-item', () => go(name), projectIcon(name), name, box('desk-spacer'), mark)
-      })), icon('folder')), names.projects)
-      pick.setAttribute('aria-expanded', 'false')
-      if (projects.includes(ui.page) && !ui.connected.has(ui.page)) pick.setAttribute('aria-current', 'page')
-      list.append(pick)
-    } else group(names.projects)
-    for (const name of projects) {
-      if (!compact || ui.connected.has(name)) entry(name, projectIcon(name, compact))
+      list.append(projectMenu(false), projectMenu(true))
+      return
     }
-    entry(standalone, icon('bubbles'))
+    const filter = valueMenu(ui, filterName, filterOptions, ui.filter, value => {
+      ui.filter = value
+      drawList(list)
+      list.querySelector('select')?.focus({ preventScroll: true })
+    })
+    list.append(box('desk-group desk-project-group', node('span', names.projects), filter))
+    projectRows(list, [...projects, standalone], ui.expanded)
   }
   function drawSidebar() {
     closeMenu()
-    const compact = folded && !small
+    const compact = folded
     const position = rail.querySelector('.desk-list')?.scrollTop || 0
     const logo = node('img')
-    logo.src = 'assets/score.png'
+    logo.src = 'assets/Concertino.svg'
     logo.alt = ''
     const brand = box('desk-brand', logo, node('span', 'Concertino'))
     const list = box('desk-list')
@@ -517,16 +567,12 @@
     if (e.key === 'Escape') {
       if (menu) {
         closeMenu(true)
-      } else if (!shade.hidden) {
-        drawer(false)
-        fold.focus({ preventScroll: true })
       }
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' && !e.altKey) {
       e.preventDefault()
       if (e.shiftKey) return showPopup('search', searchQuery)
-      if (folded && !small) { folded = false; layout() }
-      if (small) drawer(true)
+      if (folded) { folded = false; layout() }
       const input = rail.querySelector('input')
       if (input) {
         input.focus({ preventScroll: true })
@@ -536,18 +582,19 @@
   })
   function openHash() {
     const id = location.hash.slice(1)
-    if (id === 'demo') go('Atlas')
+    if (id === 'demo' || id === 'ensemble') go('Atlas')
+    else if (id === 'conversation') openChat(chats[0])
+    else if (id === 'product') go('overview')
     else if (id.startsWith('session-')) {
       const chat = chats.find(c => c.id === id.slice(8))
       if (chat) {
         openChat(chat)
-        desktop.scrollIntoView({ block: 'center', behavior: 'instant' })
+        preview.scrollIntoView({ block: 'center', behavior: 'instant' })
       }
     }
   }
   desktop.hidden = false
-  small = preview.clientWidth < 760
-  fitPreview(preview.clientWidth)
+  fitPreview()
   layout()
   resize.observe(preview)
   go('overview')

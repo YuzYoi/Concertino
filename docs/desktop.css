@@ -1,25 +1,37 @@
-/* Reserve the frame before the demo loads. Size it outside the zoomed UI
-   so the title bar and footer always fit between the two anchor insets. */
+/* The workspace keeps the app's minimum frame, even on a phone.
+   The viewport scales or scrolls the window as a whole. */
 #product { container: preview / inline-size }
 #demo {
   --available-height: calc(100svh - 2 * var(--anchor-inset));
+  --window-scale: 1;
   margin-inline: auto;
-  height: clamp(540px, 83svh, 730px);
-  max-height: var(--available-height);
+  position: relative;
+  width: 100%;
+  max-width: min(1180px, max(776px, calc(var(--available-height) * 1180 / 880)));
+  aspect-ratio: 970 / 880;
+  max-height: clamp(585px, var(--available-height), 926px);
+  overflow: clip;
+  isolation: isolate;
+  border-radius: calc(18px * var(--window-scale));
+  box-shadow: 0 0 0 1px #0002, 0 2px 6px #00000012, 0 14px 36px -7px #00000024;
 }
-@container preview (min-width: 760px) {
-  #demo {
-    --mac-ratio: calc(963 / 799);
-    width: 100%;
-    /* At 7/8 scale the overview needs 920 layout pixels for two cards.
-       On very short screens, reduce the panes' height instead of the type. */
-    max-width: max(808px, calc(var(--available-height) * var(--mac-ratio)));
-    height: auto;
-    aspect-ratio: var(--mac-ratio);
-  }
+[data-theme=dark] #demo { box-shadow: 0 0 0 1px #fff3, 0 2px 6px #0003, 0 16px 42px -8px #0006 }
+#demo.enlarged {
+  height: min(880px, 75svh);
+  aspect-ratio: auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
-#demo:has(noscript img) { height: auto; aspect-ratio: auto }
+#demo:has(noscript img) { height: auto; aspect-ratio: auto; box-shadow: none }
 #demo noscript img { margin-inline: auto; max-height: var(--available-height) }
+#demo-size {
+  margin: 14px auto 0; padding: 8px 14px; border-radius: 20px; min-height: 40px;
+  display: flex; gap: 7px; align-items: center; color: var(--muted); font-size: 14px;
+}
+#demo-size svg { width: 17px; height: 17px }
+#demo-size[aria-pressed=true] .plus { display: none }
+#demo-size:hover, #demo-size:focus-visible { background: var(--tint); color: var(--ink) }
 
 #desktop {
   --full-rail: 220px;
@@ -43,20 +55,22 @@
   --mark: none;
   --transition: 0s;
   --selected: white;
-  position: relative;
+  position: absolute;
+  left: 0; top: 0;
   isolation: isolate;
   display: grid;
   grid-template-rows: 40px minmax(0,1fr);
-  width: 100%;
-  height: 100%;
-  min-height: 0;
+  width: 970px;
+  height: 880px;
+  transform-origin: top left;
+  transform: scale(var(--window-scale));
+  text-size-adjust: none;
+  -webkit-text-size-adjust: none;
   overflow: hidden;
-  outline: var(--pixel) solid rgb(0 0 0 / 19%);
   border-radius: 18px;
   color-scheme: light;
   background: var(--canvas);
   color: var(--ui-ink);
-  box-shadow: 0 2px 6px #00000012, 0 14px 36px -7px #00000024;
   /* Match SwiftUI's regular and medium system text without a second bold pass. */
   --desk-rounded: ui-rounded, "SF Pro Rounded", var(--sans);
   font: 400 13px/1.34 var(--sans);
@@ -81,12 +95,9 @@
   --hit: #78582d;
   --selected: #555;
   --mark: invert(1);
-  outline-color: #ffffff24;
-  box-shadow: 0 2px 6px #0003, 0 16px 42px -8px #0006;
 }
 #desktop.rail-motion { --transition: 230ms cubic-bezier(.42,0,.58,1) }
 #desktop.is-folded { --rail: 54px }
-#desktop.is-small { --rail: 0px; border-radius: 14px }
 :where(#desktop) svg { width: 16px; height: 16px; stroke-width: 1.8 }
 #desktop :where(img[src$=".svg"], img[src$="score.png"]) { filter: var(--mark) }
 #desktop :is(button,a,[tabindex]):focus-visible { outline-width: 2px; outline-offset: -2px }
@@ -175,7 +186,6 @@
 .desk-scope svg:last-child { width: 10px; height: 10px; stroke-width: 2.3 }
 .desk-tool.desk-clear { width: 20px; height: 20px }
 .desk-clear svg { width: 13px; height: 13px; background: var(--ui-dim); border-radius: 50%; color: var(--sheet); padding: 1px }
-.desk-search:has(:focus-visible) { box-shadow: inset 0 0 0 1.5px color-mix(in srgb,var(--toggle) 68%,transparent) }
 .desk-list { flex: 1; display: flex; flex-direction: column; gap: 3px; padding: 2px 8px 8px; overflow-x: hidden; overflow-y: auto; min-height: 0 }
 #desktop .desk-list { scrollbar-width: none }
 .desk-group { font-size: 11px; line-height: 15px; font-weight: 500; margin: 16px 10px 4px; color: var(--ui-dim) }
@@ -183,7 +193,7 @@
   gap: 10px; width: 100%; min-width: 0; border-radius: 8px; white-space: nowrap; transition: background-color .12s ease-out }
 .desk-row > svg, .desk-project-icon svg { color: var(--ui-dim); width: 18px; height: 18px }
 .desk-row > img { width: 18px; height: 18px; padding: .5px }
-.desk-row > svg:has(use[href="#bubbles"]) { overflow: visible; transform: scale(1.16) }
+.desk-row > svg:has(use[href="#bubbles"]) { overflow: visible; transform: scale(1.05) }
 @media (hover: hover) {
   .desk-row:hover { background-color: var(--ui-hover) }
   .is-folded .desk-row:hover { background-color: var(--ui) }
@@ -191,8 +201,6 @@
 .desk-row[aria-current], .desk-row[aria-expanded=true] { background-color: var(--ui-selected) }
 .desk-row[aria-current] svg { color: var(--ui-ink) }
 .desk-project-icon { display: grid; place-items: center; position: relative; flex-shrink: 0 }
-.desk-project-icon i { position: absolute; bottom: -1px; right: -1px; width: 6px; height: 6px; border-radius: 50%; background: #34c759; box-shadow: 0 0 0 1px var(--canvas) }
-.desk-project-icon.monogram { border-radius: 7px; width: 26px; height: 26px; background: var(--ui); font-size: 12px; font-weight: 500; color: var(--ui-dim); border: 1px solid var(--ui-rule) }
 .desk-wide-search { font-weight: 500 }
 .desk-wide-search svg:last-child { width: 14px; height: 14px }
 .desk-small-result { display: grid; gap: 2px; min-width: 0 }
@@ -207,24 +215,12 @@
 .is-folded :is(.desk-list,.desk-head,.desk-foot) { width: var(--rail); align-items: center }
 .is-folded .desk-list { padding-inline: 0; gap: 4px }
 .is-folded .desk-row { width: 36px; min-height: 32px; justify-content: center; padding: 0 }
-.is-folded .desk-row:has(.monogram) { background: transparent }
-.is-folded .desk-row[aria-current] .monogram { color: var(--ui-ink); background: var(--ui-selected); border-color: color-mix(in srgb, currentColor 22%, transparent) }
-.is-folded .desk-row:hover:not([aria-current]) .monogram { background: color-mix(in srgb, var(--ui-ink) 9%, transparent) }
 .is-folded .desk-brand span, .is-folded .desk-foot::before { display: none }
 .is-folded .desk-head { display: flex; flex-direction: column }
 .is-folded .desk-foot { flex-direction: column; gap: 20px; height: auto; padding: 6px 0 17px }
 .is-folded .desk-list { padding-top: 0 }
 
-#desk-shade, #desk-overlay { position: absolute; inset: 0; z-index: 15; display: grid; place-items: center }
-#desk-shade { top: 40px; background: #0002; z-index: 4 }
-.is-small #desk-body { transition: none }
-.is-small #desk-rail { position: absolute; z-index: 5; top: 40px; bottom: 0; left: 0; width: var(--full-rail);
-  visibility: hidden; transform: translateX(-100%); transition: transform var(--transition), visibility var(--transition) }
-.is-small.has-drawer #desk-rail { transform: translateX(0); visibility: visible; box-shadow: 6px 0 26px #0002 }
-.is-small .desk-left:has(> :nth-child(2)) { margin-left: 80px; gap: 1px }
-.is-small #desk-bar { padding-right: 6px; gap: 4px }
-.is-small .desk-title { margin-left: 2px; font-size: 12px }
-.is-small .desk-right { gap: 2px }
+#desk-overlay { position: absolute; inset: 0; z-index: 15; display: grid; place-items: center }
 .desk-popover {
   position: absolute; display: flex; flex-direction: column; gap: 1px; max-height: 90%; overflow: auto;
   min-width: 128px; max-width: calc(100% - 12px); padding: 5px; z-index: 12;
@@ -237,6 +233,20 @@
 #desk-status { z-index: 21; position: absolute; left: 50%; transform: translateX(-50%); bottom: 20px;
   border-radius: 20px; background: var(--ui-ink); color: var(--sheet); padding: 7px 16px; pointer-events: none }
 #desk-status:empty { display: none }
-@media (max-width: 520px) {
-  #desktop input:not([type=checkbox]), #desktop textarea { font-size: 16px }
-}
+
+.desk-project-group, .desk-fly-title { display: flex; align-items: center; justify-content: space-between }
+.desk-project-group .ds-menu, .desk-fly-title .ds-menu { font-size: 11px; max-width: 58%; color: var(--ui-dim); padding: 1px 0 1px 3px }
+.desk-folder { font-weight: 500 }
+.desk-chat { padding-left: 30px; min-height: 29px; gap: 8px; font-size: 12px }
+.desk-chat.flat { padding-left: 10px }
+#desktop .desk-chat > img { width: 16px; height: 16px; flex: none; padding: 0 }
+.desk-chat > span, .desk-folder > span { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+#desktop .desk-chat > svg { width: 13px; height: 13px; margin-left: auto; flex: none; stroke-width: 1.6 }
+#desktop .desk-popover:has(.desk-fly) { width: 268px; padding: 10px; max-height: calc(100% - 16px); overflow-y: auto }
+.desk-fly-title { margin: 6px 8px 9px }
+.desk-fly-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; overflow-y: auto; max-height: 310px }
+.desk-folder-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 28px; align-items: center }
+#desktop .desk-ensemble img { width: 17px; height: 17px }
+.desk-folder-wrap .desk-row, .desk-fly-list .desk-row { width: 100%; justify-content: start; padding-inline: 10px }
+.desk-folder-wrap .desk-row { font-size: 13px }
+.desk-fly-list .desk-chat:not(.flat) { padding-left: 28px }
