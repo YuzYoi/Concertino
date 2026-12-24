@@ -569,11 +569,20 @@ def check(bundle, home):
         assert "start_ensemble" in msg and "advance_ensemble" in msg and "propose_review" not in msg
         ctx = msg.split("caller_context ")[1].split()[0].rstrip(".")
         req = msg.split("request_id ")[1].split(",")[0]
-        def call(tool, **args):
+        def call(tool, *, forms=False, **args):
             packet = dict(jsonrpc="2.0", id=1, method="tools/call", params=dict(name=tool, arguments=args))
-            proc = subprocess.run([exe, "--mcp", client], input=json.dumps(packet) + "\n", text=True, capture_output=True,
+            frames = [packet]
+            if forms:
+                frames.insert(0, dict(jsonrpc="2.0", id=0, method="initialize", params=dict(
+                    protocolVersion="2025-11-25", capabilities={"elicitation": {"form": {}}},
+                    clientInfo={"name": "codex-mcp-client", "version": "1"})))
+            proc = subprocess.run([exe, "--mcp", client], input="".join(json.dumps(p) + "\n" for p in frames), text=True, capture_output=True,
                                   cwd=project, env=shared, timeout=12, check=True)
-            response = json.loads(proc.stdout)
+            replies = [json.loads(line) for line in proc.stdout.splitlines()]
+            assert [reply.get("id") for reply in replies] == [p["id"] for p in frames]
+            if forms:
+                assert "result" in replies[0]
+            response = replies[-1]
             assert ctx not in proc.stdout and ctx not in proc.stderr and not response.get("error"), response
             return response["result"]
         plan = f"- [{local_role}] Only this sentence"
@@ -617,6 +626,29 @@ def check(bundle, home):
         assert "error" in command(["projects", "--limit", "0"], valid=False)
         assert "error" in command(["network.system", "--value", "off", "--force", "yes"], valid=False)
         assert "error" in command(["status"], valid=False)
+        if client == "codex":
+            # A shared MCP connection can advertise forms even when the
+            # current thread declines all of them. Exercise a stripped skill
+            # mention, the direct user prompt and one local role only.
+            def prompt(text):
+                event = dict(hook, turn_id=str(uuid.uuid4()), permission_mode="bypassPermissions", prompt=text)
+                output = subprocess.check_output([exe, "--session-hook", client], input=json.dumps(event),
+                                                 text=True, cwd=project, env=shared, timeout=12)
+                return json.loads(output)["hookSpecificOutput"]["additionalContext"]
+            assert ctx in prompt(task)
+            pending = call("start_ensemble", **dict(start, request_id=str(uuid.uuid4())))["structuredContent"]
+            assert pending["flow"]["stage"] == "confirming"
+            args = dict(caller_context=ctx, handle=pending["handle"])
+            challenge = call("advance_ensemble", forms=True, action="next", role=local_role, **args)
+            assert challenge["structuredContent"]["flow"] == pending["flow"]
+            text = challenge["content"][0]["text"]
+            reply = next(line for line in text.splitlines() if line.startswith("Confirm and run "))
+            assert reply not in json.dumps(challenge["structuredContent"]) and "Next action:" not in text
+            answer = prompt(reply)
+            assert "advance_ensemble" in answer and "start_ensemble" not in answer and reply not in answer
+            running = call("advance_ensemble", forms=True, action="next", role=local_role, **args)["structuredContent"]
+            assert running["flow"]["steps"][0]["state"] == "running"
+            assert call("advance_ensemble", action="stop", **args)["structuredContent"]["terminal"]
 
     native_id, project_id = str(uuid.uuid4()), str(uuid.uuid4())
     name = "concertino-" + project_id

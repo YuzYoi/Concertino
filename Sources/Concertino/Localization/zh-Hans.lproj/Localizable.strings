@@ -1357,6 +1357,10 @@
 "This model doesn’t support that effort. Choose the client default." = "此模型不支持所选推理强度，请改为沿用客户端设置。";
 "Planning" = "正在规划";
 "Review tasks" = "确认分工";
+"Plan not confirmed" = "分工未确认";
+"Confirmation expired" = "确认已超时";
+"Confirmation unavailable" = "无法显示确认框";
+"Conversation changed" = "发起会话已更改";
 "In progress" = "进行中";
 "Summarizing" = "正在汇总";
 "Stop next steps" = "停止后续步骤";

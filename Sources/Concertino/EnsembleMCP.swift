@@ -84,7 +84,10 @@ enum EnsembleMCP {
         var value: Object = ["handle": handle.value, "flow": raw, "terminal": flow.stage.terminal,
                              "cards": ticket?.cards ?? [:], "colors": colors]
         if let summary = ticket?.summary { value["summary"] = summary }
-        var lines = ["Concertino Ensemble · " + flow.stage.title]
+        var lines = ["Concertino Ensemble · " + flow.title]
+        if flow.confirmationIssue != nil {
+            lines.append("Stopped before dispatching the pending tasks. Do not retry or use a different tool.")
+        }
         if let agent = flow.designer { lines.append("Designer · " + agent.name + " (this conversation)") }
         for step in flow.steps {
             var line = step.role.rawValue + " · " + step.client.name + " · " + step.state.rawValue
@@ -96,7 +99,10 @@ enum EnsembleMCP {
             lines.append(output)
         }
         if let message = update?.message, !message.isEmpty { lines.append(message) }
-        if !readOnly, !flow.stage.terminal {
+        // start_ensemble asks for the first next action. If next itself
+        // returned a chat challenge, issuing it again would only poll a human.
+        let waitingForReply = flow.stage == .confirming && update != nil
+        if !readOnly, !flow.stage.terminal, !waitingForReply {
             lines.append("Use advance_ensemble with the same handle " + handle.value + " and caller_context.")
             if update?.message.isEmpty != false {
                 if let next = ticket?.next {
@@ -164,17 +170,18 @@ enum EnsembleMCP {
         }
         guard name == "advance_ensemble", let handle else { throw EnsembleIssue("Invalid Ensemble arguments.") }
         let action = try action(arguments)
+        let lang = prefs.string(forKey: "interfaceLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .english
         let approval: ((EnsembleBridge.Ticket, EnsembleCommand.Identity) throws -> Bool)? = question.map { form in
             return { ticket, caller in
-                let lang = prefs.string(forKey: "interfaceLanguage").flatMap(AppLanguage.init(rawValue:)) ?? .english
-                var lines = [lang.text("Confirm plan") + " · " + displayPath(caller.path), "Designer · " + client.name]
+                let title = lang.text("Review tasks")
+                var lines = [title + " · " + displayPath(caller.path), "Designer · " + client.name]
                 for step in ticket.flow.steps where step.state == .waiting {
                     let task = ticket.cards[step.role.rawValue]?["task"] ?? ""
                     let after = step.after.map(\.rawValue).joined(separator: ", ")
                     lines.append("\(step.role.rawValue) · \(step.client.name)" + (after.isEmpty ? "" : " ← " + after) + "\n" + task)
                 }
                 lines.append(lang.text("Only the listed tasks and their required results are shared."))
-                try form.ask(message: lines.joined(separator: "\n\n"), title: lang.text("Confirm plan"),
+                try form.ask(message: lines.joined(separator: "\n\n"), title: title,
                              reject: lang.text("Cancel"), approve: lang.text("Confirm and run"), write: write, timeout: 90)
                 return true
             }
@@ -184,7 +191,7 @@ enum EnsembleMCP {
             return try EnsembleCommand.caller(client: client, context: context)
         }, balances: { rules in
             EnsembleBalance.read(rules, defaults: prefs)
-        }, confirm: approval, options: options, deliver: { identity, prompt, peer, request, options in
+        }, confirm: approval, confirmationLabel: lang.text("Confirm and run"), options: options, deliver: { identity, prompt, peer, request, options in
             let result = try EnsembleCommand.send(from: identity, context: context, request: request,
                                                   prompt: prompt, peer: peer, options: options)
             return .init(uri: result.uri, output: result.text)

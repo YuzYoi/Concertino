@@ -1357,6 +1357,10 @@
 "This model doesn’t support that effort. Choose the client default." = "このモデルは選択した推論の強度に対応していません。アプリの既定値を選択してください。";
 "Planning" = "計画中";
 "Review tasks" = "分担を確認";
+"Plan not confirmed" = "分担が未確認です";
+"Confirmation expired" = "確認期限切れ";
+"Confirmation unavailable" = "確認画面を開けません";
+"Conversation changed" = "開始した会話が変更されました";
 "In progress" = "作業中";
 "Summarizing" = "まとめを作成中";
 "Stop next steps" = "以降の手順を停止";

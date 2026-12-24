@@ -30,7 +30,7 @@ final class ReviewElicitation: @unchecked Sendable {
         let parent: AnyHashable
         private let lock = NSLock()
         private let signal = DispatchSemaphore(value: 0)
-        private var result: Bool?
+        private var result: Result<Void, Failure>?
         private var expected: String?
 
         init(parent: AnyHashable) { self.parent = parent }
@@ -40,8 +40,14 @@ final class ReviewElicitation: @unchecked Sendable {
                 guard result == nil else { return }
                 let reply = response?["result"] as? Object
                 let choice = reply?["content"] as? Object
-                result = expected != nil && response?["error"] == nil && reply?["action"] as? String == "accept"
-                    && choice?["decision"] as? String == expected
+                if response?["error"] != nil {
+                    result = .failure(.unavailable)
+                } else if let expected, reply?["action"] as? String == "accept",
+                          choice?["decision"] as? String == expected {
+                    result = .success(())
+                } else {
+                    result = .failure(.closed)
+                }
                 signal.signal()
             }
         }
@@ -82,7 +88,10 @@ final class ReviewElicitation: @unchecked Sendable {
                 }
                 heartbeat?()
             }
-            guard lock.withLock({ result == true }) else { throw Failure.closed }
+            try lock.withLock {
+                guard let result else { throw Failure.closed }
+                try result.get()
+            }
         }
     }
 

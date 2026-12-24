@@ -7,24 +7,37 @@ struct EnsembleDiagram: View {
     enum Selection: Hashable { case brief, role(EnsembleRole), result }
 
     struct Geometry {
+        static let iconSize: CGFloat = 32
+        static let captionGap: CGFloat = 4
+        static let captionHeight: CGFloat = 14
+        static let laneHeight: CGFloat = 58
         let width: CGFloat
         let count: Int
-        let rowHeight: CGFloat = 68
+        var rowHeight: CGFloat { Self.laneHeight + 10 }
         var height: CGFloat { max(96, CGFloat(count) * rowHeight + 12) }
         var endpoint: CGFloat { min(54, max(38, width * 0.095)) }
         var badge: CGFloat { max(0, min(420, max(186, width * 0.56), width - 2 * (endpoint + 43))) }
-        var source: CGPoint { CGPoint(x: endpoint, y: (height - 18) / 2) }
+        var source: CGPoint { CGPoint(x: endpoint, y: height / 2) }
         var output: CGPoint { CGPoint(x: width - endpoint, y: source.y) }
+        // Wrapped assignments can have different heights. Center the fork
+        // between the outer connection points, independent of the captions.
+        static func reviewAxis(cards: [CGRect], height: CGFloat) -> CGFloat {
+            guard let first = cards.first, let last = cards.last else { return height / 2 }
+            return (first.midY + last.midY) / 2
+        }
         func branch(_ index: Int) -> CGPoint {
             CGPoint(x: width / 2, y: height / 2 + (CGFloat(index) - CGFloat(count - 1) / 2) * rowHeight)
         }
         func edges(_ index: Int) -> (inlet: RouteEdge, outlet: RouteEdge) {
             let center = branch(index)
-            let first = RouteEdge(from: CGPoint(x: source.x + 20, y: source.y),
-                                  to: CGPoint(x: center.x - badge / 2, y: center.y))
-            let second = RouteEdge(from: CGPoint(x: center.x + badge / 2, y: center.y),
-                                   to: CGPoint(x: output.x - 20, y: output.y))
-            return (first, second)
+            let frame = CGRect(x: center.x - badge / 2, y: center.y - Self.laneHeight / 2,
+                               width: badge, height: Self.laneHeight)
+            return edges(to: frame, axis: source.y)
+        }
+        func edges(to card: CGRect, axis: CGFloat) -> (inlet: RouteEdge, outlet: RouteEdge) {
+            let inset = endpoint + Self.iconSize / 2 + 1
+            return (RouteEdge(from: CGPoint(x: inset, y: axis), to: CGPoint(x: card.minX, y: card.midY)),
+                    RouteEdge(from: CGPoint(x: card.maxX, y: card.midY), to: CGPoint(x: width - inset, y: axis)))
         }
     }
 
@@ -69,15 +82,14 @@ struct EnsembleDiagram: View {
         .backgroundPreferenceValue(CardBounds.self) { bounds in
             GeometryReader { frame in
                 let geometry = Geometry(width: frame.size.width, count: flow.steps.count)
-                let y = (frame.size.height - 18) / 2
+                let cards = bounds.map { frame[$0] }
+                let y = Geometry.reviewAxis(cards: cards, height: frame.size.height)
                 let left = CGPoint(x: geometry.endpoint, y: y)
                 let right = CGPoint(x: frame.size.width - geometry.endpoint, y: y)
-                let cards = bounds.map { frame[$0] }
                 Canvas { context, _ in
                     for card in cards {
-                        let first = RouteEdge(from: CGPoint(x: left.x + 20, y: y), to: CGPoint(x: card.minX, y: card.midY))
-                        let last = RouteEdge(from: CGPoint(x: card.maxX, y: card.midY), to: CGPoint(x: right.x - 20, y: y))
-                        for edge in [first, last] {
+                        let lane = geometry.edges(to: card, axis: y)
+                        for edge in [lane.inlet, lane.outlet] {
                             context.stroke(edge.path, with: .color(.primary.opacity(0.17)), lineWidth: 0.9)
                         }
                     }
@@ -142,17 +154,17 @@ struct EnsembleDiagram: View {
     private func endpoint<Icon: View>(_ item: Selection, title: String, at point: CGPoint, width: CGFloat,
                                       @ViewBuilder icon: () -> Icon) -> some View {
         Button { select(item) } label: {
-            VStack(spacing: 4) {
-                icon().frame(width: 32, height: 32)
+            VStack(spacing: Geometry.captionGap) {
+                icon().frame(width: Geometry.iconSize, height: Geometry.iconSize)
                     .background(Surface.paper, in: RoundedRectangle(cornerRadius: 9))
                     .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(
                         selection == item ? Color.primary.opacity(0.48) : Surface.rule, lineWidth: 1))
-                Text(verbatim: title).font(.caption).lineLimit(1).frame(height: 14)
+                Text(verbatim: title).font(.caption).lineLimit(1).frame(height: Geometry.captionHeight)
             }
             .frame(width: width).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .position(x: point.x, y: point.y + 9)
+        .position(x: point.x, y: point.y + (Geometry.captionGap + Geometry.captionHeight) / 2)
         .accessibilityAddTraits(selection == item ? .isSelected : [])
     }
 
@@ -191,7 +203,7 @@ struct EnsembleDiagram: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 11)
-            .frame(width: max(0, width), height: 58)
+            .frame(width: max(0, width), height: Geometry.laneHeight)
             .background(picked ? Surface.rule : Surface.paper, in: shape)
             .overlay(shape.strokeBorder(border, lineWidth: 1))
             .contentShape(shape)

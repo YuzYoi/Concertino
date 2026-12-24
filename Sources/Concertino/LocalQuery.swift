@@ -205,7 +205,9 @@ extension LocalCommand {
              "task": String((value.steps[step.role] ?? "").prefix(256)),
              "result": String((value.results[step.role] ?? "").prefix(256)), "after": step.after.map(\.rawValue)]
         }
-        return ["started": timestamp(value.started), "stage": value.flow.stage.rawValue, "tasks": steps,
-                "designer": value.flow.designer?.rawValue ?? "", "result": String(value.final.prefix(512))]
+        var item: Object = ["started": timestamp(value.started), "stage": value.flow.stage.rawValue, "tasks": steps,
+                            "designer": value.flow.designer?.rawValue ?? "", "result": String(value.final.prefix(512))]
+        if let issue = value.flow.confirmationIssue { item["confirmation_issue"] = issue.rawValue }
+        return item
     }
 }

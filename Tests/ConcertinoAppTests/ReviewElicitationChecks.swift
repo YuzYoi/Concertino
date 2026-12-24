@@ -97,7 +97,8 @@ enum ReviewElicitationChecks {
                 }, timeout: 0.03)
                 try expect(answer == "approve", "Received permission from \(answer).")
             } catch let error as ReviewElicitation.Failure {
-                try expect(answer != "approve" && (error == .timedOut) == (answer == "timeout"), "Wrong reply for \(answer).")
+                let expected: ReviewElicitation.Failure = answer == "timeout" ? .timedOut : answer == "error" ? .unavailable : .closed
+                try expect(answer != "approve" && error == expected, "Wrong reply for \(answer).")
             }
             try expect(messages == (answer == "timeout" ? ["elicitation/create", "notifications/cancelled"] : ["elicitation/create"]),
                        "Wrong form count or missing cancellation.")

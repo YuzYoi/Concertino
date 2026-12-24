@@ -21,13 +21,13 @@ struct ProxyTrafficPanel: View {
                 Spacer(minLength: 0)
                 if automatic { SummaryLabel(text: lang.text("Automatic"), dot: AppPalette.emerald) }
                 if hasTrace && hasWeek {
-                    SettingsModePicker(selection: Binding(get: { monitor.weekly }, set: { monitor.weekly = $0 }),
-                        modes: [false, true], label: lang.text("Mihomo traffic"), symbol: nil) {
-                            lang.text($0 ? "7 days" : "5 min")
-                        }
-                        .font(.callout).controlSize(.mini).frame(width: 126)
+                    @Bindable var monitor = monitor
+                    ChartModePicker(selection: $monitor.weekly, modes: [false, true],
+                                    label: lang.text("Mihomo traffic")) { weekly in
+                        lang.text(weekly ? "7 days" : "5 min")
+                    }
                 }
-            }.frame(minHeight: 22)
+            }.frame(minHeight: 26)
             if week || hasTrace {
                 // Give both tabs one footprint. On narrow windows the live
                 // plot yields room to its second line of values inside it.

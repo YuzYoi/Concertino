@@ -23,6 +23,18 @@ struct EnsembleFlow: Equatable, Codable, Sendable {
             }
         }
     }
+    // Preserve only a display reason, never the client's raw form response.
+    enum ConfirmationIssue: String, Codable, Sendable {
+        case unconfirmed, approvalExpired, formUnavailable, callerChanged
+        var title: String {
+            switch self {
+            case .unconfirmed: "Plan not confirmed"
+            case .approvalExpired: "Confirmation expired"
+            case .formUnavailable: "Confirmation unavailable"
+            case .callerChanged: "Conversation changed"
+            }
+        }
+    }
     struct Step: Equatable, Codable, Identifiable, Sendable {
         enum State: String, Codable, Sendable {
             case waiting, running, done, stopped
@@ -43,6 +55,8 @@ struct EnsembleFlow: Equatable, Codable, Sendable {
         var id: EnsembleRole { role }
     }
     var stage: Stage
+    var confirmationIssue: ConfirmationIssue?
+    var title: String { confirmationIssue?.title ?? stage.title }
     var designer: Agent?
     var steps: [Step] = []
 

@@ -1357,6 +1357,10 @@
 "This model doesn’t support that effort. Choose the client default." = "This model doesn’t support that effort. Choose the client default.";
 "Planning" = "Planning";
 "Review tasks" = "Review tasks";
+"Plan not confirmed" = "Plan not confirmed";
+"Confirmation expired" = "Confirmation expired";
+"Confirmation unavailable" = "Confirmation unavailable";
+"Conversation changed" = "Conversation changed";
 "In progress" = "In progress";
 "Summarizing" = "Summarizing";
 "Stop next steps" = "Stop next steps";

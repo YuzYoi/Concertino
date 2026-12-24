@@ -373,6 +373,40 @@ struct ChartModeButton: View {
     }
 }
 
+/// Independent text buttons, with the same keyboard navigation as a segmented picker.
+struct ChartModePicker<Mode: Hashable>: View {
+    @Environment(\.layoutDirection) private var direction
+    @FocusState private var focused: Mode?
+    @Binding var selection: Mode
+    let modes: [Mode]
+    let label: String
+    let title: (Mode) -> String
+
+    var body: some View {
+        HStack(spacing: 1) {
+            ForEach(modes, id: \.self) { mode in
+                ChartModeButton(title: title(mode), selected: selection == mode) {
+                    if selection != mode { selection = mode }
+                }
+                .focused($focused, equals: mode)
+            }
+        }
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+        .accessibilityValue(title(selection))
+        .onMoveCommand { move in
+            guard let focused, let index = modes.firstIndex(of: focused),
+                  move == .left || move == .right else { return }
+            let forward = (move == .right) == (direction == .leftToRight)
+            let next = index + (forward ? 1 : -1)
+            guard modes.indices.contains(next) else { return }
+            self.focused = modes[next]
+            selection = modes[next]
+        }
+    }
+}
+
 /// NSSwitch loses its on color in a non-key menu window. Use the same
 /// indicator for live switches. Leave checkboxes and menu selections native.
 struct AppSwitchStyle: ToggleStyle {

@@ -11,7 +11,7 @@ struct EnsembleProgress: View {
         SectionCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text(lang.text(record.flow.stage.title)).font(AppTypography.sectionTitle)
+                    Text(lang.text(record.flow.title)).font(AppTypography.sectionTitle)
                     if let designer = run.assignments[.designer] {
                         Hairline(axis: .vertical).frame(height: 12)
                         HStack(spacing: 5) {
@@ -85,7 +85,7 @@ private struct EnsembleRecordBody: View {
                           let step = record.flow.steps.first(where: { $0.role == role }) {
                     EnsembleTaskDetail(record: record, step: step)
                 } else if selection == .result && record.final.isEmpty {
-                    detail("Result", lang.text(record.flow.stage.title))
+                    detail("Result", lang.text(record.flow.title))
                 } else if !review && record.final.isEmpty {
                     Text(verbatim: record.summary.isEmpty ? record.goal : record.summary)
                         .textSelection(.enabled).foregroundStyle(.secondary)
@@ -195,7 +195,7 @@ struct EnsembleHistoryList: View {
                         .font(.caption).frame(width: 12).foregroundStyle(.secondary)
                     Text(verbatim: record.goal).lineLimit(1)
                     Spacer(minLength: 6)
-                    Text(lang.text(record.flow.stage.title)).foregroundStyle(.secondary)
+                    Text(lang.text(record.flow.title)).foregroundStyle(.secondary).fixedSize(horizontal: true, vertical: false)
                     Text(record.started, format: .dateTime.month().day().hour().minute())
                         .foregroundStyle(.secondary).monospacedDigit()
                 }

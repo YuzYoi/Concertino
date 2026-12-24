@@ -20,6 +20,7 @@ import AppKit
         try capacity()
         try planning()
         try await command()
+        try chatConfirmation()
         try await dispatch()
         try await safeguards()
     }
@@ -245,7 +246,8 @@ import AppKit
                        "Another chat cannot advance even when given the handle")
             active = caller
             let manual = try bridge.advance(handle, action: .next(.planner), access: access(nil))
-            try expect(manual.message.contains("/concertino confirm ") && manual.ticket.flow.stage == .confirming,
+            try expect(manual.message.contains("Confirm and run " + ticket.work!.confirmation) &&
+                       manual.ticket.flow.stage == .confirming,
                        "Without forms require a user command in the original session")
             try expect((try? bridge.advance(handle, action: .next(.worker), access: access(true))) == nil &&
                        approvals == 0 && deliveries.isEmpty, "Out-of-order actions never ask or send")
@@ -286,15 +288,46 @@ import AppKit
             let denied = try bridge.start(input(false), plan: plan, rules: rules, balances: [:])
             try expect(!FileManager.default.fileExists(atPath: oldFile.path), "Headless runs also retire expired receipts")
             let stopped = try bridge.advance(denied.handle, action: .next(.planner), access: access(false))
-            try expect(stopped.ticket.flow.stage == .stopped && deliveries.count == 3, "No fallback after refusal")
+            try expect(stopped.ticket.flow.stage == .stopped && stopped.ticket.flow.confirmationIssue == .unconfirmed &&
+                       stopped.ticket.work == nil && deliveries.count == 3, "No fallback after refusal")
+            let response = try EnsembleMCP.result(stopped.ticket, handle: denied.handle)
+            let reason = (response["content"] as? [[String: Any]])?.first?["text"] as? String
+            try expect(reason?.contains("Plan not confirmed") == true && reason?.contains("Do not retry") == true,
+                       "The Designer must know the pending tasks were not dispatched")
             try archive.remove(denied.handle.request)
+            for issue: EnsembleFlow.ConfirmationIssue in [.approvalExpired, .formUnavailable, .unconfirmed, .callerChanged] {
+                let check = try bridge.start(input(false), plan: plan, rules: rules, balances: [:])
+                let normal = access(true)
+                let interrupted = EnsembleBridge.Access(identity: normal.identity, balances: normal.balances,
+                    confirm: { _, _ in
+                        switch issue {
+                        case .approvalExpired: throw ReviewElicitation.Failure.timedOut
+                        case .formUnavailable: throw ReviewElicitation.Failure.unavailable
+                        case .unconfirmed: throw ReviewElicitation.Failure.closed
+                        case .callerChanged:
+                            active = .init(client: client, sessionID: session(client).id, path: path, project: pid)
+                            return true
+                        }
+                    }, deliver: normal.deliver)
+                let result = try bridge.advance(check.handle, action: .next(.planner), access: interrupted)
+                active = caller
+                let closed = try bridge.advance(check.handle, action: .next(.planner), access: normal)
+                let record = try archive.read().first
+                try expect(result.ticket.flow.stage == .stopped && result.ticket.flow.confirmationIssue == issue &&
+                           record?.flow == result.ticket.flow && record?.flow.title == issue.title &&
+                           closed.ticket.work == nil && closed.ticket.flow == result.ticket.flow && deliveries.count == 3,
+                           "Keep the reason after reopening history, without reopening approval or dispatch")
+                try archive.remove(check.handle.request)
+            }
             let relay = try bridge.start(input(false), plan: "- [Worker] Local task", rules: rules, balances: [:])
             left = [client: .init(percent: 0), peer: .init(percent: 80)]
             let moved = try bridge.advance(relay.handle, action: .next(.worker), access: access(true))
             try expect(moved.ticket.flow.stage == .confirming && moved.ticket.flow.steps[0].client == peer &&
                        moved.ticket.work?.confirmation != relay.work?.confirmation && deliveries.count == 3,
                        "Exhaustion needs a new approval tied to the changed destination")
-            _ = try bridge.advance(relay.handle, action: .stop, access: access(true))
+            let cancelled = try bridge.advance(relay.handle, action: .stop, access: access(true))
+            try expect(cancelled.ticket.flow.confirmationIssue == nil && cancelled.ticket.flow.title == "Stopped",
+                       "A manual stop must stay distinct from an unconfirmed plan")
             try archive.remove(relay.handle.request)
             bridge.prune(now: Date().addingTimeInterval(86_500))
             try expect((try? bridge.progress(relay.handle)) == nil, "Expired handles do not retain access to history")
@@ -302,13 +335,96 @@ import AppKit
         for count in 1...4 {
             for width: CGFloat in [378, 624, 840, 1240] {
                 let layout = EnsembleDiagram.Geometry(width: width, count: count)
+                let axis = (layout.branch(0).y + layout.branch(count - 1).y) / 2
+                try expect(layout.source.y == axis && layout.output.y == axis,
+                           "Center the icons on the task lanes without counting their captions")
                 for index in 0..<count {
                     let edges = layout.edges(index)
+                    let mirror = layout.edges(count - 1 - index)
                     try expect(edges.inlet.length > 14 && edges.outlet.length > 14 &&
                                abs(edges.inlet.length - edges.outlet.length) < 1, "Preserve the task lanes at every supported width")
+                    try expect(edges.inlet.point(at: 0).y == axis && edges.outlet.point(at: 1).y == axis &&
+                               edges.inlet.point(at: 1).y == layout.branch(index).y &&
+                               abs(edges.inlet.length - mirror.inlet.length) < 0.01,
+                               "Both forks must be symmetric, including a straight single task")
                 }
             }
         }
+        let cards = [CGRect(x: 96, y: 8, width: 320, height: 58),
+                     CGRect(x: 96, y: 76, width: 320, height: 116)]
+        let axis = EnsembleDiagram.Geometry.reviewAxis(cards: cards, height: 200)
+        try expect(axis - cards[0].midY == cards[1].midY - axis &&
+                   EnsembleDiagram.Geometry.reviewAxis(cards: [cards[0]], height: 96) == cards[0].midY,
+                   "Wrap a longer assignment without skewing the confirmation diagram")
+    }
+
+    private static func chatConfirmation() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let callers = home.appendingPathComponent("CallerContexts")
+        let bridge = EnsembleBridge(root: home.appendingPathComponent("Ensemble"), callerDirectory: callers)
+        let uuid = UUID().uuidString.lowercased()
+        let directory = home.resolvingSymlinksInPath().path
+        let caller = EnsembleCommand.Identity(client: .codex, sessionID: "codex/" + uuid, path: directory, project: pid)
+        let prefs = UserDefaults(suiteName: uuid)!
+        defer { prefs.removePersistentDomain(forName: uuid) }
+        var forms = 0, sends = 0
+        var access = EnsembleBridge.Access(identity: { caller }, balances: { _ in [:] }, confirm: { _, _ in
+            forms += 1
+            return false
+        }, deliver: { _, _, _, _, _ in
+            sends += 1
+            return .init(uri: nil, output: nil)
+        })
+        func submit(_ text: String, mode: String = "bypassPermissions", id: String? = nil, cwd: String? = nil) throws -> String {
+            let event = ["hook_event_name": "UserPromptSubmit", "session_id": id ?? uuid, "turn_id": UUID().uuidString,
+                         "cwd": cwd ?? directory, "permission_mode": mode, "prompt": text]
+            let hook = try SessionLinkHook.response(agent: .codex, input: JSONEncoder().encode(event),
+                preferences: prefs, deliveryDirectory: home.appendingPathComponent("Notices"), callerDirectory: callers)
+            return String(decoding: try JSONSerialization.data(withJSONObject: hook), as: UTF8.self)
+        }
+        var rules = EnsembleRules()
+        rules[.composer] = .antigravity
+        for language in AppLanguage.allCases {
+            _ = try submit("Use Ensemble")
+            access.confirmationLabel = language.text("Confirm and run")
+            let input = EnsembleCommand(identity: caller, goal: "Polish", request: UUID(), verified: false, created: Date())
+            let plan = try bridge.start(input, plan: "- [Composer] Polish", rules: rules, balances: [:])
+            let reply = access.confirmationLabel + " " + plan.work!.confirmation
+            let prior = sends
+            func advance() throws -> EnsembleBridge.Update {
+                try bridge.advance(plan.handle, action: .next(.composer), access: access)
+            }
+            let challenge = try advance()
+            try expect(challenge.message.contains(reply), "A non-interactive client must ask in the user's language")
+            let packet = try EnsembleMCP.result(challenge.ticket, handle: plan.handle, update: challenge)
+            let instructions = (packet["content"] as? [[String: String]])?.first?["text"] ?? ""
+            try expect(instructions.contains(reply) && !instructions.contains("Use advance_ensemble") &&
+                       !instructions.contains("Next action:"), "Wait for the user's prompt instead of polling for approval")
+            let code = plan.work!.confirmation
+            let wrong = (code.first == "0" ? "1" : "0") + code.dropFirst()
+            _ = try submit(access.confirmationLabel + " " + wrong)
+            try expect(try advance().ticket.flow.stage == .confirming, "A validly formatted code for another run cannot confirm")
+            _ = try submit(reply, id: UUID().uuidString.lowercased())
+            try expect(try advance().ticket.flow.stage == .confirming, "Another conversation cannot confirm")
+            _ = try submit(reply, cwd: directory + "/other")
+            try expect(try advance().ticket.flow.stage == .confirming, "Another project cannot confirm")
+            _ = try submit(reply + " extra")
+            try expect(try advance().ticket.flow.stage == .confirming && forms == 0 && sends == prior,
+                       "Quoted or extended replies do not authorize a task")
+            let hook = try submit(reply)
+            try expect(hook.contains("advance_ensemble") && !hook.contains("start_ensemble") && !hook.contains(reply),
+                       "A confirmation only advances the same plan and never echoes its code")
+            try expect(!caller.confirms(code, since: Date().addingTimeInterval(20), in: callers) &&
+                       !caller.confirms(code, since: plan.work!.offered, in: callers, now: Date().addingTimeInterval(601)),
+                       "Neither pre-approval nor an expired user prompt counts as consent")
+            try expect(try advance().ticket.flow.stage == .working && sends == prior + 1 && forms == 0,
+                       "Only the exact user confirmation dispatches the pending task")
+            _ = try bridge.advance(plan.handle, action: .stop, access: access)
+            try expect(try advance().ticket.flow.stage == .stopped && sends == prior + 1, "Stopping is final")
+        }
+        _ = try submit("Another task", mode: "default")
+        try expect(!caller.requiresChatConfirmation(in: callers), "Honor later changes to the same conversation's approval mode")
     }
 
     private static func dispatch() async throws {

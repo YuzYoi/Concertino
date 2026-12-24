@@ -87,19 +87,10 @@ struct EnsemblePreferences: View {
         HStack(spacing: 14) {
             Text(lang.text("Role preferences")).font(AppTypography.sectionTitle)
             Spacer(minLength: 0)
-            HStack(spacing: 4) {
-                ForEach([false, true], id: \.self) { capacity in
-                    ChartModeButton(title: lang.text(capacity ? "By capacity" : "By role"),
-                                    selected: rules.useCapacity == capacity) {
-                        if rules.useCapacity != capacity { coordinator.rules.useCapacity = capacity }
-                    }
-                    .fixedSize()
-                    .padding(.horizontal, 3)
-                    .background(rules.useCapacity == capacity ? Surface.rule : Color.clear, in: Capsule())
-                }
+            ChartModePicker(selection: $coordinator.rules.useCapacity, modes: [false, true],
+                            label: lang.text("Assignment")) { capacity in
+                lang.text(capacity ? "By capacity" : "By role")
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(lang.text("Assignment"))
         }
         .frame(minHeight: 26)
     }

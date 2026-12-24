@@ -14,12 +14,24 @@ public struct EnsembleCommand: Sendable, Codable {
         /// A client without MCP forms can only continue after a new user
         /// prompt supplies the one-time code for this precise run.
         public func confirms(_ code: String, now: Date = Date()) -> Bool {
-            let uuid = String(sessionID.dropFirst(client.rawValue.count + 1))
-            let file = SessionLinks.supportDirectory.appendingPathComponent("CallerContexts/EnsembleOffers/\(client.rawValue)-\(uuid).json")
+            confirms(code, since: .distantPast, now: now)
+        }
+
+        public func confirms(_ code: String, since offered: Date, in directory: URL? = nil, now: Date = Date()) -> Bool {
+            let callers = directory ?? SessionLinks.supportDirectory.appendingPathComponent("CallerContexts")
+            let file = callers.appendingPathComponent("EnsembleOffers/\(client.rawValue)-\(uuid).json")
             guard let data = try? Data(contentsOf: file),
                   let offer = try? JSONDecoder().decode(Offer.self, from: data),
-                  offer.path == path, (0...600).contains(now.timeIntervalSince(offer.time)) else { return false }
+                  offer.path == path, offer.time >= offered,
+                  (0...600).contains(now.timeIntervalSince(offer.time)) else { return false }
             return offer.digest == fingerprint("confirm " + code)
+        }
+
+        private var uuid: String { String(sessionID.dropFirst(client.rawValue.count + 1)) }
+
+        public func requiresChatConfirmation(in directory: URL? = nil) -> Bool {
+            let callers = directory ?? SessionLinks.supportDirectory.appendingPathComponent("CallerContexts")
+            return client == .codex && FileManager.default.fileExists(atPath: chatMarker(uuid, in: callers).path)
         }
     }
     public let identity: Identity
@@ -39,15 +51,50 @@ public struct EnsembleCommand: Sendable, Codable {
 
     private static func fingerprint(_ text: String) -> Data { Data(SHA256.hash(data: Data(text.utf8))) }
 
+    // A shared Codex MCP server can advertise forms while just one conversation
+    // declines them automatically. Only the originating prompt knows its mode.
+    private static func chatMarker(_ uuid: String, in callers: URL) -> URL {
+        callers.appendingPathComponent("EnsembleOffers/codex-\(uuid).chat")
+    }
+
+    static func updateConfirmationMode(uuid: String, event: [String: Any], callers: URL) throws {
+        guard let mode = event["permission_mode"] as? String else { return }
+        let file = chatMarker(uuid, in: callers)
+        let chat = mode == "bypassPermissions" || mode == "dontAsk"
+        let fm = FileManager.default
+        guard chat != fm.fileExists(atPath: file.path) else { return }
+        try SessionLinks.withLock(at: file.deletingLastPathComponent()) {
+            if chat { try Data().write(to: file, options: .atomic) }
+            else if fm.fileExists(atPath: file.path) { try fm.removeItem(at: file) }
+        }
+    }
+
+    // A reply must be the entire user prompt. It works even if the host
+    // handles slash commands or strips the skill mention before this hook.
+    private static func confirmation(in prompt: String) -> String? {
+        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let prefix = ["Confirm and run ", "确认并执行 ", "確認並執行 ", "確認して実行 "]
+            .first(where: { text.hasPrefix($0) }) else { return nil }
+        let goal = "confirm " + text.dropFirst(prefix.count)
+        return isConfirmation(goal) ? goal.lowercased() : nil
+    }
+
+    private static func isConfirmation(_ goal: String) -> Bool {
+        let code = goal.dropFirst("confirm ".count)
+        return goal.hasPrefix("confirm ") && code.utf8.count == 12 && code.allSatisfy { $0.isASCII && $0.isHexDigit }
+    }
+
     static func command(in prompt: String) -> String? {
+        if let reply = confirmation(in: prompt) { return reply }
         let parts = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
             .split(maxSplits: 1, whereSeparator: \.isWhitespace)
         guard let prefix = parts.first, ["/concertino", "$concertino", "@concertino"].contains(String(prefix)) else { return nil }
-        return parts.count == 2 ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        let goal = parts.count == 2 ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        return isConfirmation(goal) ? goal.lowercased() : goal
     }
 
     static func offer(client: Agent, uuid: String, event: [String: Any], callers: URL,
-                      enabled: Bool, now: Date = Date()) -> String? {
+                      enabled: Bool, now: Date = Date()) -> (requestID: String, isConfirmation: Bool)? {
         let file = callers.appendingPathComponent("EnsembleOffers/\(client.rawValue)-\(uuid).json")
         let prompt = event[client == .codex ? "prompt" : "lastUserInput"] as? String
         let roots = client == .codex ? (event["cwd"] as? String).map { [$0] } : event["workspacePaths"] as? [String]
@@ -66,12 +113,12 @@ public struct EnsembleCommand: Sendable, Codable {
                old.path == path, old.digest == digest, now.timeIntervalSince(old.time) < 600,
                (client == .codex && turn != nil && old.turn == turn ||
                 client == .antigravity && (step == nil || step != 0 || old.firstStep == event["initialNumSteps"] as? Int)) {
-                return old.request.uuidString.lowercased()
+                return (old.request.uuidString.lowercased(), isConfirmation(goal))
             }
             let value = Offer(request: UUID(), path: path, digest: digest, turn: turn,
                               firstStep: event["initialNumSteps"] as? Int, time: now)
             try JSONEncoder().encode(value).write(to: file, options: .atomic)
-            return value.request.uuidString.lowercased()
+            return (value.request.uuidString.lowercased(), isConfirmation(goal))
         }
     }
 
@@ -93,6 +140,9 @@ public struct EnsembleCommand: Sendable, Codable {
 
     public static func resolve(client: Agent, context: String, request: UUID, goal: String) throws -> Self {
         let goal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isConfirmation(goal), confirmation(in: goal) == nil else {
+            throw SourceError.unavailable("Confirm the existing Ensemble plan in the original conversation.")
+        }
         guard goal.utf8.count <= 48_000, !goal.utf8.contains(0) else {
             throw SourceError.unavailable("Enter a request of up to 48 KB.")
         }

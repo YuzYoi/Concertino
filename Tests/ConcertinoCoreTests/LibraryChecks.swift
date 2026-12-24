@@ -2390,7 +2390,7 @@ private enum LibraryChecks {
             let identity = try JSONSerialization.data(withJSONObject: hook)
             let hookText = String(decoding: identity, as: UTF8.self)
             func offer(_ event: [String: Any], enabled: Bool = true) -> String? {
-                EnsembleCommand.offer(client: agent, uuid: uuid, event: event, callers: directory, enabled: enabled)
+                EnsembleCommand.offer(client: agent, uuid: uuid, event: event, callers: directory, enabled: enabled)?.requestID
             }
             guard let offered = offer(event), let id = UUID(uuidString: offered) else {
                 throw CheckFailed("Missing Ensemble hook")

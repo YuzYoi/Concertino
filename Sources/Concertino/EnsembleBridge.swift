@@ -7,6 +7,7 @@ import Foundation
 struct EnsembleBridge: Sendable {
     static let live = EnsembleBridge(root: EnsembleHistory.root)
     let root: URL
+    var callerDirectory: URL?
     var directory: URL { root.appendingPathComponent("Requests", isDirectory: true) }
     private var unknown: EnsembleIssue { EnsembleIssue("This Ensemble run is unavailable.") }
 
@@ -73,6 +74,7 @@ struct EnsembleBridge: Sendable {
         let identity: () throws -> EnsembleCommand.Identity
         let balances: (EnsembleRules) -> [Agent: EnsembleBudget]
         let confirm: ((Ticket, EnsembleCommand.Identity) throws -> Bool)?
+        var confirmationLabel = "Confirm and run"
         var options: (EnsembleRole, Agent, EnsembleRules, Bool) throws -> ReplyOptions = { _, _, _, _ in .init() }
         let deliver: (_ caller: EnsembleCommand.Identity, _ prompt: String, _ peer: String?,
                       _ request: UUID, _ options: ReplyOptions) throws -> Reply
@@ -163,8 +165,10 @@ struct EnsembleBridge: Sendable {
                 try write(ticket)
                 return Update(ticket: ticket, message: info, output: output)
             }
-            func end(_ stage: EnsembleFlow.Stage, _ final: String = "") throws -> Update {
+            func end(_ stage: EnsembleFlow.Stage, _ final: String = "",
+                     confirmationIssue: EnsembleFlow.ConfirmationIssue? = nil) throws -> Update {
                 ticket.flow.stage = stage
+                ticket.flow.confirmationIssue = confirmationIssue
                 for i in ticket.flow.steps.indices where ticket.flow.steps[i].state != .done {
                     ticket.flow.steps[i].state = .stopped
                 }
@@ -184,18 +188,32 @@ struct EnsembleBridge: Sendable {
             if case .stop = action { return try end(.stopped) }
 
             if ticket.flow.stage == .confirming {
-                guard (0...600).contains(Date().timeIntervalSince(work.offered)) else { return try end(.stopped) }
-                guard case .next(let role) = action, ticket.next == role else { throw EnsembleIssue("Review the plan in this conversation first.") }
-                if !caller.confirms(work.confirmation) {
-                    guard let confirm = access.confirm else {
-                        return Update(ticket: ticket, message: "Show the full plan. Ask the user to type /concertino confirm "
-                            + work.confirmation + " here if they agree. Wait for the prompt hook. Never approve it yourself.")
-                    }
-                    do {
-                        guard try confirm(ticket, caller) else { return try end(.stopped) }
-                    } catch { return try end(.stopped) }
+                guard (0...600).contains(Date().timeIntervalSince(work.offered)) else {
+                    return try end(.stopped, confirmationIssue: .approvalExpired)
                 }
-                guard try access.identity() == caller else { return try end(.stopped) }
+                guard case .next(let role) = action, ticket.next == role else { throw EnsembleIssue("Review the plan in this conversation first.") }
+                if !caller.confirms(work.confirmation, since: work.offered, in: callerDirectory) {
+                    guard !caller.requiresChatConfirmation(in: callerDirectory), let confirm = access.confirm else {
+                        let reply = access.confirmationLabel + " " + work.confirmation
+                        return Update(ticket: ticket, message: """
+                        Show the full plan, recipients and quota use. Ask the user to reply here within 10 minutes with exactly:
+                        \(reply)
+                        Wait for the next user prompt. Only the original prompt hook can confirm. Never approve it yourself.
+                        """)
+                    }
+                    let approved: Bool
+                    do { approved = try confirm(ticket, caller) }
+                    catch ReviewElicitation.Failure.timedOut { return try end(.stopped, confirmationIssue: .approvalExpired) }
+                    catch ReviewElicitation.Failure.closed { return try end(.stopped, confirmationIssue: .unconfirmed) }
+                    catch { return try end(.stopped, confirmationIssue: .formUnavailable) }
+                    guard approved else { return try end(.stopped, confirmationIssue: .unconfirmed) }
+                }
+                guard (0...600).contains(Date().timeIntervalSince(work.offered)) else {
+                    return try end(.stopped, confirmationIssue: .approvalExpired)
+                }
+                guard (try? access.identity()) == caller else {
+                    return try end(.stopped, confirmationIssue: .callerChanged)
+                }
                 ticket.flow.stage = .working
                 _ = try save()
             }

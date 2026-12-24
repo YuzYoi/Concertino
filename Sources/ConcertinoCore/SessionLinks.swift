@@ -157,17 +157,23 @@ public enum SessionLinkHook {
         if let callerDirectory {
             let directory = agent == .codex ? callerDirectory : callerDirectory.appendingPathComponent("antigravity")
             let key = try AntigravityWorkflow.hookContext(uuid: uuid, in: directory)
+            if agent == .codex {
+                try EnsembleCommand.updateConfirmationMode(uuid: uuid, event: event, callers: callerDirectory)
+            }
             let target = agent == .codex ? "Antigravity" : "Codex"
             let command = EnsembleCommand.offer(client: agent, uuid: uuid, event: event, callers: callerDirectory,
                                                 enabled: allowProposals)
             let proposal = AutoHandoffs(in: preferences).opportunity(agent: agent, owner: uuid, event: event,
                                                                      contexts: callerDirectory, enabled: allowProposals && command == nil)
             identity = "Your Concertino session is \(uri). For user-requested \(target) turns, use caller_context \(key)."
-            if let command {
+            if command?.isConfirmation == true {
+                identity? += """
+                \nThis is an Ensemble confirmation. Use advance_ensemble next only on the prior pending handle and role in this conversation. The tool verifies consent. Never start a new run or use a separate sender. If there is no pending plan, stop.
+                """
+            } else if let command {
                 identity? += """
                 \nThis conversation is the Designer for /concertino. Do not open an app or create another Designer.
-                For a confirmation prompt, use advance_ensemble next on the prior handle and role, never start another run. If there is no task, ask for one here.
-                For a new task call start_ensemble once with this caller_context, request_id \(command), the exact text after the command as goal, and your plan. Use only necessary roles, one line each, e.g. "- [Worker] …" and "- [QC after Worker] …". Keep private context out.
+                If there is no task, ask for one here. Otherwise call start_ensemble once with this caller_context, request_id \(command.requestID), the exact text after the command as goal, and your plan. Use only necessary roles, one line each, e.g. "- [Worker] …" and "- [QC after Worker] …". Keep private context out.
                 Follow advance_ensemble next for each role. Do local steps in this chat and report them. Poll peer steps with the same handle and role. Never authorize yourself or send a separate turn. Stop on refusal or failure. Use finish for your synthesis and give the result here.
                 """
             } else {
