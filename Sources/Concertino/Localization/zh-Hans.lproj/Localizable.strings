@@ -1561,5 +1561,5 @@
 "WhatsNew.EnsembleResults.detail" = "每个角色可直接选择 Codex 或 Antigravity，并能看到何时按额度分工。协奏会话用需求命名，汇总中的表格按列显示。";
 "WhatsNew.ShortUsageBars.title" = "短进度条也有圆角";
 "WhatsNew.ShortUsageBars.detail" = "剩余额度很少或应用使用时间很短时，进度条仍保持圆头。数值为零时只显示底槽。";
-"WhatsNew.TimeGlyph.title" = "统一时钟图标";
-"WhatsNew.TimeGlyph.detail" = "钟面和指针改用同一颜色。总览中，使用时间和项目的图标与标题分别对齐。";
+"WhatsNew.TimeGlyph.title" = "统一总览图标";
+"WhatsNew.TimeGlyph.detail" = "时钟的钟面和指针改用同一颜色。总览里五张卡片的图标看起来大小更接近，标题也对齐了。";

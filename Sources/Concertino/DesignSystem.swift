@@ -254,8 +254,7 @@ struct SectionCard<Content: View>: View {
     }
 }
 
-/// The dial and hands use the same ink. The 16 pt dial sits beside the
-/// 16.25 pt folder in an 18 pt column, with a lighter stroke at small sizes.
+/// The dial and hands use the same ink, with a lighter stroke at small sizes.
 struct TimeGlyph: View {
     var side: CGFloat = RailGlyph.side
 
@@ -271,6 +270,28 @@ struct TimeGlyph: View {
         }
         .stroke(.primary, style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
         .frame(width: side, height: side)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Keep the label column fixed. Open outlines need more room than a
+/// solid logo, and the globe has considerably more detail than the dial.
+enum OverviewCardIcon: View {
+    case client(Agent), time, projects(open: Bool), network
+
+    private static let outlineSide: CGFloat = 17
+
+    var body: some View {
+        Group {
+            switch self {
+            case .client(let agent): RailGlyph(icon: .agent(agent))
+            case .time: TimeGlyph(side: Self.outlineSide)
+            case .projects(let open): ProjectFolderGlyph(open: open, side: Self.outlineSide)
+            case .network: CardIcon(kind: .network, color: .primary)
+            }
+        }
+        .frame(width: RailGlyph.side, height: RailGlyph.side)
+        .foregroundStyle(.primary)
         .accessibilityHidden(true)
     }
 }
@@ -304,7 +325,7 @@ struct CardIcon: View {
         Image(systemName: kind.symbolName)
             .symbolRenderingMode(kind == .network ? .monochrome : .hierarchical)
             .font(.system(size: kind == .network ? DesignTokens.railSymbolSize : DesignTokens.headerIconSize,
-                          weight: .medium))
+                          weight: kind == .network ? .light : .medium))
             .foregroundStyle(color)
             .frame(width: RailGlyph.side, height: RailGlyph.side)
             .accessibilityHidden(true)

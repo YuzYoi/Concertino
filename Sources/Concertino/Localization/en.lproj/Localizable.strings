@@ -1561,5 +1561,5 @@
 "WhatsNew.EnsembleResults.detail" = "Choose Codex or Antigravity for each role and see when token estimates guide assignments. Session titles show the request and summaries display formatted tables.";
 "WhatsNew.ShortUsageBars.title" = "Clearer usage bars";
 "WhatsNew.ShortUsageBars.detail" = "Even a small remaining quota or a short time in an app has a rounded marker. At zero, the track stays empty.";
-"WhatsNew.TimeGlyph.title" = "A consistent clock";
-"WhatsNew.TimeGlyph.detail" = "The clock now uses one color throughout the app. In Overview, the Time and Projects headings line up.";
+"WhatsNew.TimeGlyph.title" = "Balanced Overview icons";
+"WhatsNew.TimeGlyph.detail" = "The clock face and hands now use one color. The five card icons in Overview are sized to look consistent beside their titles.";

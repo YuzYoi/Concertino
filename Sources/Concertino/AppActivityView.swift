@@ -64,7 +64,7 @@ struct AppActivityView: View {
             SectionCard {
                 HStack(spacing: 10) {
                     HStack(spacing: DesignTokens.cardTitleSpacing) {
-                        TimeGlyph()
+                        OverviewCardIcon.time
                         Text(lang.text("Time")).font(AppTypography.sectionTitle)
                     }
                     ForEach(icons.prefix(4), id: \.self) { app in

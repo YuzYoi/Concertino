@@ -107,7 +107,7 @@ struct UsageOverview: View {
             VStack(alignment: .leading, spacing: 14) {
                 Button { store.select(.profile(agent), recordHistory: true) } label: {
                     HStack(spacing: DesignTokens.cardTitleSpacing) {
-                        RailGlyph(icon: .agent(agent))
+                        OverviewCardIcon.client(agent)
                         Text(verbatim: agent.name).font(AppTypography.sectionTitle).lineLimit(1)
                         if (agent == .antigravity && store.refreshingGeminiQuota) || (agent == .codex && store.refreshingCodexQuota) {
                             ProgressView().controlSize(.mini)
@@ -193,8 +193,7 @@ struct UsageOverview: View {
         return SectionCard {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: DesignTokens.cardTitleSpacing) {
-                    ProjectFolderGlyph(open: projectsExpanded && projects.count > previewLimit)
-                        .foregroundStyle(.primary)
+                    OverviewCardIcon.projects(open: projectsExpanded && projects.count > previewLimit)
                     Text(lang.text("Projects")).font(AppTypography.sectionTitle).lineLimit(1)
                     Spacer()
                     Text(lang.number(store.tree.projects.count))
@@ -254,7 +253,7 @@ struct UsageOverview: View {
                     store.openNetwork(.proxy)
                 } label: {
                     HStack(spacing: DesignTokens.cardTitleSpacing) {
-                        CardIcon(kind: .network, color: .primary)
+                        OverviewCardIcon.network
                         Text(lang.text("Network")).font(AppTypography.sectionTitle).fixedSize()
                         if lookup && overviewIP.checking { ProgressView().controlSize(.mini) }
                         Spacer(minLength: 8)

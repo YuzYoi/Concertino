@@ -17,7 +17,7 @@ import SystemConfiguration
             try? FileManager.default.removeItem(at: home)
         }
         try clientRows(home, defaults)
-        try timeGlyph()
+        try overviewIcons()
         try layout(defaults)
         try windowSurfaces()
         try expect(NetworkTab.sections == [.proxy, .ip, .vps] &&
@@ -88,37 +88,51 @@ import SystemConfiguration
                    "Use the available height for two distinct quota rows in the paired Ensemble layout")
     }
 
-    private static func timeGlyph() throws {
+    private static func overviewIcons() throws {
+        let marks: [OverviewCardIcon] = [.client(.codex), .client(.antigravity), .time,
+                                        .projects(open: false), .projects(open: true), .network]
+        let side = Int(RailGlyph.side * 2)
         for scheme in [ColorScheme.light, .dark] {
             let icons = HStack(spacing: 0) {
-                TimeGlyph()
-                ProjectFolderGlyph()
+                ForEach(marks.indices, id: \.self) { marks[$0] }
             }.environment(\.colorScheme, scheme).environment(\.displayScale, 2)
             let renderer = ImageRenderer(content: icons)
             renderer.scale = 2
             guard let image = renderer.cgImage else { throw AppCheckFailure("Missing overview icons") }
-            let side = Int(RailGlyph.side * 2)
-            try expect(image.width == side * 2 && image.height == side, "Share the same header column")
             let pixels = NSBitmapImageRep(cgImage: image)
-            func columns(_ offset: Int) -> [Int] {
-                (0..<side).filter { x in
-                    (0..<side).contains { y in
-                        (pixels.colorAt(x: x + offset, y: y)?.alphaComponent ?? 0) > 0.5
+            try expect(image.width == side * marks.count && image.height == side, "Share the same header column")
+            for index in marks.indices {
+                // Count ink as well as bounds. Dense lines on the globe can
+                // outweigh a same-width outline, even with identical padding.
+                var first = side, last = -1, top = side, bottom = -1
+                var area: CGFloat = 0, peak: CGFloat = 0
+                var primary = true
+                for x in 0..<side {
+                    for y in 0..<side {
+                        guard let color = pixels.colorAt(x: index * side + x, y: y)?.usingColorSpace(.sRGB) else {
+                            throw AppCheckFailure("Missing overview pixel")
+                        }
+                        area += color.alphaComponent
+                        peak = max(peak, color.alphaComponent)
+                        if color.alphaComponent > 0.5 {
+                            first = min(first, x)
+                            last = max(last, x)
+                            top = min(top, y)
+                            bottom = max(bottom, y)
+                        }
+                        if color.alphaComponent > 0.75 {
+                            primary = primary && (scheme == .light ? color.brightnessComponent < 0.2
+                                                                  : color.brightnessComponent > 0.8)
+                        }
                     }
                 }
+                let mark = marks[index]
+                try expect((27...31).contains(last - first + 1) && (24...31).contains(bottom - top + 1)
+                           && abs(first + last + 1 - side) <= 2 && abs(top + bottom + 1 - side) <= 2,
+                           "Center the visible overview artwork at a consistent size: \(mark)")
+                try expect(primary && peak > 0.8 && (175...330).contains(area),
+                           "Keep a balanced, single-color overview mark: \(mark) (\(area) pixels)")
             }
-            let clock = columns(0), folder = columns(side)
-            try expect(clock.count >= 30 && abs(clock.count - folder.count) <= 1 &&
-                       clock.first == (side - clock.count) / 2,
-                       "Align visible clock and folder outlines, including the artwork's own padding")
-            // Sample the middle of each stroke to avoid antialiased edges.
-            let hand = pixels.colorAt(x: side / 2, y: 12)?.usingColorSpace(.sRGB)
-            let rim = pixels.colorAt(x: 3, y: side / 2)?.usingColorSpace(.sRGB)
-            let edge = pixels.colorAt(x: side + 3, y: 13)?.usingColorSpace(.sRGB)
-            try expect([hand, rim, edge].allSatisfy { color in
-                guard let color, color.alphaComponent > 0.8 else { return false }
-                return scheme == .light ? color.brightnessComponent < 0.2 : color.brightnessComponent > 0.8
-            }, "Keep the dial, hands and project outline monochrome in both appearances")
         }
     }
 
