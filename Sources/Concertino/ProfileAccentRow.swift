@@ -46,12 +46,11 @@ struct ProfileAccentRow: View {
                 Group {
                     switch target {
                     case .agent(let agent):
-                        AgentIcon(agent: agent)
+                        RailGlyph(icon: .agent(agent))
                     case .combinedActivity:
                         ActivityIcon().scaleEffect(0.9)
                     }
                 }
-                .frame(width: 18, height: 16)
                 .padding(.trailing, 3)
                 .accessibilityHidden(true)
                 Text(verbatim: title).font(.body).lineLimit(1).minimumScaleFactor(0.95)

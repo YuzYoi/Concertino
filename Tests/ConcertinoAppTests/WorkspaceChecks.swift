@@ -16,6 +16,7 @@ import SystemConfiguration
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: home)
         }
+        try clientRows(home, defaults)
         try layout(defaults)
         try windowSurfaces()
         try expect(NetworkTab.sections == [.proxy, .ip, .vps] &&
@@ -39,6 +40,51 @@ import SystemConfiguration
         try allAppTime(home)
         try installedSources(home, defaults)
         try await vpn(home)
+    }
+
+    // Equal SwiftUI frames can hide different amounts of padding in the vector artwork.
+    private static func clientRows(_ home: URL, _ defaults: UserDefaults) throws {
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home), appInstallations: [:])
+        let layout = WorkspaceLayout(preferences: store.workspace, agents: Agent.allCases, hasProjects: true, hasServers: false)
+        let metrics = SettingsMetrics(tab: .layout, availableHeight: 500)
+        func ink(_ view: some View, width: Int, heading: Int = 0) throws -> [Bool] {
+            let renderer = ImageRenderer(content: view.frame(width: 455, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .modifier(AppEnvironment(store: store)).environment(\.displayScale, 2))
+            renderer.scale = 2
+            guard let image = renderer.cgImage else { throw AppCheckFailure("Missing client rows") }
+            let pixels = NSBitmapImageRep(cgImage: image)
+            return (heading * 2..<image.height).map { y in
+                (0..<width * 2).contains { x in (pixels.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.25 }
+            }
+        }
+        let reference = try ink(VStack(spacing: 0) {
+            ForEach(Agent.allCases, id: \.self) { agent in
+                RailGlyph(icon: .agent(agent)).frame(minHeight: metrics.rowHeight)
+            }
+        }, width: 18)
+        let colors = VStack(spacing: 0) {
+            ForEach(Agent.allCases, id: \.self) { agent in
+                ProfileAccentRow(target: .agent(agent), accent: .constant(ProfileAccent()), editingPalette: .constant(nil))
+                    .frame(minHeight: metrics.rowHeight)
+            }
+        }
+        let rows = try [
+            ink(LayoutSettings(layout: layout, metrics: metrics), width: 18, heading: 30),
+            ink(SourceSettings(metrics: metrics), width: 18, heading: 30),
+            ink(MCPSettingsSection(agents: Agent.allCases, metrics: metrics), width: 18, heading: 30),
+            ink(colors, width: 18)
+        ]
+        try expect(reference.contains(true) && rows.allSatisfy { $0.starts(with: reference) },
+                   "Both client marks should match the sidebar in every settings pane")
+
+        let capacity = EnsembleCapacity(budgets: [.codex: .init(percent: 100), .antigravity: .init(percent: 100)],
+                                        usesClaude: false, width: 342).frame(width: 321, height: 139)
+        let rings = try ink(capacity, width: 45)
+        let middle = rings.count / 2
+        try expect(rings.prefix(36).contains(true) && rings.suffix(36).contains(true) &&
+                   !rings[(middle - 16)..<(middle + 16)].contains(true),
+                   "Use the available height for two distinct quota rows in the paired Ensemble layout")
     }
 
     // The collapsed divider used to cross the native traffic lights at x = 54 pt.

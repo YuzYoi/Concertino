@@ -41,24 +41,35 @@ struct EnsemblePreferences: View {
     var body: some View {
         SectionCard {
             if paired {
-                HStack(alignment: .top, spacing: pageLayout.gap) {
-                    roles.frame(minWidth: 0, maxWidth: .infinity)
-                    Divider()
-                    VStack(alignment: .leading, spacing: gap) {
-                        models
-                        Divider()
-                        EnsembleCapacity(budgets: budgets, usesClaude: rules.usesClaude, width: layout.workWidth / 2)
+                // Share the header height even when the assignment note wraps.
+                Grid(alignment: .topLeading, horizontalSpacing: 2 * pageLayout.gap + Hairline.thickness, verticalSpacing: 6) {
+                    GridRow {
+                        roleHeader
+                        modelHeader
                     }
-                    .frame(minWidth: 0, maxWidth: .infinity)
+                    GridRow {
+                        roles
+                        VStack(alignment: .leading, spacing: 8) {
+                            models
+                            Divider()
+                            EnsembleCapacity(budgets: budgets, usesClaude: rules.usesClaude, width: layout.workWidth / 2)
+                        }
+                        .frame(minWidth: 0, maxWidth: .infinity)
+                    }
                 }
+                .overlay { HStack { Divider() }.allowsHitTesting(false) }
                 .fixedSize(horizontal: false, vertical: true)
             } else {
                 VStack(alignment: .leading, spacing: gap) {
+                    roleHeader
                     roles
                     Divider()
-                    models
-                        .frame(maxHeight: layout.sideBySide && coordinator.run == nil ? .infinity : nil,
-                               alignment: .topLeading)
+                    VStack(alignment: .leading, spacing: 4) {
+                        modelHeader
+                        models
+                    }
+                    .frame(maxHeight: layout.sideBySide && coordinator.run == nil ? .infinity : nil,
+                           alignment: .topLeading)
                     if !layout.sideBySide {
                         Divider()
                         EnsembleCapacity(budgets: budgets, usesClaude: rules.usesClaude, width: layout.workWidth)
@@ -68,14 +79,18 @@ struct EnsemblePreferences: View {
         }
     }
 
+    private var roleHeader: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            header.disabled(coordinator.phase.locked)
+            Text(allocationNote)
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+    }
+
     private var roles: some View {
         VStack(alignment: .leading, spacing: paired ? 6 : gap) {
-            VStack(alignment: .leading, spacing: 4) {
-                header.disabled(coordinator.phase.locked)
-                Text(allocationNote)
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             VStack(spacing: 0) {
                 preference(.designer)
                 preference(.planner)
@@ -100,20 +115,24 @@ struct EnsemblePreferences: View {
         .frame(minHeight: 26)
     }
 
+    private var modelHeader: some View {
+        let arrangement = paired ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                                 : AnyLayout(HStackLayout(spacing: 6))
+        return arrangement {
+            Text(lang.text("Models & effort")).font(AppTypography.sectionTitle)
+                .frame(minHeight: paired ? 26 : nil)
+            if !paired { Spacer(minLength: 0) }
+            Text(lang.text("One conversation per client")).font(.caption).foregroundStyle(.secondary)
+                .help(lang.text("Roles on the same client share one conversation and its model settings."))
+        }
+        .lineLimit(1)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+    }
+
     private var models: some View {
-        VStack(alignment: .leading, spacing: paired ? 6 : 4) {
-            HStack(spacing: 6) {
-                Text(lang.text("Models & effort")).font(AppTypography.sectionTitle)
-                Spacer(minLength: 0)
-                Text(lang.text("One conversation per client")).font(.caption).foregroundStyle(.secondary)
-                    .help(lang.text("Roles on the same client share one conversation and its model settings."))
-            }
-            .lineLimit(1)
-            .frame(minHeight: paired ? 26 : nil)
-            VStack(spacing: 0) {
-                client(.codex)
-                client(.antigravity)
-            }
+        VStack(spacing: 0) {
+            client(.codex)
+            client(.antigravity)
         }
         .disabled(coordinator.phase.locked)
     }
@@ -165,7 +184,7 @@ struct EnsemblePreferences: View {
             .help(lang.text("Choose a client for %@", title))
             .fixedSize()
         }
-        .lineLimit(1).frame(minHeight: rowHeight, maxHeight: paired || layout.sideBySide ? 46 : rowHeight)
+        .lineLimit(1).frame(minHeight: rowHeight, maxHeight: layout.sideBySide ? 46 : rowHeight)
     }
 
     private func client(_ agent: Agent) -> some View {
@@ -207,11 +226,15 @@ struct EnsembleCapacity: View {
                     .accessibilityLabel(lang.text("How capacity is estimated"))
                 }
             }
-            let accounts = width >= 515
-                ? AnyLayout(HStackLayout(spacing: 2 * pageLayout.gap + Hairline.thickness))
-                : AnyLayout(VStackLayout(spacing: 2))
+            let stacked = width < 515
+            let accounts = stacked
+                ? AnyLayout(VStackLayout(spacing: 6))
+                : AnyLayout(HStackLayout(spacing: 2 * pageLayout.gap + Hairline.thickness))
             accounts {
-                ForEach(Agent.allCases, id: \.self) { agent in budget(agent) }
+                ForEach(Agent.allCases, id: \.self) { agent in
+                    // Share any space added by the optional review switch in the other column.
+                    budget(agent).frame(maxHeight: stacked ? .infinity : nil)
+                }
             }
         }
         .popover(isPresented: $showEstimates) { explanation }

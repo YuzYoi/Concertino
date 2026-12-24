@@ -113,7 +113,7 @@ struct SourceSettings: View {
             ForEach(Agent.allCases, id: \.self) { agent in
                 row(agent.name, status: sourceStatus(agent),
                     enabled: enabled(agent)) {
-                    AgentIcon(agent: agent)
+                    RailGlyph(icon: .agent(agent))
                 }
             }
             metrics.divider
@@ -193,7 +193,7 @@ struct SourceSettings: View {
 
     private func row(_ name: String, status: String?, enabled: Binding<Bool>, @ViewBuilder icon: () -> some View) -> some View {
         HStack(spacing: 9) {
-            icon().frame(width: 18)
+            icon().frame(width: RailGlyph.side)
             Text(verbatim: name).lineLimit(1).help(name)
             Spacer(minLength: 4)
             Text(verbatim: enabled.wrappedValue ? status ?? lang.text("Not detected") : lang.text("Disabled"))
