@@ -1,6 +1,6 @@
 'use strict'
 
-// Extend the shared demo library in place so search, handoffs and the project
+// Extend the shared demo library in place so search, links and the project
 // list always refer to the same objects. The original tour keeps its indices.
 function installProjectSamples(chats, standalone) {
   if (chats[0]?.turns) return

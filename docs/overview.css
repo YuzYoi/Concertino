@@ -1,6 +1,6 @@
 /* The page container excludes the native 24 pt horizontal insets. */
 .ov-page {
-  --ov-swatch: var(--combined, #6266ce);
+  --ov-swatch: var(--combined, #3566f0);
   --ov-blue: #3e76e0;
   --ov-green: #12d68a;
   --ov-violet: #6266ce;
@@ -13,8 +13,8 @@
   color: var(--ui-ink); font-size: 13px; line-height: 1.25;
 }
 .ov-usage { max-width: 1068px }
-.ov-codex { --ov-swatch: var(--codex, #3566f0) }
-.ov-antigravity { --ov-swatch: var(--antigravity, #11b89e) }
+.ov-codex { --ov-swatch: var(--codex, #a25bff) }
+.ov-antigravity { --ov-swatch: var(--antigravity, #76d6ff) }
 .ov-page, .ov-codex, .ov-antigravity { --ov-tint: var(--ov-swatch) }
 .ov-line, .ov-baseline { display: flex; align-items: center; gap: 8px; min-width: 0 }
 .ov-baseline { align-items: baseline; gap: 5px }
@@ -114,12 +114,12 @@
 }
 .ov-mini .spark .ov-zero, .ov-bars .ov-zero .ov-bar { background: var(--ov-empty) }
 .ov-time { gap: 10px; min-height: 48px; white-space: nowrap }
-.ov-time > svg:first-child, .ov-handoffs > .ov-head > svg, .ov-breakdown > .ov-line > svg { color: var(--ov-violet) }
+.ov-time > svg:first-child, .ov-breakdown > .ov-line > svg { color: var(--ov-violet) }
 .ov-today, .ov-switches, .ov-profile, .ov-mode { font-size: 12px; color: var(--ui-dim) }
 .ov-apps { gap: 10px }
 .ov-app { display: grid; place-items: center; width: 18px; height: 18px }
 .ov-app > .cp-app-icon { width: 18px; height: 18px }
-.ov-network > .ov-jump > svg:first-child, .ov-linked > .ov-line > svg { color: var(--ov-blue) }
+.ov-network > .ov-jump > svg:first-child { color: var(--ov-blue) }
 .ov-network .ov-profile { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .ov-readings { display: flex; justify-content: stretch; margin: 8px -5px -4px; gap: 22px }
 .ov-reading { flex: 1; display: grid; gap: 5px; text-align: left; border-radius: 8px; position: relative; min-width: 0; padding: 4px 5px }
@@ -136,35 +136,15 @@
 #desktop .ov-info svg { width: 17px; height: 17px; stroke-width: 1.85 }
 #desktop :is(.ov-disclosure,.ov-step,.ov-more) .ov-chevron { width: 14px; height: 14px; stroke-width: 2.4; color: inherit }
 .ov-disclosure[aria-expanded=true] .ov-chevron, .ov-more[aria-expanded=true] .ov-chevron { transform: rotate(180deg) }
-.ov-projects .ov-head > svg { color: var(--ov-green) }
-.ov-tiles { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px }
-.ov-tiles.ov-expanded { grid-template-columns: repeat(4, minmax(0,1fr)) }
+#desktop :is(.ov-projects .ov-head, .ov-time, .ov-network > .ov-jump) > svg:first-child { color: var(--ui-ink) }
+#desktop .ov-score { width: 17px; height: 17px }
+.ov-combined .ov-metric .ov-heading { font-weight: 400 }
+.ov-tiles { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px }
 .ov-tile { display: grid; gap: 2px; align-content: center; text-align: left; height: 80px; padding: 11px; font-size: 12px }
 .ov-tile .ov-line { gap: 4px; margin-bottom: 6px; min-height: 14px }
-.ov-tile .ov-dot { width: 7px; height: 7px }
-.ov-tile img, .ov-direction img, .ov-chips img { width: 14px; height: 14px; flex: none }
-.ov-handoff-list { display: grid; gap: 6px; min-height: 80px; align-content: center }
-.ov-project-link { display: grid; gap: 2px; min-width: 0 }
-.ov-project-link .ov-line { gap: 5px }
-.ov-project-link button { justify-self: start; padding: 2px 6px; margin-left: -6px }
-#desktop .ov-project-link .ov-chevron { width: 10px; height: 10px }
-.ov-handoff-list.ov-expanded { gap: 8px }
-.ov-expanded .ov-project-link { display: flex; gap: 14px; align-items: center }
-.ov-transfer { min-height: 24px; padding-inline: 6px; margin-inline: -6px; font-size: 12px }
-.ov-transfer-name { display: grid; min-width: 0; text-align: left; gap: 3px }
-.ov-transfer > .ov-note { white-space: nowrap; flex: none }
-.ov-expanded .ov-transfer { padding-block: 6px }
-.ov-direction { gap: 4px; width: 46px; flex: none }
-#desktop .ov-direction svg { width: 10px; height: 10px; stroke-width: 2.6; color: var(--ui-dim) }
-.ov-linked { display: grid; gap: 8px }
-.ov-pair { display: grid; gap: 2px; padding: 6px 9px }
-#desktop .ov-remove svg { width: 14px; height: 14px; stroke-width: 2.5 }
-.ov-chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; position: relative }
-.ov-chips::before { content: ""; height: 16px; top: calc(50% - 8px); left: 50%; width: var(--pixel); background: var(--ui-rule); position: absolute }
-.ov-chips .ov-row { padding: 6px 8px; gap: 5px; font-size: 12px }
-.ov-more { display: flex; justify-self: center; align-items: center; gap: 4px; min-height: 26px; color: var(--toggle); font-size: 12px; padding-inline: 6px; border-radius: 99px }
+.ov-tile img { width: 14px; height: 14px; flex: none }
 
-/* Shared calendar. Scale the two axes together so the cells always remain square. */
+/* Token activity */
 .ov-combined { display: grid; gap: 8px }
 .ov-totals { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; row-gap: 7px }
 .ov-metric { display: grid; gap: 3px }
@@ -278,7 +258,7 @@
 }
 @container ov (max-width: 651px) {
   .ov-columns { grid-template-columns: minmax(0,1fr) }
-  .ov-tiles.ov-expanded { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .ov-tiles { grid-template-columns: repeat(2,minmax(0,1fr)) }
   .ov-activity-head { flex-wrap: wrap; gap: 3px 8px }
   .ov-activity-head > .ov-note { order: 3; flex-basis: 100% }
   .ov-hero-body { grid-template-columns: repeat(2, minmax(0,1fr)) clamp(106px, 26cqw, 144px) }
@@ -294,8 +274,6 @@
   .ov-activity-head { display: grid; justify-items: start; gap: 4px }
   .ov-activity-head > .ov-note { order: 0 }
   .ov-controls { margin: 0 0 0 -6px }
-  .ov-chips { grid-template-columns: minmax(0,1fr); gap: 1px }
-  .ov-chips::before { display: none }
   .ov-title { font-size: 23px }
   .ov-card { padding: 13px }
   .ov-time { min-height: 44px }
@@ -352,34 +330,22 @@
   .ov-pages { margin-left: 2px; padding-left: 2px }
   .ov-step { width: 20px }
   .ov-time .ov-apps { gap: 3px }
-  .ov-transfer > .ov-note + .ov-note, .ov-handoffs .ov-head .ov-note { display: none }
-  .ov-handoff-list .ov-line { gap: 4px }
   .ov-legend > .ov-line { display: grid; grid-template-columns: 6px auto }
   .ov-legend .ov-line > :last-child { grid-column: 2 }
   .ov-title { font-size: 21px }
 }
 [data-theme=dark] #desktop .ov-page { --ov-blue: #72a4fc; --ov-green: #2aeea2; --ov-violet: #9296f6; --ov-ocean: #5ec6d8 }
-[data-theme=dark] #desktop :is(.ov-page, .ov-codex, .ov-antigravity) {
-  --ov-tint: color-mix(in srgb-linear, var(--ov-swatch) 82%, white);
-}
-/* Match Swift's chartTint in linear sRGB. Only the displayed marks are lifted. */
-@supports (color: color(from #222 srgb-linear r g b)) {
-  .ov-page {
-    --ov-luminance: calc(.2126 * r + .7152 * g + .0722 * b);
-    --ov-lift: max(0, (.30 - var(--ov-luminance)) / max(.0001, 1 - var(--ov-luminance)));
-  }
-  [data-theme=dark] #desktop :is(.ov-page, .ov-codex, .ov-antigravity) {
-    --ov-tint: color(from var(--ov-swatch) srgb-linear
-      calc(r + (1 - r) * var(--ov-lift))
-      calc(g + (1 - g) * var(--ov-lift))
-      calc(b + (1 - b) * var(--ov-lift)));
-  }
-  [data-theme=light] #desktop .ov-grid > path:not(:first-child) {
-    stroke: color(from var(--ov-tint) srgb-linear 0 0 0 / max(0, var(--ov-luminance) - .62));
-    stroke-width: 1px; vector-effect: non-scaling-stroke;
-  }
-}
-[data-theme=dark] #desktop .ov-mini .spark i:not(.ov-zero,:last-child),
+/* Use the same source colors in both themes. Only the quiet daily notes fade. */
+.ov-style { display: grid; place-items: center; border-radius: 5px; flex: none }
+.ov-style:hover { background: var(--ui-hover) }
+.ov-metric > :last-child { font-weight: 400 }
+.ov-grid .ov-glyph { --fade: .45; stroke: none }
+.ov-codex .ov-glyph { --fade: .43 }
+.ov-antigravity .ov-glyph { --fade: .25 }
+[data-theme=dark] .ov-grid .ov-glyph { --fade: .35 }
+.ov-grid use.ov-glyph { fill: color-mix(in srgb, var(--ov-tint), white calc(var(--quiet, 0) * var(--fade) * 100%)) }
+.ov-grid use.ov-glyph.inspected { fill: color-mix(in srgb, var(--ov-tint) 86%, black) }
+.ov-grid circle.inspected { opacity: .6 }
 [data-theme=dark] #desktop .ov-days .ov-column:not(.ov-zero,.ov-primary,.ov-lit) .ov-bar {
   background: linear-gradient(to bottom, color-mix(in srgb, var(--ov-tint) 66%, transparent),
     color-mix(in srgb, var(--ov-tint) 54%, transparent));
@@ -394,8 +360,6 @@
   .ov-mini .ov-note { text-align: right }
   .ov-controls { flex-wrap: wrap }
   .ov-tabs { justify-content: flex-start; gap: 4px 10px }
-  .ov-expanded .ov-project-link { display: grid; gap: 2px }
-  .ov-project-link .ov-note { font-size: 10px }
   .ov-cache { font-size: 10px }
   .ov-title { font-size: 20px }
 }
