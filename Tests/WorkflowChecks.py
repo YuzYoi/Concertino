@@ -239,6 +239,7 @@ def check_mcp_connections(exe, env, directory):
         assert html["_meta"]["ui"]["csp"] == {"resourceDomains": [], "connectDomains": []}
         page = html["text"]
         assert "ScoreMark.swift" in page and "<!-- Concertino.svg -->" not in page
+        assert "/* RefreshGlyph */" not in page and "mask:url(data:image/png;base64,iVBORw0KGgo" in page
         assert "current.cards" in page and "textContent" in page and "advance_ensemble" not in page
         assert all(k in page for k in ['id="refresh-label"', 't("refreshLabel")', "prefers-reduced-motion",
                                        'byId("refresh").hidden = terminal', "visibilitychange"])
@@ -557,7 +558,7 @@ def check(bundle, home):
         task = "Describe this check."
         if client == "codex":
             hook = dict(session_id=session_id, hook_event_name="UserPromptSubmit", agent_id=None,
-                        cwd=str(project), prompt="/concertino " + task, turn_id=str(uuid.uuid4()))
+                        cwd=str(project), prompt="@concertino " + task, turn_id=str(uuid.uuid4()))
         else:
             hook = dict(conversationId=session_id, workspacePaths=[str(project)], lastUserInput="/concertino " + task,
                         initialNumSteps=1, invocationNum=0)

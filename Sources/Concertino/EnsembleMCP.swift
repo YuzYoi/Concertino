@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import ConcertinoCore
 
 /// The embedded view has read access to one run. Only a tool call from its
@@ -19,14 +19,14 @@ enum EnsembleMCP {
         let writes = ["readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true]
         let start: Object = [
             "name": "start_ensemble",
-            "description": "Only on an explicit /concertino or Ensemble request. You are the Designer in this chat. Record your plan once. Do not invoke for incoming assignments, status checks or confirmations.",
+            "description": "Only on an explicit Ensemble request such as @concertino, $concertino or /concertino. You are the Designer in this chat. Record your plan once. Do not invoke for incoming assignments, status checks or confirmations.",
             "inputSchema": [
                 "type": "object", "additionalProperties": false,
                 "required": ["caller_context", "request_id", "goal", "plan"],
                 "properties": [
                     "caller_context": context,
                     "request_id": ["type": "string", "format": "uuid", "description": "Use the hook's Ensemble ID, or one fresh UUID only when the host stripped the command. Never change it on retry."],
-                    "goal": ["type": "string", "minLength": 1, "maxLength": 48_000, "description": "Exact user text after /concertino. Never append history or secrets."],
+                    "goal": ["type": "string", "minLength": 1, "maxLength": 48_000, "description": "Exact task text after the Concertino command or skill mention. Never append history or secrets."],
                     "plan": ["type": "string", "minLength": 1, "maxLength": 40_000, "description": "One self-contained task per line. Use each needed role once. Example: - [Planner] ...\n- [Worker after Planner] ...\n- [QC after Worker] ...\n- [Composer after QC] ... . Only Worker may edit files as requested. No credentials or private conversation history."]
                 ] as Object
             ] as Object,
@@ -61,6 +61,29 @@ enum EnsembleMCP {
         return [start, advance, progress]
     }
 
+    // Resolve the menu's SF Symbol on this Mac once. A high-resolution alpha
+    // mask keeps the host's current text color, including during hover.
+    private static let refreshMask: String = {
+        let side = 14, pixels = side * 4
+        let config = NSImage.SymbolConfiguration(pointSize: DesignTokens.menuCommandSize, weight: .regular)
+        guard let image = NSImage(systemSymbolName: DesignTokens.refreshSymbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(config),
+              let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
+                  bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                  colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return "" }
+        bitmap.size = NSSize(width: side, height: side)
+        guard let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return "" }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        // Leave half a point above the alignment box for the arrowhead.
+        let center = bitmap.size.width / 2
+        let origin = NSPoint(x: center - image.alignmentRect.midX, y: center - image.alignmentRect.midY - 0.5)
+        image.draw(in: NSRect(origin: origin, size: image.size))
+        guard let png = bitmap.representation(using: .png, properties: [:]) else { return "" }
+        return "stroke:none;background:currentColor;mask:url(data:image/png;base64,\(png.base64EncodedString())) center/contain no-repeat"
+    }()
+
     static func content() throws -> Object {
         let bundle = AppResources.bundle
         guard let url = bundle.url(forResource: "progress", withExtension: "html", subdirectory: "EnsembleApp"),
@@ -70,7 +93,9 @@ enum EnsembleMCP {
         let html = try String(contentsOf: url, encoding: .utf8)
         let svg = try String(contentsOf: mark, encoding: .utf8)
         guard html.contains("<!-- Concertino.svg -->"), svg.hasPrefix("<svg ") else { throw CocoaError(.fileReadCorruptFile) }
-        return ["uri": uri, "mimeType": mime, "text": html.replacingOccurrences(of: "<!-- Concertino.svg -->", with: svg),
+        let page = html.replacingOccurrences(of: "<!-- Concertino.svg -->", with: svg)
+            .replacingOccurrences(of: "/* RefreshGlyph */", with: refreshMask)
+        return ["uri": uri, "mimeType": mime, "text": page,
                 "_meta": ["ui": ["prefersBorder": true, "csp": ["connectDomains": [String](), "resourceDomains": [String]()]] as Object]]
     }
 

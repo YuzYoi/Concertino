@@ -79,7 +79,8 @@
   button:focus-visible {outline:2px solid var(--ink);outline-offset:1px}
   #refresh {display:inline-flex;align-items:center;justify-content:center;gap:5px;border-radius:13px;
     height:26px;padding:0 10px;color:var(--soft);font-weight:500;background:var(--wash);white-space:nowrap}
-  #refresh .icon {width:14px;height:14px;stroke-width:1.85}
+  /* Lift the arrow's circular stroke to the label without moving the hit target. */
+  #refresh .icon {width:14px;height:14px;translate:0 -1.5px;stroke-width:1;/* RefreshGlyph */}
   #refresh:disabled {cursor:default}
   #refresh:active {background:var(--line)}
   @media(hover:hover) {#refresh:hover:not(:disabled) {color:var(--ink);background:var(--line)}}
@@ -104,7 +105,12 @@
     .end .client {display:none}
     .end {font-size:10px}
   }
-  @media(max-width:360px) {main{padding:12px 9px 9px}header,footer{gap:5px}.badge,footer{font-size:11px}}
+  @media(max-width:360px) {
+    main {padding:12px 9px 9px}
+    header,footer {gap:5px}
+    .badge,footer {font-size:11px}
+    #refresh .icon {translate:none}
+  }
 </style>
 <!-- Outlines from ScoreMark (Bravura), EnsembleGlyph and the bundled client marks. -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -131,7 +137,7 @@
   <div class="detail" id="detail" hidden></div>
   <p id="approval" hidden></p>
   <section class="detail" id="summary" hidden><b></b><div class="response"></div></section>
-  <footer hidden><span id="count"></span><button type="button" id="refresh"><svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M20.1 9.2a8.5 8.5 0 1 0 .1 5.3M20.1 3.8v5.4h-5.4"/></svg><span id="refresh-label"></span></button></footer>
+  <footer hidden><span id="count"></span><button type="button" id="refresh"><svg viewBox="0 0 14 14" class="icon" aria-hidden="true"><path d="M9 3.2H7a5 5 0 1 0 5 5M6.75 1 9 3.2 6.75 5.4"/></svg><span id="refresh-label"></span></button></footer>
 </main>
 <script>
 "use strict";

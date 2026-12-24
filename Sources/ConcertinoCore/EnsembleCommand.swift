@@ -132,7 +132,7 @@ public struct EnsembleCommand: Sendable, Codable {
             guard let offer = try? JSONDecoder().decode(Offer.self, from: Data(contentsOf: file)),
                   offer.path == path, offer.request == request, offer.digest == fingerprint(goal),
                   (0...600).contains(now.timeIntervalSince(offer.time)) else {
-                throw SourceError.unavailable("Use the unchanged request and request_id from this conversation’s latest /concertino command.")
+                throw SourceError.unavailable("Use the original task and request_id from the latest Ensemble request in this conversation.")
             }
             return true
         }

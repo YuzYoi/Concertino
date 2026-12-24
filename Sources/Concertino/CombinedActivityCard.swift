@@ -186,7 +186,7 @@ struct CombinedActivityCard: View {
         let coverage = usage.partial && usage.dollars != nil ? " · " + lang.text("Partial coverage") : ""
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
                              : AnyLayout(HStackLayout(spacing: 5))
-        return Button { showEstimate.toggle() } label: {
+        let button = Button { showEstimate.toggle() } label: {
             layout {
                 Text(lang.text("30 Days equivalent")).font(stacked ? .subheadline : .callout).foregroundStyle(.secondary)
                 HStack(spacing: 4) {
@@ -199,11 +199,15 @@ struct CombinedActivityCard: View {
                 }
             }
             .fixedSize()
-            .padding(.horizontal, stacked ? 6 : 11)
-            .frame(minHeight: 30)
+            .padding(.horizontal, stacked ? 6 : 0)
         }
-        .buttonStyle(DetailRowStyle())
-        .padding(.leading, stacked ? -6 : 0)
+        return Group {
+            if stacked {
+                button.buttonStyle(DetailRowStyle()).padding(.leading, -6)
+            } else {
+                button.buttonStyle(InlineActionStyle(inset: 11, minimumHeight: 30, presented: showEstimate))
+            }
+        }
         .help(lang.text("API estimate by model") + coverage)
         .accessibilityLabel(lang.text("30-day API equivalent"))
         .accessibilityValue(CombinedUsage.approximateUSD(usage.dollars) + coverage)

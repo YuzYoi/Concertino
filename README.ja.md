@@ -125,7 +125,7 @@ app="/Applications/Concertino.app"
 
 インストール先が異なる場合は、実際のパスに置き換えてください。Codex の「Settings → Hooks」で「**UserPromptSubmit**」にある「**Check Concertino session links**」を信頼する設定にします。設定後に各アプリの Concertino MCP サーバーを再起動し、共有するプロジェクトで「**接続**」を選びます。設定画面に「**別のビルドに接続**」と表示された場合は、処理が終わってから該当するサーバーを再起動してください。
 
-「アンサンブル」スキルを含むビルドでは、上のコマンドの末尾に `--skill` を付けてもう一度実行すると、`~/.agents/skills/concertino` にリンクが作成されます。既存の同名スキルは上書きされません。プロジェクトの会話で、Codex では `$concertino`、Antigravity では `/concertino` に続けて依頼を書きます。その会話が Designer となり、同じ画面で分担を確認して承認できます。`--skill --remove` を指定すると、作成したリンクだけを削除できます。
+「アンサンブル」スキルを含むビルドでは、上のコマンドの末尾に `--skill` を付けてもう一度実行すると、`~/.agents/skills/concertino` にリンクが作成されます。既存の同名スキルは上書きされません。Codex デスクトップ版では、プロジェクトの会話で `@concertino` と入力し、**Concertino** を選んでから依頼を書きます。デスクトップ版の `/` コマンドメニューにローカルスキルは表示されません。Codex CLI では `$concertino`、Antigravity では `/concertino` を使います。その会話が Designer となり、同じ画面で分担を確認して承認できます。`--skill --remove` を指定すると、作成したリンクだけを削除できます。
 
 </details>
 

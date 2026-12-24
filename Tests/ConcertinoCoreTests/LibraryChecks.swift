@@ -2375,6 +2375,8 @@ private enum LibraryChecks {
         try check(EnsembleCommand.command(in: "/concertino") == "" &&
                   EnsembleCommand.command(in: "Common /concertino example") == nil &&
                   EnsembleCommand.command(in: "/concertino-extra") == nil &&
+                  EnsembleCommand.command(in: "Why is @concertino missing?") == nil &&
+                  EnsembleCommand.command(in: "@concertino-example task") == nil &&
                   EnsembleCommand.command(in: " $concertino request  ") == "request" &&
                   EnsembleCommand.command(in: "@concertino\nrequest") == "request",
                   "Only an exact leading command or explicit skill invocation may start Ensemble")
