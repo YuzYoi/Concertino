@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://yuzyoi.github.io/Concertino/?lang=ja">公式サイト</a> ·
   <a href="https://yuzyoi.github.io/Concertino/?lang=ja#product">ブラウザで試す</a> ·
-  <a href="https://github.com/YuzYoi/Concertino/releases/download/0.2.0/Concertino-0.2.0-arm64.dmg"><strong>Mac 版をダウンロード</strong></a>
+  <a href="https://github.com/YuzYoi/Concertino/releases/download/0.2.1/Concertino-0.2.1-arm64.dmg"><strong>Mac 版をダウンロード</strong></a>
 </p>
 
 [![両クライアントの利用枠とプロジェクト、トークンの推移を表示する概要画面](docs/assets/ja/overview.webp)](https://yuzyoi.github.io/Concertino/?lang=ja#product)
@@ -24,7 +24,7 @@
 
 ## はじめに
 
-1. [DMG をダウンロード](https://github.com/YuzYoi/Concertino/releases/download/0.2.0/Concertino-0.2.0-arm64.dmg)し、**Concertino** を「アプリケーション」にドラッグして開きます。macOS 14 以降の Apple シリコン搭載 Mac に対応しています。公開版はアドホック署名を使用しており、Apple の公証は受けていません。
+1. [DMG をダウンロード](https://github.com/YuzYoi/Concertino/releases/download/0.2.1/Concertino-0.2.1-arm64.dmg)し、**Concertino** を「アプリケーション」にドラッグして開きます。macOS 14 以降の Apple シリコン搭載 Mac に対応しています。公開版はアドホック署名を使用しており、Apple の公証は受けていません。
 2. メニューバーの音符をクリックすると残りの利用枠がわかります。「開く」を選ぶと、プロジェクトを確認できます。
 3. 「**設定 → データソース**」で使うクライアントを選びます。アンサンブルを試すには、両方のデスクトップアプリで同じフォルダを開き、下記の設定を済ませてください。
 

@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://yuzyoi.github.io/Concertino/?lang=en">Website</a> ·
   <a href="https://yuzyoi.github.io/Concertino/?lang=en#product">Try Concertino</a> ·
-  <a href="https://github.com/YuzYoi/Concertino/releases/download/0.2.0/Concertino-0.2.0-arm64.dmg"><strong>Download for Mac</strong></a>
+  <a href="https://github.com/YuzYoi/Concertino/releases/download/0.2.1/Concertino-0.2.1-arm64.dmg"><strong>Download for Mac</strong></a>
 </p>
 
 [![Overview with both clients’ quotas, projects and token activity](docs/assets/overview.webp)](https://yuzyoi.github.io/Concertino/?lang=en#product)
@@ -24,7 +24,7 @@ Open a project to start a run, or pick a session to continue where you left off.
 
 ## Quick start
 
-1. [Download the DMG](https://github.com/YuzYoi/Concertino/releases/download/0.2.0/Concertino-0.2.0-arm64.dmg) for Apple silicon and macOS 14 or later. Drag **Concertino** into **Applications** and open it. The public app uses an ad hoc signature and has not been notarized by Apple.
+1. [Download the DMG](https://github.com/YuzYoi/Concertino/releases/download/0.2.1/Concertino-0.2.1-arm64.dmg) for Apple silicon and macOS 14 or later. Drag **Concertino** into **Applications** and open it. The public app uses an ad hoc signature and has not been notarized by Apple.
 2. Click the music notes in the menu bar to see your limits. Choose **Open** to browse projects.
 3. Choose either or both clients in **Settings → Data sources**. To try Ensemble, open the same folder in both desktop clients and follow the setup below.
 
