@@ -15,23 +15,24 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="assets/concertino.png">
   <script src="appearance.js?v=020"></script>
-  <link rel="stylesheet" href="style.css?v=020.2">
-  <link rel="stylesheet" href="desktop.css?v=020">
-  <link rel="stylesheet" href="dialogs.css?v=020">
-  <link rel="stylesheet" href="overview.css?v=020">
-  <link rel="stylesheet" href="projects.css?v=020">
-  <link rel="stylesheet" href="panels.css?v=020">
-  <script src="tour.js?v=020.1" defer></script>
+  <link rel="stylesheet" href="style.css?v=021">
+  <link rel="stylesheet" href="desktop.css?v=021">
+  <link rel="stylesheet" href="dialogs.css?v=021">
+  <link rel="stylesheet" href="overview.css?v=021">
+  <link rel="stylesheet" href="projects.css?v=021">
+  <link rel="stylesheet" href="ensemble.css?v=021">
+  <link rel="stylesheet" href="panels.css?v=021">
+  <script src="tour.js?v=021" defer></script>
   <script src="releases.js?v=020" defer></script>
   <script src="activity.js?v=020" defer></script>
-  <script src="project-samples.js?v=020" defer></script>
+  <script src="project-samples.js?v=021" defer></script>
   <script src="samples.js?v=020" defer></script>
-  <script src="overview.js?v=020" defer></script>
-  <script src="ensemble.js?v=020" defer></script>
-  <script src="projects.js?v=020" defer></script>
-  <script src="panels.js?v=020" defer></script>
-  <script src="dialogs.js?v=020" defer></script>
-  <script src="desktop.js?v=020.2" defer></script>
+  <script src="overview.js?v=021" defer></script>
+  <script src="ensemble.js?v=021" defer></script>
+  <script src="projects.js?v=021" defer></script>
+  <script src="panels.js?v=021" defer></script>
+  <script src="dialogs.js?v=021" defer></script>
+  <script src="desktop.js?v=021" defer></script>
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -95,6 +96,11 @@
     <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14A9.3 9.3 0 0 1 10 3a9.2 9.2 0 1 0 11 11Z"/></symbol>
     <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v2.4m0 16.2v2.4M1.5 12h2.4m16.2 0h2.4M4.6 4.6l1.7 1.7m11.4 11.4 1.7 1.7M4.6 19.4l1.7-1.7M17.7 6.3l1.7-1.7"/></symbol>
     <symbol id="stack" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5-10-5ZM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v5.5M12 7.5h.01"/></symbol>
+    <symbol id="shield-check" viewBox="0 0 24 24"><path d="M12 2.5 20 5.5v6c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10v-6l8-3Z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M7.5 5.4c0-.9 1-1.4 1.8-.9l10 6.6c.7.4.7 1.4 0 1.8l-10 6.6c-.8.5-1.8 0-1.8-.9V5.4Z"/></symbol>
+    <symbol id="activity-wave" viewBox="0 0 24 24"><path d="M2 12h4.2l2.8-8 3.6 16 3-11 2 3H22"/></symbol>
+    <symbol id="arrow-up-down" viewBox="0 0 24 24"><path d="M7.5 19V5m0 0L4 8.5M7.5 5 11 8.5M16.5 5v14m0 0L13 15.5m3.5 3.5 3.5-3.5"/></symbol>
     <symbol id="dots" viewBox="0 0 24 24"><path stroke-width="3.5" d="M5 12h.01m7 0h.01m7 0h.01"/></symbol>
   </svg>
   <a class="skip" href="#main" data-zh="跳到正文" data-ja="本文へ移動">Skip to content</a>
@@ -149,6 +155,7 @@
     </section>
 
     <section id="product" class="wrap" aria-label="Explore Concertino" data-zh-label="体验 Concertino" data-ja-label="Concertino を試す">
+      <div class="scenario-bar" role="group" aria-label="Interactive scenarios" data-zh-label="交互式场景体验" data-ja-label="インタラクティブシナリオ" hidden></div>
       <div id="demo">
         <noscript><img src="assets/overview.webp" width="2616" height="2020" alt="Concertino"></noscript>
         <div id="desktop" role="region" aria-label="Concertino" hidden>

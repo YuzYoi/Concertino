@@ -112,8 +112,9 @@
 .cp-sheet :is(.cp-source-link,.cp-menu,.cp-pill):active { background-color: var(--cp-pressed) }
 .cp-pill:is(.cp-primary,[aria-pressed=true]):active { background-color: #1464c4 }
 .cp-pill:disabled { opacity: .48; cursor: default }
-.cp-track { height: 5px; border-radius: 100px; background: var(--cp-fill); overflow: hidden }
-.cp-track i { display: block; height: 100%; border-radius: inherit }
+.cp-track { height: 5px; border-radius: 999px; background: var(--cp-fill); overflow: hidden }
+.cp-track i { display: block; height: 100%; border-radius: 999px; min-width: 5px }
+.cp-track i.cp-track-empty { min-width: 0 }
 
 /* Foreground time */
 .cp-chart-head { align-items: start }
@@ -207,6 +208,82 @@
 .cp-destination:last-child { position: relative; padding-left: 14px }
 .cp-destination:last-child::before { content: ""; position: absolute; width: var(--pixel,1px); height: 14px; left: 0; background: var(--ui-rule) }
 .cp-destination .cp-right { color: var(--ui-dim); gap: 5px }
+
+/* ProfileTrafficTile, ProfileTrafficDetails and Mihomo core status (0.2.1 parity) */
+.cp-two.cp-proxy-top { align-items: stretch }
+.cp-two.cp-proxy-top > .cp-card { align-content: space-between }
+.cp-provider-main { display: flex; align-items: center; gap: 14px; min-height: 92px; padding-block: 10px }
+.cp-provider-left { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0 }
+.cp-traffic-tile {
+  display: grid; gap: 6px; flex: none; min-width: 132px; max-width: 170px;
+  padding-left: 14px; border-left: var(--pixel,1px) solid var(--ui-rule);
+}
+.cp-traffic-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 7px; text-align: left;
+  border-radius: 6px; padding: 1px 4px; margin: -1px -4px; width: calc(100% + 8px);
+}
+.cp-traffic-head:hover { background: var(--ui-hover) }
+.cp-traffic-value { font: 500 16px/1.15 var(--desk-rounded); white-space: nowrap; flex: none }
+.cp-traffic-caption { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--ui-dim); white-space: nowrap; flex: none }
+#desktop .cp-traffic-caption svg { width: 12px; height: 12px; stroke-width: 1.8 }
+.cp-traffic-mini { display: flex; align-items: flex-end; gap: 4px; height: 26px }
+.cp-traffic-mini i {
+  flex: 1; border-radius: 999px; min-height: 4px;
+  background: color-mix(in srgb, var(--cp-cobalt) 42%, transparent);
+}
+.cp-traffic-mini i.is-today { background: var(--cp-cobalt) }
+.cp-traffic-sub { font-size: 11px; color: var(--ui-dim); white-space: nowrap }
+.cp-mihomo-status {
+  display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ui-dim);
+  padding: 8px 0; border-top: var(--pixel,1px) solid var(--ui-rule);
+}
+#desktop .cp-mihomo-status svg { width: 13px; height: 13px; color: var(--cp-green); flex: none }
+.cp-mihomo-status strong { color: var(--ui-ink); font-weight: 500; white-space: nowrap }
+.cp-mihomo-status > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+
+.cp-traffic-grid {
+  display: grid; grid-template-columns: minmax(0,1fr) auto auto;
+  gap: 9px 20px; align-items: center; font-size: 12.5px; font-variant-numeric: tabular-nums;
+}
+.cp-traffic-grid > :nth-child(3n+2), .cp-traffic-grid > :nth-child(3n) { text-align: right; white-space: nowrap }
+.cp-traffic-grid .cp-traffic-hdr { font-size: 11px; color: var(--ui-dim) }
+.cp-traffic-grid .cp-traffic-div { grid-column: 1 / -1; height: var(--pixel,1px); background: var(--ui-rule); margin-block: 1px }
+.cp-traffic-grid .cp-traffic-total { font-weight: 500; color: var(--ui-ink) }
+.cp-traffic-down { color: var(--cp-cobalt) }
+.cp-traffic-up { color: var(--cp-2) }
+
+/* Network traffic 5-min / 7-day card */
+.cp-traffic-card { gap: 10px }
+.cp-traffic-svg-wrap {
+  position: relative; display: grid; grid-template-columns: minmax(0,1fr) 62px; grid-template-rows: 112px;
+  gap: 8px; align-items: stretch; height: 112px; overflow: hidden;
+}
+#desktop .cp-traffic-svg { width: 100%; height: 112px; display: block; stroke: none; overflow: hidden }
+.cp-traffic-axis { display: flex; flex-direction: column; justify-content: space-between; text-align: right; font-size: 10.5px; color: var(--ui-dim); white-space: nowrap; height: 112px }
+.cp-traffic-hover {
+  position: absolute; top: 0; pointer-events: none; z-index: 2;
+  display: inline-flex; align-items: center; gap: 9px; padding: 5px 10px;
+  border-radius: 9px; background: #1b1d20; color: #fff; font-size: 11.5px; white-space: nowrap;
+  box-shadow: 0 4px 12px #00000028, inset 0 0 0 .75px #ffffff1c;
+}
+.cp-traffic-legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; font-size: 12px }
+.cp-traffic-legend > .cp-line { gap: 10px; white-space: nowrap }
+.cp-traffic-week-bars { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: 8px; align-items: end; height: 100px; padding-top: 8px }
+.cp-traffic-week-col {
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px;
+  height: 100%; font-size: 10.5px; color: var(--ui-dim); border-radius: 6px; padding-inline: 2px;
+}
+.cp-traffic-week-col .cp-traffic-week-bar {
+  width: min(100%, 38px); border-radius: 999px; min-height: 5px;
+  background: color-mix(in srgb, var(--cp-cobalt) 46%, transparent); transition: opacity .12s, background-color .12s;
+}
+.cp-traffic-week-col.is-today .cp-traffic-week-bar,
+.cp-traffic-week-col:hover .cp-traffic-week-bar { background: var(--cp-cobalt) }
+.cp-traffic-week-col:hover, .cp-traffic-week-col.is-today { color: var(--ui-ink) }
+@container cp (width < 520px) {
+  .cp-provider-main { flex-direction: column; align-items: stretch; gap: 10px }
+  .cp-traffic-tile { border-left: 0; border-top: var(--pixel,1px) solid var(--ui-rule); padding: 10px 0 0; max-width: none }
+}
 
 .cp-card.cp-routing { gap: 11px }
 .cp-routing > .cp-row { min-height: 32px }

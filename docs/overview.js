@@ -58,9 +58,54 @@ const overviewPages = (() => {
     return icon
   }
 
+  // Split aggregate totals from frozen activity.js across the official Concertino 0.2.1 models.
+  // Sums strictly match the original weekly tokens and 30-day API equivalent cents.
+  const modelSplits = {
+    Codex: [
+      ['GPT-6.3 Astra', 0.44, 0.50],
+      ['GPT-6.2 Sol', 0.28, 0.25],
+      ['GPT-6.2 Astra', 0.17, 0.16],
+      ['GPT-6.1 Terra', 0.11, 0.09]
+    ],
+    Antigravity: [
+      ['Gemini Neon', 0.34, 0.28],
+      ['Gemini Carbon', 0.21, 0.19],
+      ['Gemini Hydrogen', 0.14, 0.09],
+      ['Gemini Helium', 0.09, 0.05],
+      ['Claude Opus 5.5', 0.13, 0.27],
+      ['Claude Sonnet 5.5', 0.09, 0.12]
+    ]
+  }
+  function distribute(total, weights) {
+    const raw = weights.map(w => Math.floor(total * w))
+    let rem = total - sum(raw)
+    for (let i = 0; rem > 0; i = (i + 1) % raw.length) {
+      raw[i] += 1
+      rem -= 1
+    }
+    return raw
+  }
+  function expandDetail(agent, detail) {
+    const splits = modelSplits[agent]
+    if (!splits || !detail?.prices?.length) return detail
+    const monthTokens = sum(detail.prices.map(r => r.tokens))
+    const monthCents = sum(detail.prices.map(r => r.cents))
+    const weekTokens = sum((detail.models || []).map(r => r.tokens))
+    const tokenWeights = splits.map(s => s[1])
+    const costWeights = splits.map(s => s[2])
+    const mTokens = distribute(monthTokens, tokenWeights)
+    const mCents = distribute(monthCents, costWeights)
+    const wTokens = distribute(weekTokens, tokenWeights)
+    return {
+      ...detail,
+      models: splits.map((s, i) => ({ id: s[0], tokens: wTokens[i] })),
+      prices: splits.map((s, i) => ({ id: s[0], tokens: mTokens[i], cents: mCents[i] }))
+    }
+  }
+
   function profile(ui, data) {
     const records = activitySnapshot[data.agent]
-    const detail = activitySnapshot.detail?.[data.agent] || {}
+    const detail = expandDetail(data.agent, activitySnapshot.detail?.[data.agent] || {})
     const elapsed = (now.getDay() + 6) % 7 + 1
     // Keep Monday at the top and leave unrecorded dates blank on the calendar.
     const weeks = Math.max(52, Math.ceil((records.length - elapsed) / 7) + 1)
@@ -215,20 +260,32 @@ const overviewPages = (() => {
     function show() {
       const body = box('ov-prices', box('ov-line', note(interval(29)), space(), title('≈ ' + usd(total))))
       for (const entry of entries) {
+        const entryMax = Math.max(1, ...entry.prices.map(r => r.cents))
+        const barColor = entry.data.agent === 'Codex' ? 'var(--codex)' : 'var(--antigravity)'
         body.append(box('ov-rule'), box('ov-line ov-price-agent', symbol(entry.data.agent), entry.data.agent, space(), usd(entry.cost)))
         for (const row of entry.prices) {
           const line = box('ov-line ov-price', label(row.id, 'ov-truncate'), space(), note(tokens(row.tokens)), label(usd(row.cents)))
           line.title = row.id + ' · ' + row.tokens.toLocaleString(locale) + ' ' + units
-          body.append(line)
+          const fill = node('i')
+          fill.style.width = Math.max(3, Math.round(100 * row.cents / entryMax)) + '%'
+          fill.style.background = barColor
+          body.append(line, box('ov-price-track', fill))
         }
         if (entry.detail.unpricedTokens) body.append(box('ov-line ov-price ov-note',
           label(tr('Unpriced', '未计价', '価格未設定')), space(), note(tokens(entry.detail.unpricedTokens)), label('—')))
       }
-      ui.dialog(costTitle, body, { width: 418, height: 118 + 45 * entries.length + 23 * entries.reduce((n, e) => n + e.prices.length + Number(!!e.detail.unpricedTokens), 0) })
+      const lineCount = entries.reduce((n, e) => n + e.prices.length + Number(!!e.detail.unpricedTokens), 0)
+      ui.dialog(costTitle, body, { width: 432, height: Math.min(620, 128 + 46 * entries.length + 31 * lineCount) })
     }
     const control = button('ov-line ov-estimate' + (combined ? ' ov-pill' : ' ov-row'), show, label(description))
     if (partial) control.append(note(coverage))
-    control.append(label(formatted))
+    const valWrap = box('ov-estimate-val', label(formatted))
+    if (combined) {
+      const arrow = ui.icon('next')
+      arrow.classList.add('ov-estimate-chevron')
+      valWrap.append(arrow)
+    }
+    control.append(valWrap)
     control.title = tr('API estimate by model', '查看各模型的 API 等值估算', 'モデル別の API 換算額を表示')
     return control
   }
@@ -642,7 +699,7 @@ const overviewPages = (() => {
     const { box } = ui
     const heading = box('ov-line', glyph('M4.1 18.5a10 10 0 1 1 15.8 0ZM5.7 12.3h1.1M7.5 7.8l.8.8M12 5.8V7m6.3 5.3h-1.1M12 14l4.8-6.5M13.4 14a1.4 1.4 0 1 1-2.8 0 1.4 1.4 0 1 1 2.8 0Z'),
       title(tr('Remaining quota', '剩余额度', '残りの利用枠')))
-    const source = entry.data.agent === 'Codex' ? 'Codex' : 'Gemini'
+    const source = entry.data.agent === 'Codex' ? 'Codex' : 'Gemini · Claude'
     const stamp = date.format(now) + ' ' + time.format(now)
     const footer = box('ov-line', note(source), space(), note(tr('Updated ' + stamp, '更新于 ' + stamp, stamp + ' に更新')))
     return box('ov-card ov-windows', heading,
@@ -734,7 +791,7 @@ const overviewPages = (() => {
     const models = entry.detail.models || []
     if (models.length) {
       const list = box('ov-models', note(tr('Models', '模型分布', 'モデル別')))
-      for (const model of models.slice(0, 4)) {
+      for (const model of models.slice(0, 6)) {
         list.append(box('ov-line', label(model.id, 'ov-truncate'), space(), label(number.format(model.tokens)),
           note(share(model.tokens, entry.total))))
       }
