@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://yuzyoi.github.io/Concertino/?lang=zh">官网</a> ·
   <a href="https://yuzyoi.github.io/Concertino/?lang=zh#product">在线体验</a> ·
-  <a href="https://github.com/YuzYoi/Concertino/releases/download/0.2.0/Concertino-0.2.0-arm64.dmg"><strong>下载 Mac 版</strong></a>
+  <a href="https://github.com/YuzYoi/Concertino/releases/download/0.2.1/Concertino-0.2.1-arm64.dmg"><strong>下载 Mac 版</strong></a>
 </p>
 
 [![总览中的两端额度、项目与用量曲线](docs/assets/zh/overview.webp)](https://yuzyoi.github.io/Concertino/?lang=zh#product)
@@ -24,7 +24,7 @@
 
 ## 快速上手
 
-1. [下载 DMG](https://github.com/YuzYoi/Concertino/releases/download/0.2.0/Concertino-0.2.0-arm64.dmg)，将 **Concertino** 拖入「应用程序」后打开。支持搭载 Apple 芯片、运行 macOS 14 或更高版本的 Mac。公开版采用临时签名（ad hoc），未经 Apple 公证。
+1. [下载 DMG](https://github.com/YuzYoi/Concertino/releases/download/0.2.1/Concertino-0.2.1-arm64.dmg)，将 **Concertino** 拖入「应用程序」后打开。支持搭载 Apple 芯片、运行 macOS 14 或更高版本的 Mac。公开版采用临时签名（ad hoc），未经 Apple 公证。
 2. 点击菜单栏里的音符查看剩余额度，点「打开」浏览项目。
 3. 在「**设置 → 数据来源**」选一个或两个客户端。要试用协奏，请在两端打开同一个项目文件夹，按下方说明完成配置。
 

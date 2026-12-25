@@ -6,7 +6,7 @@
   const releases = [
     {
       version: '0.2.1',
-      date: null,
+      date: '2026-12-25',
       changes: [
         [
           tr('Independent Mihomo updates', '独立更新 Mihomo 并保持在线', 'Mihomo の独立アップデート'),
