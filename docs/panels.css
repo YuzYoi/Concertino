@@ -223,23 +223,16 @@
   border-radius: 6px; padding: 1px 4px; margin: -1px -4px; width: calc(100% + 8px);
 }
 .cp-traffic-head:hover { background: var(--ui-hover) }
-.cp-traffic-value { font: 500 16px/1.15 var(--desk-rounded); white-space: nowrap; flex: none }
+.cp-traffic-value { font: 400 19px/1.15 var(--desk-rounded); white-space: nowrap; flex: none }
 .cp-traffic-caption { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--ui-dim); white-space: nowrap; flex: none }
-#desktop .cp-traffic-caption svg { width: 12px; height: 12px; stroke-width: 1.8 }
-.cp-traffic-mini { display: flex; align-items: flex-end; gap: 4px; height: 26px }
+#desktop .cp-traffic-caption svg { width: 12px; height: 12px; stroke-width: 1.5 }
+.cp-traffic-mini { display: flex; align-items: flex-end; gap: 5px; height: 30px }
 .cp-traffic-mini i {
-  flex: 1; border-radius: 999px; min-height: 4px;
+  width: 11px; flex: none; border-radius: 999px; min-height: 4px;
   background: color-mix(in srgb, var(--cp-cobalt) 42%, transparent);
 }
 .cp-traffic-mini i.is-today { background: var(--cp-cobalt) }
 .cp-traffic-sub { font-size: 11px; color: var(--ui-dim); white-space: nowrap }
-.cp-mihomo-status {
-  display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ui-dim);
-  padding: 8px 0; border-top: var(--pixel,1px) solid var(--ui-rule);
-}
-#desktop .cp-mihomo-status svg { width: 13px; height: 13px; color: var(--cp-green); flex: none }
-.cp-mihomo-status strong { color: var(--ui-ink); font-weight: 500; white-space: nowrap }
-.cp-mihomo-status > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 
 .cp-traffic-grid {
   display: grid; grid-template-columns: minmax(0,1fr) auto auto;

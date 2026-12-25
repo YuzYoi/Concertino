@@ -20,14 +20,14 @@
   const status = $('#desk-status')
   const names = {
     overview: tr('Overview', '总览', '概要'), insights: tr('Insights', '洞察', 'インサイト'),
-    network: tr('Network', '网络', 'ネットワーク'), usage: tr('Usage', '用量', '使用量'),
+    network: tr('Network', '网络', 'ネットワーク'), usage: tr('Usage', '用量', '使用状況'),
     projects: tr('Projects', '项目', 'プロジェクト'), chats: standalone, Codex: 'Codex', Antigravity: 'Antigravity',
     search: tr('Search chat history', '聚焦搜索', 'チャット履歴を検索'),
     titles: tr('Search titles', '搜索标题', 'タイトルを検索'), close: tr('Close', '关闭', '閉じる'),
     back: tr('Back', '返回', '戻る'), refresh: tr('Refresh', '刷新', '更新'),
 
-    links: tr('Linked sessions', '已关联的会话', '関連付けたセッション'),
-    tokens: tr('Token activity', 'Token 活动', 'トークンの推移')
+    links: tr('Linked sessions', '关联会话', '関連セッション'),
+    tokens: tr('Token activity', 'Token 用量日历', 'トークン使用履歴')
   }
   function box(cls, ...children) {
     const el = node('div', '', cls)

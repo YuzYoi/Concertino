@@ -847,7 +847,7 @@
       text(downLabel, 'cp-traffic-down'), text(fmtGiB(day[0])), text(fmtGiB(wkDown)),
       text(upLabel, 'cp-traffic-up'), text(fmtGiB(day[1])), text(fmtGiB(wkUp)),
       block('traffic-div'),
-      text(t('Total transferred', '总流量', '合計転送量'), 'cp-traffic-total'),
+      text(t('Total transferred', '合计', '合計'), 'cp-traffic-total'),
       text(fmtGiB(day[0] + day[1]), 'cp-traffic-total'), text(fmtGiB(wkDown + wkUp), 'cp-traffic-total')
     )
     const note = small(t(
@@ -855,7 +855,7 @@
       '按本地午夜分日。服务器转发时可能再次计费。1 GiB ≈ 1.074 GB。',
       '日付は現地の午前0時で切り替わります。転送時にサーバー側でも計上される場合があります。1 GiB ≈ 1.074 GB。'
     ))
-    sheet(ui, t('Profile traffic on this Mac', '此 Mac 上的配置流量', 'この Mac 上のプロファイル通信量'),
+    sheet(ui, t('Profile traffic on this Mac', '本机当前配置流量', 'このMacのプロファイル別通信量'),
       block('stack', grid, note), 408, 258)
   }
   function profileTrafficTile(ui) {
@@ -867,7 +867,7 @@
       text(fmtGiB(todayVal), 'cp-traffic-value'),
       block('traffic-caption', text(today), ui.icon('info')))
     head.title = t('Show upload and download breakdown', '查看上传与下载明细', '上り・下りの内訳を表示')
-    head.setAttribute('aria-label', t('Profile traffic on this Mac', '此 Mac 上的配置流量', 'この Mac 上のプロファイル通信量') + ' · ' + today + ' ' + fmtGiB(todayVal))
+    head.setAttribute('aria-label', t('Profile traffic on this Mac', '本机当前配置流量', 'このMacのプロファイル別通信量') + ' · ' + today + ' ' + fmtGiB(todayVal))
     const bars = block('traffic-mini')
     totals.forEach((v, i) => {
       const b = node('i', '', i === totals.length - 1 ? 'is-today' : '')
@@ -960,10 +960,10 @@
     })
     svg.addEventListener('pointerleave', () => { guide.setAttribute('visibility', 'hidden'); tip.hidden = true })
     const legend = block('traffic-legend',
-      line(small(t('Live speed', '实时速度', '現在の速度')),
+      line(small(t('Live speed', '实时速率', '通信速度')),
         text('↓ ' + fmtRate(liveSeriesDown.at(-1)), 'cp-traffic-down'),
         text('↑ ' + fmtRate(liveSeriesUp.at(-1)), 'cp-traffic-up')),
-      line(small(t('Since Mihomo started', 'Mihomo 启动以来', 'Mihomo 起動後')),
+      line(small(t('Since startup', '启动后累计', '起動後の合計')),
         text('↓ 742 MiB', 'cp-traffic-down'), text('↑ 194 MiB', 'cp-traffic-up')))
     wrap.append(chartBox, legend)
     return wrap
@@ -990,13 +990,9 @@
       p.usage = (p.usage + 1) % 3
       redraw()
     })
-    const mihomoStatus = block('mihomo-status', ui.icon('shield-check'),
-      node('strong', 'Mihomo v1.19.36'),
-      text('· ' + t('Verified signed catalog · Independent of app updates', '签名清单已校验 · 独立于应用更新', '署名カタログ検証済み · アプリ更新と独立')))
     const destination = (tab, n) => action('destination', () => change(tab), bold(networkTabs[tab]), right(small(String(n)), arrow(ui)))
     const info = block('card cp-provider',
       block('provider-main', block('provider-left', usageRing(p), provider, usage), profileTrafficTile(ui)),
-      mihomoStatus,
       block('destinations', destination(3, state.profiles.length), destination(4, baseRules.length + p.priority.length)))
     const mode = t('Routing mode','分流模式','ルーティング')
     function toggle(key, title) {

@@ -260,22 +260,17 @@ const overviewPages = (() => {
     function show() {
       const body = box('ov-prices', box('ov-line', note(interval(29)), space(), title('≈ ' + usd(total))))
       for (const entry of entries) {
-        const entryMax = Math.max(1, ...entry.prices.map(r => r.cents))
-        const barColor = entry.data.agent === 'Codex' ? 'var(--codex)' : 'var(--antigravity)'
         body.append(box('ov-rule'), box('ov-line ov-price-agent', symbol(entry.data.agent), entry.data.agent, space(), usd(entry.cost)))
         for (const row of entry.prices) {
           const line = box('ov-line ov-price', label(row.id, 'ov-truncate'), space(), note(tokens(row.tokens)), label(usd(row.cents)))
           line.title = row.id + ' · ' + row.tokens.toLocaleString(locale) + ' ' + units
-          const fill = node('i')
-          fill.style.width = Math.max(3, Math.round(100 * row.cents / entryMax)) + '%'
-          fill.style.background = barColor
-          body.append(line, box('ov-price-track', fill))
+          body.append(line)
         }
         if (entry.detail.unpricedTokens) body.append(box('ov-line ov-price ov-note',
           label(tr('Unpriced', '未计价', '価格未設定')), space(), note(tokens(entry.detail.unpricedTokens)), label('—')))
       }
       const lineCount = entries.reduce((n, e) => n + e.prices.length + Number(!!e.detail.unpricedTokens), 0)
-      ui.dialog(costTitle, body, { width: 432, height: Math.min(620, 128 + 46 * entries.length + 31 * lineCount) })
+      ui.dialog(costTitle, body, { width: 418, height: Math.min(560, 122 + 46 * entries.length + 26 * lineCount) })
     }
     const control = button('ov-line ov-estimate' + (combined ? ' ov-pill' : ' ov-row'), show, label(description))
     if (partial) control.append(note(coverage))
@@ -306,7 +301,7 @@ const overviewPages = (() => {
     const recorded = history.findIndex(value => value != null)
     const allWeeks = Math.ceil(history.length / 7)
     const state = ui.stats[key + 'Activity'] ??= { mode: 0, page: 0, dailyPage: 0 }
-    const name = entries.length === 1 ? tr('Token activity', 'Token 活动', 'トークン使用履歴')
+    const name = entries.length === 1 ? tr('Token activity', 'Token 用量日历', 'トークン使用履歴')
       : tr('Combined activity', '合计活动', '合計アクティビティ')
     const modes = [tr('Daily', '每日', '日別'), tr('Weekly', '每周', '週別'), tr('Cumulative', '累计', '累計')]
     const descriptions = [tr('Daily token usage', '每日 token 用量', '日ごとのトークン使用量'),
