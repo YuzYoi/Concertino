@@ -299,3 +299,113 @@ function installProjectSamples(chats, standalone) {
     chat.id = 'd3e00000-0000-4000-8000-' + String(index + 1).padStart(12, '0')
   })
 }
+
+// Curated follow-up exchanges bound directly to the real Session composer
+// (empty textarea auto-prefills the next prompt on focus/click; Send submits).
+function sessionSampleFollowUps(chat) {
+  if (chat.project === 'Atlas' && chat.agent === 'Codex') {
+    return [
+      {
+        prompt: tr(
+          'Can I check disk space and corrupt-tile recovery before replacing the Ridge Trail map?',
+          '替换山脊步道地图前，能检查一下可用空间和损坏图块恢复吗？',
+          '尾根コースの地図を入れ替える前に、空き容量と破損タイルの復旧を確認できる？'
+        ),
+        reply: tr(
+`Both checks keep the current **Ridge Trail (84 MB)** map intact. Staging reserves a 16 MB safety margin and quarantines any tile that fails SHA-256 verification.
+
+\`\`\`swift
+// Atlas/Storage/MapCache.swift
+let required = region.bytes + Self.reserveBytes
+guard freeBytes >= required else {
+    throw CacheError.insufficientSpace(needed: required - freeBytes)
+}
+\`\`\`
+
+| Scenario | Free space | Result |
+| :--- | :--- | :--- |
+| Tight disk | 62 MB | Aborts cleanly, keeps current map |
+| Corrupt tile #96 | 240 MB | Removes bad tile, retries #96 only |
+| Clean swap | 240 MB | Atomic \`replaceItemAt\` in 18 ms |`,
+`两项检查都会完整保留当前的 **山脊步道 (84 MB)** 地图。暂存目录预留 16 MB 安全余量，并对 SHA-256 校验失败的图块单独隔离。
+
+\`\`\`swift
+// Atlas/Storage/MapCache.swift
+let required = region.bytes + Self.reserveBytes
+guard freeBytes >= required else {
+    throw CacheError.insufficientSpace(needed: required - freeBytes)
+}
+\`\`\`
+
+| 场景 | 可用空间 | 结果 |
+| :--- | :--- | :--- |
+| 空间紧张 | 62 MB | 安全中止，保留当前地图 |
+| 第 96 块损坏 | 240 MB | 移除坏块，仅重试第 96 块 |
+| 正常替换 | 240 MB | 18 ms 完成原子 \`replaceItemAt\` |`,
+`どちらの確認でも、現在の **尾根コース (84 MB)** の地図はそのまま残ります。ステージングでは 16 MB の余裕を確保し、SHA-256 検証に失敗したタイルを隔離します。
+
+\`\`\`swift
+// Atlas/Storage/MapCache.swift
+let required = region.bytes + Self.reserveBytes
+guard freeBytes >= required else {
+    throw CacheError.insufficientSpace(needed: required - freeBytes)
+}
+\`\`\`
+
+| シナリオ | 空き容量 | 結果 |
+| :--- | :--- | :--- |
+| 容量不足 | 62 MB | 安全に中断し、現行地図を保持 |
+| 96枚目破損 | 240 MB | 破損分だけ削除し、96枚目のみ再試行 |
+| 正常入替 | 240 MB | 18 ms でアトミックに \`replaceItemAt\` |`
+        )
+      },
+      {
+        prompt: tr(
+          'How much overhead does verification add for all 96 tiles?',
+          '校验全部 96 个图块会增加多少耗时？',
+          '96枚すべてのタイルを検証すると、どれくらい時間がかかる？'
+        ),
+        reply: tr(
+`SHA-256 runs off the main thread in a single streaming pass over staging.
+
+$$T_{\\text{verify}} = N \\cdot t_{\\text{sha}} \\approx 96 \\times 1.4\\text{ ms} = 134\\text{ ms}$$
+
+Peak temporary disk usage equals one trail pack during update, then drops immediately once \`replaceItemAt\` finishes.`,
+`SHA-256 在后台线程对暂存文件做一次流式校验。
+
+$$T_{\\text{verify}} = N \\cdot t_{\\text{sha}} \\approx 96 \\times 1.4\\text{ ms} = 134\\text{ ms}$$
+
+更新期间峰值临时占用等于一份地图包，\`replaceItemAt\` 完成后立即释放。`,
+`SHA-256 はバックグラウンドスレッドでステージング領域を1回だけ走査します。
+
+$$T_{\\text{verify}} = N \\cdot t_{\\text{sha}} \\approx 96 \\times 1.4\\text{ ms} = 134\\text{ ms}$$
+
+更新中の一時容量ピークは地図パック1つ分で、\`replaceItemAt\` 完了後に即解放されます。`
+        )
+      }
+    ]
+  }
+  const prompt = chat.task || chat.question
+  return [
+    {
+      prompt,
+      reply: tr(
+        'Verified for **' + chat.title + '** in `' + chat.project + '`. Existing behavior stays intact and no unexpected regressions turned up.',
+        '已核对 `' + chat.project + '` 中的 **' + chat.title + '**。现有行为保持不变，未发现异常回退。',
+        '`' + chat.project + '` の **' + chat.title + '** を確認しました。既存の動作は維持され、予期しない不具合はありません。'
+      )
+    },
+    {
+      prompt: tr(
+        'Summarize the exact behavior change for a quick review note.',
+        '用简洁的几句话总结这次行为改动，方便复核。',
+        'レビュー用に今回の動作変更を簡潔にまとめて。'
+      ),
+      reply: tr(
+        '- Scoped strictly to `' + chat.project + '`.\n- Preserves the previous saved state on failure.\n- Safe to verify directly from the linked session.',
+        '- 改动严格限定在 `' + chat.project + '`。\n- 异常时保留原有已保存状态。\n- 可通过关联会话直接复核。',
+        '- 変更範囲を `' + chat.project + '` に限定。\n- エラー時も保存済みの状態を維持。\n- 関連セッションからそのまま確認できます。'
+      )
+    }
+  ]
+}
