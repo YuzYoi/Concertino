@@ -30,6 +30,7 @@ enum UsageChecks {
         try panelAppearance()
         try panelCommands()
         try agentIcons()
+        try usageTrack()
         try compactQuotaRing()
         try quotaMenu()
     }
@@ -190,6 +191,37 @@ enum UsageChecks {
             let solid = try measure(.antigravity)
             try expect(solid.width < outline.width && (0.85...1.15).contains(solid.area / outline.area),
                        "Keep Antigravity slightly narrower and balance the painted area at \(size) size")
+        }
+    }
+
+    @MainActor private static func usageTrack() throws {
+        // Use the actual 46 pt menu column. Previously a small positive
+        // balance was drawn as an upright sliver outside the track.
+        for scale: CGFloat in [1, 2] {
+            func fill(_ fraction: Double) throws -> Set<Int> {
+                let renderer = ImageRenderer(content: UsageTrack(fraction: fraction, tint: .red)
+                    .frame(width: 46).environment(\.displayScale, scale))
+                renderer.scale = scale
+                guard let image = renderer.cgImage else { throw AppCheckFailure("Missing usage track") }
+                let pixels = NSBitmapImageRep(cgImage: image)
+                var ink = Set<Int>()
+                for y in 0..<image.height {
+                    for x in 0..<image.width where (pixels.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 {
+                        ink.insert(y * image.width + x)
+                    }
+                }
+                return ink
+            }
+            let empty = try fill(0), dot = try fill(0.01), half = try fill(0.5), full = try fill(1)
+            let diameter = Int(5 * scale), width = Int(46 * scale)
+            let columns = Set(dot.map { $0 % width })
+            try expect(empty.isEmpty && columns == Set(0..<diameter) && !dot.contains(0) &&
+                       dot.contains(diameter / 2) && dot.contains(width * (diameter / 2)),
+                       "Zero has no fill and the smallest positive reading has a round cap")
+            let boundary = try fill(5.0 / 46), overflow = try fill(1.1)
+            try expect(boundary == dot && dot.isSubset(of: half) && half.isSubset(of: full) &&
+                       half.map { $0 % width }.max() == width / 2 - 1 && full == overflow,
+                       "Grow the fill in place without exceeding either end of the track")
         }
     }
 

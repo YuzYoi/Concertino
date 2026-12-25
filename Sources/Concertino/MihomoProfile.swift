@@ -9,6 +9,7 @@ enum ProxyMode: String, Codable, CaseIterable {
 }
 
 enum ProxyFailure: Error, Equatable {
+    case coreInUse
     case damaged, invalid, unsupported, source, download, binary, port, test, start, changed, save, authorization
     case coreRequired, tunnelSetup, tunnelApproval, tunnelService
     case otherTunnel, tunnel, restore, missingProfile, duplicate, updateRolledBack, connectivity
@@ -20,6 +21,7 @@ enum ProxyFailure: Error, Equatable {
         case .unsupported: "Use a Clash YAML file with inline nodes and rules. External providers are unsupported."
         case .source: "Enter a valid HTTPS subscription address."
         case .download: "Could not update the subscription. The saved copy is unchanged."
+        case .coreInUse: "Mihomo is still in use. Your connections are unchanged. Try again when the proxy is idle."
         case .updateRolledBack: "The new core failed verification. The previous core is running."
         case .connectivity: "The new core could not reach the test sites. Your running core is unchanged."
         case .coreRequired: "The proxy needs a verified copy of Mihomo."

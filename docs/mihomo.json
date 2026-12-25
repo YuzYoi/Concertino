@@ -1,0 +1,16 @@
+{
+  "release" : {
+    "amd64" : {
+      "archive" : "36cd7990fe964a73fc17d0cfa7faf95e29e2d4cdfbd7c810bdb395f3e34c3f63",
+      "executable" : "4bdfa50e6260f0a72618efc580674a3d9367bc81ee3d5ebba0ed02a4c400537f",
+      "size" : 24635401
+    },
+    "arm64" : {
+      "archive" : "49ef7ee8877093f645c1c3b233af7846411591fca2c02c95e9626ae558536acb",
+      "executable" : "ab7097e9c93227b6f60db8640b3a5057d87e6120ccaaced8f3a4f2381569618d",
+      "size" : 22903729
+    },
+    "version" : "v1.19.36"
+  },
+  "signature" : "3OLNEvf4WFExLoVu2MAv3sMf4PCiFcWeT2ApFNrmf/KNK962Ep1EB2RjOnGa23mQhA8Hi4gYRjpedtLpXD0bBA=="
+}

@@ -44,35 +44,124 @@ struct ProxyTrafficPanel: View {
 }
 
 func trafficBytes(_ value: UInt64, in lang: AppLanguage) -> String {
-    Int64(clamping: value).formatted(.byteCount(style: .binary, spellsOutZero: false).locale(lang.locale))
+    // ByteCountFormatStyle.binary divides by 1024 but labels GiB as GB.
+    let units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"]
+    let index = max(0, (63 - value.leadingZeroBitCount) / 10)
+    let amount = Double(value) / Double(UInt64(1) << (index * 10))
+    return amount.formatted(.number.precision(.fractionLength(0...2)).locale(lang.locale)) + " " + units[index]
 }
 
-private func trafficTotal(_ values: [UInt64?]) -> UInt64? {
-    let readings = values.compactMap { $0 }
-    return readings.isEmpty ? nil : readings.reduce(0) { $0 + min(.max - $0, $1) }
+struct ProfileTrafficDetails: View {
+    @Environment(\.appLanguage) private var lang
+    let today: ProxyTrafficHistory.ProfileTraffic?
+    let week: ProxyTrafficHistory.ProfileTraffic?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(lang.text("Profile traffic on this Mac")).font(AppTypography.sectionTitle)
+            Grid(alignment: .trailing, horizontalSpacing: 18, verticalSpacing: 8) {
+                GridRow {
+                    Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                    Text(lang.text("Today"))
+                    Text(lang.text("Last 7 Days"))
+                }.font(.subheadline).foregroundStyle(.secondary)
+                row(lang.text("Download"), today?.download, week?.download)
+                row(lang.text("Upload"), today?.upload, week?.upload)
+                Divider().gridCellUnsizedAxes(.horizontal)
+                row(lang.text("Total transferred"), today?.bytes, week?.bytes).fontWeight(.medium)
+            }
+            .font(.callout).monospacedDigit()
+            .frame(minWidth: 306).fixedSize()
+            VStack(alignment: .leading, spacing: 4) {
+                if [today, week].compactMap({ $0 }).contains(where: { $0.download == nil }) {
+                    Text(lang.text("Some earlier records contain only the total."))
+                }
+                Text(lang.text("Days start at local midnight. A server may count traffic again when forwarding it. 1 GiB ≈ 1.074 GB."))
+            }
+            .font(.subheadline).foregroundStyle(.secondary)
+            .frame(width: 306, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+    }
+
+    private func row(_ title: String, _ day: UInt64?, _ week: UInt64?) -> some View {
+        GridRow {
+            Text(verbatim: title).frame(maxWidth: .infinity, alignment: .leading)
+            Text(verbatim: day.map { trafficBytes($0, in: lang) } ?? "—")
+            Text(verbatim: week.map { trafficBytes($0, in: lang) } ?? "—")
+        }
+    }
+}
+
+struct ProfileTrafficHeading: View {
+    @Environment(\.appLanguage) private var lang
+    let value: String
+
+    var body: some View {
+        // Keep the unit attached to the reading. A truncated Text can report
+        // that it fits, so compare the intrinsic widths of complete labels.
+        ViewThatFits(in: .horizontal) {
+            inline(24)
+            inline(20)
+            inline(18)
+            inline(16)
+            VStack(alignment: .leading, spacing: 2) {
+                caption
+                amount(18)
+            }
+        }
+        .frame(minHeight: 29, alignment: .bottomLeading)
+        .contentShape(Rectangle())
+    }
+
+    private func inline(_ size: CGFloat) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            amount(size)
+            caption
+        }
+    }
+
+    private func amount(_ size: CGFloat) -> some View {
+        Text(verbatim: value).font(AppTypography.total(size)).monospacedDigit().fixedSize()
+    }
+
+    private var caption: some View {
+        HStack(spacing: 3) {
+            Text(lang.text("Today"))
+            Image(systemName: "info.circle")
+        }
+        .font(.subheadline).foregroundStyle(.secondary).fixedSize()
+    }
 }
 
 struct ProfileTrafficTile: View {
     @Environment(\.appLanguage) private var lang
     let monitor: ProxyTrafficMonitor
     let scope: String
+    @ViewState private var showingDetails = false
 
     var body: some View {
         let days = monitor.history.days
         let dates = TokenActivity.lastSevenDays(through: Date())
-        let values = dates.map { days[$0]?.profiles?[scope] }
+        let readings = dates.map { days[$0]?.traffic(for: scope) }
+        let values = readings.map { $0?.bytes }
+        let week = ProxyTrafficHistory.ProfileTraffic.sum(readings)
         let peak = max(1, values.compactMap { $0 }.max() ?? 0)
-        let today = values[6].map { trafficBytes($0, in: lang) }
-        let total = trafficTotal(values).map { trafficBytes($0, in: lang) }
+        let today = readings.last ?? nil
+        let todayText = today.map { trafficBytes($0.bytes, in: lang) }
+        let total = week.map { trafficBytes($0.bytes, in: lang) }
         let hint = lang.text("Uploads and downloads recorded on this Mac for this profile. Your provider reports the balance separately.")
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(verbatim: today ?? "—").font(AppTypography.total(24)).monospacedDigit()
-                    .lineLimit(1).minimumScaleFactor(0.65)
-                Text(lang.text("Today")).font(.subheadline).foregroundStyle(.secondary).fixedSize()
+            Button { showingDetails.toggle() } label: {
+                ProfileTrafficHeading(value: todayText ?? "—")
             }
-            .accessibilityElement(children: .ignore).accessibilityLabel(lang.text("Today"))
-            .accessibilityValue(today ?? lang.text("No readings"))
+            .buttonStyle(.plain)
+            .accessibilityLabel(lang.text("Profile traffic on this Mac"))
+            .accessibilityValue(lang.text("Today") + " " + (todayText ?? lang.text("No readings")))
+            .help(hint)
+            .popover(isPresented: $showingDetails) {
+                ProfileTrafficDetails(today: today, week: week)
+            }
             HStack(alignment: .bottom, spacing: 5) {
                 ForEach(values.indices, id: \.self) { i in
                     DailyUsageBar(fraction: CGFloat(values[i] ?? 0) / CGFloat(peak), tint: AppPalette.cobalt,
@@ -85,10 +174,13 @@ struct ProfileTrafficTile: View {
             }
             .accessibilityHidden(true)
             HStack(alignment: .lastTextBaseline, spacing: 4) {
-                Text(lang.text("Last 7 Days"))
-                Text(verbatim: total ?? "—").monospacedDigit()
+                ViewThatFits(in: .horizontal) {
+                    Text(lang.text("Last 7 Days")).fixedSize()
+                    Text(lang.text("7 days")).fixedSize()
+                }
+                Text(verbatim: total ?? "—").monospacedDigit().fixedSize()
             }
-            .font(.subheadline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
+            .font(.subheadline).foregroundStyle(.secondary)
             .accessibilityElement(children: .ignore).accessibilityLabel(lang.text("Last 7 Days"))
             .accessibilityValue(total ?? lang.text("No readings"))
         }

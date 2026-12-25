@@ -64,14 +64,14 @@ enum PublicInstaller {
         return true
     }
 
-    static func start(commit: String) async -> AppUpdate {
+    static func start(commit: String, allowReconnect: Bool = false) async -> AppUpdate {
         guard AppUpdate.validCommit(commit), supported, let executable = Bundle.main.executableURL else {
             return AppUpdate(status: .stopped)
         }
         return await Task.detached(priority: .utility) {
             let worker = Process()
             worker.executableURL = executable
-            worker.arguments = ["--apply-release", String(getpid()), commit]
+            worker.arguments = ["--apply-release", String(getpid()), commit] + (allowReconnect ? ["--reconnect"] : [])
             worker.currentDirectoryURL = FileManager.default.temporaryDirectory
             worker.standardInput = FileHandle.nullDevice
             worker.standardOutput = FileHandle.nullDevice

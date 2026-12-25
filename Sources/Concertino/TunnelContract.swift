@@ -7,8 +7,8 @@ import Security
 /// arbitrary configuration, file paths or commands cross this interface.
 @objc(ConcertinoTunnelControl) protocol TunnelControl {
     func ping(reply: @escaping (Bool) -> Void)
-    func check(_ core: FileHandle, reply: @escaping (Bool) -> Void)
-    func start(_ core: FileHandle, lease: FileHandle, device: Int, port: Int, dns: Int,
+    func check(_ core: FileHandle, proof: Data, reply: @escaping (Bool) -> Void)
+    func start(_ core: FileHandle, proof: Data, lease: FileHandle, device: Int, port: Int, dns: Int,
                worker: Int32, reply: @escaping (Bool) -> Void)
 }
 
@@ -150,7 +150,7 @@ enum TunnelFiles {
 
     /// Validate bytes *after* copying. Never execute the client's path or read
     /// a profile, controller address, shell fragment or DNS server from IPC.
-    static func copyCore(_ handle: FileHandle, uid: uid_t, to executable: URL) throws {
+    static func copyCore(_ handle: FileHandle, proof: Data = Data(), uid: uid_t, to executable: URL) throws {
         guard valid(handle, uid: uid, lease: false) else { throw CocoaError(.fileReadNoPermission) }
         let fd = open(executable.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
@@ -163,7 +163,10 @@ enum TunnelFiles {
             try copy.write(contentsOf: data)
         }
         let fingerprint = hasher.finalize().map { String(format: "%02x", $0) }.joined()
-        guard VerifiedMihomo.builds[fingerprint] != nil, fchmod(fd, 0o700) == 0 else {
+        // Verify the exact root-owned copy, never a path or hash asserted by the client.
+        let accepted = proof.isEmpty ? VerifiedMihomo.builds[fingerprint] != nil
+                                     : MihomoManifest(proof)?.asset.executable == fingerprint
+        guard accepted, fchmod(fd, 0o700) == 0 else {
             throw CocoaError(.executableNotLoadable)
         }
         try copy.close()

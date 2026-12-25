@@ -19,6 +19,7 @@ struct NetworkVPNView: View {
     @ViewState private var connectionCount: Int?
     @ViewState private var connections: [MihomoConnection]?
     @ViewState private var sampledAt = Date()
+    @ViewState private var confirmCoreReconnect: MihomoRelease?
 
     private var showsTraffic: Bool {
         preferences.showsAppTraffic(hasProfile: proxy.current != nil, managed: store.managed)
@@ -51,6 +52,11 @@ struct NetworkVPNView: View {
                         Spacer(minLength: 0)
                         if failure == .coreRequired {
                             Button(lang.text("Download Mihomo")) { proxy.installCore() }
+                                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 25))
+                                .fixedSize().disabled(proxy.locked)
+                        } else if failure == .coreInUse, let release = proxy.pendingCoreUpdate,
+                                  proxy.running, !proxy.tunEnabled {
+                            Button(lang.text("Update and reconnect")) { confirmCoreReconnect = release }
                                 .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 25))
                                 .fixedSize().disabled(proxy.locked)
                         } else if let recovery = TunnelRecovery(failure) {
@@ -87,6 +93,18 @@ struct NetworkVPNView: View {
             connections = nil
         }) {
             NetworkConnectionsSheet(rows: connections, checking: checking, sampledAt: sampledAt, paused: $paused)
+        }
+        .alert(lang.text("Update while the proxy is in use?"),
+               isPresented: Binding(get: { confirmCoreReconnect != nil }, set: { if !$0 { confirmCoreReconnect = nil } }),
+               presenting: confirmCoreReconnect) { release in
+            Button(lang.text("Cancel"), role: .cancel) {}
+            Button(lang.text("Update and reconnect")) {
+                guard proxy.running, !proxy.tunEnabled, !proxy.locked,
+                      proxy.pendingCoreUpdate == release else { return }
+                proxy.restart(update: release, allowReconnect: true)
+            }
+        } message: { _ in
+            Text(lang.text("New connections stay online through a temporary proxy. Active chats and downloads may disconnect briefly."))
         }
         .onChange(of: proxy.revision) { _, _ in
             // A frozen sample must never carry over to a different route.

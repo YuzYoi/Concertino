@@ -64,7 +64,7 @@ public struct APIEstimate: Sendable, Codable {
         return cost
     }
 
-    // Standard USD per million tokens, checked 2026-12-12.
+    // Standard USD per million tokens, checked 2026-12-25.
     // https://developers.openai.com/api/docs/models/
     // https://ai.google.dev/gemini-api/docs/pricing
     // https://platform.claude.com/docs/en/about-claude/pricing
@@ -85,11 +85,20 @@ public struct APIEstimate: Sendable, Codable {
 
         static func lookup(_ model: String) -> Self? {
             var key = model.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-            // Antigravity may append the selected effort to a model display name.
+            // Antigravity may append the selected effort to a model display name
+            // or raw model ID (e.g. "Gemini Neon (High)", "claude-opus-5-5-high",
+            // "gemini-4-hydrogen-tiered-high").
             if let effort = key.lastIndex(of: "("), effort > key.startIndex,
                key[key.index(before: effort)] == " ",
                ["(low)", "(medium)", "(high)", "(xhigh)", "(max)", "(minimal)"].contains(key[effort...]) {
                 key = String(key[..<key.index(before: effort)])
+            }
+            for suffix in ["-low", "-medium", "-high", "-xhigh", "-max", "-minimal"] where key.hasSuffix(suffix) {
+                key = String(key.dropLast(suffix.count))
+                break
+            }
+            if key.hasSuffix("-tiered") {
+                key = String(key.dropLast("-tiered".count))
             }
             switch key {
             case "gpt-6.1-terra", "gpt-6.1 terra":
@@ -100,12 +109,16 @@ public struct APIEstimate: Sendable, Codable {
                 return Self("GPT-6.2 Astra", 8, 0.40, 40, write: 10, longContext: true)
             case "gpt-6.3-astra", "gpt-6.3 astra":
                 return Self("GPT-6.3 Astra", 8, 0.40, 40, write: 10, longContext: true)
-            case "gemini 4 neon", "gemini-4-neon":
-                return Self("Gemini 4 Neon", 3, 0.15, 15)
-            case "gemini 4 hydrogen", "gemini-4-hydrogen":
-                return Self("Gemini 4 Hydrogen", 1.50, 0.075, 7.50)
-            case "gemini 4 carbon", "gemini-4-carbon":
-                return Self("Gemini 4 Carbon", 4, 0.20, 20)
+            case "gemini neon", "gemini-neon", "gemini 4 neon", "gemini-4-neon":
+                return Self("Gemini Neon", 3, 0.15, 15)
+            case "gemini hydrogen", "gemini-hydrogen", "gemini 4 hydrogen", "gemini-4-hydrogen":
+                return Self("Gemini Hydrogen", 1.50, 0.075, 7.50)
+            case "gemini helium", "gemini-helium", "gemini 4 helium", "gemini-4-helium":
+                return Self("Gemini Helium", 1.50, 0.075, 7.50)
+            case "gemini carbon", "gemini-carbon", "gemini 4 carbon", "gemini-4-carbon":
+                return Self("Gemini Carbon", 4, 0.20, 20)
+            case "claude opus 5.5", "claude-opus-5-5":
+                return Self("Claude Opus 5.5", 4, 0.20, 20, write: 5)
             case "claude sonnet 5.5", "claude-sonnet-5-5":
                 return Self("Claude Sonnet 5.5", 2, 0.10, 10, write: 2.50)
             default:

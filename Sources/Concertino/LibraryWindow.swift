@@ -308,11 +308,18 @@ struct ProjectFolderOutline: Shape {
 struct ProjectFolderGlyph: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var open = false
+    var side: CGFloat = RailGlyph.side
+
+    private var stroke: StrokeStyle {
+        var style = ProjectFolderOutline.stroke
+        style.lineWidth *= side / RailGlyph.side
+        return style
+    }
 
     var body: some View {
         ProjectFolderOutline(opening: open ? 1 : 0)
-            .stroke(style: ProjectFolderOutline.stroke)
-            .frame(width: RailGlyph.side, height: RailGlyph.side)
+            .stroke(style: stroke)
+            .frame(width: side, height: side)
             .animation(reduceMotion ? nil : AppMotion.hover, value: open)
             .accessibilityHidden(true)
     }

@@ -26,16 +26,53 @@ struct ProxyTrafficHistory: Sendable {
         var download: UInt64 = 0
         var upload: UInt64 = 0
         private(set) var profiles: [String: UInt64]?
+        // Older archives only contain totals per profile. A missing download
+        // count is an unknown split, never an implicit zero.
+        private(set) var profileDownloads: [String: UInt64]?
         var bytes: UInt64 { download + min(.max - download, upload) }
 
+        func traffic(for profile: String) -> ProfileTraffic? {
+            guard let total = profiles?[profile] else { return nil }
+            let soleSource = profiles?.count == 1 && total == bytes
+            let down = profileDownloads?[profile] ?? (soleSource ? download : nil)
+            return ProfileTraffic(bytes: total, download: down.flatMap { $0 <= total ? $0 : nil })
+        }
+
         mutating func add(_ other: Volume, profile: String? = nil) {
+            // Preserve an unambiguous legacy split before adding a second
+            // profile or an unscoped controller to the same day.
+            if profileDownloads == nil, profiles?.count == 1, let (key, total) = profiles?.first, total == bytes {
+                profileDownloads = [key: download]
+            }
             download += min(UInt64.max - download, other.download)
             upload += min(UInt64.max - upload, other.upload)
             if let profile {
                 if profiles == nil { profiles = [:] }
                 let prior = profiles?[profile] ?? 0
                 profiles?[profile] = prior + min(.max - prior, other.bytes)
+                if prior == 0 || profileDownloads?[profile] != nil {
+                    if profileDownloads == nil { profileDownloads = [:] }
+                    let down = profileDownloads?[profile] ?? 0
+                    profileDownloads?[profile] = down + min(.max - down, other.download)
+                }
             }
+        }
+    }
+
+    struct ProfileTraffic: Equatable, Sendable {
+        let bytes: UInt64
+        let download: UInt64?
+        var upload: UInt64? { download.map { bytes - $0 } }
+
+        static func sum(_ values: [Self?]) -> Self? {
+            let readings = values.compactMap { $0 }
+            guard !readings.isEmpty else { return nil }
+            func total(_ numbers: [UInt64]) -> UInt64 {
+                numbers.reduce(0) { $0 + min(.max - $0, $1) }
+            }
+            let downloads = readings.compactMap(\.download)
+            return Self(bytes: total(readings.map(\.bytes)),
+                        download: downloads.count == readings.count ? total(downloads) : nil)
         }
     }
 

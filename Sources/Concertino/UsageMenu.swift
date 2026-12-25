@@ -593,8 +593,8 @@ struct MenuQuotaCard: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: MenuQuotaGroup.spacing) {
-                HStack(spacing: 7) {
-                    AgentIcon(agent: data.agent)
+                HStack(spacing: RailGlyph.labelSpacing) {
+                    RailGlyph(icon: .agent(data.agent))
                     Text(verbatim: data.agent.name).font(.system(size: 13.5, weight: .medium)).fixedSize()
                     if let plan = data.plan {
                         Text(verbatim: plan).font(.system(size: 11.5)).foregroundStyle(.secondary)
@@ -639,23 +639,14 @@ struct MenuQuotaCard: View {
             Text(verbatim: row.period).foregroundStyle(modelColumn ? Color.secondary : .primary)
                 .minimumScaleFactor(0.85)
                 .frame(width: modelColumn ? MenuQuotaGroup.labelWidth - MenuQuotaGroup.modelWidth : MenuQuotaGroup.labelWidth, alignment: .leading)
-            GeometryReader { geometry in
-                Capsule().fill(Color.primary.opacity(0.08))
-                    .overlay(alignment: .leading) {
-                        if row.fraction > 0 {
-                            Capsule().fill(ink).frame(width: max(2, geometry.size.width * row.fraction))
-                        }
-                    }
-                    .animation(reduceMotion ? nil : AppMotion.gauge, value: row.fraction)
-            }
-            .frame(height: 5)
+            UsageTrack(fraction: row.fraction, tint: ink)
+                .animation(reduceMotion ? nil : AppMotion.gauge, value: row.fraction)
             Text(verbatim: row.percentage)
                 .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(row.lastKnown ? Color.secondary : low ? .red : .primary)
                 .frame(width: 44, alignment: .trailing)
-            Image(systemName: "clock").font(.system(size: 10)).foregroundStyle(.secondary)
+            TimeGlyph(side: 12)
                 .frame(width: 18).opacity(row.lastKnown ? 1 : 0)
-                .accessibilityHidden(true)
             Text(verbatim: row.countdown).font(.system(size: 11.5)).foregroundStyle(.secondary)
                 .minimumScaleFactor(0.85).frame(width: 52, alignment: .leading)
         }

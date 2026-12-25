@@ -156,7 +156,7 @@ struct NetworkConnectionsSheet: View {
 
     private func rowSummary(_ row: MihomoConnection) -> String {
         func bytes(_ value: UInt64) -> String {
-            Int64(clamping: value).formatted(.byteCount(style: .binary, spellsOutZero: false).locale(lang.locale))
+            trafficBytes(value, in: lang)
         }
         let transfer = "↓ " + bytes(row.download) + "  ↑ " + bytes(row.upload)
         let address = row.address == row.destination ? nil : row.address

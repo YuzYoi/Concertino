@@ -289,12 +289,14 @@ actor MihomoRuntime {
     /// Validate before touching the working listener. Never release macOS
     /// ownership during the change. A failed candidate gets one recovery on
     /// the original binary and the original ports, without re-saving profiles.
-    func restart(_ library: ProxyLibrary, update: MihomoFiles?, expected: String,
+    func restart(_ library: ProxyLibrary, update: MihomoFiles?, expected: String, target: MihomoRelease = .bundled,
                  probe: @Sendable (Int) async -> Bool) async throws {
         let priorPort = managedPort
         guard running, live?.isCurrent == true, library.current != nil,
               MihomoFiles.fingerprint(files.binary) == expected else { throw ProxyFailure.changed }
-        if let update { try files.beginUpdate(update, replacing: expected) }
+        if let update {
+            try files.beginUpdate(update, replacing: expected, target: target)
+        }
         await stop()
         do {
             try await apply(library, previous: library, persist: false)
@@ -306,7 +308,7 @@ actor MihomoRuntime {
                 if let managedPort, !(await probe(managedPort)) {
                     throw ProxyFailure.connectivity
                 }
-                try files.finishUpdate()
+                try files.finishUpdate(target: target)
             }
         } catch {
             await stop()

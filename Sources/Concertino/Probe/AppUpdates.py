@@ -143,7 +143,7 @@ def verify_package(app, fingerprint, expected):
     run([str(app / "Contents/MacOS/Concertino"), "--check-tun-package"])
 
 
-def install(app, pid, ref, commit, expected):
+def install(app, pid, ref, commit, expected, *, reconnect=False):
     if (pid <= 1 or os.getppid() != pid or app.name != "Concertino.app" or app.parent.name != "build"
             or not (app.parent.parent / ".git").exists()):
         raise UpdateError("stopped")
@@ -169,8 +169,10 @@ def install(app, pid, ref, commit, expected):
             raise UpdateError("stopped")
         # No timeout or output pipes on the owner of the temporary proxy. It
         # may have to keep serving traffic after the initiating app has exited.
-        with subprocess.Popen([str(root / ".build/app-checks/RelaunchConcertino"),
-                               "--install-from-menu", str(pid), str(app)],
+        command = [str(root / ".build/app-checks/RelaunchConcertino"), "--install-from-menu", str(pid), str(app)]
+        if reconnect:
+            command.append("--reconnect")
+        with subprocess.Popen(command,
                               cwd=root, env=environment(), start_new_session=True,
                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL) as process:
@@ -180,13 +182,14 @@ def install(app, pid, ref, commit, expected):
 
 def main():
     app = Path(__file__).resolve().parents[3]
-    if len(sys.argv) != 4 or sys.argv[1] != "install" or not SHA.fullmatch(sys.argv[2]):
+    reconnect = len(sys.argv) == 5 and sys.argv[-1] == "--reconnect"
+    if (len(sys.argv) != 4 and not reconnect) or sys.argv[1] != "install" or not SHA.fullmatch(sys.argv[2]):
         raise UpdateError("stopped")
     local = version((app / "Contents/Info.plist").read_bytes())
     ref, commit, data = target(local)
     if sys.argv[2] != commit:
         raise UpdateError("changed")
-    install(app, int(sys.argv[3]), ref, commit, data)
+    install(app, int(sys.argv[3]), ref, commit, data, reconnect=reconnect)
     return {"status": "restarted"}
 
 

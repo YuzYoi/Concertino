@@ -13,12 +13,81 @@ import Security
 
     static func run(in folder: URL) async throws {
         try requestChecks()
+        try await connectionChecks()
         try signatureChecks()
         try stagingChecks(in: folder.appendingPathComponent("staging"))
         try idleChecks(in: MihomoFiles(root: folder.appendingPathComponent("unused")))
         for outcome in Outcome.allCases {
             try await transaction(outcome, in: folder.appendingPathComponent(outcome.rawValue))
         }
+    }
+
+    // This is a real loopback TCP stream. No network preferences or installed
+    // listener are touched, even when this runs in a release build.
+    private static func connectionChecks() async throws {
+        typealias Connections = UpdateConnections
+        let server = socket(AF_INET, SOCK_STREAM, 0)
+        guard server >= 0 else { throw AppCheckFailure("Missing test listener") }
+        defer { close(server) }
+        var address = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_len = UInt8(length)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let port = try withUnsafeMutablePointer(to: &address) { pointer in
+            try pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                guard bind(server, $0, length) == 0, listen(server, 1) == 0,
+                      getsockname(server, $0, &length) == 0 else { throw AppCheckFailure("Cannot bind loopback") }
+            }
+            return Int(UInt16(bigEndian: pointer.pointee.sin_port))
+        }
+        try await Connections.check([port], allowReconnect: false, attempts: 2, pause: {})
+        do {
+            let client = socket(AF_INET, SOCK_STREAM, 0)
+            guard client >= 0 else { throw AppCheckFailure("Missing test client") }
+            defer { close(client) }
+            let connected = withUnsafePointer(to: &address) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(client, $0, length) }
+            }
+            guard connected == 0 else { throw AppCheckFailure("Cannot connect to loopback") }
+            let peer = accept(server, nil, nil)
+            guard peer >= 0 else { throw AppCheckFailure("No test stream") }
+            defer { close(peer) }
+            do {
+                try await Connections.check([port], allowReconnect: false, attempts: 2, pause: {})
+                throw AppCheckFailure("An active stream must defer the proxy switch")
+            } catch Connections.Failure.inUse {}
+            var message: UInt8 = 91, received: UInt8 = 0
+            try expect(write(client, &message, 1) == 1 && read(peer, &received, 1) == 1 && received == message,
+                       "The original connection still transports bytes after deferral")
+        }
+        try await Connections.check([port], allowReconnect: false, attempts: 2, pause: {})
+        do {
+            try await Connections.check([port, port + 1], allowReconnect: false, attempts: 2,
+                                        busy: { $0 != port }, pause: {})
+            throw AppCheckFailure("An alias can have a stream while the main port is quiet")
+        } catch Connections.Failure.inUse {}
+        try await Connections.check([port], allowReconnect: true, attempts: 2, busy: { _ in true }, pause: {})
+        do {
+            try await Connections.check([port], allowReconnect: true, busy: { _ in
+                try Connections.inUse(snapshot: "")
+            })
+            throw AppCheckFailure("A failed probe is never evidence of an idle listener")
+        } catch Connections.Failure.unavailable {}
+        do {
+            try await Connections.check([port], allowReconnect: false, busy: { _ in false },
+                                        pause: { throw CancellationError() })
+            throw AppCheckFailure("A cancelled wait cannot authorize a switch")
+        } catch is CancellationError {}
+        var observations = 0
+        var elapsed = Duration.zero
+        await Connections.drain(busy: {
+            observations += 1
+            if observations == 11 { throw Connections.Failure.unavailable }
+            return observations < 10 || observations == 13
+        }, serving: { observations < 16 }, pause: { elapsed += $0 })
+        try expect(observations == 15 && elapsed > .seconds(25),
+                   "No 25-second cutoff, even across failed checks and brief gaps between streams")
     }
 
     private static func requestChecks() throws {
@@ -29,6 +98,10 @@ import Security
         let request = ["--apply-release", "81", commit]
         try expect(valid(request) && !valid(request, parent: 82) && !valid(request, uid: 0, effective: 0) &&
                    !valid(request, effective: 502), "Only a direct, unprivileged parent can request a release")
+        try expect(Worker.ReleaseRequest(request, parentPID: 81, uid: 501, effectiveUID: 501)?.allowReconnect == false &&
+                   Worker.ReleaseRequest(request + ["--reconnect"], parentPID: 81, uid: 501, effectiveUID: 501)?.allowReconnect == true &&
+                   !valid(request + ["--reconnect"], parent: 82) && !valid(request + ["--reconnect", "--reconnect"]),
+                   "Only a single explicit reconnect option can follow an authenticated request")
         for args in [["--install"], ["--check"], ["--install-from-menu", "81", commit], request + ["/other.app"],
                      ["--apply-release", "081", commit], ["--apply-release", "1", commit],
                      ["--apply-release", "81", "main"], ["--apply-release", "81", commit.uppercased()]] {

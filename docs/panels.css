@@ -147,7 +147,7 @@
 .cp-app > .cp-line { gap: 12px }
 .cp-app-icon { display: block; width: 28px; height: 28px; object-fit: contain; flex: none }
 .cp-tip { align-items: start; padding: 4px 15px; gap: 9px }
-.cp-tip > svg { color: var(--ui-dim) }
+.cp-tip > svg { color: var(--ui-ink) }
 .cp-card:has(.cp-apps) > .cp-row .cp-icon { width: 20px; height: 20px }
 .cp-card:has(.cp-apps) > .cp-row { min-height: 20px }
 #desktop .cp-card:has(.cp-apps) > .cp-row .cp-icon svg { width: 13px; height: 13px; padding: 2px; color: var(--sheet); background: var(--ui-dim); border-radius: 50%; stroke-width: 3 }

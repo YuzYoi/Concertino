@@ -123,8 +123,8 @@ enum ReleaseCheck: Equatable {
     }
 }
 
-/// The local fingerprint identifies a trusted build. Only the version tested
-/// with this Concertino release can be an upgrade target. GitHub supplies news.
+/// Compare a verified installation with a trusted catalog target. GitHub's
+/// latest tag can inform the user, but cannot authorize an installation.
 enum MihomoUpdate: Equatable {
     case current, upgrade, newerInstalled, unverified
     case upstreamOnly(String)

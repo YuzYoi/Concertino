@@ -17,6 +17,7 @@ import SystemConfiguration
             try? FileManager.default.removeItem(at: home)
         }
         try clientRows(home, defaults)
+        try overviewIcons()
         try layout(defaults)
         try windowSurfaces()
         try expect(NetworkTab.sections == [.proxy, .ip, .vps] &&
@@ -85,6 +86,54 @@ import SystemConfiguration
         try expect(rings.prefix(36).contains(true) && rings.suffix(36).contains(true) &&
                    !rings[(middle - 16)..<(middle + 16)].contains(true),
                    "Use the available height for two distinct quota rows in the paired Ensemble layout")
+    }
+
+    private static func overviewIcons() throws {
+        let marks: [OverviewCardIcon] = [.client(.codex), .client(.antigravity), .time,
+                                        .projects(open: false), .projects(open: true), .network]
+        let side = Int(RailGlyph.side * 2)
+        for scheme in [ColorScheme.light, .dark] {
+            let icons = HStack(spacing: 0) {
+                ForEach(marks.indices, id: \.self) { marks[$0] }
+            }.environment(\.colorScheme, scheme).environment(\.displayScale, 2)
+            let renderer = ImageRenderer(content: icons)
+            renderer.scale = 2
+            guard let image = renderer.cgImage else { throw AppCheckFailure("Missing overview icons") }
+            let pixels = NSBitmapImageRep(cgImage: image)
+            try expect(image.width == side * marks.count && image.height == side, "Share the same header column")
+            for index in marks.indices {
+                // Count ink as well as bounds. Dense lines on the globe can
+                // outweigh a same-width outline, even with identical padding.
+                var first = side, last = -1, top = side, bottom = -1
+                var area: CGFloat = 0, peak: CGFloat = 0
+                var primary = true
+                for x in 0..<side {
+                    for y in 0..<side {
+                        guard let color = pixels.colorAt(x: index * side + x, y: y)?.usingColorSpace(.sRGB) else {
+                            throw AppCheckFailure("Missing overview pixel")
+                        }
+                        area += color.alphaComponent
+                        peak = max(peak, color.alphaComponent)
+                        if color.alphaComponent > 0.5 {
+                            first = min(first, x)
+                            last = max(last, x)
+                            top = min(top, y)
+                            bottom = max(bottom, y)
+                        }
+                        if color.alphaComponent > 0.75 {
+                            primary = primary && (scheme == .light ? color.brightnessComponent < 0.2
+                                                                  : color.brightnessComponent > 0.8)
+                        }
+                    }
+                }
+                let mark = marks[index]
+                try expect((27...31).contains(last - first + 1) && (24...31).contains(bottom - top + 1)
+                           && abs(first + last + 1 - side) <= 2 && abs(top + bottom + 1 - side) <= 2,
+                           "Center the visible overview artwork at a consistent size: \(mark)")
+                try expect(primary && peak > 0.8 && (175...330).contains(area),
+                           "Keep a balanced, single-color overview mark: \(mark) (\(area) pixels)")
+            }
+        }
     }
 
     // The collapsed divider used to cross the native traffic lights at x = 54 pt.

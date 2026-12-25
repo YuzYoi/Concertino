@@ -27,6 +27,7 @@ import Darwin
         try existingPort(MihomoFiles(root: folder.appendingPathComponent("port-test", isDirectory: true)))
         try await settings(MihomoFiles(root: folder.appendingPathComponent("settings", isDirectory: true)))
         try handoff()
+        try await coreUpdateHandoff()
         try updateTransfer(MihomoFiles(root: folder.appendingPathComponent("relay", isDirectory: true)))
         try await RelaunchChecks.run(in: folder.appendingPathComponent("app-replacement"))
         try await updateReadiness()
@@ -844,6 +845,107 @@ import Darwin
         try local.transfer(receipt, restoring: true)
         try expect(current["SOCKSPort"] as? Int == 9999 && current["HTTPPort"] as? Int == 7897 &&
             current["HTTPSPort"] as? Int == 7897, "Local restore preserves other clients' edits")
+    }
+
+    private static func coreUpdateHandoff() async throws {
+        let port = 17897, relayPort = 37123
+        let initial = SystemProxy.applying(to: ["ExceptionsList": ["localhost"]], port: port)
+        let receipt = try SystemProxy.capture([:], service: "example", enabled: true, port: port)
+        final class Box: @unchecked Sendable {
+            let lock = NSLock()
+            var settings: [String: Any]
+            var relayListening = true
+            var primaryListening = true
+            var breakKind: String?
+            var verifiedRoute: [Int] = []
+            init(_ settings: [String: Any]) { self.settings = settings }
+            func withLock<T>(_ body: (Box) throws -> T) rethrows -> T {
+                lock.lock(); defer { lock.unlock() }; return try body(self)
+            }
+        }
+        let state = Box(initial)
+        let handoff = CoreUpdateHandoff(
+            verifyRoute: { target in state.withLock { $0.verifiedRoute.append(target) } },
+            handoff: {
+                LocalProxyHandoff(
+                    read: { _ in state.withLock { .init(name: "Test", settings: $0.settings) } },
+                    change: { kind, _, from, to in
+                        try state.withLock { box in
+                            guard box.settings[kind + "Port"] as? Int == from else { throw ProxyFailure.changed }
+                            if box.breakKind == kind { throw ProxyFailure.authorization }
+                            box.settings[kind + "Port"] = to
+                        }
+                    },
+                    primary: { receipt.service },
+                    listening: { target in
+                        state.withLock { target == relayPort ? $0.relayListening : (target == port && $0.primaryListening) }
+                    }
+                )
+            },
+            liveProxies: { state.withLock { $0.settings } },
+            waitStep: {}
+        )
+
+        // 1. Successful swap: system proxy moves to relay during work, then returns to primary port.
+        var redirected = false, restored = false, portDuringWork = 0
+        try await handoff.withSystemProxyRelay(
+            receipt: receipt, port: port, relayPort: relayPort,
+            onRedirect: { redirected = true }, onRestore: { restored = true },
+            canReturn: { state.withLock { $0.primaryListening } }
+        ) {
+            portDuringWork = state.withLock { $0.settings["HTTPPort"] as? Int ?? 0 }
+        }
+        try expect(redirected && restored && portDuringWork == relayPort &&
+                   state.withLock { $0.verifiedRoute == [relayPort] && SystemProxy.matches($0.settings, port: port) },
+                   "Core update keeps system proxy on verified relay during swap and restores primary port afterward")
+
+        // 2. Active connections (coreInUse): system proxy still returns cleanly and signals redirect for draining.
+        redirected = false; restored = false
+        do {
+            try await handoff.withSystemProxyRelay(
+                receipt: receipt, port: port, relayPort: relayPort,
+                onRedirect: { redirected = true }, onRestore: { restored = true },
+                canReturn: { state.withLock { $0.primaryListening } }
+            ) {
+                throw ProxyFailure.coreInUse
+            }
+            throw AppCheckFailure("Expected coreInUse to propagate")
+        } catch ProxyFailure.coreInUse {}
+        try expect(redirected && restored && state.withLock { SystemProxy.matches($0.settings, port: port) },
+                   "Busy primary port returns system proxy cleanly while allowing caller to drain the relay")
+
+        // 3. Partial redirect failure rolls back immediately without marking redirected.
+        redirected = false; restored = false
+        state.withLock { $0.breakKind = "HTTPS" }
+        do {
+            try await handoff.withSystemProxyRelay(
+                receipt: receipt, port: port, relayPort: relayPort,
+                onRedirect: { redirected = true }, onRestore: { restored = true },
+                canReturn: { state.withLock { $0.primaryListening } }
+            ) {
+                throw AppCheckFailure("Work must not run after failed redirect")
+            }
+            throw AppCheckFailure("Partial redirect must fail")
+        } catch ProxyFailure.authorization {}
+        state.withLock { $0.breakKind = nil }
+        try expect(!redirected && !restored && state.withLock { SystemProxy.matches($0.settings, port: port) },
+                   "Partial redirect failure rolls back every protocol to the running primary port")
+
+        // 4. Double failure (primary port not listening on return): keep system proxy on relay, do not strand dead port.
+        redirected = false; restored = false
+        do {
+            try await handoff.withSystemProxyRelay(
+                receipt: receipt, port: port, relayPort: relayPort,
+                onRedirect: { redirected = true }, onRestore: { restored = true },
+                canReturn: { state.withLock { $0.primaryListening } }
+            ) {
+                state.withLock { $0.primaryListening = false }
+                throw ProxyFailure.start
+            }
+            throw AppCheckFailure("Expected restore failure when primary port died")
+        } catch ProxyFailure.restore {}
+        try expect(redirected && !restored && state.withLock { SystemProxy.matches($0.settings, port: relayPort) },
+                   "Keep system proxy pointing at the live relay if both candidate and rollback failed on the primary port")
     }
 
     private static func updateTransfer(_ files: MihomoFiles) throws {

@@ -5,6 +5,42 @@
 ;(() => {
   const releases = [
     {
+      version: '0.2.1',
+      date: null,
+      changes: [
+        [
+          tr('Independent Mihomo updates', '独立更新 Mihomo 并保持在线', 'Mihomo の独立アップデート'),
+          tr('Check Concertino’s signed catalog in Settings → Network to update Mihomo without waiting for an app release. Core updates route new traffic through a temporary verified proxy during the swap, offer Update and reconnect when streams remain, and roll back if verification fails.',
+             '在「设置 → 网络」中通过签名清单单独更新 Mihomo，无需等待应用发版。切换内核时会先通过已验证的临时代理接管新连接，仍有活跃流时可确认「更新并重新连接」，校验失败会自动回滚。',
+             '「設定 → ネットワーク」で署名付きリストから Mihomo を個別に更新できます。切り替え中は検証済みの一時プロキシへ新しい接続を引き継ぎ、通信が残っている場合は「更新して再接続」を選べます。検証に失敗した場合は元のコアへ戻します。')
+        ],
+        [
+          tr('Protect ongoing connections', '更新时保护现有连接', '更新時に既存の接続を保護'),
+          tr('App updates check for active proxy connections before switching versions and wait for requests on the temporary relay to finish instead of cutting them off.',
+             '应用更新前会先检查系统代理上仍在使用的连接，临时代理会等请求自然结束后再退出，避免中断正在进行的对话或下载。',
+             'アプリ更新前にシステムプロキシの接続状況を確認し、一時プロキシ上の通信も強制終了せず完了まで待機します。')
+        ],
+        [
+          tr('Updated Antigravity model pricing', '更新 Antigravity 模型统计', 'Antigravity モデル統計の更新'),
+          tr('API estimates and seven-day model breakdowns now use current Antigravity model names, add Gemini Helium and Claude Opus 5.5 rates, and recover records missing generation metadata.',
+             '30 天 API 等值与近 7 天模型统计改用最新官方名称合并归类，补充 Gemini Helium 与 Claude Opus 5.5 费率，并补全缺少生成元数据的记录。',
+             '30 日間の API 換算額とモデル内訳を最新の公式モデル名で統一し、Gemini Helium と Claude Opus 5.5 の料金を追加しました。生成メタデータが欠けた記録も補完します。')
+        ],
+        [
+          tr('Traffic totals and breakdown', '查看上传与下载明细', '送受信の内訳と合計表示'),
+          tr('Traffic totals and units stay readable in compact windows. Click the info button beside Today in Network to see upload and download figures for this Mac.',
+             '窄窗口也能完整显示流量数值和单位。点击网络页「今天」旁的信息按钮，可按列查看当前配置在这台 Mac 上的上传和下载明细。',
+             '狭いウインドウでも通信量の数値と単位が途切れずに表示されます。「ネットワーク」の「今日」の横の情報ボタンから、この Mac での送受信の内訳を確認できます。')
+        ],
+        [
+          tr('Quick Ensemble access and Overview polish', '快捷进入协奏与总览细节优化', 'アンサンブルへの素早い移動と概要の調整'),
+          tr('Hover a project and click the note beside the menu to open Ensemble without collapsing the session list. Small quota bars keep rounded markers and Overview card icons are optically balanced.',
+             '悬停项目行点击右侧音符即可进入协奏并保持会话列表展开状态。极小剩余额度的进度条保留圆角，总览五张卡片的图标大小与时钟配色也已统一。',
+             'プロジェクトにポインタを合わせて右側の音符をクリックすると、セッション一覧を閉じずにアンサンブルへ移動できます。短い使用量バーの丸みと概要カードのアイコンバランスも整えました。')
+        ]
+      ]
+    },
+    {
       version: '0.2.0',
       date: '2026-12-24',
       changes: [

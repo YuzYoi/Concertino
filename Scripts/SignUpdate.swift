@@ -5,6 +5,12 @@ import Security
 
 /// Build once with Sources/Concertino/UpdateSignature.swift and keep this
 /// executable in a private, stable location outside the build tree.
+///
+/// For independent core updates also compile with -D CONCERTINO_MIHOMO_SIGNER
+/// and Sources/Concertino/MihomoManifest.swift. After isolated compatibility
+/// and rollback tests, run sign-mihomo <official release JSON> <asset directory>
+/// with both original Darwin .gz files. Verify the output before publishing
+/// docs/mihomo.json on main. No app release, new key or core upload is needed.
 @main enum SignUpdate {
     private typealias Key = Curve25519.Signing.PrivateKey
 
@@ -105,7 +111,75 @@ import Security
         return signature.base64EncodedString()
     }
 
+    #if CONCERTINO_MIHOMO_SIGNER
+    // Offline. Supply the downloaded official GitHub release metadata and
+    // the directory with both verified archives. Never sign a caller-supplied
+    // executable digest. Compute it from each authenticated gzip stream.
+    private static func signCore(_ metadata: String, directory: String) throws -> String {
+        struct Upstream: Decodable {
+            struct Asset: Decodable {
+                let name: String
+                let size: Int
+                let digest: String?
+                let browser_download_url: String
+            }
+            let tag_name: String
+            let draft, prerelease: Bool
+            let assets: [Asset]
+        }
+        var bytes = Data()
+        _ = try read(metadata, limit: 2_000_000) { bytes.append($0) }
+        let release = try JSONDecoder().decode(Upstream.self, from: bytes)
+        let tag = release.tag_name
+        guard !release.draft, !release.prerelease, tag.first == "v",
+              tag.utf8.count <= 30, tag.dropFirst().utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 })
+        else { throw Failure.invalidRelease }
+        func asset(_ arch: String) throws -> MihomoManifest.Asset {
+            let name = "mihomo-darwin-\(arch)-\(tag).gz"
+            let options = release.assets.filter { $0.name == name }
+            guard options.count == 1, let official = options.first,
+                  official.browser_download_url == "https://github.com/MetaCubeX/mihomo/releases/download/\(tag)/\(name)"
+            else { throw Failure.invalidRelease }
+            var archive = Data()
+            let file = URL(fileURLWithPath: directory).appendingPathComponent(name)
+            let size = try read(file.path, limit: 32_000_000) { archive.append($0) }
+            let hash = SHA256.hash(data: archive).map { String(format: "%02x", $0) }.joined()
+            guard size == official.size, official.digest == "sha256:" + hash else { throw Failure.invalidRelease }
+            let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+            defer { try? FileManager.default.removeItem(at: scratch) }
+            let gz = scratch.appendingPathComponent("core.gz")
+            try archive.write(to: gz, options: .withoutOverwriting)
+            let gzip = Process()
+            gzip.executableURL = URL(fileURLWithPath: "/usr/bin/gzip")
+            gzip.arguments = ["-d", gz.path]
+            gzip.environment = [:]
+            try gzip.run()
+            gzip.waitUntilExit()
+            guard gzip.terminationStatus == 0 else { throw Failure.invalidFile }
+            var digest = SHA256()
+            _ = try read(gz.deletingPathExtension().path, limit: 99_999_999) { digest.update(data: $0) }
+            return MihomoManifest.Asset(size: size, archive: hash,
+                executable: digest.finalize().map { String(format: "%02x", $0) }.joined())
+        }
+        let core = try MihomoManifest.Release(version: tag, arm64: asset("arm64"), amd64: asset("amd64-compatible"))
+        guard let message = core.message else { throw Failure.invalidRelease }
+        let key = try load()
+        guard key.publicKey.rawRepresentation.base64EncodedString() == MihomoManifest.publicKey else { throw Failure.wrongKey }
+        let signature = try key.signature(for: message).base64EncodedString()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(MihomoManifest.Envelope(release: core, signature: signature))
+        guard MihomoManifest(data) != nil else { throw Failure.invalidRelease }
+        return String(decoding: data, as: UTF8.self)
+    }
+    #endif
+
     private static func run(_ args: [String]) throws -> String {
+        #if CONCERTINO_MIHOMO_SIGNER
+        if args.count == 3, args[0] == "sign-mihomo" { return try signCore(args[1], directory: args[2]) }
+        #endif
         if args == ["create"] { return try create() }
         if args == ["public-key"] { return try load().publicKey.rawRepresentation.base64EncodedString() }
         guard args.count == 5, args[0] == "sign" else { throw Failure.usage }

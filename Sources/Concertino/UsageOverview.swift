@@ -106,8 +106,8 @@ struct UsageOverview: View {
         return SectionCard {
             VStack(alignment: .leading, spacing: 14) {
                 Button { store.select(.profile(agent), recordHistory: true) } label: {
-                    HStack(spacing: 8) {
-                        AgentIcon(agent: agent).frame(width: 18, height: 18)
+                    HStack(spacing: DesignTokens.cardTitleSpacing) {
+                        OverviewCardIcon.client(agent)
                         Text(verbatim: agent.name).font(AppTypography.sectionTitle).lineLimit(1)
                         if (agent == .antigravity && store.refreshingGeminiQuota) || (agent == .codex && store.refreshingCodexQuota) {
                             ProgressView().controlSize(.mini)
@@ -192,9 +192,8 @@ struct UsageOverview: View {
         let rows = (shown.count + columns - 1) / columns
         return SectionCard {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    ProjectFolderGlyph(open: projectsExpanded && projects.count > previewLimit)
-                        .foregroundStyle(.primary)
+                HStack(spacing: DesignTokens.cardTitleSpacing) {
+                    OverviewCardIcon.projects(open: projectsExpanded && projects.count > previewLimit)
                     Text(lang.text("Projects")).font(AppTypography.sectionTitle).lineLimit(1)
                     Spacer()
                     Text(lang.number(store.tree.projects.count))
@@ -253,8 +252,8 @@ struct UsageOverview: View {
                 Button {
                     store.openNetwork(.proxy)
                 } label: {
-                    HStack(spacing: 8) {
-                        CardIcon(kind: .network, color: .primary)
+                    HStack(spacing: DesignTokens.cardTitleSpacing) {
+                        OverviewCardIcon.network
                         Text(lang.text("Network")).font(AppTypography.sectionTitle).fixedSize()
                         if lookup && overviewIP.checking { ProgressView().controlSize(.mini) }
                         Spacer(minLength: 8)

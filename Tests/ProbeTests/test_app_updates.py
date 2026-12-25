@@ -148,6 +148,10 @@ class AppUpdatesTests(unittest.TestCase):
             with patch("sys.argv", ["app", "install", SHA, "100"]):
                 updates.main()
             self.assertEqual(install.call_args.args[1:], (100, "refs/tags/0.1.0", SHA, package()))
+            self.assertFalse(install.call_args.kwargs["reconnect"])
+            with patch("sys.argv", ["app", "install", SHA, "100", "--reconnect"]):
+                updates.main()
+            self.assertTrue(install.call_args.kwargs["reconnect"])
 
     def test_isolated_git_fetch_checks_commit_before_checkout(self):
         with tempfile.TemporaryDirectory() as tmp, \
@@ -189,6 +193,8 @@ class AppUpdatesTests(unittest.TestCase):
                 verify.assert_called_once()
                 self.assertEqual(handoff.call_args.args[0][1:], ["--install-from-menu", str(os.getppid()), str(app)])
                 self.assertTrue(handoff.call_args.kwargs["start_new_session"])
+                updates.install(app, os.getppid(), "refs/tags/0.1.0", SHA, package(), reconnect=True)
+                self.assertEqual(handoff.call_args.args[0][-1], "--reconnect")
 
     def test_no_token_prompt_or_remote_proxy_inheritance(self):
         with patch.dict(os.environ, {"GITHUB_TOKEN": "placeholder", "GH_TOKEN": "placeholder", "GIT_ASKPASS": "other"}), \
