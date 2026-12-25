@@ -198,7 +198,7 @@
   .desk-row:hover { background-color: var(--ui-hover) }
   .is-folded .desk-row:hover { background-color: var(--ui) }
 }
-.desk-row[aria-current], .desk-row[aria-expanded=true] { background-color: var(--ui-selected) }
+.desk-row[aria-current] { background-color: var(--ui-selected) }
 .desk-row[aria-current] svg { color: var(--ui-ink) }
 .desk-project-icon { display: grid; place-items: center; position: relative; flex-shrink: 0 }
 .desk-wide-search { font-weight: 500 }
@@ -245,8 +245,34 @@
 #desktop .desk-popover:has(.desk-fly) { width: 268px; padding: 10px; max-height: calc(100% - 16px); overflow-y: auto }
 .desk-fly-title { margin: 6px 8px 9px }
 .desk-fly-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; overflow-y: auto; max-height: 310px }
-.desk-folder-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 28px; align-items: center }
-#desktop .desk-ensemble img { width: 17px; height: 17px }
-.desk-folder-wrap .desk-row, .desk-fly-list .desk-row { width: 100%; justify-content: start; padding-inline: 10px }
-.desk-folder-wrap .desk-row { font-size: 13px }
+.desk-folder-wrap {
+  position: relative; display: flex; align-items: center; width: 100%; flex: none;
+  border-radius: 8px; transition: background-color .12s ease-out;
+}
+.desk-folder-wrap:has(.desk-folder[aria-current]) { background-color: var(--ui-selected) }
+@media (hover: hover) {
+  .desk-folder-wrap:hover { background-color: var(--ui-hover) }
+  .desk-folder-wrap:has(.desk-folder[aria-current]):hover { background-color: var(--ui-selected) }
+}
+.desk-folder-wrap .desk-row { background-color: transparent !important; width: 100%; justify-content: start; padding: 0 32px 0 10px; min-height: 32px; height: 32px; font-size: 13px; gap: 8px }
+.desk-folder-wrap.has-ensemble .desk-row { padding-right: 60px }
+.desk-folder[aria-expanded=true], .desk-folder[aria-current] { font-weight: 500 }
+.desk-folder-wrap:hover .desk-project-icon svg, .desk-folder[aria-expanded=true] .desk-project-icon svg { color: var(--ui-ink) }
+.desk-row-actions {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  display: inline-flex; align-items: center; gap: 0;
+  opacity: 0; pointer-events: none; transition: opacity .12s ease-out;
+}
+.desk-folder-wrap:hover .desk-row-actions,
+.desk-folder-wrap:focus-within .desk-row-actions,
+.desk-row-actions:has([aria-expanded=true]) { opacity: 1; pointer-events: auto }
+#desktop .desk-row-actions .desk-tool { width: 26px; height: 26px; color: var(--ui-dim) }
+#desktop .desk-row-actions .desk-tool:hover { color: var(--ui-ink) }
+#desktop .desk-row-actions .desk-ensemble img { width: 19px; height: 19px }
+#desktop .desk-row-actions .desk-tool svg { width: 13px; height: 13px }
+.desk-fly-list .desk-row { width: 100%; justify-content: start }
+.desk-fly-list .desk-folder-wrap.has-ensemble .desk-row-actions { opacity: 1; pointer-events: auto }
+@media (hover: none) {
+  .desk-folder-wrap.has-ensemble .desk-row-actions { opacity: .9; pointer-events: auto }
+}
 .desk-fly-list .desk-chat:not(.flat) { padding-left: 28px }

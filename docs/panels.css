@@ -2,6 +2,7 @@
 #desktop {
   --cp-0: #8b5cf6; --cp-1: #43b9fa; --cp-2: #17c087;
   --cp-green: #22bf62; --cp-accent: #1574e8;
+  --cp-dl: #1a6fe8; --cp-ul: #ef5b3a;
   --cp-fill: var(--ui);
   --cp-selected: white;
   --cp-iris: #6266ce; --cp-cobalt: #3e76e0; --cp-ocean: #3098ac;
@@ -11,6 +12,7 @@
 [data-theme=dark] #desktop {
   --cp-0: #aa83ff; --cp-1: #57c4ff; --cp-2: #39daa1;
   --cp-green: #38d675; --cp-accent: #64acff;
+  --cp-dl: #5ca6ff; --cp-ul: #ff7a59;
   --cp-selected: #4f4f4f;
   --cp-iris: #9296f6; --cp-cobalt: #72a4fc; --cp-ocean: #5ec6d8;
 }
@@ -61,6 +63,9 @@
 .cp-modes { width: 190px }
 :lang(zh) .cp-modes { width: 170px }
 :lang(ja) .cp-modes { width: 222px }
+.cp-modes[data-segments="2"] { width: 132px }
+:lang(zh) .cp-modes[data-segments="2"] { width: 118px }
+:lang(ja) .cp-modes[data-segments="2"] { width: 152px }
 .cp-choice { flex: 1 1 0; min-width: 0; border-radius: 99px; color: var(--ui-dim); white-space: nowrap; letter-spacing: normal }
 .cp-choice[aria-pressed=true] { color: var(--ui-ink); font-weight: 500 }
 :is(.cp-tabs,.cp-modes)::before {
@@ -191,11 +196,78 @@
 
 /* Proxy dashboard, profiles, rules and diagnostics */
 .cp-two { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; gap: 14px }
-.cp-card.cp-provider { padding-block: 0; gap: 0 }
-.cp-provider > .cp-line { min-height: 94px; gap: 12px }
-.cp-provider .cp-name { flex: 1; gap: 4px }
-.cp-provider .cp-name[title] { gap: 8px }
-.cp-provider .cp-name .cp-line { gap: 5px }
+.cp-two.cp-proxy-top { align-items: stretch }
+.cp-card.cp-provider { padding: 15px; gap: 14px; align-content: space-between }
+.cp-provider > .cp-row:first-child { min-height: 22px; gap: 8px }
+.cp-provider > .cp-row:first-child .cp-right { gap: 8px; flex-wrap: nowrap }
+.cp-provider-body { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px }
+.cp-sub-balance { display: grid; justify-items: center; gap: 5px; flex: 1; text-align: center }
+.cp-sub-balance .cp-ring { width: 52px; height: 52px }
+.cp-traffic-tile { display: grid; gap: 6px; flex: none; max-width: 156px; align-content: end }
+.cp-traffic-head {
+  display: grid; gap: 2px; text-align: left; justify-items: start; width: fit-content;
+  border-radius: 6px; padding: 2px 4px; margin: -2px -4px;
+}
+.cp-traffic-head:hover { background: var(--ui-hover) }
+.cp-traffic-head > .cp-line { gap: 4px; font-size: 11px; color: var(--ui-dim); white-space: nowrap }
+.cp-traffic-head svg { width: 12px; height: 12px; color: var(--ui-dim); flex: none }
+.cp-traffic-value { font: 400 18px/1.15 var(--desk-rounded); white-space: nowrap }
+.cp-traffic-mini { display: flex; align-items: flex-end; gap: 5px; height: 30px }
+.cp-traffic-mini i {
+  width: 11px; flex: none; border-radius: 3px; min-height: 4px;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--cp-cobalt) 64%, transparent), color-mix(in srgb, var(--cp-cobalt) 34%, transparent));
+}
+.cp-traffic-mini i.is-today {
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--cp-cobalt) 92%, transparent), color-mix(in srgb, var(--cp-cobalt) 62%, transparent));
+}
+.cp-traffic-down { color: var(--cp-dl); white-space: nowrap }
+.cp-traffic-up { color: var(--cp-ul); white-space: nowrap }
+
+.cp-traffic-grid {
+  display: grid; grid-template-columns: minmax(0,1fr) auto auto;
+  gap: 9px 20px; align-items: center; font-size: 12.5px; font-variant-numeric: tabular-nums;
+}
+.cp-traffic-grid > :nth-child(3n+2), .cp-traffic-grid > :nth-child(3n) { text-align: right; white-space: nowrap }
+.cp-traffic-grid .cp-traffic-hdr { font-size: 11px; color: var(--ui-dim) }
+.cp-traffic-grid .cp-traffic-div { grid-column: 1 / -1; height: var(--pixel,1px); background: var(--ui-rule); margin-block: 1px }
+.cp-traffic-grid .cp-traffic-total { font-weight: 500; color: var(--ui-ink) }
+
+/* Network traffic card — matches docs/assets/features/en/network.png 1:1 */
+.cp-traffic-card { gap: 8px }
+.cp-traffic-modes { display: flex; align-items: center; gap: 2px }
+.cp-traffic-mode {
+  height: 26px; padding-inline: 7px; border-radius: 99px; font-size: 12px; color: var(--ui-dim);
+  white-space: nowrap;
+}
+.cp-traffic-mode:hover { color: var(--ui-ink); background: var(--ui-hover) }
+.cp-traffic-mode[aria-pressed=true] { color: var(--ui-ink); font-weight: 500 }
+.cp-traffic-svg-wrap {
+  position: relative; display: grid; grid-template-columns: minmax(0,1fr) 56px; grid-template-rows: 102px;
+  gap: 8px; align-items: stretch; height: 102px; overflow: hidden;
+}
+#desktop .cp-traffic-svg { width: 100%; height: 102px; display: block; stroke: none; overflow: hidden }
+.cp-traffic-axis { display: flex; flex-direction: column; justify-content: space-between; text-align: right; font-size: 10.5px; color: var(--ui-dim); white-space: nowrap; height: 102px; padding-block: 1px }
+.cp-traffic-hover {
+  position: absolute; top: 0; pointer-events: none; z-index: 2;
+  display: inline-flex; align-items: center; gap: 9px; padding: 5px 10px;
+  border-radius: 9px; background: #1b1d20; color: #fff; font-size: 11.5px; white-space: nowrap;
+  box-shadow: 0 4px 12px #00000028, inset 0 0 0 .75px #ffffff1c;
+}
+.cp-traffic-legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; font-size: 12px }
+.cp-traffic-legend > .cp-line { gap: 10px; white-space: nowrap }
+.cp-traffic-week-bars { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: 8px; align-items: end; height: 102px; padding-top: 6px }
+.cp-traffic-week-col {
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px;
+  height: 100%; font-size: 10.5px; color: var(--ui-dim);
+}
+.cp-traffic-week-bar {
+  width: min(100%, 40px); border-radius: 4px; min-height: 4px;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--cp-cobalt) 64%, transparent), color-mix(in srgb, var(--cp-cobalt) 34%, transparent));
+}
+.cp-traffic-week-col.is-today .cp-traffic-week-bar {
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--cp-cobalt) 92%, transparent), color-mix(in srgb, var(--cp-cobalt) 62%, transparent));
+}
+.cp-traffic-week-col.is-today { color: var(--ui-ink) }
 .cp-profile-name { font-size: 16px; font-weight: 500; width: fit-content }
 .cp-ring {
   width: 48px; flex: none; height: 48px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 500;

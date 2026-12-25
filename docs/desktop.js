@@ -20,14 +20,14 @@
   const status = $('#desk-status')
   const names = {
     overview: tr('Overview', '总览', '概要'), insights: tr('Insights', '洞察', 'インサイト'),
-    network: tr('Network', '网络', 'ネットワーク'), usage: tr('Usage', '用量', '使用量'),
+    network: tr('Network', '网络', 'ネットワーク'), usage: tr('Usage', '用量', '使用状況'),
     projects: tr('Projects', '项目', 'プロジェクト'), chats: standalone, Codex: 'Codex', Antigravity: 'Antigravity',
     search: tr('Search chat history', '聚焦搜索', 'チャット履歴を検索'),
     titles: tr('Search titles', '搜索标题', 'タイトルを検索'), close: tr('Close', '关闭', '閉じる'),
     back: tr('Back', '返回', '戻る'), refresh: tr('Refresh', '刷新', '更新'),
 
-    links: tr('Linked sessions', '已关联的会话', '関連付けたセッション'),
-    tokens: tr('Token activity', 'Token 活动', 'トークンの推移')
+    links: tr('Linked sessions', '关联会话', '関連セッション'),
+    tokens: tr('Token activity', 'Token 用量日历', 'トークン使用履歴')
   }
   function box(cls, ...children) {
     const el = node('div', '', cls)
@@ -118,8 +118,9 @@
     inProject: name => chats.filter(chat => chat.project === name),
     chats: () => chats.filter(normal),
     page: 'overview', hit: null, scale: 1,
-    expanded: new Set(), selected: null, filter: '', runs: new Map(), links: new Map(),
-    session: { pairs: new Map(), drafts: new Map() }, insights: {}, network: {}, stats: {}
+    expanded: new Set(['Atlas']), selected: null, filter: '', runs: new Map(), links: new Map(),
+    session: { pairs: new Map(), drafts: new Map() }, insights: {}, network: {}, stats: {},
+    sessionDemo: null, ensembleDemo: null
   }
   for (const [a, b] of [[chats[0], chats[1]], [chats[3], chats[8]], [chats[4], chats[10]], [chats[11], chats[12]]]) {
     ui.links.set(a, b).set(b, a)
@@ -276,6 +277,8 @@
       ui.cleanup()
       ui.cleanup = null
     }
+    ui.sessionDemo = null
+    ui.ensembleDemo = null
     if (changing) {
       clearTimeout(feedback)
       status.textContent = ''
@@ -426,26 +429,24 @@
     if (ui.selected === chat) control.setAttribute('aria-current', 'page')
     return control
   }
-  function projectRows(list, names, expanded, floating = false) {
-    for (const name of names) {
+  function projectRows(list, projectNames, expanded, floating = false) {
+    for (const name of projectNames) {
       const isSolo = name === standalone
       const open = expanded.has(name)
       const items = ui.chats().filter(c => c.project === name && (!ui.filter || c.agent === ui.filter))
         .sort((a, b) => a.days - b.days || b.time.localeCompare(a.time))
       if (!items.length && ui.filter) continue
       if (!(floating && isSolo)) {
+        // Match ProjectTree.swift: clicking the folder row toggles expand/collapse only.
+        // Hovering/focusing reveals the official Concertino.svg Ensemble mark beside ⋯.
         const toggleRow = () => {
           if (open) expanded.delete(name)
           else expanded.add(name)
-          if (!floating && !open && !isSolo) {
-            go(name)
-            return
-          }
           const previous = list.scrollTop
           const keyboard = row.matches(':focus-visible')
           if (floating) {
             list.replaceChildren()
-            projectRows(list, names, expanded, true)
+            projectRows(list, projectNames, expanded, true)
           } else drawList(list)
           list.scrollTop = previous
           if (keyboard) [...list.querySelectorAll('[data-project]')].find(r => r.dataset.project === name)?.focus({preventScroll: true})
@@ -455,14 +456,33 @@
         row.dataset.project = name
         row.setAttribute('aria-expanded', String(open))
         if (ui.page === name && (!ui.selected || !open)) row.setAttribute('aria-current', 'page')
-        if (floating) {
+        const wrap = box('desk-folder-wrap' + (isSolo ? '' : ' has-ensemble'), row)
+        const actions = box('desk-row-actions')
+        if (!isSolo) {
           const logo = node('img')
           logo.src = 'assets/Concertino.svg'
           logo.alt = ''
-          const launch = named(button('desk-tool desk-ensemble', () => go(name), logo),
-            tr('Open Ensemble', '打开协奏', 'アンサンブルを開く') + ' · ' + name)
-          list.append(box('desk-folder-wrap', row, launch))
-        } else list.append(row)
+          const launch = named(button('desk-tool desk-ensemble', e => {
+            e.stopPropagation()
+            go(name)
+          }, logo), tr('Open Ensemble', '打开协奏', 'アンサンブルを開く') + ' · ' + name)
+          actions.append(launch)
+        }
+        const more = tool('dots', tr('More options', '更多选项', 'その他のオプション'), e => {
+          e.stopPropagation()
+          const entries = []
+          if (!isSolo) {
+            entries.push(button('desk-menu-item', () => { closeMenu(); go(name) },
+              tr('Open Ensemble', '打开协奏', 'アンサンブルを開く')))
+          }
+          entries.push(button('desk-menu-item', () => { closeMenu(); showPopup('search', '', isSolo ? standalone : name) },
+            names.search + '…'))
+          popover(more, entries)
+        })
+        more.setAttribute('aria-expanded', 'false')
+        actions.append(more)
+        wrap.append(actions)
+        list.append(wrap)
       }
       if (open || (floating && isSolo)) {
         for (const chat of items) list.append(sessionRow(chat, floating && isSolo))

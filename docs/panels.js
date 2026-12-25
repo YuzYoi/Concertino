@@ -97,7 +97,9 @@
     const group = block(cls)
     group.setAttribute('role', 'group')
     group.setAttribute('aria-label', title)
-    group.style.setProperty('--cp-index', indices.indexOf(selected))
+    group.dataset.segments = String(indices.length)
+    group.style.setProperty('--cp-segments', String(indices.length))
+    group.style.setProperty('--cp-index', String(indices.indexOf(selected)))
     indices.forEach((i,index) => {
       const button = action('choice', () => {
         if (selected === i) return
@@ -627,7 +629,7 @@
     }
   }
   const remaining = p => p.quota - p.usage
-  const usageText = p => t(remaining(p) + ' GB left','剩余 ' + remaining(p) + ' GB','残り ' + remaining(p) + ' GB')
+  const usageText = p => t(remaining(p) + ' GiB left','剩余 ' + remaining(p) + ' GiB','残り ' + remaining(p) + ' GiB')
   function usageRing(p) {
     const icon = block('ring', text(remaining(p) + '%'))
     icon.style.setProperty('--cp-quota', remaining(p) + '%')
@@ -828,6 +830,160 @@
     state.profile = i
     resetNodes(state)
   }
+  function proxyTrafficDetails(ui, samples) {
+    const day = samples.at(-1)
+    const wkDown = samples.reduce((a, r) => a + r[0], 0)
+    const wkUp = samples.reduce((a, r) => a + r[1], 0)
+    const fmt = val => (val >= 1 ? val.toFixed(2) + ' GiB' : Math.round(val * 1024) + ' MiB')
+    const grid = block('traffic-grid',
+      text(''), text(today, 'cp-traffic-hdr'), text(t('Last 7 Days', '最近 7 天', '過去7日間'), 'cp-traffic-hdr'),
+      text(downLabel, 'cp-traffic-down'), text(fmt(day[0])), text(fmt(wkDown)),
+      text(upLabel, 'cp-traffic-up'), text(fmt(day[1])), text(fmt(wkUp)),
+      block('traffic-div'),
+      text(t('Total transferred', '合计', '合計'), 'cp-traffic-total'),
+      text(fmt(day[0] + day[1]), 'cp-traffic-total'), text(fmt(wkDown + wkUp), 'cp-traffic-total')
+    )
+    const note = small(t(
+      'Days start at local midnight. A server may count traffic again when forwarding it. 1 GiB ≈ 1.074 GB.',
+      '按本地午夜分日。服务器转发时可能再次计费。1 GiB ≈ 1.074 GB。',
+      '日付は現地の午前0時で切り替わります。転送時にサーバー側でも計上される場合があります。1 GiB ≈ 1.074 GB。'
+    ))
+    sheet(ui, t('Profile traffic on this Mac', '本机当前配置流量', 'このMacのプロファイル別通信量'),
+      block('stack', grid, note), 408, 258)
+  }
+  const traffic7d = [
+    [1.12, 0.24], [0.86, 0.18], [1.64, 0.41], [0.95, 0.22], [1.48, 0.36], [1.89, 0.44], [0.75, 0.20]
+  ]
+  const fmtGiB = val => (val >= 1 ? val.toFixed(2) + ' GiB' : Math.round(val * 1024) + ' MiB')
+  const fmtRate = kb => kb >= 1024 ? (kb / 1024).toFixed(1) + ' MB/s' : kb.toFixed(1) + ' KB/s'
+  const baseDown = [280, 420, 960, 1840, 1120, 460, 320, 880, 2160, 3420, 2890, 3040, 2610, 1280, 410, 190, 140, 220, 920, 2480, 4820, 6240, 4610, 2940, 1620, 940, 1380, 1120, 684]
+  const baseUp = [120, 180, 260, 340, 510, 420, 290, 190, 140, 110, 190, 460, 880, 1240, 960, 620, 310, 480, 740, 520, 340, 220, 180, 260, 310, 220, 190, 240, 258]
+
+  function trafficCard(ui, state, redraw) {
+    const weekly = Boolean(state.trafficWeekly)
+    const modeSwitch = block('traffic-modes',
+      ...[[false, t('5 min', '5 分钟', '5分')], [true, t('7 days', '7 天', '7日')]].map(([isWeek, label]) => {
+        const btn = action('traffic-mode', () => {
+          if (weekly === isWeek) return
+          state.trafficWeekly = isWeek
+          redraw()
+        }, label)
+        btn.setAttribute('aria-pressed', String(weekly === isWeek))
+        return btn
+      }))
+    const head = row(line(glyph('wave'), bold(t('Network traffic', '网络流量', 'ネットワーク通信量'))), modeSwitch)
+    const card = block('card cp-traffic-card', head)
+    if (weekly) {
+      const totals = traffic7d.map(r => r[0] + r[1])
+      const peak = Math.max(...totals)
+      const wkDown = traffic7d.reduce((a, r) => a + r[0], 0)
+      const wkUp = traffic7d.reduce((a, r) => a + r[1], 0)
+      const sumRow = block('traffic-legend',
+        line(small(t('Last 7 Days', '最近 7 天', '過去7日間')), bold(fmtGiB(wkDown + wkUp))),
+        line(text('↓ ' + fmtGiB(wkDown), 'cp-traffic-down'), text('↑ ' + fmtGiB(wkUp), 'cp-traffic-up')))
+      const cols = block('traffic-week-bars')
+      const weekdays = t(['Wed','Thu','Fri','Sat','Sun','Mon','Today'], ['周三','周四','周五','周六','周日','周一','今天'], ['水','木','金','土','日','月','今日'])
+      traffic7d.forEach((pair, i) => {
+        const val = pair[0] + pair[1]
+        const bar = node('i', '', 'cp-traffic-week-bar')
+        bar.style.height = Math.max(12, Math.round(62 * val / peak)) + 'px'
+        const col = block('traffic-week-col' + (i === 6 ? ' is-today' : ''), small(fmtGiB(val)), bar, text(weekdays[i]))
+        col.title = date(23 + i) + ' · ↓ ' + fmtGiB(pair[0]) + ' / ↑ ' + fmtGiB(pair[1])
+        cols.append(col)
+      })
+      card.append(sumRow, cols)
+      return card
+    }
+    const down = (state.liveDown ??= baseDown.slice())
+    const up = (state.liveUp ??= baseUp.slice())
+    const maxRate = 8192
+    const w = 520, h = 98
+    const ns = 'http://www.w3.org/2000/svg'
+    const mk = (tag, attrs) => {
+      const el = document.createElementNS(ns, tag)
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v)
+      return el
+    }
+    const pts = arr => arr.map((v, i) => [(i / (arr.length - 1)) * (w - 6) + 3, h - 4 - (Math.min(maxRate, v) / maxRate) * (h - 8)])
+    const curve = arr => {
+      const p = pts(arr)
+      return p.reduce((d, pt, i) => {
+        if (!i) return 'M' + pt[0].toFixed(1) + ',' + pt[1].toFixed(1)
+        const prev = p[i - 1], mx = ((prev[0] + pt[0]) / 2).toFixed(1)
+        return d + ' C' + mx + ',' + prev[1].toFixed(1) + ' ' + mx + ',' + pt[1].toFixed(1) + ' ' + pt[0].toFixed(1) + ',' + pt[1].toFixed(1)
+      }, '')
+    }
+    const gradId = 'cp-tgrad-' + Math.random().toString(36).slice(2, 7)
+    const defs = mk('defs', {})
+    const gDown = mk('linearGradient', { id: gradId + '-d', x1: 0, y1: 0, x2: 0, y2: 1 })
+    gDown.append(mk('stop', { offset: '0%', 'stop-color': 'var(--cp-dl)', 'stop-opacity': '0.18' }),
+      mk('stop', { offset: '100%', 'stop-color': 'var(--cp-dl)', 'stop-opacity': '0.01' }))
+    const gUp = mk('linearGradient', { id: gradId + '-u', x1: 0, y1: 0, x2: 0, y2: 1 })
+    gUp.append(mk('stop', { offset: '0%', 'stop-color': 'var(--cp-ul)', 'stop-opacity': '0.16' }),
+      mk('stop', { offset: '100%', 'stop-color': 'var(--cp-ul)', 'stop-opacity': '0.01' }))
+    defs.append(gDown, gUp)
+    const svg = mk('svg', { viewBox: '0 0 ' + w + ' ' + h, preserveAspectRatio: 'none', class: 'cp-traffic-svg', 'aria-hidden': 'true' })
+    svg.append(defs)
+    for (const y of [4, h / 2, h - 4]) {
+      svg.append(mk('line', { x1: 0, x2: w, y1: y, y2: y, stroke: 'var(--ui-ink)', 'stroke-opacity': 0.12, 'stroke-width': 0.75, 'stroke-dasharray': y === h - 4 ? '' : '3 4' }))
+    }
+    const dArea = mk('path', { fill: 'url(#' + gradId + '-d)', stroke: 'none' })
+    const dLine = mk('path', { fill: 'none', stroke: 'var(--cp-dl)', 'stroke-width': 1.7, 'stroke-linecap': 'round' })
+    const uArea = mk('path', { fill: 'url(#' + gradId + '-u)', stroke: 'none' })
+    const uLine = mk('path', { fill: 'none', stroke: 'var(--cp-ul)', 'stroke-width': 1.6, 'stroke-linecap': 'round' })
+    const dDot = mk('circle', { r: 3.2, fill: 'var(--cp-dl)', stroke: 'none' })
+    const uDot = mk('circle', { r: 3.2, fill: 'var(--cp-ul)', stroke: 'none' })
+    const guide = mk('line', { x1: 0, x2: 0, y1: 4, y2: h - 4, stroke: 'var(--ui-ink)', 'stroke-opacity': 0.32, 'stroke-width': 1, visibility: 'hidden' })
+    svg.append(dArea, uArea, dLine, uLine, dDot, uDot, guide)
+    const liveDownText = text('↓ ' + fmtRate(down.at(-1)), 'cp-traffic-down')
+    const liveUpText = text('↑ ' + fmtRate(up.at(-1)), 'cp-traffic-up')
+    function paint() {
+      const dc = curve(down), uc = curve(up)
+      const dp = pts(down).at(-1), upPt = pts(up).at(-1)
+      dLine.setAttribute('d', dc)
+      dArea.setAttribute('d', dc + ' L' + dp[0].toFixed(1) + ',' + (h - 4) + ' L3,' + (h - 4) + ' Z')
+      uLine.setAttribute('d', uc)
+      uArea.setAttribute('d', uc + ' L' + upPt[0].toFixed(1) + ',' + (h - 4) + ' L3,' + (h - 4) + ' Z')
+      dDot.setAttribute('cx', dp[0].toFixed(1)); dDot.setAttribute('cy', dp[1].toFixed(1))
+      uDot.setAttribute('cx', upPt[0].toFixed(1)); uDot.setAttribute('cy', upPt[1].toFixed(1))
+      liveDownText.textContent = '↓ ' + fmtRate(down.at(-1))
+      liveUpText.textContent = '↑ ' + fmtRate(up.at(-1))
+    }
+    paint()
+    const tip = block('traffic-hover')
+    tip.hidden = true
+    svg.addEventListener('pointermove', e => {
+      const rect = svg.getBoundingClientRect()
+      const idx = Math.max(0, Math.min(down.length - 1, Math.round((e.clientX - rect.left) / rect.width * (down.length - 1))))
+      const xPos = (idx / (down.length - 1)) * (w - 6) + 3
+      guide.setAttribute('x1', xPos); guide.setAttribute('x2', xPos); guide.setAttribute('visibility', 'visible')
+      const secsAgo = (down.length - 1 - idx) * 10
+      tip.replaceChildren(text('-' + secsAgo + 's'), text('↓ ' + fmtRate(down[idx]), 'cp-traffic-down'), text('↑ ' + fmtRate(up[idx]), 'cp-traffic-up'))
+      tip.hidden = false
+      tip.style.left = Math.max(0, Math.min(rect.width / ui.scale - tip.offsetWidth, (e.clientX - rect.left) / ui.scale - tip.offsetWidth / 2)) + 'px'
+    })
+    svg.addEventListener('pointerleave', () => { guide.setAttribute('visibility', 'hidden'); tip.hidden = true })
+    if (state.core && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const timer = setInterval(() => {
+        if (!svg.isConnected) return clearInterval(timer)
+        const nextD = Math.max(120, Math.min(7600, down.at(-1) * 0.72 + (Math.random() * 1400 + 250) * 0.28 + (Math.random() - 0.5) * 600))
+        const nextU = Math.max(60, Math.min(3400, up.at(-1) * 0.75 + (Math.random() * 520 + 120) * 0.25 + (Math.random() - 0.5) * 240))
+        down.push(nextD); down.shift()
+        up.push(nextU); up.shift()
+        paint()
+      }, 1000)
+      const prevCleanup = ui.cleanup
+      ui.cleanup = () => { clearInterval(timer); prevCleanup?.() }
+    }
+    const chartBox = block('traffic-svg-wrap', svg, block('traffic-axis', text('8 MB/s'), text('0')), tip)
+    const legend = block('traffic-legend',
+      line(small(t('Live speed', '实时速率', '通信速度')), liveDownText, liveUpText),
+      line(small(t('Since startup', '启动后累计', '起動後の合計')),
+        text('↓ 910.2 MiB', 'cp-traffic-down'), text('↑ 194.1 MiB', 'cp-traffic-up')))
+    card.append(chartBox, legend)
+    return card
+  }
+
   function proxy(ui, state, body, redraw, change) {
     const p = state.profiles[state.profile]
     if (!p) {
@@ -836,22 +992,40 @@
       return
     }
     const names = state.profiles.map(item => item.name)
-    names.push(t('Manage profiles','管理配置','プロファイルを管理'))
+    names.push(t('Manage profiles','管理配置','プロファイルを管理') + ' · ' + state.profiles.length,
+      networkTabs[4] + ' · ' + (baseRules.length + p.priority.length))
     const choose = menu(ui, networkTabs[3], names, state.profile, i => {
       if (i === state.profiles.length) return change(3)
+      if (i === state.profiles.length + 1) return change(4)
       chooseProfile(state, i)
       redraw()
     }, 'cp-profile-name')
-    const provider = block('name', choose, text(usageText(p)))
-    if (!state.core) provider.append(line(node('i', '', 'cp-dot cp-stopped'), small('Mihomo · ' + desktopNetworkSummary(ui).proxy)))
-    else provider.title = 'Mihomo · ' + desktopNetworkSummary(ui).proxy
+    const status = state.core ? null : line(node('i', '', 'cp-dot cp-stopped'), small(t('Stopped', '已停止', '停止中')))
     const usage = iconButton(ui, 'refresh', t('Refresh usage','刷新用量','使用量を更新') + ' · ' + sample, () => {
       p.usage = (p.usage + 1) % 3
       redraw()
     })
-    const destination = (tab, n) => action('destination', () => change(tab), bold(networkTabs[tab]), right(small(String(n)), arrow(ui)))
-    const info = block('card cp-provider', line(usageRing(p), provider, usage), block('destinations',
-      destination(3, state.profiles.length), destination(4, baseRules.length + p.priority.length)))
+    // Match ProxyDashboard.swift: profile header with refresh flush right, then balance + traffic side-by-side (no divider/footer).
+    const cardHead = row(choose, right(...(status ? [status] : []), usage))
+    const balance = block('sub-balance', usageRing(p), text(usageText(p)), small(t('Expires Dec 31', '12月31日到期', '12月31日に期限切れ')))
+    const totals = traffic7d.map(r => r[0] + r[1])
+    const peak = Math.max(...totals)
+    const todayTotal = totals.at(-1)
+    const weekTotal = totals.reduce((a, b) => a + b, 0)
+    const trafficHead = action('traffic-head', () => proxyTrafficDetails(ui, traffic7d),
+      line(text(today), glyph('info')),
+      text(fmtGiB(todayTotal), 'cp-traffic-value'))
+    trafficHead.title = t('Profile traffic on this Mac', '本机当前配置流量', 'このMacのプロファイル別通信量')
+    const miniBars = block('traffic-mini')
+    totals.forEach((v, i) => {
+      const bar = node('i', '', i === totals.length - 1 ? 'is-today' : '')
+      bar.style.height = Math.max(20, Math.round(100 * v / peak)) + '%'
+      bar.title = date(23 + i) + ' · ' + fmtGiB(v)
+      miniBars.append(bar)
+    })
+    const trafficTile = block('traffic-tile', trafficHead, miniBars,
+      small(t('Last 7 Days', '最近 7 天', '過去7日間') + ' ' + fmtGiB(weekTotal)))
+    const info = block('card cp-provider', cardHead, block('provider-body', balance, trafficTile))
     const mode = t('Routing mode','分流模式','ルーティング')
     function toggle(key, title) {
       const control = ui.toggle(title, state[key], value => {
@@ -870,7 +1044,7 @@
         state.compare = state.auto = false
         redraw()
       }, 'modes')), toggle('system', systemProxy), toggle('tun', 'TUN'))
-    body.append(block('two', info, routing), nodeList(ui, state, p, redraw), diagnostics(ui, state, p, redraw))
+    body.append(block('two cp-proxy-top', info, routing), trafficCard(ui, state, redraw), nodeList(ui, state, p, redraw), diagnostics(ui, state, p, redraw))
   }
 
   const addProfile = t('Add subscription','添加订阅','サブスクリプションを追加')
