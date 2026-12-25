@@ -20,14 +20,14 @@
   const status = $('#desk-status')
   const names = {
     overview: tr('Overview', '总览', '概要'), insights: tr('Insights', '洞察', 'インサイト'),
-    network: tr('Network', '网络', 'ネットワーク'), usage: tr('Usage', '用量', '使用状況'),
+    network: tr('Network', '网络', 'ネットワーク'), usage: tr('Usage', '用量', '使用量'),
     projects: tr('Projects', '项目', 'プロジェクト'), chats: standalone, Codex: 'Codex', Antigravity: 'Antigravity',
     search: tr('Search chat history', '聚焦搜索', 'チャット履歴を検索'),
     titles: tr('Search titles', '搜索标题', 'タイトルを検索'), close: tr('Close', '关闭', '閉じる'),
     back: tr('Back', '返回', '戻る'), refresh: tr('Refresh', '刷新', '更新'),
 
-    links: tr('Linked sessions', '关联会话', '関連セッション'),
-    tokens: tr('Token activity', 'Token 用量日历', 'トークン使用履歴')
+    links: tr('Linked sessions', '已关联的会话', '関連付けたセッション'),
+    tokens: tr('Token activity', 'Token 活动', 'トークンの推移')
   }
   function box(cls, ...children) {
     const el = node('div', '', cls)
@@ -118,9 +118,8 @@
     inProject: name => chats.filter(chat => chat.project === name),
     chats: () => chats.filter(normal),
     page: 'overview', hit: null, scale: 1,
-    expanded: new Set(['Atlas']), selected: null, filter: '', runs: new Map(), links: new Map(),
-    session: { pairs: new Map(), drafts: new Map() }, insights: {}, network: {}, stats: {},
-    sessionDemo: null, ensembleDemo: null
+    expanded: new Set(), selected: null, filter: '', runs: new Map(), links: new Map(),
+    session: { pairs: new Map(), drafts: new Map() }, insights: {}, network: {}, stats: {}
   }
   for (const [a, b] of [[chats[0], chats[1]], [chats[3], chats[8]], [chats[4], chats[10]], [chats[11], chats[12]]]) {
     ui.links.set(a, b).set(b, a)
@@ -257,9 +256,6 @@
     if (back) headLeft.append(tool('prev', names.back, back))
     headRight.replaceChildren()
     if (header.accessory) headRight.append(header.accessory)
-    const menuBtn = tool('note', tr('Menu bar preview', '菜单栏预览', 'メニューバー'), () => openMenuBar(menuBtn), 'desk-menubar-btn')
-    menuBtn.setAttribute('aria-expanded', 'false')
-    headRight.append(menuBtn)
     if (header.refresh) {
       const refresh = tool('refresh', names.refresh, () => {
         if (refresh.disabled) return
@@ -273,57 +269,6 @@
       headRight.append(refresh)
     }
   }
-  function openMenuBar(owner) {
-    const fmtLeft = minutes => {
-      const h = Math.floor(minutes / 60)
-      if (h >= 24) {
-        const d = Math.floor(h / 24), r = h % 24
-        return r ? d + 'd ' + r + 'h' : d + 'd'
-      }
-      return h ? h + 'h ' + (minutes % 60) + 'm' : minutes + 'm'
-    }
-    const quotaRow = (model, period, pct, minutes, color, showModel = true) => {
-      const fill = node('i')
-      fill.style.width = Math.max(4, Math.min(100, pct)) + '%'
-      fill.style.background = pct <= 10 ? '#e5484d' : color
-      const row = box('mb-quota-row' + (showModel ? '' : ' no-model'))
-      if (showModel) row.append(node('span', model, 'mb-quota-model'))
-      row.append(node('span', period, 'mb-quota-period'), box('mb-track', fill),
-        node('span', pct + '%', 'mb-quota-pct'), node('span', fmtLeft(minutes), 'mb-quota-reset'))
-      return row
-    }
-    const codex = quotas[0]
-    const anti = quotas[1]
-    const codexSec = box('mb-section',
-      button('mb-section-head', () => { closeMenu(); go('Codex') },
-        symbol('Codex'), node('span', 'Codex'), node('span', 'Pro', 'mb-plan')),
-      quotaRow('', '7d', codex.windows[0].percent, codex.windows[0].minutes, 'var(--codex)', false))
-    const antiSec = box('mb-section',
-      button('mb-section-head', () => { closeMenu(); go('Antigravity') },
-        symbol('Antigravity'), node('span', 'Antigravity'), node('span', 'Ultra', 'mb-plan')),
-      quotaRow('Gemini', '5h', anti.windows[0].percent, anti.windows[0].minutes, 'var(--antigravity)', true),
-      quotaRow('', '7d', anti.windows[1].percent, anti.windows[1].minutes, 'var(--antigravity)', true),
-      quotaRow('Claude', '5h', 84, 192, '#d97757', true),
-      quotaRow('', '7d', 71, 3 * 1440 + 9 * 60, '#d97757', true))
-    const netSummary = desktopNetworkSummary(ui)
-    const netActive = Boolean(ui.network.system || ui.network.tun)
-    const pillEl = node('span', netSummary.proxy, 'mb-net-pill' + (netActive ? ' is-on' : ''))
-    const speedRow = box('mb-net-row', node('span', tr('Speed', '速度', '速度')),
-      box('mb-speeds', node('span', '↓ 1.8 MB/s', 'mb-speed-down'), node('span', '↑ 248 KB/s', 'mb-speed-up')))
-    const netSec = box('mb-section',
-      button('mb-section-head', () => { closeMenu(); load('network', null, 0) },
-        icon('globe'), node('span', names.network), box('desk-spacer'), pillEl),
-      box('mb-net-row', node('span', tr('Profile', '配置', 'プロファイル')),
-        box('mb-net-value', node('span', netSummary.profile || 'Subscription'))),
-      box('mb-net-row', node('span', tr('Route', '节点', 'ノード')),
-        box('mb-net-value', node('span', ui.network.profiles?.[ui.network.profile]?.mode === 2 ? tr('Direct', '直连', '直接') : 'Tokyo · 32 ms'))),
-      speedRow)
-    const foot = box('mb-footer',
-      button('', () => { closeMenu(); go('overview') }, icon('grid'), node('span', tr('Open', '打开', '開く'))),
-      button('', () => { closeMenu(); announce(tr('Refreshed', '已刷新', '更新しました')) }, icon('refresh'), node('span', tr('Refresh', '刷新', '更新'))),
-      button('', () => { closeMenu(); announce(tr('Demo stays open in browser', '浏览器演示保持打开', 'ブラウザデモは継続します')) }, icon('power'), node('span', tr('Quit', '退出', '終了'))))
-    popover(owner, [box('mb-panel', codexSec, box('mb-rule'), antiSec, box('mb-rule'), netSec, box('mb-rule'), foot)])
-  }
   const section = page => projects.includes(page) ? names.projects : agents.includes(page) ? names.usage : names[page] || page
   function load(page, chat, tab, hit = null, y = 0) {
     const changing = (page !== ui.page || chat !== ui.selected) && main.childElementCount > 0
@@ -331,8 +276,6 @@
       ui.cleanup()
       ui.cleanup = null
     }
-    ui.sessionDemo = null
-    ui.ensembleDemo = null
     if (changing) {
       clearTimeout(feedback)
       status.textContent = ''
@@ -358,7 +301,6 @@
     else renderEnsemble(ui)
     main.scrollTop = y
     if (changing) enter(main.firstElementChild)
-    syncScenarios()
   }
   function redraw() {
     const current = ui.page, chat = ui.selected
@@ -476,53 +418,34 @@
   }
   const filterOptions = [['', tr('All', '全部', 'すべて')], ...agents.map(name => [name, name])]
   const filterName = tr('Filter by client', '按客户端筛选', 'クライアントで絞り込む')
-  function sessionRow(chat, flat, list) {
-    const linked = Boolean(ui.session.pairs.get(chat)?.size)
+  function sessionRow(chat, flat) {
     const control = named(button('desk-row desk-chat', () => openChat(chat),
       symbol(chat.agent), node('span', chat.title)), chat.title)
     if (flat) control.classList.add('flat')
+    if (ui.session.pairs.get(chat)?.size) control.append(icon('link'))
     if (ui.selected === chat) control.setAttribute('aria-current', 'page')
-    const wrap = box('desk-chat-wrap', control)
-    if (linked) {
-      const badge = box('desk-chat-link', icon('link'))
-      badge.title = names.links
-      wrap.append(badge)
-    }
-    const more = tool('dots', tr('More options', '更多选项', 'その他のオプション'), () => {
-      const entries = [
-        button('desk-menu-item', () => { closeMenu(); copy(chatURL(chat)) },
-          icon('copy-icon'), node('span', tr('Copy session link', '复制会话链接', 'セッションリンクをコピー'))),
-        button('desk-menu-item', () => { closeMenu(); showPopup('search', '', chat.project) },
-          icon('lens'), node('span', names.search + '…'))
-      ]
-      if (projects.includes(chat.project)) {
-        entries.unshift(button('desk-menu-item', () => { closeMenu(); go(chat.project) },
-          icon('note'), node('span', tr('Open Ensemble', '打开协奏', 'アンサンブルを開く'))))
-      }
-      popover(more, entries)
-    })
-    more.setAttribute('aria-expanded', 'false')
-    wrap.append(box('desk-row-actions', more))
-    return wrap
+    return control
   }
-  function projectRows(list, projectNames, expanded, floating = false) {
-    for (const name of projectNames) {
+  function projectRows(list, names, expanded, floating = false) {
+    for (const name of names) {
       const isSolo = name === standalone
       const open = expanded.has(name)
       const items = ui.chats().filter(c => c.project === name && (!ui.filter || c.agent === ui.filter))
         .sort((a, b) => a.days - b.days || b.time.localeCompare(a.time))
       if (!items.length && ui.filter) continue
       if (!(floating && isSolo)) {
-        // Match ProjectTree.swift: clicking the folder row only toggles expand/collapse.
-        // Clicking the hover #note icon jumps straight to Ensemble without collapsing.
         const toggleRow = () => {
           if (open) expanded.delete(name)
           else expanded.add(name)
+          if (!floating && !open && !isSolo) {
+            go(name)
+            return
+          }
           const previous = list.scrollTop
           const keyboard = row.matches(':focus-visible')
           if (floating) {
             list.replaceChildren()
-            projectRows(list, projectNames, expanded, true)
+            projectRows(list, names, expanded, true)
           } else drawList(list)
           list.scrollTop = previous
           if (keyboard) [...list.querySelectorAll('[data-project]')].find(r => r.dataset.project === name)?.focus({preventScroll: true})
@@ -532,44 +455,17 @@
         row.dataset.project = name
         row.setAttribute('aria-expanded', String(open))
         if (ui.page === name && (!ui.selected || !open)) row.setAttribute('aria-current', 'page')
-        const wrap = box('desk-folder-wrap' + (isSolo ? '' : ' has-ensemble'), row)
-        const actions = box('desk-row-actions')
-        if (!isSolo) {
-          const launch = named(button('desk-tool desk-ensemble', e => {
-            e.stopPropagation()
-            go(name)
-          }, icon('note')), tr('Open Ensemble', '打开协奏', 'アンサンブルを開く') + ' · ' + name)
-          actions.append(launch)
-        }
-        const more = tool('dots', tr('More options', '更多选项', 'その他のオプション'), e => {
-          e.stopPropagation()
-          const entries = []
-          if (!isSolo) {
-            entries.push(button('desk-menu-item', () => { closeMenu(); go(name) },
-              icon('note'), node('span', tr('Open Ensemble', '打开协奏', 'アンサンブルを開く'))))
-          }
-          entries.push(
-            button('desk-menu-item', () => { closeMenu(); showPopup('search', '', isSolo ? standalone : name) },
-              icon('lens'), node('span', names.search + '…')),
-            box('desk-menu-sep'),
-            button('desk-menu-item', () => {
-              closeMenu()
-              expanded.clear()
-              if (floating) {
-                list.replaceChildren()
-                projectRows(list, projectNames, expanded, true)
-              } else drawList(list)
-            }, icon('prev'), node('span', tr('Collapse all', '全部收起', 'すべて折りたたむ')))
-          )
-          popover(more, entries)
-        })
-        more.setAttribute('aria-expanded', 'false')
-        actions.append(more)
-        wrap.append(actions)
-        list.append(wrap)
+        if (floating) {
+          const logo = node('img')
+          logo.src = 'assets/Concertino.svg'
+          logo.alt = ''
+          const launch = named(button('desk-tool desk-ensemble', () => go(name), logo),
+            tr('Open Ensemble', '打开协奏', 'アンサンブルを開く') + ' · ' + name)
+          list.append(box('desk-folder-wrap', row, launch))
+        } else list.append(row)
       }
       if (open || (floating && isSolo)) {
-        for (const chat of items) list.append(sessionRow(chat, floating && isSolo, list))
+        for (const chat of items) list.append(sessionRow(chat, floating && isSolo))
       }
     }
     if (!list.childElementCount) list.append(node('div', tr('No sessions', '暂无会话', 'セッションなし'), 'desk-missing'))
@@ -684,67 +580,6 @@
       } else showPopup('search')
     }
   })
-  // Cursor-style interactive scenario pills right above the live preview window.
-  const scenarioBar = $('.scenario-bar')
-  const scenarios = [
-    {
-      id: 'ensemble', glyph: 'play',
-      label: tr('Watch Ensemble run', '观看协奏运行', 'アンサンブルを実行'),
-      active: () => projects.includes(ui.page) && !ui.selected,
-      run() {
-        go('Atlas')
-        requestAnimationFrame(() => {
-          if (ui.ensembleDemo?.play) ui.ensembleDemo.play(0)
-          else requestAnimationFrame(() => ui.ensembleDemo?.play?.(0))
-        })
-      }
-    },
-    {
-      id: 'session', glyph: 'bubbles',
-      label: tr('Try live Session handoff', '体验会话追问与协作', 'セッション連携を試す'),
-      active: () => Boolean(ui.selected),
-      run() {
-        openChat(chats[0])
-        requestAnimationFrame(() => {
-          if (ui.sessionDemo?.playPreset) ui.sessionDemo.playPreset(0)
-          else requestAnimationFrame(() => ui.sessionDemo?.playPreset?.(0))
-        })
-      }
-    },
-    {
-      id: 'overview', glyph: 'grid',
-      label: tr('Inspect Overview', '浏览总览与额度', '概要と利用枠を見る'),
-      active: () => ui.page === 'overview' || agents.includes(ui.page),
-      run() { go('overview') }
-    },
-    {
-      id: 'network', glyph: 'globe',
-      label: tr('Network & traffic', '网络与流量详情', 'ネットワークと通信量'),
-      active: () => ui.page === 'network',
-      run() { load('network', null, 0) }
-    }
-  ]
-  const scenarioButtons = scenarios.map(item => {
-    const el = button('scenario-pill', () => {
-      item.run()
-      syncScenarios()
-      preview.scrollIntoView({ block: 'nearest', behavior: reducedMotion.matches ? 'instant' : 'smooth' })
-    }, node('span', '', 'scenario-dot'), icon(item.glyph), node('span', item.label))
-    el.dataset.scenario = item.id
-    el.setAttribute('aria-pressed', 'false')
-    return el
-  })
-  function syncScenarios() {
-    if (!scenarioBar) return
-    scenarioButtons.forEach((el, i) => {
-      el.setAttribute('aria-pressed', String(scenarios[i].active()))
-    })
-  }
-  if (scenarioBar) {
-    scenarioBar.replaceChildren(...scenarioButtons)
-    scenarioBar.hidden = false
-  }
-
   // The screenshots and the interactive tour use the same example projects.
   function tryFeature(key) {
     stack.length = 0
