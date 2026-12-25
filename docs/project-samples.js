@@ -406,24 +406,12 @@ Button {
 
 検証時間の見積もり：$T_{\\text{verify}} = N \\cdot t_{\\text{sha}} \\approx 96 \\times 1.4\\text{ ms} = 134\\text{ ms}$。`
   )
-  map.turns[map.turns.length - 1].thinking = {
-    duration: '1.4s',
-    steps: [
-      { kind: 'read', label: tr('Read', '读取', '読み込み'), target: 'Atlas/Views/TrailHeader.swift', duration: '0.2s' },
-      { kind: 'read', label: tr('Checked', '检查', '確認'), target: 'DownloadsSheet.swift', duration: '0.4s' },
-      { kind: 'test', label: tr('Verified', '验证', '検証'), target: 'MapCacheTests.testResumeFromTile43', duration: '0.8s' }
-    ]
-  }
   map.turns[map.turns.length - 1].annotations = [
     {
       number: 1,
       text: tr('I kept the elevation chart where it was.', '海拔图的位置保持不变。', '標高グラフは元の位置のままです。'),
       comment: tr('Avoid shifting scroll position during cold open.', '避免冷启动时页面滚动位置发生跳动。', 'コールド起動時のスクロールずれを防ぎます。')
     }
-  ]
-  map.turns[map.turns.length - 1].chips = [
-    { kind: 'file', label: 'TrailHeader.swift' },
-    { kind: 'diff', label: 'MapCache.swift +14 -3' }
   ]
 
   review.sessionTokens = { input: 8920, output: 1740, cached: 4180 }
@@ -475,10 +463,6 @@ Button {
 - \`replaceItemAt\` は呼ばれず、\`ridge_v1\` は無傷です。
 - 2回目の再試行は95枚がキャッシュ命中し、**0.4 s** で完了しました。`
   )
-  review.turns[review.turns.length - 1].chips = [
-    { kind: 'diff', label: 'MapCacheTests.swift +19' },
-    { kind: 'file', label: 'tile_096.pbf' }
-  ]
 
   launch.sessionTokens = { input: 6410, output: 1490, cached: 3120 }
   launch.turns[1].rich = tr(

@@ -42,25 +42,14 @@ function renderProject(ui, chat) {
       add('path', { d: 'M10.8 9.6c1.2.2 2.2 1 2.7 2.4' })
     } else if (kind === 'sparkle') {
       add('path', { d: 'M8 2.2 9.4 6.6 13.8 8 9.4 9.4 8 13.8 6.6 9.4 2.2 8 6.6 6.6Z' })
-    } else if (kind === 'test') {
-      add('circle', { cx: '8', cy: '8', r: '5.5' })
-      add('path', { d: 'm5.5 8.1 1.7 1.7 3.4-3.6' })
-    } else if (kind === 'diff') {
-      add('path', { d: 'M5 3v6M5 9c0-2.5 6-1.5 6-4' })
-      add('circle', { cx: '5', cy: '11.8', r: '1.5' })
-      add('circle', { cx: '11', cy: '3.8', r: '1.5' })
     } else if (kind === 'up') {
       add('path', { d: 'm4 9.8 4-4 4 4' })
     } else if (kind === 'down') {
       add('path', { d: 'm4 6.2 4 4 4-4' })
     } else if (kind === 'down-arrow') {
       add('path', { d: 'M8 3v10m-4-4 4 4 4-4' })
-    } else if (kind === 'chevron') {
-      add('path', { d: 'm6 4.2 3.8 3.8L6 11.8' })
     } else if (kind === 'parent') {
       add('path', { d: 'M11.5 11.5V7a2 2 0 0 0-2-2H4m0 0 2.5-2.5M4 5l2.5 2.5' })
-    } else if (kind === 'think') {
-      add('path', { d: 'M8 2.6a4.1 4.1 0 0 0-2.6 7.3c.4.4.7 1 .7 1.6h3.8c0-.6.3-1.2.7-1.6A4.1 4.1 0 0 0 8 2.6ZM6.3 13.5h3.4' })
     }
     return svg
   }
@@ -133,7 +122,7 @@ function renderProject(ui, chat) {
   document.addEventListener('pointerdown', onDocPointer)
   page.addEventListener('keydown', onDocKey)
 
-  // ---- Helper: Rich Diff Dialog ----
+  // ---- Toolbar Git History Diff Dialog (matches GitHistoryButton in SessionToolbar.swift) ----
   function openDiffDialog(diff) {
     if (!diff) return
     const stats = box('pj-line pj-diff-stats',
@@ -182,7 +171,7 @@ function renderProject(ui, chat) {
     openDiffDialog(entries[chat.project])
   }
 
-  // ---- Safe DOM-only Rich Markdown / Code / Table / Math Renderer ----
+  // ---- Safe DOM-only Rich Markdown / Code / Table / Math Renderer (mirrors MessageBody.swift) ----
   function formatMathText(raw) {
     return raw
       .replace(/\\text\{([^}]*)\}/g, '$1')
@@ -206,7 +195,6 @@ function renderProject(ui, chat) {
   function renderMathSpan(raw, display = false) {
     const cleaned = formatMathText(raw.trim())
     const el = node(display ? 'div' : 'span', '', display ? 'pj-math-block' : 'pj-math-inline')
-    // Render subscripts _{...} and superscripts ^{...} safely via DOM nodes
     const tokenRe = /([_^])(?:\{([^}]*)\}|([a-zA-Z0-9]))/g
     let last = 0, m
     while ((m = tokenRe.exec(cleaned))) {
@@ -220,7 +208,6 @@ function renderProject(ui, chat) {
   }
 
   function renderInline(parent, text, terms) {
-    // Handles **bold**, *italic*, `code`, $inline math$
     const pattern = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`\n]+`|\$(?!\s)[^$\n]+?(?<!\s)\$)/g
     let last = 0, m
     const appendPlain = s => {
@@ -323,7 +310,7 @@ function renderProject(ui, chat) {
     return wrap
   }
 
-  function renderRichBody(container, text, terms, streaming = false) {
+  function renderRichBody(container, text, terms) {
     container.replaceChildren()
     const lines = text.split('\n')
     let i = 0
@@ -362,8 +349,7 @@ function renderProject(ui, chat) {
             i++
           }
         }
-        const wrap = box('pj-math-wrap', renderMathSpan(mathContent, true))
-        container.append(wrap)
+        container.append(box('pj-math-wrap', renderMathSpan(mathContent, true)))
         continue
       }
 
@@ -435,24 +421,11 @@ function renderProject(ui, chat) {
       renderInline(p, pLines.join('\n'), terms)
       container.append(p)
     }
-
-    if (streaming) {
-      const target = container.lastElementChild
-      const caret = node('span', '', 'pj-stream-caret')
-      caret.setAttribute('aria-hidden', 'true')
-      if (target && (target.classList.contains('pj-md-p') || target.classList.contains('pj-blockquote'))) {
-        target.append(caret)
-      } else if (target && target.classList.contains('pj-list-md') && target.lastElementChild) {
-        target.lastElementChild.append(caret)
-      } else {
-        container.append(caret)
-      }
-    }
   }
 
-  // ---- Header & SessionToolbar ----
+  // ---- Header & SessionToolbar (mirrors SessionToolbar.swift) ----
   const statusLabels = []
-  if (chat.child) statusLabels.push(tr('Subagent', '子代理', 'サブエージェント'))
+  if (chat.child) statusLabels.push(tr('Subagent', '子智能体', 'サブエージェント'))
   if (chat.archived) statusLabels.push(tr('Archived', '已归档', 'アーカイブ済み'))
   const metaLeft = box('pj-line pj-caption-left',
     symbol(chat.agent),
@@ -463,8 +436,8 @@ function renderProject(ui, chat) {
     box('pj-line pj-caption', metaLeft, box('desk-spacer'), node('span', ui.timestamp(chat, true), 'pj-time')),
     name)
 
-  const linkLabel = tr('Link sessions', '关联会话', 'セッションを関連付ける')
-  const moveLabel = tr('Move to project', '移到项目', 'プロジェクトに移動')
+  const linkLabel = tr('Link sessions', '关联会话', 'セッションをリンク')
+  const moveLabel = tr('Move session…', '移动会话…', 'セッションを移動…')
   const location = node('span', standalone ? ui.standalone : '/Projects/' + chat.project, 'pj-path')
   location.title = location.textContent
 
@@ -539,7 +512,7 @@ function renderProject(ui, chat) {
     if (!peersList.length) return choosePeer()
     const wrap = box('pj-pop-body')
     const head = box('pj-line pj-pop-head',
-      node('strong', tr('Linked sessions', '已关联会话', '関連セッション')),
+      node('strong', tr('Linked sessions', '关联会话', '関連セッション')),
       box('desk-spacer'),
       button('pj-mini-pill', () => choosePeer(), tr('Link', '关联', 'リンク')))
     wrap.append(head)
@@ -584,7 +557,7 @@ function renderProject(ui, chat) {
     if (!chat.subagents?.length || !subagentBtn) return
     const wrap = box('pj-pop-body')
     wrap.append(box('pj-line pj-pop-head',
-      node('strong', tr('Subagents', '子代理', 'サブエージェント'))))
+      node('strong', tr('Subagents', '子智能体', 'サブエージェント'))))
     const list = box('pj-pop-list')
     for (const sub of chat.subagents) {
       const card = box('pj-pop-entry pj-subagent-card',
@@ -604,7 +577,6 @@ function renderProject(ui, chat) {
   const messages = box('pj-messages')
   let searchHits = []
   let searchIndex = -1
-  let searchQuery = ''
   const searchBar = box('pj-searchbar')
   searchBar.hidden = true
   const searchInput = node('input')
@@ -627,7 +599,6 @@ function renderProject(ui, chat) {
   }
 
   function runInSessionSearch(term) {
-    searchQuery = term
     clearSearchHighlights()
     const q = term.trim()
     if (!q) {
@@ -640,7 +611,7 @@ function renderProject(ui, chat) {
     const nodes = []
     let n
     while ((n = walker.nextNode())) {
-      if (n.parentElement?.closest('.pj-code-copy, .pj-copy, .pj-anno-btn, .pj-chip')) continue
+      if (n.parentElement?.closest('.pj-code-copy, .pj-copy, .pj-anno-btn')) continue
       if (n.nodeValue.toLowerCase().includes(lower)) nodes.push(n)
     }
     for (const textNode of nodes) {
@@ -726,7 +697,7 @@ function renderProject(ui, chat) {
     const count = paired(chat).size
     pairing.classList.toggle('linked', count > 0)
     const tip = count
-      ? tr('Linked sessions', '已关联会话', '関連セッション') + ' · ' + count
+      ? tr('Linked sessions', '关联会话', '関連セッション') + ' · ' + count
       : linkLabel
     named(pairing, tip)
   }
@@ -747,7 +718,7 @@ function renderProject(ui, chat) {
     if (chat.subagents?.length) {
       subagentBtn = button('pj-rel-btn', openSubagentsPopover,
         miniIcon('subagents'),
-        node('span', tr('Subagents', '子代理', 'サブエージェント') + ' · ' + chat.subagents.length))
+        node('span', tr('Subagents', '子智能体', 'サブエージェント') + ' · ' + chat.subagents.length))
       subagentBtn.setAttribute('aria-haspopup', 'dialog')
       subagentBtn.setAttribute('aria-expanded', 'false')
       rel.append(subagentBtn)
@@ -791,64 +762,7 @@ function renderProject(ui, chat) {
     })
   }
 
-  // ---- Thinking / Tool Trace Builder ----
-  function buildTracePanel(steps, { open = false, running = false, duration = '' } = {}) {
-    const wrap = box('pj-trace' + (running ? ' is-running' : ''))
-    const list = box('pj-trace-list')
-    list.hidden = !open
-    const titleSpan = node('span', '')
-    const chevron = miniIcon('chevron')
-    chevron.classList.add('pj-trace-chevron')
-    const spinner = node('i', '', 'pj-trace-spinner')
-    const toggleBtn = button('pj-line pj-trace-toggle', () => {
-      list.hidden = !list.hidden
-      toggleBtn.setAttribute('aria-expanded', String(!list.hidden))
-    }, spinner, titleSpan, chevron)
-    toggleBtn.setAttribute('aria-expanded', String(open))
-    wrap.append(toggleBtn, list)
-
-    const updateSummary = (text) => { titleSpan.textContent = text }
-    const setRunning = (flag, labelText) => {
-      wrap.classList.toggle('is-running', flag)
-      if (labelText) titleSpan.textContent = labelText
-    }
-    const setOpen = (flag) => {
-      list.hidden = !flag
-      toggleBtn.setAttribute('aria-expanded', String(flag))
-    }
-    const addStep = (step, done = true) => {
-      const iconKind = step.kind === 'read' ? 'file' : step.kind === 'test' ? 'test' : step.kind === 'diff' ? 'diff' : step.kind === 'peer' ? 'commit' : 'think'
-      const dot = box('pj-step-state', done ? icon('check') : node('i', '', 'pj-step-pulse'))
-      const row = box('pj-line pj-trace-step' + (done ? ' is-done' : ' is-active'),
-        dot,
-        miniIcon(iconKind),
-        node('span', step.label, 'pj-step-label'),
-        node('code', step.target, 'pj-step-target'),
-        box('desk-spacer'),
-        node('small', done ? (step.duration || '') : '…', 'pj-step-dur'))
-      list.append(row)
-      return row
-    }
-    const markStepDone = (row, step) => {
-      row.classList.remove('is-active')
-      row.classList.add('is-done')
-      row.querySelector('.pj-step-state')?.replaceChildren(icon('check'))
-      const dur = row.querySelector('.pj-step-dur')
-      if (dur) dur.textContent = step.duration || ''
-    }
-
-    if (steps && steps.length) {
-      for (const s of steps) addStep(s, true)
-      updateSummary(duration
-        ? tr('Thought for ' + duration + ' · ' + steps.length + ' steps',
-          '思考 ' + duration + ' · ' + steps.length + ' 个步骤',
-          duration + ' 思考 · ' + steps.length + ' ステップ')
-        : tr(steps.length + ' steps', steps.length + ' 个步骤', steps.length + ' ステップ'))
-    }
-    return { element: wrap, addStep, markStepDone, updateSummary, setRunning, setOpen }
-  }
-
-  // ---- Annotation Pill ----
+  // ---- Annotation Pill (mirrors AnnotationReferences in AnnotationQuotes.swift) ----
   function buildAnnotationPill(annotations) {
     const nums = annotations.map(a => a.number).join(', ')
     const btn = button('pj-anno-btn', () => {
@@ -867,31 +781,16 @@ function renderProject(ui, chat) {
     return btn
   }
 
-  // ---- Message Builder ----
+  // ---- Message Builder (strict 0.2.1 SessionViews.swift parity: no trace, no chips, no footer action bar) ----
   let matchEl = null
-  function renderChips(chips, diff) {
-    const row = box('pj-line pj-chips')
-    for (const c of chips) {
-      const clickable = (c.kind === 'diff' && diff)
-      const el = clickable
-        ? button('pj-chip pj-chip-' + c.kind, () => openDiffDialog(diff), miniIcon(c.kind), node('span', c.label))
-        : box('pj-chip pj-chip-' + c.kind, miniIcon(c.kind), node('span', c.label))
-      row.append(el)
-    }
-    return row
-  }
-
   function addMessage(role, value, turnIndex, extras = {}) {
     const question = role === 'question'
     const line = box('pj-message ' + (question ? 'pj-question' : 'pj-reply'))
-    const headerRow = box('pj-line pj-msg-head')
     if (!question) {
-      headerRow.append(node('small', chat.agent, 'pj-caption'))
+      const headerRow = box('pj-line pj-msg-head', node('small', chat.agent, 'pj-caption'))
       if (extras.annotations?.length) headerRow.append(buildAnnotationPill(extras.annotations))
-      if (extras.time) headerRow.append(node('small', extras.time, 'pj-msg-time'))
       line.append(headerRow)
     }
-    if (!question && extras.trace) line.append(extras.trace)
 
     const body = box('pj-text')
     const rawValue = extras.rich || value
@@ -903,64 +802,45 @@ function renderProject(ui, chat) {
       body.classList.add('pj-match')
     } else if (!question && extras.rich) {
       body.classList.add('pj-rich')
-      renderRichBody(body, rawValue, null, !!extras.streaming)
+      renderRichBody(body, rawValue, null)
     } else {
       body.textContent = value
     }
 
     const copyBtn = tool('copy-icon', tr('Copy message', '复制消息', 'メッセージをコピー'), () => ui.copy(value), 'pj-copy')
     line.append(body, copyBtn)
-
-    let chipsRow = null
-    if (!question && extras.chips?.length) {
-      chipsRow = renderChips(extras.chips, extras.diff)
-      line.append(chipsRow)
-    }
-    let actionsRow = null
-    if (!question && extras.actions) {
-      actionsRow = extras.actions
-      line.append(actionsRow)
-    }
     messages.append(line)
-    return { line, body, headerRow, copyBtn, chipsRow, actionsRow }
+    return { line, body, copyBtn }
   }
 
   // Render historical turns
   for (const [index, turn] of chat.turns.entries()) {
     if (turn.question) addMessage('question', turn.question, index)
     if (turn.reply) {
-      const trace = turn.thinking ? buildTracePanel(turn.thinking.steps, { open: false, duration: turn.thinking.duration }).element : null
       addMessage('reply', turn.reply, index, {
         rich: turn.rich,
-        trace,
-        annotations: turn.annotations,
-        chips: turn.chips,
-        diff: turn.diff
+        annotations: turn.annotations
       })
     }
   }
 
   page.append(header, messagesWrap)
 
-  // ---- Composer & Cursor-style Live Interactive Session Demo ----
+  // ---- Composer (mirrors SessionComposer.swift: status row above composer when active + preset pills) ----
   const state = session.drafts.get(chat) || {
-    model: chat.agent === 'Antigravity' ? '1-2' : '1-2',
+    model: '1-2',
     text: '',
-    sent: [],
-    extraTokens: 0
+    sent: []
   }
   session.drafts.set(chat, state)
-
-  // Replay previously sent demo turns stored on this session draft
-  const baseTokens = chat.sessionTokens || { input: 6400, output: 1420, cached: 3100 }
-  const totalTokens = () => baseTokens.input + baseTokens.output + (state.extraTokens || 0)
-  const formatTokens = n => (n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n))
 
   let demoTimers = []
   let demoRunning = false
   let demoCancelToken = 0
   let lastPresetIndex = 0
-  let tokenReadout = null
+  let deliveryBar = null
+  let deliveryLabel = null
+  let deliveryPreview = null
   let replayPill = null
   let handoffPill = null
   let input = null
@@ -983,6 +863,22 @@ function renderProject(ui, chat) {
     demoTimers = []
   }
 
+  function setDeliveryStatus(phase, promptText = '') {
+    if (!deliveryBar) return
+    if (!phase) {
+      deliveryBar.hidden = true
+      return
+    }
+    deliveryBar.hidden = false
+    const title = phase === 'syncing'
+      ? tr('Syncing reply', '正在同步回复', '返信を同期中')
+      : tr('Waiting for a reply', '等待回复', '返信待ち')
+    deliveryLabel.textContent = chat.agent + ' · ' + title
+    deliveryPreview.textContent = promptText
+    deliveryPreview.title = promptText
+    deliveryPreview.hidden = !promptText
+  }
+
   function setStreamingUI(active) {
     demoRunning = active
     if (!sendBtn) return
@@ -990,7 +886,7 @@ function renderProject(ui, chat) {
     if (active) {
       sendBtn.disabled = false
       sendBtn.replaceChildren(miniIcon('stop'))
-      named(sendBtn, tr('Stop generating', '停止生成', '生成を停止'))
+      named(sendBtn, tr('Stop waiting', '停止等待', '待機を停止'))
     } else {
       sendBtn.replaceChildren(icon('flight'))
       named(sendBtn, tr('Send to this session', '发送到当前会话', 'このセッションに送信'))
@@ -1004,74 +900,20 @@ function renderProject(ui, chat) {
   function stopDemo() {
     if (!demoRunning && !demoTimers.length) return
     clearTimers()
-    // Remove any active blinking caret in the transcript
-    messages.querySelectorAll('.pj-stream-caret').forEach(c => c.remove())
-    messages.querySelectorAll('.pj-trace.is-running').forEach(t => {
-      t.classList.remove('is-running')
-      const span = t.querySelector('.pj-trace-toggle span')
-      if (span) span.textContent = tr('Stopped', '已停止', '停止しました')
-    })
+    setDeliveryStatus(null)
     setStreamingUI(false)
   }
 
-  function animateTokenDelta(delta) {
-    const start = totalTokens()
-    state.extraTokens = (state.extraTokens || 0) + delta
-    const end = totalTokens()
-    if (!tokenReadout) return
-    if (reducedMotion.matches) {
-      tokenReadout.textContent = formatTokens(end) + ' ' + tr('ctx', '上下文', 'コンテキスト')
-      return
-    }
-    const startTime = performance.now()
-    const dur = 420
-    const tick = now => {
-      if (!tokenReadout.isConnected) return
-      const p = Math.min(1, (now - startTime) / dur)
-      const val = Math.round(start + (end - start) * (1 - Math.pow(1 - p, 3)))
-      tokenReadout.textContent = formatTokens(val) + ' ' + tr('ctx', '上下文', 'コンテキスト')
-      if (p < 1) requestAnimationFrame(tick)
-    }
-    requestAnimationFrame(tick)
-  }
-
-  function buildReplyActions(preset) {
-    const row = box('pj-line pj-reply-actions')
-    row.append(button('pj-action-link', () => ui.copy(preset.reply.replace(/```[\w]*\n?/g, '')),
-      icon('copy-icon'), node('span', tr('Copy', '复制', 'コピー'))))
-    if (preset.diff) {
-      row.append(button('pj-action-link', () => openDiffDialog(preset.diff),
-        miniIcon('diff'), node('span', tr('Inspect diff', '查看差异', '差分を表示'))))
-    }
-    const peer = paired(chat).values().next().value
-    if (peer && (preset.handoff || true)) {
-      row.append(button('pj-action-link pj-handoff-action', () => ui.openChat(peer),
-        symbol(peer.agent), node('span', tr('Open linked ' + peer.agent, '打开关联的 ' + peer.agent, '関連 ' + peer.agent + ' を開く'))))
-    }
-    row.append(button('pj-action-link', () => replayLast(),
-      miniIcon('replay'), node('span', tr('Replay', '重播', 'もう一度'))))
-    return row
-  }
-
-  function renderStoredDemoTurn(entry) {
-    addMessage('question', entry.prompt, -1)
-    const trace = entry.steps?.length
-      ? buildTracePanel(entry.steps, { open: false, duration: entry.duration || '1.1s' }).element
-      : null
-    addMessage('reply', entry.reply, -1, {
-      rich: entry.reply,
-      trace,
-      chips: entry.chips,
-      diff: entry.diff,
-      annotations: entry.annotations,
-      actions: buildReplyActions(entry)
-    })
-  }
-
-  // Restore any already-sent live demo messages for this session
+  // Restore any already-sent demo exchanges for this session
   for (const entry of state.sent) {
     if (typeof entry === 'string') addMessage('question', entry, -1)
-    else renderStoredDemoTurn(entry)
+    else {
+      addMessage('question', entry.prompt, -1)
+      addMessage('reply', entry.reply, -1, {
+        rich: entry.reply,
+        annotations: entry.annotations
+      })
+    }
   }
 
   function syncComposer() {
@@ -1086,8 +928,7 @@ function renderProject(ui, chat) {
     const alive = () => myToken === demoCancelToken && page.isConnected
     const fast = reducedMotion.matches
 
-    if (isReplay && presetStrip) {
-      // Remove previous identical demo pair if replaying from bottom so transcript stays crisp
+    if (isReplay) {
       const lastTwo = [...messages.querySelectorAll('.pj-message')].slice(-2)
       if (lastTwo.length === 2 && lastTwo[0].classList.contains('pj-question') && lastTwo[1].classList.contains('pj-reply')) {
         lastTwo.forEach(el => el.remove())
@@ -1098,104 +939,47 @@ function renderProject(ui, chat) {
     setStreamingUI(true)
     stickToBottom = true
 
-    const startTurn = () => {
+    const completeTurn = () => {
+      if (!alive()) return
+      setDeliveryStatus(null)
+      addMessage('reply', preset.reply, -1, {
+        rich: preset.reply,
+        annotations: preset.annotations
+      })
+      state.sent.push({
+        prompt: preset.prompt,
+        reply: preset.reply,
+        annotations: preset.annotations
+      })
+      if (replayPill) replayPill.hidden = false
+      if (handoffPill && paired(chat).size) handoffPill.hidden = false
+      setStreamingUI(false)
+      scrollToBottom(true)
+    }
+
+    const submitTurn = () => {
       if (!alive()) return
       input.value = ''
       syncComposer()
       addMessage('question', preset.prompt, -1)
       scrollToBottom(true)
 
-      const trace = buildTracePanel([], { open: !fast, running: !fast })
-      const replyNode = addMessage('reply', '', -1, {
-        trace: trace.element,
-        annotations: null
-      })
-      replyNode.body.classList.add('pj-rich')
-
-      const totalSteps = preset.steps?.length || 0
-      let totalDur = 0
-      if (preset.steps) {
-        for (const s of preset.steps) totalDur += parseFloat(s.duration || '0.35') || 0.35
+      if (fast) {
+        completeTurn()
+        return
       }
-      const durText = totalDur.toFixed(1) + 's'
-
-      const finishStream = () => {
+      // Mirror native SessionComposer.swift delivery status:
+      // "Codex · Waiting for a reply" -> "Codex · Syncing reply" -> completed reply
+      setDeliveryStatus('sending', preset.prompt)
+      schedule(() => {
         if (!alive()) return
-        renderRichBody(replyNode.body, preset.reply, null, false)
-        if (preset.annotations?.length) {
-          replyNode.headerRow.insertBefore(buildAnnotationPill(preset.annotations), replyNode.headerRow.children[1] || null)
-        }
-        if (preset.chips?.length) {
-          replyNode.line.append(renderChips(preset.chips, preset.diff))
-        }
-        replyNode.line.append(buildReplyActions(preset))
-        trace.setRunning(false, tr(
-          'Thought for ' + durText + ' · ' + totalSteps + ' steps',
-          '思考 ' + durText + ' · ' + totalSteps + ' 个步骤',
-          durText + ' 思考 · ' + totalSteps + ' ステップ'
-        ))
-        trace.setOpen(false)
-        state.sent.push({ ...preset, duration: durText })
-        animateTokenDelta((preset.tokens?.input || 400) + (preset.tokens?.output || 300))
-        if (replayPill) replayPill.hidden = false
-        if (handoffPill && paired(chat).size) handoffPill.hidden = false
-        setStreamingUI(false)
-        scrollToBottom()
-      }
-
-      const startStreamingText = () => {
-        if (!alive()) return
-        if (fast) {
-          for (const s of (preset.steps || [])) trace.addStep(s, true)
-          finishStream()
-          return
-        }
-        trace.setRunning(true, tr('Writing reply…', '正在输出回复…', '回答を生成中…'))
-        const full = preset.reply
-        let pos = 0
-        const chunk = () => {
-          if (!alive()) return
-          const stepSize = Math.max(5, Math.min(18, Math.ceil(full.length / 44)))
-          pos = Math.min(full.length, pos + stepSize)
-          renderRichBody(replyNode.body, full.slice(0, pos), null, pos < full.length)
-          scrollToBottom()
-          if (pos < full.length) {
-            schedule(chunk, 24)
-          } else {
-            finishStream()
-          }
-        }
-        chunk()
-      }
-
-      if (fast || !totalSteps) {
-        startStreamingText()
-      } else {
-        trace.setRunning(true, tr('Thinking…', '思考中…', '思考中…'))
-        let sIdx = 0
-        const nextStep = () => {
-          if (!alive()) return
-          if (sIdx >= totalSteps) {
-            schedule(startStreamingText, 120)
-            return
-          }
-          const step = preset.steps[sIdx]
-          trace.setRunning(true, step.label + ' ' + step.target + '…')
-          const row = trace.addStep(step, false)
-          scrollToBottom()
-          schedule(() => {
-            if (!alive()) return
-            trace.markStepDone(row, step)
-            sIdx++
-            schedule(nextStep, 110)
-          }, 340)
-        }
-        schedule(nextStep, 140)
-      }
+        setDeliveryStatus('syncing', preset.prompt)
+        schedule(completeTurn, 720)
+      }, 950)
     }
 
     if (!animateTyping || fast) {
-      startTurn()
+      submitTurn()
     } else {
       const prompt = preset.prompt
       let i = 0
@@ -1208,7 +992,7 @@ function renderProject(ui, chat) {
         input.value = prompt.slice(0, i)
         syncComposer()
         if (i < prompt.length) schedule(typeNext, 20)
-        else schedule(startTurn, 180)
+        else schedule(submitTurn, 180)
       }
       typeNext()
     }
@@ -1229,7 +1013,7 @@ function renderProject(ui, chat) {
     presets = typeof getSessionDemoPresets === 'function' ? getSessionDemoPresets(chat, ui) : []
     const peer = paired(chat).values().next().value
 
-    // Cursor-style preset prompt pills strip above the composer
+    // Cursor-style preset prompt pills strip above the composer (demo controls live outside message bubbles)
     presetStrip = box('pj-line pj-presets')
     presetStrip.setAttribute('aria-label', tr('Try a sample prompt', '点击试用示例提问', 'サンプルプロンプトを試す'))
     presets.forEach((p, idx) => {
@@ -1255,6 +1039,16 @@ function renderProject(ui, chat) {
       presetStrip.append(handoffPill)
     }
 
+    // Native SessionComposer.swift delivery status row (shown only while waiting/syncing)
+    deliveryLabel = node('span', '', 'pj-delivery-label')
+    deliveryPreview = node('div', '', 'pj-delivery-preview')
+    const cancelBtn = tool('cross', tr('Cancel', '取消', 'キャンセル'), stopDemo, 'pj-delivery-cancel')
+    deliveryBar = box('pj-delivery',
+      box('pj-line pj-delivery-row', node('i', '', 'pj-delivery-spinner'), deliveryLabel, box('desk-spacer'), cancelBtn),
+      deliveryPreview)
+    deliveryBar.setAttribute('role', 'status')
+    deliveryBar.hidden = true
+
     input = node('textarea')
     input.rows = 1
     input.maxLength = 800
@@ -1272,8 +1066,7 @@ function renderProject(ui, chat) {
       const custom = typeof buildFreeTextDemoPreset === 'function'
         ? buildFreeTextDemoPreset(chat, text, ui)
         : {
-          id: 'custom', prompt: text, tokens: { input: 240, output: 180 },
-          steps: [{ kind: 'think', label: tr('Drafting', '构思中', '作成中'), target: chat.agent, duration: '0.3s' }],
+          id: 'custom', prompt: text,
           reply: tr('Demo only. Nothing was sent to ' + chat.client + '.', '仅演示，未实际发送到 ' + chat.client + '。', 'デモのため ' + chat.client + ' には送信されていません。')
         }
       runPresetObject(custom, { animateTyping: false })
@@ -1288,20 +1081,13 @@ function renderProject(ui, chat) {
       }
     })
 
-    tokenReadout = node('span', formatTokens(totalTokens()) + ' ' + tr('ctx', '上下文', 'コンテキスト'), 'pj-token-count')
-    tokenReadout.title = tr('Estimated session context (demo)', '演示会话上下文估算', '推定セッションコンテキスト（デモ）')
     modelsMenu = ensembleModelMenu(ui, chat.agent, state)
     const composer = box('pj-composer',
       input,
-      box('pj-line pj-controls',
-        tokenReadout,
-        node('span', tr('Demo only', '仅演示', 'デモのみ'), 'pj-demo-tag'),
-        box('desk-spacer'),
-        modelsMenu,
-        sendBtn))
+      box('pj-line pj-controls', box('desk-spacer'), modelsMenu, sendBtn))
     syncComposer()
 
-    page.append(box('pj-composer-area', presetStrip, composer))
+    page.append(box('pj-composer-area', presetStrip, deliveryBar, composer))
   }
 
   ui.setHeader({ crumb: chat.project })

@@ -386,117 +386,35 @@
 }
 .pj-math-block { font-size: 15px; white-space: nowrap }
 
-/* Streaming caret */
-.pj-stream-caret {
-  display: inline-block;
-  width: 6px; height: 13px;
-  margin-left: 3px;
-  vertical-align: -2px;
-  border-radius: 2px;
-  background: var(--accent);
-  animation: pj-caret-blink .85s ease-in-out infinite;
+/* Native SessionComposer.swift delivery status row (mirrors ConversationOutbox status) */
+.pj-delivery {
+  display: grid;
+  gap: 2px;
+  padding: 2px 4px 1px;
+  font-size: 11.5px;
+  color: var(--ui-dim);
 }
-@keyframes pj-caret-blink { 0%, 100% { opacity: 1 } 50% { opacity: .2 } }
-
-/* Annotation reference pill (mirrors AnnotationReferences) */
-.pj-anno-btn {
-  display: inline-flex; align-items: center; gap: 3px;
-  padding: 1px 6px; min-height: 18px; border-radius: 99px;
-  font-size: 10.5px; color: var(--ui-dim); background: var(--ui);
-  font-variant-numeric: tabular-nums;
-}
-.pj-anno-btn:hover, .pj-anno-btn[aria-expanded=true] { background: var(--ui-selected); color: var(--ui-ink) }
-.pj-anno-btn svg { width: 10px; height: 10px }
-
-/* Expandable Thinking / Tool-Call Trace */
-.pj-trace {
-  display: grid; gap: 4px;
-  border-radius: 10px;
-  width: fit-content; max-width: 100%;
-}
-.pj-trace-toggle {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 4px 8px 4px 6px; border-radius: 8px;
-  font-size: 12px; color: var(--ui-dim);
-  background: color-mix(in srgb, var(--ui-ink) 3.8%, transparent);
-  transition: background-color .12s ease-out, color .12s ease-out;
-}
-.pj-trace-toggle:hover { background: var(--ui); color: var(--ui-ink) }
-.pj-trace-chevron {
-  width: 12px; height: 12px; flex: none;
-  transition: transform .16s ease-out;
-}
-.pj-trace-toggle[aria-expanded=true] .pj-trace-chevron { transform: rotate(90deg) }
-.pj-trace-spinner {
-  display: none; width: 11px; height: 11px; border-radius: 50%; flex: none;
-  border: 1.5px solid color-mix(in srgb, var(--accent) 28%, transparent);
+.pj-delivery[hidden] { display: none }
+.pj-delivery-row { gap: 7px; min-height: 20px }
+.pj-delivery-spinner {
+  width: 11px; height: 11px; border-radius: 50%; flex: none;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 26%, transparent);
   border-top-color: var(--accent);
   animation: pj-spin .75s linear infinite;
 }
-.pj-trace.is-running .pj-trace-spinner { display: inline-block }
 @keyframes pj-spin { to { transform: rotate(360deg) } }
-.pj-trace-list {
-  display: grid; gap: 3px;
-  padding: 6px 9px;
-  border-left: 2px solid color-mix(in srgb, var(--edge) 95%, transparent);
-  margin-left: 8px;
-}
-.pj-trace-list[hidden] { display: none }
-.pj-trace-step {
-  gap: 6px; font-size: 11.5px; color: var(--ui-dim);
-  min-height: 20px; min-width: 0;
-}
-.pj-trace-step > svg { width: 12.5px; height: 12.5px; flex: none; opacity: .8 }
-.pj-step-state { width: 12px; height: 12px; display: grid; place-items: center; flex: none }
-.pj-step-state svg { width: 11px; height: 11px; color: #169c5b; stroke-width: 2.3 }
-:root[data-theme=dark] .pj-step-state svg { color: #4ade80 }
-.pj-step-pulse {
-  width: 6px; height: 6px; border-radius: 50%;
-  background: var(--accent);
-  animation: pj-pulse 1s ease-in-out infinite;
-}
-@keyframes pj-pulse { 0%, 100% { opacity: 1; transform: scale(1) } 50% { opacity: .45; transform: scale(.8) } }
-.pj-step-label { white-space: nowrap }
-.pj-step-target {
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 11px; color: var(--ui-ink);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.pj-step-dur { font-size: 10.5px; font-variant-numeric: tabular-nums; flex: none }
-
-/* File / Commit / Diff Chips */
-.pj-chips { gap: 6px; flex-wrap: wrap; margin-top: 2px }
-.pj-chip {
-  display: inline-flex; align-items: center; gap: 5px;
-  padding: 3px 8px; border-radius: 7px;
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 11px; color: var(--ui-dim);
-  background: var(--ui);
-  box-shadow: inset 0 0 0 var(--pixel) var(--ui-rule);
-}
-.pj-chip svg { width: 12px; height: 12px; flex: none }
-button.pj-chip:hover { background: var(--ui-selected); color: var(--ui-ink) }
-.pj-chip-diff { color: color-mix(in srgb, var(--accent) 78%, var(--ui-ink)) }
-
-/* Completed live reply action bar */
-.pj-reply-actions { gap: 10px; flex-wrap: wrap; margin-top: 2px }
-.pj-action-link {
-  display: inline-flex; align-items: center; gap: 4.5px;
-  padding: 3px 8px; border-radius: 99px;
+.pj-delivery-label {
   font-size: 11.5px; color: var(--ui-dim);
-  transition: background-color .12s ease-out, color .12s ease-out;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.pj-action-link:hover { background: var(--ui); color: var(--ui-ink) }
-.pj-action-link svg, .pj-action-link img { width: 12.5px; height: 12.5px; flex: none }
-.pj-handoff-action {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  color: color-mix(in srgb, var(--accent) 82%, var(--ui-ink));
-  font-weight: 500;
+.pj-delivery-cancel { width: 20px; height: 20px; color: var(--ui-dim) }
+.pj-delivery-cancel svg { width: 11px; height: 11px }
+.pj-delivery-preview {
+  font-size: 11.5px; color: var(--ui-dim); opacity: .82;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  padding-left: 18px;
 }
-.pj-handoff-action:hover {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--ui-ink);
-}
+.pj-delivery-preview[hidden] { display: none }
 
 /* ---- SessionComposer + Cursor-style Preset Pills (mirrors SessionComposer.swift) ---- */
 .pj-composer-area {
@@ -526,7 +444,7 @@ button.pj-chip:hover { background: var(--ui-selected); color: var(--ui-ink) }
 
 .pj-composer {
   display: flex; flex-direction: column; gap: 4px;
-  padding: 8px 8px 6px 12px;
+  padding: 5px 6px;
   border: 1px solid var(--edge);
   border-radius: 15px;
   background: var(--sheet);
@@ -538,20 +456,20 @@ button.pj-chip:hover { background: var(--ui-selected); color: var(--ui-ink) }
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .pj-composer textarea {
-  display: block; resize: none; outline: none; border: 0; padding: 2px 1px; width: 100%;
+  display: block; resize: none; outline: none; border: 0; padding: 6px 7px 2px; width: 100%;
   background: none; color: var(--ui-ink); line-height: 1.45; font: inherit;
-  caret-color: var(--toggle); field-sizing: content; min-height: 22px; max-height: 112px;
+  caret-color: var(--toggle); field-sizing: content; min-height: 28px; max-height: 112px;
 }
 .pj-composer textarea::placeholder { color: var(--ui-dim) }
 .pj-controls { gap: 6px; flex-wrap: wrap; justify-content: end; font-size: 12px }
-.pj-token-count {
-  font-size: 11px; color: var(--ui-dim); font-variant-numeric: tabular-nums;
-  padding-left: 1px;
+.pj-anno-btn {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 1px 6px; min-height: 18px; border-radius: 99px;
+  font-size: 10.5px; color: var(--ui-dim); background: var(--ui);
+  font-variant-numeric: tabular-nums;
 }
-.pj-demo-tag {
-  font-size: 10.5px; color: var(--ui-dim); opacity: .78;
-  padding: 1px 6px; border-radius: 99px; background: var(--ui);
-}
+.pj-anno-btn:hover, .pj-anno-btn[aria-expanded=true] { background: var(--ui-selected); color: var(--ui-ink) }
+.pj-anno-btn svg { width: 10px; height: 10px }
 .pj-hint { padding: 4px 2px; color: var(--ui-dim); font-size: 11px }
 .pj-hint:hover { color: var(--ui-ink) }
 #desktop .pj-send {
@@ -561,14 +479,14 @@ button.pj-chip:hover { background: var(--ui-selected); color: var(--ui-ink) }
 }
 #desktop .pj-send:disabled { background: var(--edge); color: var(--canvas) }
 #desktop .pj-send.is-streaming { background: var(--ui-ink); color: var(--sheet) }
-#desktop .pj-send svg { width: 16.5px; height: 16.5px; stroke-width: 1.45 }
+#desktop .pj-send svg { width: 16.5px; height: 16.5px; stroke-width: 1.2 }
 #desktop .pj-send::before { border-radius: 50% }
 #desktop .ds-menu:focus-within { outline: none }
 #desktop .ds-menu:has(select:focus-visible) { outline: 2px solid var(--toggle); outline-offset: -1px }
 
 @media (prefers-reduced-motion: reduce) {
-  .pj-stream-caret, .pj-trace-spinner, .pj-step-pulse { animation: none }
-  .pj-trace-chevron, .pj-composer, .pj-send { transition: none }
+  .pj-delivery-spinner { animation: none }
+  .pj-composer, .pj-send { transition: none }
 }
 
 @container reader (max-width: 490px) {
@@ -577,7 +495,6 @@ button.pj-chip:hover { background: var(--ui-selected); color: var(--ui-ink) }
   .pj-location { flex-wrap: wrap; gap: 4px }
   .pj-tools { gap: 1px }
   .pj-path { max-width: 48% }
-  .pj-demo-tag { display: none }
   .pj-hint { display: none }
 }
 @container reader (max-width: 355px) {
