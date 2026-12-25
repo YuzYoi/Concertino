@@ -72,6 +72,67 @@ svg { flex: none; width: 19px; height: 19px; fill: none; stroke: currentColor; s
 .get .pill, .coda .pill { padding: 12px 20px; font-size: 16px; letter-spacing: -.01em; gap: 12px }
 .platform { font-size: 13px; letter-spacing: -.01em; color: var(--muted); padding: 2px 0 }
 
+/* Cursor-style interactive scenario pills above the desktop preview */
+.scenario-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  margin: 0 auto 18px;
+  max-width: min(1180px, 100%);
+}
+.scenario-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 15px 0 12px;
+  border-radius: 100px;
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: -.01em;
+  color: var(--muted);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  box-shadow: 0 1px 2px #00000008;
+  white-space: nowrap;
+  transition: color .16s ease, background-color .16s ease, border-color .16s ease, box-shadow .16s ease;
+}
+.scenario-pill svg { width: 14px; height: 14px; stroke-width: 1.9; opacity: .82 }
+.scenario-pill .scenario-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--rule);
+  flex: none;
+  transition: background-color .16s ease;
+}
+.scenario-pill:hover {
+  color: var(--ink);
+  background: var(--tint);
+  border-color: color-mix(in srgb, var(--ink) 18%, var(--rule));
+}
+.scenario-pill[aria-pressed=true] {
+  color: var(--ink);
+  background: var(--sheet);
+  border-color: color-mix(in srgb, var(--ink) 28%, var(--rule));
+  box-shadow: 0 1px 3px #00000010, 0 4px 12px -4px #00000014;
+}
+.scenario-pill[aria-pressed=true] .scenario-dot { background: var(--accent) }
+.scenario-pill[aria-pressed=true] svg { opacity: 1; color: var(--accent) }
+:root[data-theme=dark] .scenario-pill { box-shadow: 0 1px 2px #00000024 }
+:root[data-theme=dark] .scenario-pill[aria-pressed=true] {
+  background: #27272b;
+  border-color: color-mix(in srgb, var(--ink) 28%, var(--rule));
+  box-shadow: 0 2px 8px #00000038;
+}
+@media (max-width: 680px) {
+  .scenario-bar { justify-content: flex-start; gap: 6px; margin-bottom: 14px; overflow-x: auto; flex-wrap: nowrap; padding-bottom: 4px; scrollbar-width: none }
+  .scenario-bar::-webkit-scrollbar { display: none }
+  .scenario-pill { height: 33px; padding: 0 12px 0 10px; font-size: 12.5px; flex: none }
+}
+
 .intro { display: flex; justify-content: space-between; align-items: center; gap: 36px; padding: clamp(36px, 3.5vw, 54px) 0 32px }
 .intro h1, .features h2, .faq h2, .coda h2 { text-wrap: balance; font-family: var(--display); font-weight: 550; letter-spacing: -.022em; line-height: 1.2 }
 .intro h1 { font-size: clamp(28px, 3.1vw, 40px) }

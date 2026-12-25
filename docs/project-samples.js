@@ -298,4 +298,608 @@ function installProjectSamples(chats, standalone) {
     chat.client = chat.agent === C ? C : chat.cli ? 'Antigravity CLI' : 'Antigravity Desktop'
     chat.id = 'd3e00000-0000-4000-8000-' + String(index + 1).padStart(12, '0')
   })
+
+  // Attach native-style metadata (subagents, inline annotations, diff chips,
+  // rich assistant blocks, and base token estimates) without altering plain
+  // searchable turn.question / turn.reply strings used by Message Search.
+  map.sessionTokens = { input: 11840, output: 2380, cached: 6420 }
+  map.subagents = [
+    {
+      role: tr('Verification', '验证', '検証'),
+      title: tr('Tile checksum fixture', '瓦片校验测试数据', 'タイル検証テストデータ'),
+      time: '11:18',
+      summary: tr('Generated truncated tile 96 fixture and verified SHA-256 rejection.', '生成残缺的第 96 号图块样本并验证 SHA-256 校验拦截。', '破損したタイル96のテストデータを作成し、SHA-256 検証で拒否されることを確認しました。')
+    },
+    {
+      role: tr('Research', '调研', '調査'),
+      title: tr('APFS atomic directory swap', 'APFS 原子目录替换', 'APFS のアトミック置換'),
+      time: '11:14',
+      summary: tr('Confirmed replaceItemAt preserves the previous trail pack if power drops mid-write.', '确认 replaceItemAt 在写入中断时仍保留原有步道地图包。', '書き込み中断時でも replaceItemAt で以前の地図パックが残ることを確認しました。')
+    }
+  ]
+  map.turns[2].diff = {
+    file: 'Atlas/Storage/MapCache.swift',
+    additions: 14,
+    deletions: 3,
+    lines: [
+      '@@ -41,9 +41,20 @@ struct MapCache {',
+      ' func install(region: Region) async throws {',
+      '-  let tiles = try await download(region)',
+      '-  try replaceMap(with: tiles)',
+      '+  let staging = tempDirectory(for: region)',
+      '+  let tiles = try await download(region, into: staging)',
+      '+  try verifyChecksums(tiles)',
+      '+  try fileManager.replaceItemAt(currentURL(for: region), withItemAt: staging)',
+      ' }',
+      '+',
+      '+func resumeOffset(for region: Region) -> Int {',
+      '+  manifestStore.lastVerifiedTile(for: region)',
+      '+}'
+    ]
+  }
+  map.turns[2].annotations = [
+    {
+      number: 1,
+      text: tr('Atomic swap runs only after every tile passes SHA-256 verification.', '仅在所有图块通过 SHA-256 校验后才执行原子替换。', '全タイルの SHA-256 検証が完了してからアトミックに置き換えます。'),
+      comment: tr('Keep rollback safe across app restarts.', '确保重启应用后依然能安全回滚。', 'アプリ再起動後も安全に戻せるように保持します。')
+    }
+  ]
+  map.turns[map.turns.length - 1].rich = tr(
+`Tap the saved date beneath the route name to open **Downloads** with that trail selected. I kept the elevation chart where it was.
+
+\`\`\`swift
+// Atlas/Views/TrailHeader.swift
+Button {
+    downloads.select(trail.id)
+    isShowingDownloads = true
+} label: {
+    Label(trail.verifiedLabel, systemImage: "internaldrive")
+}
+.buttonStyle(.plain)
+\`\`\`
+
+| State | Map displayed | Shortcut action |
+| :--- | :--- | :--- |
+| Verified copy | Offline Ridge Trail (84 MB) | Opens Downloads sheet |
+| Interrupted (42/96) | Previous verified map | Resumes from tile 43 |
+| Low storage | Previous verified map | Shows free-space prompt |
+
+Verification budget check: $T_{\\text{verify}} = N \\cdot t_{\\text{sha}} \\approx 96 \\times 1.4\\text{ ms} = 134\\text{ ms}$.`,
+`点击路线名下方的保存日期，就能打开 **下载面板** 并选中当前步道。海拔图的位置保持不变。
+
+\`\`\`swift
+// Atlas/Views/TrailHeader.swift
+Button {
+    downloads.select(trail.id)
+    isShowingDownloads = true
+} label: {
+    Label(trail.verifiedLabel, systemImage: "internaldrive")
+}
+.buttonStyle(.plain)
+\`\`\`
+
+| 状态 | 当前显示地图 | 点击后操作 |
+| :--- | :--- | :--- |
+| 已校验副本 | 离线山脊步道 (84 MB) | 打开下载面板 |
+| 下载中断 (42/96) | 上一份已校验地图 | 从第 43 块继续 |
+| 空间不足 | 上一份已校验地图 | 提示需要腾出的空间 |
+
+校验耗时估算：$T_{\\text{verify}} = N \\cdot t_{\\text{sha}} \\approx 96 \\times 1.4\\text{ ms} = 134\\text{ ms}$。`,
+`コース名の下にある保存日をタップすると、該当する地図を選んだ状態で **ダウンロード画面** が開きます。標高グラフは元の位置のままです。
+
+\`\`\`swift
+// Atlas/Views/TrailHeader.swift
+Button {
+    downloads.select(trail.id)
+    isShowingDownloads = true
+} label: {
+    Label(trail.verifiedLabel, systemImage: "internaldrive")
+}
+.buttonStyle(.plain)
+\`\`\`
+
+| 状態 | 表示する地図 | タップ時の動作 |
+| :--- | :--- | :--- |
+| 検証済み | オフライン尾根コース (84 MB) | ダウンロード画面を開く |
+| 中断中 (42/96) | 前回の検証済み地図 | 43枚目から再開 |
+| 容量不足 | 前回の検証済み地図 | 空き容量の案内を表示 |
+
+検証時間の見積もり：$T_{\\text{verify}} = N \\cdot t_{\\text{sha}} \\approx 96 \\times 1.4\\text{ ms} = 134\\text{ ms}$。`
+  )
+  map.turns[map.turns.length - 1].annotations = [
+    {
+      number: 1,
+      text: tr('I kept the elevation chart where it was.', '海拔图的位置保持不变。', '標高グラフは元の位置のままです。'),
+      comment: tr('Avoid shifting scroll position during cold open.', '避免冷启动时页面滚动位置发生跳动。', 'コールド起動時のスクロールずれを防ぎます。')
+    }
+  ]
+
+  review.sessionTokens = { input: 8920, output: 1740, cached: 4180 }
+  review.turns[review.turns.length - 1].diff = {
+    file: 'AtlasTests/MapCacheTests.swift',
+    additions: 19,
+    deletions: 0,
+    lines: [
+      '@@ -78,0 +79,19 @@ final class MapCacheTests: XCTestCase {',
+      '+func testTruncatedFinalTileKeepsPreviousMap() async throws {',
+      '+  let cache = try makeFixtureCache(installed: .ridgeV1)',
+      '+  try corruptTile(96, in: cache.stagingURL)',
+      '+  await XCTAssertThrowsErrorAsync(try await cache.commitStaging())',
+      '+  let loaded = try cache.openCurrent(for: .ridge)',
+      '+  XCTAssertEqual(loaded.version, .ridgeV1)',
+      '+  XCTAssertEqual(cache.pendingRetryTiles(), [96])',
+      '+}'
+    ]
+  }
+  review.turns[review.turns.length - 1].rich = tr(
+`I replaced tile 96 with a truncated file. The check failed, the previous map still opened, and **Retry** fetched just that tile.
+
+\`\`\`diff
+- retryQueue.enqueue(allTiles)
++ retryQueue.enqueue(failedTiles.isEmpty ? missingTiles : failedTiles)
+\`\`\`
+
+- SHA-256 mismatch quarantined \`tile_096.pbf\` in staging.
+- \`replaceItemAt\` was never called, leaving \`ridge_v1\` untouched.
+- Second retry completed in **0.4 s** with 95 cache hits.`,
+`我给第 96 个图块换上了残缺的文件。校验未通过，旧地图仍能打开，**重试** 也只会下载这个图块。
+
+\`\`\`diff
+- retryQueue.enqueue(allTiles)
++ retryQueue.enqueue(failedTiles.isEmpty ? missingTiles : failedTiles)
+\`\`\`
+
+- SHA-256 校验失败后，暂存区隔离了 \`tile_096.pbf\`。
+- 未触发 \`replaceItemAt\`，\`ridge_v1\` 保持完整。
+- 第二次重试命中 95 个缓存图块，耗时 **0.4 s**。`,
+`96枚目を途中で切れたファイルに差し替えました。検証に失敗しても以前の地図が開き、**再試行** ではその1枚だけを取得しました。
+
+\`\`\`diff
+- retryQueue.enqueue(allTiles)
++ retryQueue.enqueue(failedTiles.isEmpty ? missingTiles : failedTiles)
+\`\`\`
+
+- SHA-256 不一致のため \`tile_096.pbf\` をステージング内で隔離しました。
+- \`replaceItemAt\` は呼ばれず、\`ridge_v1\` は無傷です。
+- 2回目の再試行は95枚がキャッシュ命中し、**0.4 s** で完了しました。`
+  )
+
+  launch.sessionTokens = { input: 6410, output: 1490, cached: 3120 }
+  launch.turns[1].rich = tr(
+`With **Reduce Motion** enabled, the saved station appears in the first frame. \`LaunchView.swift\` now skips both the logo fade and the slide into the departure list.
+
+\`\`\`swift
+// Orbit/Views/LaunchView.swift
+@Environment(\\.accessibilityReduceMotion) private var reduceMotion
+
+var transition: AnyTransition {
+    reduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom))
+}
+\`\`\``,
+`开启 **减少动态效果** 后，第一帧就能看到已保存的车站。\`LaunchView.swift\` 会跳过标志淡入和车次列表滑入的两段动画。
+
+\`\`\`swift
+// Orbit/Views/LaunchView.swift
+@Environment(\\.accessibilityReduceMotion) private var reduceMotion
+
+var transition: AnyTransition {
+    reduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom))
+}
+\`\`\``,
+`**視差効果を減らす** をオンにすると、保存した駅が最初のフレームに表示されます。\`LaunchView.swift\` ではロゴのフェードと発車一覧のスライドを両方省きました。
+
+\`\`\`swift
+// Orbit/Views/LaunchView.swift
+@Environment(\\.accessibilityReduceMotion) private var reduceMotion
+
+var transition: AnyTransition {
+    reduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom))
+}
+\`\`\``
+  )
+  saved.sessionTokens = { input: 5120, output: 1180, cached: 2460 }
+}
+
+// Curated Cursor-style live session demo presets (EN / 简体中文 / 日本語).
+function getSessionDemoPresets(chat, ui) {
+  const peer = ui.session.pairs.get(chat)?.values().next().value || null
+  const peerAgent = peer ? peer.agent : (chat.agent === 'Codex' ? 'Antigravity' : 'Codex')
+
+  if (chat.project === 'Atlas' && chat.agent === 'Codex') {
+    return [
+      {
+        id: 'edge-cases',
+        label: tr('Check edge cases', '检查边界条件', '境界条件を確認'),
+        prompt: tr(
+          'Check disk-full and corrupted-tile edge cases before swapping the Ridge Trail map.',
+          '替换山脊步道地图前，检查磁盘已满和图块损坏的边界情况。',
+          '尾根コースの地図を入れ替える前に、容量不足とタイル破損の境界条件を確認して。'
+        ),
+        tokens: { input: 840, output: 520, cached: 610 },
+        diff: {
+          file: 'Atlas/Storage/MapCache.swift',
+          additions: 12,
+          deletions: 2,
+          lines: [
+            '@@ -63,6 +63,16 @@ extension MapCache {',
+            '- guard freeBytes >= region.bytes else { throw CacheError.noSpace }',
+            '+ let required = region.bytes + Self.reserveBytes // 16 MB safety margin',
+            '+ guard freeBytes >= required else {',
+            '+   throw CacheError.insufficientSpace(needed: required - freeBytes)',
+            '+ }',
+            '+ if !verifySHA256(tileURL, expected: manifest.digest(of: tile)) {',
+            '+   try? fileManager.removeItem(at: tileURL)',
+            '+   throw CacheError.corruptTile(index: tile.index)',
+            '+ }'
+          ]
+        },
+        steps: [
+          { kind: 'read', label: tr('Reading', '读取', '読み込み'), target: 'Atlas/Storage/MapCache.swift', duration: '0.28s' },
+          { kind: 'test', label: tr('Simulating', '模拟', 'シミュレーション'), target: 'DiskFull & CorruptTile96', duration: '0.56s' },
+          { kind: 'diff', label: tr('Patching', '生成补丁', 'パッチ作成'), target: '+12 / -2 lines', duration: '0.32s' }
+        ],
+        reply: tr(
+`Both edge cases keep the existing **Ridge Trail (84 MB)** map intact. I added a 16 MB reserve margin and per-tile quarantine before committing staging.
+
+\`\`\`swift
+let required = region.bytes + Self.reserveBytes // 16 MB margin
+guard freeBytes >= required else {
+    throw CacheError.insufficientSpace(needed: required - freeBytes)
+}
+\`\`\`
+
+| Scenario | Free space | Result |
+| :--- | :--- | :--- |
+| Tight disk | 62 MB | Aborts cleanly, keeps current map |
+| Corrupt tile #96 | 240 MB | Removes bad tile, retries #96 only |
+| Clean swap | 240 MB | Atomic \`replaceItemAt\` in 18 ms |
+
+Safety margin formula:
+
+$$B_{\\text{req}} = B_{\\text{pack}} + 16\\text{ MB} = 100\\text{ MB}$$`,
+`两种边界情况都会完整保留现有的 **山脊步道 (84 MB)** 地图。我在提交暂存目录前增加了 16 MB 安全余量，并对损坏图块做了单独隔离。
+
+\`\`\`swift
+let required = region.bytes + Self.reserveBytes // 16 MB 安全余量
+guard freeBytes >= required else {
+    throw CacheError.insufficientSpace(needed: required - freeBytes)
+}
+\`\`\`
+
+| 场景 | 可用空间 | 结果 |
+| :--- | :--- | :--- |
+| 空间紧张 | 62 MB | 安全中止，保留当前地图 |
+| 第 96 块损坏 | 240 MB | 删除坏块，仅重试第 96 块 |
+| 正常替换 | 240 MB | 18 ms 完成原子 \`replaceItemAt\` |
+
+安全余量公式：
+
+$$B_{\\text{req}} = B_{\\text{pack}} + 16\\text{ MB} = 100\\text{ MB}$$`,
+`どちらの境界条件でも、既存の **尾根コース (84 MB)** の地図は無傷です。ステージング反映前に 16 MB の余裕を確保し、破損タイルを個別に隔離します。
+
+\`\`\`swift
+let required = region.bytes + Self.reserveBytes // 16 MB の余裕
+guard freeBytes >= required else {
+    throw CacheError.insufficientSpace(needed: required - freeBytes)
+}
+\`\`\`
+
+| シナリオ | 空き容量 | 結果 |
+| :--- | :--- | :--- |
+| 容量逼迫 | 62 MB | 安全に中断し、現行地図を保持 |
+| 96枚目破損 | 240 MB | 破損分のみ削除し、96枚目だけ再試行 |
+| 正常入替 | 240 MB | 18 ms でアトミックに \`replaceItemAt\` |
+
+必要容量の計算：
+
+$$B_{\\text{req}} = B_{\\text{pack}} + 16\\text{ MB} = 100\\text{ MB}$$`
+        ),
+        chips: [
+          { kind: 'diff', label: 'MapCache.swift +12 -2' },
+          { kind: 'file', label: 'MapCacheTests.swift' }
+        ],
+        annotations: [
+          {
+            number: 1,
+            text: tr('Atomic replaceItemAt runs only after every tile digest matches.', '仅在所有图块摘要校验通过后执行 replaceItemAt。', '全タイルのハッシュ一致後にのみ replaceItemAt を実行します。'),
+            comment: tr('Verified across cold restart fixture.', '已在冷重启测试样本中确认。', 'コールド再起動のテストで確認済み。')
+          }
+        ]
+      },
+      {
+        id: 'handoff',
+        handoff: true,
+        label: tr('Hand off to ' + peerAgent, '移交 ' + peerAgent + ' 复核', peerAgent + ' にレビュー依頼'),
+        prompt: tr(
+          'Hand off the MapCache resume diff to ' + peerAgent + ' to verify interrupted download tests.',
+          '把 MapCache 断点续传改动移交给 ' + peerAgent + '，核对下载中断测试。',
+          'MapCache の再開差分を ' + peerAgent + ' に引き継いで、中断テストを検証して。'
+        ),
+        tokens: { input: 620, output: 390, cached: 480 },
+        steps: [
+          { kind: 'diff', label: tr('Bundled diff', '打包改动', '差分を整理'), target: 'MapCache.swift (+14 -3)', duration: '0.22s' },
+          { kind: 'peer', label: tr('Linked session', '关联会话', '関連セッション'), target: peer ? peer.title : peerAgent, duration: '0.68s' },
+          { kind: 'test', label: tr('Verified', '已确认', '確認完了'), target: 'MapCacheTests (4/4 pass)', duration: '0.41s' }
+        ],
+        reply: tr(
+`Sent the concise review packet to **${peer ? peer.title : peerAgent}** via the linked session.
+
+> Scope: \`Atlas/Storage/MapCache.swift\` atomic swap, tile 43 resume offset, and truncated tile 96 retry path.
+
+- All **4** interrupted-download cases passed on the first run.
+- Previous offline map remained readable after simulated kill mid-write.
+- Jump to the linked session below to read ${peerAgent}'s full verification notes.`,
+`已通过关联会话把精简复核包发送给 **${peer ? peer.title : peerAgent}**。
+
+> 范围：\`Atlas/Storage/MapCache.swift\` 原子替换、第 43 块断点续传及第 96 块损坏重试路径。
+
+- **4** 个下载中断用例全部一次通过。
+- 模拟写入中途强杀进程后，旧离线地图仍可正常打开。
+- 点击下方按钮即可跳转到关联会话查看 ${peerAgent} 的完整复核记录。`,
+`関連セッション経由で **${peer ? peer.title : peerAgent}** に簡潔なレビュー内容を送信しました。
+
+> 対象：\`Atlas/Storage/MapCache.swift\` のアトミック置換、43枚目からの再開、96枚目破損時の再試行。
+
+- 中断ダウンロードの **4** ケースすべて初回で合格。
+- 書き込み中の強制終了後でも、以前のオフライン地図を読めました。
+- 下のボタンから関連セッションへ移動し、${peerAgent} の詳細メモを確認できます。`
+        ),
+        chips: [
+          { kind: 'file', label: 'MapCache.swift' },
+          { kind: 'commit', label: 'a3f92c1' }
+        ]
+      },
+      {
+        id: 'inspect-diff',
+        label: tr('Inspect commit diff', '查看提交差异', '差分を確認'),
+        prompt: tr(
+          'Summarize the exact lines changed in MapCache.swift and estimate cache overhead.',
+          '总结 MapCache.swift 的具体改动行，并估算缓存开销。',
+          'MapCache.swift の変更箇所を要約し、キャッシュのオーバーヘッドを見積もって。'
+        ),
+        tokens: { input: 510, output: 340, cached: 430 },
+        diff: {
+          file: 'Atlas/Storage/MapCache.swift',
+          additions: 14,
+          deletions: 3,
+          lines: [
+            '@@ -41,9 +41,20 @@ struct MapCache {',
+            '- let tiles = try await download(region)',
+            '- try replaceMap(with: tiles)',
+            '+ let staging = tempDirectory(for: region)',
+            '+ let tiles = try await download(region, into: staging)',
+            '+ try verifyChecksums(tiles)',
+            '+ try fileManager.replaceItemAt(currentURL(for: region), withItemAt: staging)'
+          ]
+        },
+        steps: [
+          { kind: 'read', label: tr('Inspecting', '检查', '検査'), target: 'git diff HEAD~1', duration: '0.25s' },
+          { kind: 'think', label: tr('Estimating', '估算', '見積もり'), target: 'Peak staging footprint', duration: '0.35s' }
+        ],
+        reply: tr(
+`Only \`MapCache.swift\` changed behavior (**+14 / -3**). Peak temporary disk usage equals one trail pack during update, then drops immediately after \`replaceItemAt\`.
+
+\`\`\`diff
+- let tiles = try await download(region)
+- try replaceMap(with: tiles)
++ let staging = tempDirectory(for: region)
++ try verifyChecksums(tiles)
++ try fileManager.replaceItemAt(currentURL(for: region), withItemAt: staging)
+\`\`\`
+
+| Metric | Before | After |
+| :--- | :--- | :--- |
+| Mid-update crash | Blank map | Previous map intact |
+| Resume point | Tile 1 | Last verified tile (43) |
+| Swap latency | 120 ms | **18 ms** |`,
+`仅 \`MapCache.swift\` 变更了行为（**+14 / -3**）。更新期间峰值临时占用相当于一份地图包，\`replaceItemAt\` 完成后立即释放。
+
+\`\`\`diff
+- let tiles = try await download(region)
+- try replaceMap(with: tiles)
++ let staging = tempDirectory(for: region)
++ try verifyChecksums(tiles)
++ try fileManager.replaceItemAt(currentURL(for: region), withItemAt: staging)
+\`\`\`
+
+| 指标 | 修改前 | 修改后 |
+| :--- | :--- | :--- |
+| 更新中断崩溃 | 地图空白 | 旧地图完整保留 |
+| 断点恢复 | 从第 1 块 | 上次已校验块 (43) |
+| 替换耗时 | 120 ms | **18 ms** |`,
+`振る舞いの変更は \`MapCache.swift\` のみ（**+14 / -3**）です。更新中の一時容量ピークは地図パック1つ分で、\`replaceItemAt\` 完了後に即解放されます。
+
+\`\`\`diff
+- let tiles = try await download(region)
+- try replaceMap(with: tiles)
++ let staging = tempDirectory(for: region)
++ try verifyChecksums(tiles)
++ try fileManager.replaceItemAt(currentURL(for: region), withItemAt: staging)
+\`\`\`
+
+| 指標 | 変更前 | 変更後 |
+| :--- | :--- | :--- |
+| 更新中のクラッシュ | 地図が空白 | 以前の地図を保持 |
+| 再開位置 | 1枚目 | 最終検証タイル (43) |
+| 入替時間 | 120 ms | **18 ms** |`
+        ),
+        chips: [{ kind: 'diff', label: 'MapCache.swift +14 -3' }]
+      }
+    ]
+  }
+
+  // Generic tailored presets for every other openable session (Orbit, Field Notes, etc.)
+  const topic = chat.title
+  const fileGuess = chat.project === 'Orbit' ? 'Orbit/Views/Departures.swift'
+    : chat.project === 'Field Notes' ? 'FieldNotes/SyncQueue.swift'
+    : chat.project === 'Prism' ? 'Prism/Theme/Colors.swift'
+    : chat.project + '/Core/Module.swift'
+  return [
+    {
+      id: 'edge-cases',
+      label: tr('Check edge cases', '检查边界条件', '境界条件を確認'),
+      prompt: chat.task || tr('Check edge cases for "' + topic + '" and add a regression test.', '检查「' + topic + '」的边界条件并补充回归测试。', '「' + topic + '」の境界条件を確認し、回帰テストを追加して。'),
+      tokens: { input: 610, output: 380, cached: 410 },
+      steps: [
+        { kind: 'read', label: tr('Reading', '读取', '読み込み'), target: fileGuess, duration: '0.26s' },
+        { kind: 'test', label: tr('Checking', '检查', '確認'), target: chat.project + 'Tests', duration: '0.49s' }
+      ],
+      reply: tr(
+`Checked the key edge cases for **${topic}**.
+
+- Offline/empty state renders immediately without layout jump.
+- Repeated calls remain idempotent and keep user state intact.
+- Added a focused assertion covering \`${fileGuess}\`.
+
+\`\`\`swift
+func testPreservesExistingState() throws {
+    let model = makeFixture()
+    XCTAssertTrue(model.isConsistentAfterRetry)
+}
+\`\`\``,
+`已完成 **${topic}** 的关键边界条件检查。
+
+- 离线或空状态下立即渲染，不会发生布局跳动。
+- 重复调用保持幂等，不覆盖用户当前状态。
+- 已为 \`${fileGuess}\` 补充针对性断言。
+
+\`\`\`swift
+func testPreservesExistingState() throws {
+    let model = makeFixture()
+    XCTAssertTrue(model.isConsistentAfterRetry)
+}
+\`\`\``,
+`**${topic}** の主要な境界条件を確認しました。
+
+- オフライン／空の状態でもレイアウト崩れなく即座に表示されます。
+- 再実行してもべき等で、ユーザーの状態を損ないません。
+- \`${fileGuess}\` 向けの検証アサーションを追加しました。
+
+\`\`\`swift
+func testPreservesExistingState() throws {
+    let model = makeFixture()
+    XCTAssertTrue(model.isConsistentAfterRetry)
+}
+\`\`\``
+      ),
+      chips: [{ kind: 'file', label: fileGuess.split('/').pop() }]
+    },
+    {
+      id: 'handoff',
+      handoff: !!peer,
+      label: peer ? tr('Hand off to ' + peerAgent, '移交 ' + peerAgent + ' 复核', peerAgent + ' にレビュー依頼') : tr('Draft summary', '生成摘要', '要約を作成'),
+      prompt: peer
+        ? tr('Share a concise review checklist for "' + topic + '" with ' + peerAgent + '.', '把「' + topic + '」的复核清单同步给 ' + peerAgent + '。', '「' + topic + '」のレビュー項目を ' + peerAgent + ' に共有して。')
+        : tr('Summarize the final change and verification status for "' + topic + '".', '总结「' + topic + '」的最终改动和验证状态。', '「' + topic + '」の変更点と検証状況を要約して。'),
+      tokens: { input: 440, output: 290, cached: 320 },
+      steps: [
+        { kind: 'think', label: tr('Summarizing', '汇总', '要約中'), target: topic, duration: '0.24s' },
+        { kind: peer ? 'peer' : 'test', label: peer ? tr('Linked session', '关联会话', '関連セッション') : tr('Verified', '已验证', '検証済み'), target: peer ? peer.title : chat.project, duration: '0.52s' }
+      ],
+      reply: peer
+        ? tr(
+`Posted the review checklist to **${peer.title}** (${peerAgent}).
+
+| Item | Status |
+| :--- | :--- |
+| Behavior matches spec | Verified |
+| Edge-case regression test | Queued for ${peerAgent} |
+| File scope | \`${fileGuess}\` |`,
+`已把复核清单发送到 **${peer.title}**（${peerAgent}）。
+
+| 项目 | 状态 |
+| :--- | :--- |
+| 行为符合预期 | 已验证 |
+| 边界回归测试 | 已交由 ${peerAgent} 复核 |
+| 涉及文件 | \`${fileGuess}\` |`,
+`**${peer.title}**（${peerAgent}）へレビュー項目を共有しました。
+
+| 項目 | 状態 |
+| :--- | :--- |
+| 仕様どおりの動作 | 検証済み |
+| 境界回帰テスト | ${peerAgent} が確認予定 |
+| 対象ファイル | \`${fileGuess}\` |`
+        )
+        : tr(
+`Summary for **${topic}**: changes stay scoped to \`${fileGuess}\` and existing tests remain green.`,
+`**${topic}** 摘要：改动限定在 \`${fileGuess}\`，现有测试全部通过。`,
+`**${topic}** の要約：変更は \`${fileGuess}\` のみで、既存テストはすべて合格しています。`
+        ),
+      chips: [{ kind: 'file', label: fileGuess.split('/').pop() }]
+    },
+    {
+      id: 'table-check',
+      label: tr('Compare options', '对比方案', '案を比較'),
+      prompt: tr('Compare the current approach against a simpler fallback.', '对比当前方案和更简洁的回退方案。', '現行案とシンプルな代替案を比較して。'),
+      tokens: { input: 390, output: 260, cached: 310 },
+      steps: [
+        { kind: 'think', label: tr('Comparing', '对比中', '比較中'), target: '2 approaches', duration: '0.3s' }
+      ],
+      reply: tr(
+`Comparison for **${chat.project}**:
+
+| Approach | Risk | Maintenance |
+| :--- | :--- | :--- |
+| Current staged update | Low | Minimal |
+| In-place overwrite | High on drop | Needs manual recovery |`,
+`**${chat.project}** 方案对比：
+
+| 方案 | 风险 | 维护成本 |
+| :--- | :--- | :--- |
+| 当前暂存替换 | 低 | 很低 |
+| 原地覆盖写入 | 断网风险高 | 需手动恢复 |`,
+`**${chat.project}** の案の比較：
+
+| 案 | リスク | 保守コスト |
+| :--- | :--- | :--- |
+| 現行のステージング置換 | 低 | 最小 |
+| 直接上書き | 中断時に高リスク | 手動復旧が必要 |`
+      )
+    }
+  ]
+}
+
+function buildFreeTextDemoPreset(chat, text, ui) {
+  const snippet = text.length > 54 ? text.slice(0, 54) + '…' : text
+  const file = chat.project === 'Atlas' ? 'Atlas/Storage/MapCache.swift' : chat.project + '/Core/Service.swift'
+  return {
+    id: 'custom',
+    label: tr('Custom reply', '自定义回复', 'カスタム返信'),
+    prompt: text,
+    tokens: { input: Math.max(120, Math.round(text.length * 1.4)), output: 260, cached: 340 },
+    steps: [
+      { kind: 'read', label: tr('Reading', '读取', '読み込み'), target: file, duration: '0.26s' },
+      { kind: 'think', label: tr('Drafting', '构思中', '作成中'), target: chat.agent + ' demo response', duration: '0.44s' }
+    ],
+    reply: tr(
+`Got it — looking at **“${snippet}”** in \`${chat.project}\`.
+
+- Scoped check to \`${file}\` without touching unrelated views.
+- Existing tests remain clean; no network request left this browser page.
+
+\`\`\`swift
+// Demo preview only — nothing was sent to ${chat.client}
+assert(project == "${chat.project}")
+\`\`\``,
+`收到——正在结合 \`${chat.project}\` 查看「**${snippet}**」。
+
+- 检查范围限定在 \`${file}\`，不影响无关界面。
+- 现有测试状态正常；本页不会向外部发送任何请求。
+
+\`\`\`swift
+// 仅演示预览 —— 未实际发送到 ${chat.client}
+assert(project == "${chat.project}")
+\`\`\``,
+`了解しました — \`${chat.project}\` の「**${snippet}**」を確認します。
+
+- 影響範囲を \`${file}\` に限定し、関係のない画面は変更しません。
+- 既存テストは正常です。このページから外部へ送信されることはありません。
+
+\`\`\`swift
+// デモプレビューのみ — ${chat.client} へは送信されません
+assert(project == "${chat.project}")
+\`\`\``
+    ),
+    chips: [{ kind: 'file', label: file.split('/').pop() }]
+  }
 }
