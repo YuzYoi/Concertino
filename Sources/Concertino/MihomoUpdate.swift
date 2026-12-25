@@ -16,11 +16,12 @@ extension MihomoFiles {
         return fd
     }
 
-    /// Keep only local, compiled-in hashes in the TUN trust boundary. Never
-    /// read an executable path, version or digest from a profile or receipt.
+    /// Temporary listeners and rollback copies need their own signed proof.
+    /// Verify the bytes again before installing them in a separate directory.
     func restoreExecutable(from backup: URL) throws {
-        guard Self.trusted(backup), let data = try? Data(contentsOf: backup),
-              Self.builds[Self.digest(data)] != nil else { throw ProxyFailure.binary }
+        guard let core = Self.installed(backup), let data = try? Data(contentsOf: backup),
+              core.fingerprint == Self.digest(data) else { throw ProxyFailure.binary }
+        try saveProof(core.proof, for: core.fingerprint)
         try write(data, to: binary, mode: 0o700)
     }
 
@@ -38,13 +39,16 @@ extension MihomoFiles {
         }
     }
 
-    func beginUpdate(_ candidate: MihomoFiles, replacing hash: String) throws {
+    func beginUpdate(_ candidate: MihomoFiles, replacing hash: String, target: MihomoRelease = .bundled) throws {
         try prepare()
         try candidate.prepare()
-        guard MihomoUpdate.resolve(fingerprint: hash) == .upgrade,
-              candidate.root.deletingLastPathComponent().standardizedFileURL.path == root.standardizedFileURL.path,
-              Self.fingerprint(binary) == hash, Self.fingerprint(candidate.binary) == Self.official,
-              access(candidate.binary.path, X_OK) == 0 else { throw ProxyFailure.binary }
+        guard candidate.root.deletingLastPathComponent().standardizedFileURL.path == root.standardizedFileURL.path,
+              let current = Self.installed(binary), current.fingerprint == hash,
+              target.newer(than: current.version), target.executable != hash,
+              let staged = Self.installed(candidate.binary), staged.fingerprint == target.executable,
+              staged.version == target.version, access(candidate.binary.path, X_OK) == 0
+        else { throw ProxyFailure.binary }
+        try saveProof(target.proof, for: target.executable)
         guard link(binary.path, pending.path) == 0 else { throw ProxyFailure.save }
         guard rename(candidate.binary.path, binary.path) == 0 else {
             unlink(pending.path)
@@ -52,15 +56,15 @@ extension MihomoFiles {
         }
     }
 
-    func finishUpdate() throws {
-        guard Self.fingerprint(binary) == Self.official, Self.trusted(pending),
+    func finishUpdate(target: MihomoRelease = .bundled) throws {
+        guard Self.fingerprint(binary) == target.executable, Self.trusted(pending),
               rename(pending.path, previous.path) == 0 else { throw ProxyFailure.save }
     }
 
     /// This checks all saved profiles without touching the current socket,
     /// cache, proxy lease, preferences or the user's listening ports.
-    func preflight(_ library: ProxyLibrary, extraPort: Int?) async throws {
-        guard Self.fingerprint(binary) == Self.official else { throw ProxyFailure.binary }
+    func preflight(_ library: ProxyLibrary, extraPort: Int?, target: MihomoRelease) async throws {
+        guard Self.fingerprint(binary) == target.executable else { throw ProxyFailure.binary }
         let runtime = MihomoRuntime(files: self)
         for profile in library.profiles {
             try Task.checkCancellation()

@@ -332,13 +332,13 @@ import ConcertinoCore
 
     /// A relay owns the lifetime of this worker. Restart only with TUN off.
     @discardableResult
-    func restart(update: Bool = false) -> Task<Void, Never>? {
+    func restart(update: MihomoRelease? = nil) -> Task<Void, Never>? {
         perform {
             guard self.bridge == nil else { throw ProxyFailure.tunnel }
             self.updateSystemStatus()
             guard !self.ownsSystemProxy || self.systemMatches else { throw ProxyFailure.restore }
             guard self.running, let profile = self.current else {
-                if update { throw ProxyFailure.start }
+                if update != nil { throw ProxyFailure.start }
                 return try await self.startIfNeeded(interactive: true)
             }
             let files = self.files
@@ -346,21 +346,27 @@ import ConcertinoCore
             defer { close(reservation) }
             let receipt = try SystemProxy.receipt(files)
             let library = self.library
-            guard let hash = await Task.detached(operation: { MihomoFiles.fingerprint(files.binary) }).value else {
+            guard let current = await Task.detached(operation: { MihomoFiles.installed(files.binary) }).value else {
                 throw ProxyFailure.binary
             }
             // A stale confirmation must never download or restart a same-version build.
-            if update, MihomoUpdate.resolve(fingerprint: hash) != .upgrade { throw ProxyFailure.changed }
-            let candidate = update ? MihomoFiles(root: files.root.appendingPathComponent(UUID().uuidString, isDirectory: true)) : nil
+            if let update, !update.newer(than: current.version) { throw ProxyFailure.changed }
+            let candidate = update.map { _ in
+                MihomoFiles(root: files.root.appendingPathComponent(UUID().uuidString, isDirectory: true))
+            }
             defer {
                 self.preparingUpdate = false
                 if let candidate { try? FileManager.default.removeItem(at: candidate.root) }
             }
-            if let candidate {
+            if let candidate, let update {
                 self.preparingUpdate = true
-                try await candidate.downloadOfficial()
+                let ports = [library.port, self.managedPort].compactMap { $0 }
+                try await Self.checkCoreIdle(ports)
+                try await candidate.downloadOfficial(update)
                 try await Task.detached(priority: .utility) { try candidate.seedGeoData(from: files.root) }.value
-                try await candidate.preflight(library, extraPort: self.managedPort)
+                try await candidate.preflight(library, extraPort: self.managedPort, target: update)
+                // A new request might have started while the candidate was being tested.
+                try await Self.checkCoreIdle(ports)
                 self.preparingUpdate = false
             } else {
                 _ = try await self.engine.check(profile, port: library.port, extraPort: self.managedPort)
@@ -371,12 +377,19 @@ import ConcertinoCore
                   receipt == nil || self.systemMatches else { throw ProxyFailure.changed }
             self.interruptDiagnostics()
             do {
-                try await self.engine.restart(library, update: candidate, expected: hash) {
+                try await self.engine.restart(library, update: candidate, expected: current.fingerprint,
+                                              target: update ?? .bundled) {
                     await MihomoFiles.reachable(port: $0)
                 }
             } catch { await self.publish(); throw error }
             await self.publish()
         }
+    }
+
+    private static func checkCoreIdle(_ ports: [Int]) async throws {
+        do { try await UpdateConnections.check(ports, allowReconnect: false) }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw ProxyFailure.coreInUse }
     }
 
     @discardableResult

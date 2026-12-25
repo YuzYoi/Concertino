@@ -153,10 +153,11 @@ private final class TunnelDaemon: NSObject, NSXPCListenerDelegate, TunnelControl
         reply(client != nil)
     }
 
-    func check(_ core: FileHandle, reply: @escaping (Bool) -> Void) {
-        guard client != nil, idleSlot.wait(timeout: .now()) == .success else { return reply(false) }
+    func check(_ core: FileHandle, proof: Data, reply: @escaping (Bool) -> Void) {
+        guard client != nil, proof.count <= MihomoManifest.limit,
+              idleSlot.wait(timeout: .now()) == .success else { return reply(false) }
         queue.async {
-            self.run(core, params: .init(device: "utun20", port: 17897, dnsPort: 17898), session: nil, reply: reply)
+            self.run(core, proof: proof, params: .init(device: "utun20", port: 17897, dnsPort: 17898), session: nil, reply: reply)
         }
     }
 
@@ -165,19 +166,20 @@ private final class TunnelDaemon: NSObject, NSXPCListenerDelegate, TunnelControl
         let lease: FileHandle
     }
 
-    func start(_ core: FileHandle, lease: FileHandle, device: Int, port: Int, dns: Int,
+    func start(_ core: FileHandle, proof: Data, lease: FileHandle, device: Int, port: Int, dns: Int,
                worker: Int32, reply: @escaping (Bool) -> Void) {
-        guard let client, idleSlot.wait(timeout: .now()) == .success else { return reply(false) }
+        guard let client, proof.count <= MihomoManifest.limit,
+              idleSlot.wait(timeout: .now()) == .success else { return reply(false) }
         let peer = TunnelPeer(uid: registration.uid, client: client, worker: worker)
         let params = TunnelParameters(device: "utun\(device)", port: port, dnsPort: dns)
         queue.async {
-            self.run(core, params: params, session: Session(peer: peer, lease: lease), reply: reply)
+            self.run(core, proof: proof, params: params, session: Session(peer: peer, lease: lease), reply: reply)
         }
     }
 
     /// A check tests the same verified copy and generated configuration with
     /// Mihomo -t. Only a live, owner-bound lease can start a network interface.
-    private func run(_ core: FileHandle, params: TunnelParameters, session: Session?, reply: (Bool) -> Void) {
+    private func run(_ core: FileHandle, proof: Data, params: TunnelParameters, session: Session?, reply: (Bool) -> Void) {
         idle?.cancel()
         defer { idleSlot.signal(); scheduleExit() }
         do {
@@ -189,7 +191,7 @@ private final class TunnelDaemon: NSObject, NSXPCListenerDelegate, TunnelControl
             let dir = URL(fileURLWithPath: String(cString: name), isDirectory: true)
             defer { try? FileManager.default.removeItem(at: dir) }
             let binary = dir.appendingPathComponent("core"), file = dir.appendingPathComponent("bridge.json")
-            try TunnelFiles.copyCore(core, uid: registration.uid, to: binary)
+            try TunnelFiles.copyCore(core, proof: proof, uid: registration.uid, to: binary)
             try config.write(to: file, options: .withoutOverwriting)
             let args = [binary.path, "-d", dir.path, "-f", file.path]
             let test = try CoreProcess.spawn(args + ["-t"], directory: dir, isolated: true)

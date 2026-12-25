@@ -886,10 +886,11 @@
 "Auto-switch" = "自動切換";
 "Use Automatic for app traffic in Data sources." = "請在「資料來源」中將「應用程式流量」設為「自動」。";
 "Verifying update…" = "正在驗證更新…";
-"You have the latest Mihomo version supported by this Concertino release." = "已是目前 Concertino 支援的最新核心。";
-"Mihomo v%@ is not yet supported by this Concertino release." = "Mihomo v%@ 已發佈，目前版本的 Concertino 尚未支援。";
+"Mihomo is up to date." = "Mihomo 已是最新版本。";
+"No verified update for Mihomo v%@ is available yet." = "Mihomo v%@ 暫無已驗證的更新，可繼續使用目前的核心。";
 "Start Mihomo to update to %@." = "啟動 Mihomo 後即可更新至 %@。";
-"Installed version is newer than the supported version (%@)." = "已安裝的核心高於目前支援的版本 %@。";
+"The installed core is newer than the latest verified update (%@)." = "已安裝的核心比目前可用的已驗證版本（%@）更新。";
+"Mihomo is still in use. Your connections are unchanged. Try again when the proxy is idle." = "代理伺服器仍有連線使用中，已保留目前的核心。請在連線閒置時再試。";
 "No verified Mihomo core is installed." = "未偵測到通過驗證的 Mihomo 核心。";
 "Update to %@" = "更新至 %@";
 "Update and restart" = "更新並重新啟動";
@@ -1576,3 +1577,7 @@
 "WhatsNew.ShortUsageBars.detail" = "剩餘額度很少或 App 使用時間很短時，進度條兩端仍保持圓弧。數值為零時只顯示底槽。";
 "WhatsNew.TimeGlyph.title" = "統一總覽圖示";
 "WhatsNew.TimeGlyph.detail" = "時鐘的鐘面和指針改用相同顏色。總覽中五張卡片的圖示看起來大小更接近，標題也對齊了。";
+"WhatsNew.CoreCatalog.title" = "單獨更新 Mihomo";
+"WhatsNew.CoreCatalog.detail" = "在「設定 → 網路」中檢查已驗證的核心版本。代理伺服器閒置時才會切換，連線測試失敗會還原原本的核心。";
+"WhatsNew.TrafficDetails.title" = "流量明細更易讀";
+"WhatsNew.TrafficDetails.detail" = "流量彈出視窗中的上傳與下載數字靠右對齊，總計更醒目，下方說明改用較小字級。";

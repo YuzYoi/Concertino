@@ -64,20 +64,24 @@ struct ProfileTrafficDetails: View {
                     Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
                     Text(lang.text("Today"))
                     Text(lang.text("Last 7 Days"))
-                }.foregroundStyle(.secondary)
+                }.font(.subheadline).foregroundStyle(.secondary)
                 row(lang.text("Download"), today?.download, week?.download)
                 row(lang.text("Upload"), today?.upload, week?.upload)
                 Divider().gridCellUnsizedAxes(.horizontal)
                 row(lang.text("Total transferred"), today?.bytes, week?.bytes).fontWeight(.medium)
             }
-            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
-            if [today, week].compactMap({ $0 }).contains(where: { $0.download == nil }) {
-                Text(lang.text("Some earlier records contain only the total.")).foregroundStyle(.secondary)
+            .font(.callout).monospacedDigit()
+            .frame(minWidth: 306).fixedSize()
+            VStack(alignment: .leading, spacing: 4) {
+                if [today, week].compactMap({ $0 }).contains(where: { $0.download == nil }) {
+                    Text(lang.text("Some earlier records contain only the total."))
+                }
+                Text(lang.text("Days start at local midnight. A server may count traffic again when forwarding it. 1 GiB ≈ 1.074 GB."))
             }
-            Text(lang.text("Days start at local midnight. A server may count traffic again when forwarding it. 1 GiB ≈ 1.074 GB."))
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            .font(.subheadline).foregroundStyle(.secondary)
+            .frame(width: 306, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         }
-        .font(.callout).frame(width: 306, alignment: .leading).padding(16)
+        .padding(16)
     }
 
     private func row(_ title: String, _ day: UInt64?, _ week: UInt64?) -> some View {

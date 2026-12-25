@@ -170,15 +170,17 @@ enum TunnelService {
     }
 
     static func checkCore() -> Bool {
-        guard let core = try? openFile(MihomoFiles.shared.binary, lease: false) else { return false }
-        return request(seconds: 10) { $0.check(core, reply: $1) }
+        guard let core = try? openFile(MihomoFiles.shared.binary, lease: false),
+              let installed = MihomoFiles.installed(MihomoFiles.shared.binary) else { return false }
+        return request(seconds: 10) { $0.check(core, proof: installed.proof ?? Data(), reply: $1) }
     }
 
     static func start(_ bridge: TunnelBridge, files: MihomoFiles, worker: pid_t) throws {
         guard files.root == MihomoFiles.shared.root, let index = bridge.parameters.index else { throw ProxyFailure.tunnel }
+        guard let installed = MihomoFiles.installed(files.binary) else { throw ProxyFailure.binary }
         let core = try openFile(files.binary, lease: false), lease = try openFile(bridge.lease, lease: true)
         guard request(seconds: 12, { remote, answer in
-            remote.start(core, lease: lease, device: index, port: bridge.port, dns: bridge.dnsPort,
+            remote.start(core, proof: installed.proof ?? Data(), lease: lease, device: index, port: bridge.port, dns: bridge.dnsPort,
                          worker: worker, reply: answer)
         }) else { throw ProxyFailure.tunnel }
     }
@@ -189,7 +191,9 @@ enum TunnelService {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             let valid = registration != nil && (try? stage(url)) != nil
             try? FileManager.default.removeItem(at: url)
-            guard valid else { exit(EXIT_FAILURE) }
+            guard valid, MihomoRelease.bundled.proof != nil,
+                  Bundle.main.object(forInfoDictionaryKey: "ConcertinoUpdatePublicKey") as? String == MihomoManifest.publicKey
+            else { exit(EXIT_FAILURE) }
             print("Verified the signed app and its bundled TUN helper.")
             return true
         }

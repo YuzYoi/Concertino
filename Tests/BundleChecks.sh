@@ -5,6 +5,7 @@ app=$1
 info="$app/Contents/Info.plist"
 resources="$app/Contents/Resources"
 cmp Resources/Info.plist "$info"
+cmp docs/mihomo.json "$resources/mihomo.json"
 test "$(plutil -extract ConcertinoUpdatePublicKey raw "$info" | /usr/bin/base64 -D | wc -c | tr -d ' ')" = 32
 codesign --verify --deep --strict "$app"
 "$app/Contents/MacOS/Concertino" --check-tun-package

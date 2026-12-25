@@ -886,10 +886,11 @@
 "Auto-switch" = "Auto-switch";
 "Use Automatic for app traffic in Data sources." = "Use Automatic for app traffic in Data sources.";
 "Verifying update…" = "Verifying update…";
-"You have the latest Mihomo version supported by this Concertino release." = "You have the latest Mihomo version supported by this Concertino release.";
-"Mihomo v%@ is not yet supported by this Concertino release." = "Mihomo v%@ is not yet supported by this Concertino release.";
+"Mihomo is up to date." = "Mihomo is up to date.";
+"No verified update for Mihomo v%@ is available yet." = "No verified update for Mihomo v%@ is available yet.";
 "Start Mihomo to update to %@." = "Start Mihomo to update to %@.";
-"Installed version is newer than the supported version (%@)." = "Installed version is newer than the supported version (%@).";
+"The installed core is newer than the latest verified update (%@)." = "The installed core is newer than the latest verified update (%@).";
+"Mihomo is still in use. Your connections are unchanged. Try again when the proxy is idle." = "Mihomo is still in use. Your connections are unchanged. Try again when the proxy is idle.";
 "No verified Mihomo core is installed." = "No verified Mihomo core is installed.";
 "Update to %@" = "Update to %@";
 "Update and restart" = "Update and restart";
@@ -1576,3 +1577,7 @@
 "WhatsNew.ShortUsageBars.detail" = "Even a small remaining quota or a short time in an app has a rounded marker. At zero, the track stays empty.";
 "WhatsNew.TimeGlyph.title" = "Balanced Overview icons";
 "WhatsNew.TimeGlyph.detail" = "The clock face and hands now use one color. The five card icons in Overview are sized to look consistent beside their titles.";
+"WhatsNew.CoreCatalog.title" = "Update Mihomo independently";
+"WhatsNew.CoreCatalog.detail" = "Check for verified cores in Settings → Network. Updates wait for an idle proxy and restore the previous core if the connection test fails.";
+"WhatsNew.TrafficDetails.title" = "Read traffic totals at a glance";
+"WhatsNew.TrafficDetails.detail" = "The traffic popover highlights the total, aligns the numbers and uses smaller type for notes.";

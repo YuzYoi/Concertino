@@ -17,9 +17,9 @@ APP_CHECK_FLAGS = -module-cache-path "$(CURDIR)/$(APP_CHECK_DIR)/clang" $(C_MODU
 .PHONY: app dmg test test-workflow test-app-state ci
 app: $(TUN_HELPER)
 
-$(TUN_HELPER): Scripts/ConcertinoTUN.swift Sources/Concertino/TunnelContract.swift Makefile
+$(TUN_HELPER): Scripts/ConcertinoTUN.swift Sources/Concertino/TunnelContract.swift Sources/Concertino/MihomoManifest.swift Makefile
 	mkdir -p $(APP_CHECK_DIR)
-	swiftc -O -parse-as-library -target "$$(uname -m)-apple-macosx14.0" -module-cache-path "$(CLANG_MODULE_CACHE_PATH)" Scripts/ConcertinoTUN.swift Sources/Concertino/TunnelContract.swift -o $@
+	swiftc -O -parse-as-library -target "$$(uname -m)-apple-macosx14.0" -module-cache-path "$(CLANG_MODULE_CACHE_PATH)" Scripts/ConcertinoTUN.swift Sources/Concertino/TunnelContract.swift Sources/Concertino/MihomoManifest.swift -o $@
 
 app:
 	swift build $(SWIFT_FLAGS) -c release --product Concertino
@@ -63,7 +63,7 @@ ci: test test-workflow
 	bash Tests/BundleChecks.sh "$(APP)" .build/PackageApp
 
 test-app-state: $(APP_CHECK_DIR)/ConcertinoAppChecks
-	cp -R Sources/Concertino/Marks Sources/Concertino/KaTeX Sources/Concertino/EnsembleApp Sources/Concertino/Localization/*.lproj $(APP_CHECK_DIR)/
+	cp -R docs/mihomo.json Sources/Concertino/Marks Sources/Concertino/KaTeX Sources/Concertino/EnsembleApp Sources/Concertino/Localization/*.lproj $(APP_CHECK_DIR)/
 	$(APP_CHECK_DIR)/ConcertinoAppChecks
 
 $(APP_CHECK_DIR)/libConcertinoCore.a: $(wildcard Sources/ConcertinoCore/*.swift) $(wildcard Sources/CTOML/include/* Sources/CZstd/include/*) Makefile

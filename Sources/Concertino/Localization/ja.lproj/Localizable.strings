@@ -886,10 +886,11 @@
 "Auto-switch" = "自動切替";
 "Use Automatic for app traffic in Data sources." = "「データソース」で「アプリの通信」を「自動」にしてください。";
 "Verifying update…" = "アップデートを検証中…";
-"You have the latest Mihomo version supported by this Concertino release." = "このバージョンの Concertino が対応する最新の Mihomo です。";
-"Mihomo v%@ is not yet supported by this Concertino release." = "このバージョンの Concertino は、Mihomo v%@ にまだ対応していません。";
+"Mihomo is up to date." = "Mihomo は最新です。";
+"No verified update for Mihomo v%@ is available yet." = "Mihomo v%@ の検証済みアップデートはまだありません。現在のコアを引き続き使えます。";
 "Start Mihomo to update to %@." = "Mihomo を起動すると %@ にアップデートできます。";
-"Installed version is newer than the supported version (%@)." = "インストール済みのバージョンは対応バージョン（%@）より新しいものです。";
+"The installed core is newer than the latest verified update (%@)." = "インストール済みのコアは検証済みの最新版（%@）より新しいバージョンです。";
+"Mihomo is still in use. Your connections are unchanged. Try again when the proxy is idle." = "プロキシは使用中です。接続を維持するため更新を見送りました。通信終了後にもう一度お試しください。";
 "No verified Mihomo core is installed." = "検証済みの Mihomo コアが見つかりません。";
 "Update to %@" = "%@ にアップデート";
 "Update and restart" = "アップデートして再起動";
@@ -1576,3 +1577,7 @@
 "WhatsNew.ShortUsageBars.detail" = "残りの利用枠がわずかなときや、アプリの使用時間が短いときも、バーの両端を丸く表示します。ゼロのときは背景だけを表示します。";
 "WhatsNew.TimeGlyph.title" = "概要のアイコンを調整";
 "WhatsNew.TimeGlyph.detail" = "時計の文字盤と針を同じ色にしました。概要では、5 枚のカードのアイコンが同じくらいの大きさに見えるよう調整し、見出しの位置を揃えました。";
+"WhatsNew.CoreCatalog.title" = "Mihomo を個別に更新";
+"WhatsNew.CoreCatalog.detail" = "「設定 → ネットワーク」で検証済みのコアを確認できます。通信中は切り替えず、接続テストに失敗すると元のコアに戻します。";
+"WhatsNew.TrafficDetails.title" = "通信量の内訳を見やすく";
+"WhatsNew.TrafficDetails.detail" = "ダウンロードとアップロードの数値を右揃えにし、合計を強調しました。下部の注記は小さい文字で表示します。";

@@ -133,21 +133,12 @@ struct MihomoFiles: Sendable {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    static let version = VerifiedMihomo.version
-    static let architecture = VerifiedMihomo.architecture
-    static let archiveDigest = VerifiedMihomo.archiveDigest
-    static let official = VerifiedMihomo.official
-    static let builds = VerifiedMihomo.builds
+    static let version = MihomoRelease.bundled.version
+    static let official = MihomoRelease.bundled.executable
+    static let builds = VerifiedMihomo.builds.merging([official: version]) { original, _ in original }
     static var allowed: [String] { builds.keys.sorted() }
 
-    static func fingerprint(_ url: URL) -> String? {
-        var info = stat()
-        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-              info.st_size > 0, info.st_size < 100_000_000,
-              let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
-        let hash = digest(data)
-        return builds[hash] == nil ? nil : hash
-    }
+    static func fingerprint(_ url: URL) -> String? { installed(url)?.fingerprint }
 
     static func trusted(_ url: URL) -> Bool { fingerprint(url) != nil }
 
@@ -172,12 +163,10 @@ struct MihomoFiles: Sendable {
         try await downloadOfficial(verifying: verifying)
     }
 
-    /// Both the archive and the exact executable are pinned in the app.
-    /// Release metadata can notify the user, never authorize an executable.
-    func downloadOfficial(verifying: @MainActor @Sendable () -> Void = {}) async throws {
+    func downloadOfficial(_ release: MihomoRelease = .bundled,
+                          verifying: @MainActor @Sendable () -> Void = {}) async throws {
         try prepare()
-        let file = "mihomo-darwin-\(Self.architecture)-\(Self.version).gz"
-        let url = URL(string: "https://github.com/MetaCubeX/mihomo/releases/download/\(Self.version)/\(file)")!
+        let url = release.url
         do {
             let session = Self.session(timeout: 600)
             defer { session.invalidateAndCancel() }
@@ -187,22 +176,27 @@ struct MihomoFiles: Sendable {
                   try download.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 <= 32_000_000 else { throw ProxyFailure.binary }
             try Task.checkCancellation()
             await verifying()
-            try await installArchive(Data(contentsOf: download))
+            try await installArchive(Data(contentsOf: download), release: release)
         } catch {
             try Task.checkCancellation()
             throw ProxyFailure.binary
         }
     }
 
-    func installArchive(_ data: Data) async throws {
+    func installArchive(_ data: Data, release: MihomoRelease = .bundled) async throws {
         try Task.checkCancellation()
-        guard Self.digest(data) == Self.archiveDigest else { throw ProxyFailure.binary }
+        guard release.size == nil || release.size == data.count,
+              Self.digest(data) == release.archive else { throw ProxyFailure.binary }
         let destination = root.appendingPathComponent(UUID().uuidString)
         let archive = destination.appendingPathExtension("gz")
         defer { unlink(archive.path); unlink(destination.path) }
         try write(data, to: archive)
         guard await VPSDiagnostics.run("/usr/bin/gzip", ["-d", archive.path], timeout: 30)?.0 == 0,
-              Self.fingerprint(destination) == Self.official, chmod(destination.path, 0o700) == 0,
+              let executable = try? Data(contentsOf: destination, options: .mappedIfSafe),
+              (1..<100_000_000).contains(executable.count),
+              Self.digest(executable) == release.executable else { throw ProxyFailure.binary }
+        try saveProof(release.proof, for: release.executable)
+        guard chmod(destination.path, 0o700) == 0,
               !Task.isCancelled, rename(destination.path, binary.path) == 0 else { throw ProxyFailure.binary }
     }
 

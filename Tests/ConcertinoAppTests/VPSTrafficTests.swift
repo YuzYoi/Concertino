@@ -186,6 +186,17 @@ enum VPSTrafficChecks {
 
     @MainActor private static func checkTrafficPanel(_ files: MihomoFiles) throws {
         for lang in AppLanguage.allCases {
+            func details(download: UInt64?) -> CGSize {
+                let traffic = ProxyTrafficHistory.ProfileTraffic(bytes: UInt64(1023.99 * 1_048_576), download: download)
+                let view = ProfileTrafficDetails(today: traffic, week: traffic)
+                    .environment(\.appLanguage, lang).environment(\.locale, lang.locale)
+                return NSHostingView(rootView: view).fittingSize
+            }
+            let full = details(download: UInt64(1023.45 * 1_048_576))
+            let partial = details(download: nil)
+            try expect(full.width <= 400 && partial.width == full.width &&
+                       partial.height > full.height && partial.height <= 340,
+                       "Traffic notes must wrap below complete units, including older totals-only records")
             func heading(_ bytes: UInt64, width: CGFloat) -> CGSize {
                 let view = ProfileTrafficHeading(value: trafficBytes(bytes, in: lang))
                     .environment(\.appLanguage, lang).environment(\.locale, lang.locale)

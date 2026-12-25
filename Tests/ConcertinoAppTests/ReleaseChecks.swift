@@ -102,6 +102,7 @@ func checkUpdates() async throws {
 }
 
 private func checkMihomoUpdates() throws {
+    try checkMihomoCatalog()
     let latest = ReleaseCheck.available(version: "1.20.0")
     func status(_ local: String?, _ upstream: ReleaseCheck? = .current) -> MihomoUpdate {
         .resolve(installed: local, supported: "v1.19.35", upstream: upstream)
@@ -135,6 +136,51 @@ private func checkMihomoUpdates() throws {
         try expect(status(local, .rateLimited) == .rateLimited && status(local, .failed) == .failed &&
                    status(local, .noPublicRelease) == .failed,
                    "Failed release checks must not present a successful check or an installation")
+    }
+}
+
+private func checkMihomoCatalog() throws {
+    let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: source.appendingPathComponent("docs/mihomo.json"))
+    guard let signed = MihomoRelease(data) else {
+        throw AppCheckFailure("The published Mihomo catalog must have a valid signature")
+    }
+    let seed = MihomoRelease.legacy
+    let tag = String(signed.version.dropFirst())
+    let available = ReleaseCheck.available(version: tag)
+    let catalog = MihomoCatalog.resolve(data, upstream: available, seed: seed)
+    try expect(catalog.target == signed && catalog.upstream == .current && signed.newer(than: seed.version),
+               "A signed catalog must advance an older app without changing its built-in pin")
+    let asset = "mihomo-darwin-\(VerifiedMihomo.architecture)-\(signed.version).gz"
+    try expect(signed.url.absoluteString == "https://github.com/MetaCubeX/mihomo/releases/download/\(signed.version)/\(asset)",
+               "Only the official native asset may be downloaded")
+    try expect(MihomoCatalog.resolve(nil, upstream: available, seed: seed).target == seed &&
+               MihomoCatalog.resolve(nil, upstream: available, seed: signed).target == signed,
+               "A release announcement alone must never override the signed snapshot")
+    try expect(MihomoCatalog.resolve(data, upstream: .rateLimited, seed: seed).target == signed &&
+               MihomoCatalog.resolve(data, upstream: .rateLimited, seed: seed).upstream == .current,
+               "A valid independent catalog still works when the news API has reached its limit")
+    let latest = ReleaseCheck.available(version: "999999999.0.0")
+    let news = MihomoCatalog.resolve(data, upstream: latest, seed: seed)
+    try expect(news.upstream == latest && news.target == signed &&
+               MihomoUpdate.resolve(installed: seed.version, supported: signed.version, upstream: news.upstream) == .upgrade &&
+               MihomoUpdate.resolve(installed: signed.version, supported: seed.version, upstream: .current) == .newerInstalled,
+               "Newer announcements and stale catalogs must not change the approved upgrade path")
+    let envelope = try JSONDecoder().decode(MihomoManifest.Envelope.self, from: data)
+    let release = envelope.release
+    let swapped = MihomoManifest.Release(version: signed.version, arm64: release.amd64, amd64: release.arm64)
+    let replaced = MihomoManifest.Release(version: "v999999999.0.0", arm64: release.arm64, amd64: release.amd64)
+    let invalid: [Data] = [
+        try JSONEncoder().encode(MihomoManifest.Envelope(release: swapped, signature: envelope.signature)),
+        try JSONEncoder().encode(MihomoManifest.Envelope(release: replaced, signature: envelope.signature)),
+        try JSONEncoder().encode(MihomoManifest.Envelope(release: release, signature: "")),
+        data + Data(repeating: 32, count: MihomoManifest.limit), Data(), Data(data.dropLast(20))
+    ]
+    for bytes in invalid {
+        let result = MihomoCatalog.resolve(bytes, upstream: available, seed: seed)
+        try expect(result.upstream == .failed && result.target == seed && MihomoRelease(bytes) == nil,
+                   "Reject unsigned, altered, truncated and oversized catalogs before offering any update")
     }
 }
 
