@@ -1581,3 +1581,10 @@
 "WhatsNew.CoreCatalog.detail" = "在「设置 → 网络」中检查已验证的内核版本。代理空闲时才会切换，连接测试失败会恢复原内核。";
 "WhatsNew.TrafficDetails.title" = "流量明细更易读";
 "WhatsNew.TrafficDetails.detail" = "流量弹窗中的上下行数字按列对齐，合计更醒目，底部说明改用小字号。";
+"New connections stay online through a temporary proxy. Active chats and downloads may disconnect briefly." = "新连接会通过临时代理保持在线。正在进行的对话和下载可能会短暂断开并重连。";
+"WhatsNew.CoreUpdateHandoff.title" = "更新 Mihomo 时保持代理在线";
+"WhatsNew.CoreUpdateHandoff.detail" = "切换内核时先通过已验证的临时代理接管新连接；如果仍有活跃连接未结束，可以直接确认「更新并重新连接」。";
+"WhatsNew.AntigravityModels.title" = "更新 Antigravity 模型统计";
+"WhatsNew.AntigravityModels.detail" = "按最新官方模型名称合并统计，补充 Gemini Helium 与 Claude Opus 5.5 的 API 等值估算，并补全缺少生成元数据的记录。";
+"WhatsNew.IndependentMihomo.title" = "独立更新 Mihomo 并保持在线";
+"WhatsNew.IndependentMihomo.detail" = "在「设置 → 网络」通过签名清单独立更新内核。切换时用临时代理接管新连接，存在活跃流时支持确认「更新并重新连接」，校验失败自动回滚。";

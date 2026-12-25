@@ -1151,25 +1151,68 @@ private enum LibraryChecks {
         try check(abs((estimate.dollars ?? 0) - 0.4456002) < 1e-9,
                   "long contexts double input and cache rates and multiply output by 1.5 for only that request")
         estimate.add(request("Gemini 4 Neon (High)", 1000, 2000, 3000))
-        estimate.add(request("Gemini 4 Neon (Medium)", 1000, 2000, 3000))
+        estimate.add(request("Gemini Neon (Medium)", 1000, 2000, 3000))
+        estimate.add(request("Gemini Carbon (High)", 1000, 2000, 3000))
+        estimate.add(request("Gemini Helium (Low)", 1000, 2000, 3000))
+        estimate.add(request("gemini-4-hydrogen-tiered-high", 1000, 2000, 3000))
+        estimate.add(request("Claude Opus 5.5 (High)", 2000, 3000, 5000, writes: 1000))
         estimate.add(request("Claude Sonnet 5.5 (Medium)", 2000, 3000, 5000, writes: 1000))
-        try check(estimate.pricedRequests == 5 && estimate.lines.count == 3 &&
-                  abs((estimate.dollars ?? 0) - (0.4456002 + 2 * 0.0483 + 0.0548)) < 1e-9,
-                  "group recognized efforts and count cache writes only once")
+        let neon = 0.0483, carbon = 0.0644, fast = 0.02415, opus = 0.1096, sonnet = 0.0548
+        try check(estimate.pricedRequests == 9 && estimate.lines.count == 7 &&
+                  estimate.lines.first(where: { $0.id == "Gemini Neon" })?.tokens == 12_000 &&
+                  estimate.lines.contains(where: { $0.id == "Gemini Carbon" }) &&
+                  estimate.lines.contains(where: { $0.id == "Gemini Helium" }) &&
+                  estimate.lines.contains(where: { $0.id == "Gemini Hydrogen" }) &&
+                  estimate.lines.contains(where: { $0.id == "Claude Opus 5.5" }) &&
+                  abs((estimate.dollars ?? 0) - (0.4456002 + 2 * neon + carbon + 2 * fast + opus + sonnet)) < 1e-9,
+                  "group new and legacy names under canonical model IDs and count cache writes only once")
         let total = estimate.dollars
         estimate.add(request(nil, 1, 2, 3))
         estimate.add(request("Gemini 4 Neon preview", 1, 2, 3))
+        estimate.add(request("Gemini Neon preview", 1, 2, 3))
         estimate.add(request("gpt-6.2-sol", 1, 2, 3, writes: 2))
         estimate.add(UsageEvent(date: now, tokens: 10, requestID: nil, model: "gpt-6.3-astra"))
         estimate.add(UsageEvent(date: now, tokens: 10, requestID: nil, inputTokens: 8, cachedTokens: 3,
                                 outputTokens: 2, model: "gpt-6.2-astra"))
-        try check(estimate.unpricedRequests == 5 && estimate.unpricedTokens == 38 && estimate.dollars == total,
+        try check(estimate.unpricedRequests == 6 && estimate.unpricedTokens == 44 && estimate.dollars == total,
                   "unknown prices and incomplete or inconsistent records remain unpriced")
+        try check(AntigravitySource.normalizedUsageLabel("Gemini 4 Neon (High)") == "Gemini Neon (High)" &&
+                  AntigravitySource.normalizedUsageLabel("Gemini 4 Carbon (High)") == "Gemini Carbon (High)" &&
+                  AntigravitySource.normalizedUsageLabel("Gemini 4 Hydrogen (Medium)") == "Gemini Hydrogen (Medium)" &&
+                  AntigravitySource.normalizedUsageLabel("Gemini 4 Helium (Low)") == "Gemini Helium (Low)" &&
+                  AntigravitySource.normalizedUsageLabel("Gemini 4 Neon preview") == "Gemini 4 Neon preview",
+                  "normalize legacy Gemini 4 display names while preserving effort suffixes and unknown variants")
 
         let fm = FileManager.default
         let home = fm.temporaryDirectory.appendingPathComponent("concertino-estimate-" + UUID().uuidString)
         defer { try? fm.removeItem(at: home) }
         try fm.createDirectory(at: home, withIntermediateDirectories: true)
+
+        let agDB = home.appendingPathComponent("ag-usage.db")
+        let agNow = Int(now.timeIntervalSince1970)
+        func agMeta(_ modelEnum: Int, _ req: String, input: Int) -> Data {
+            let u = integer(1, modelEnum) + integer(2, input) + integer(3, 10) + integer(5, 20) + string(11, req)
+            return field(1, integer(1, agNow - 60)) + field(8, integer(1, agNow - 30)) + field(9, u)
+        }
+        func agGen(_ modelEnum: Int, _ req: String, id: String, label: String) -> Data {
+            field(1, field(4, integer(1, modelEnum) + string(11, req)) + string(19, id) + string(21, label))
+        }
+        try database(agDB, """
+            CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB);
+            CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+            INSERT INTO gen_metadata VALUES
+              (1,\(blob(agGen(1532, "req-old", id: "gemini-4-neon", label: "Gemini 4 Neon (High)")))),
+              (2,\(blob(agGen(1532, "req-new", id: "gemini-4-neon", label: "Gemini Neon (High)")))),
+              (3,\(blob(agGen(1533, "req-a", id: "gemini-4-neon", label: "Gemini Neon (Medium)")))),
+              (4,\(blob(agGen(1533, "req-b", id: "gemini-4-carbon", label: "Gemini Carbon (High)"))));
+            INSERT INTO steps VALUES
+              (1,\(blob(agMeta(1532, "req-old", input: 100)))),
+              (2,\(blob(agMeta(1532, "req-missing-gen", input: 200)))),
+              (3,\(blob(agMeta(1533, "req-ambiguous", input: 300))));
+            """)
+        let agMeter = try AntigravitySource.usage(in: ReadDatabase(agDB), includingModels: true)
+        try check(agMeter.events.map(\.model) == ["Gemini Neon (High)", "Gemini Neon (High)", nil],
+                  "normalize legacy labels, recover missing gen_metadata via unambiguous same-DB model enum, and skip ambiguous enums")
         let source = home.appendingPathComponent("rollout.jsonl")
         let session = Session(agent: .codex, uuid: UUID().uuidString, title: "Estimate", roots: [], updated: now,
                               archived: false, isChild: false, isSideChat: false, projectID: nil, sourceFile: source)

@@ -1581,3 +1581,10 @@
 "WhatsNew.CoreCatalog.detail" = "「設定 → ネットワーク」で検証済みのコアを確認できます。通信中は切り替えず、接続テストに失敗すると元のコアに戻します。";
 "WhatsNew.TrafficDetails.title" = "通信量の内訳を見やすく";
 "WhatsNew.TrafficDetails.detail" = "ダウンロードとアップロードの数値を右揃えにし、合計を強調しました。下部の注記は小さい文字で表示します。";
+"New connections stay online through a temporary proxy. Active chats and downloads may disconnect briefly." = "新しい接続は一時プロキシでオンラインのまま維持されます。進行中の会話やダウンロードは一時的に再接続される場合があります。";
+"WhatsNew.CoreUpdateHandoff.title" = "Mihomo 更新中もプロキシを維持";
+"WhatsNew.CoreUpdateHandoff.detail" = "コア切り替え時に検証済みの一時プロキシへ新しい接続を引き継ぎます。既存の通信が残っている場合は「更新して再接続」を選べます。";
+"WhatsNew.AntigravityModels.title" = "Antigravity モデル統計を更新";
+"WhatsNew.AntigravityModels.detail" = "最新の公式モデル名で集計し、Gemini Helium と Claude Opus 5.5 の API 換算額を追加しました。生成メタデータが欠けた記録も補完します。";
+"WhatsNew.IndependentMihomo.title" = "Mihomo を独立更新して接続を維持";
+"WhatsNew.IndependentMihomo.detail" = "「設定 → ネットワーク」で署名付きリストからコアを個別に更新できます。切り替え時は検証済みの一時プロキシへ新しい接続を引き継ぎ、通信が残る場合は「更新して再接続」を選べます。検証に失敗すると元のコアに戻します。";

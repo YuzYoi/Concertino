@@ -49,6 +49,7 @@ import ConcertinoCore
     private(set) var damaged = false
     private(set) var busy = false
     private(set) var preparingUpdate = false
+    private(set) var pendingCoreUpdate: MihomoRelease?
     enum CorePhase: String { case downloading = "Downloading Mihomo…", verifying = "Verifying Mihomo…" }
     private(set) var corePhase: CorePhase?
     // The proxy operation inherits the launching task's policy. A control
@@ -64,7 +65,7 @@ import ConcertinoCore
     var current: ProxyProfile? { library.current }
     var locked: Bool { busy || damaged || quitting || advisor.committing || (testing && !running) }
     var active: Bool { running || busy || testing || bridge != nil || ownsSystemProxy }
-    var needsShutdown: Bool { active || refreshingUsage != nil }
+    var needsShutdown: Bool { active || refreshingUsage != nil || !drainingRelays.isEmpty }
     var tunEnabled: Bool { bridge != nil }
     var comparisonSite: RouteTarget { advisor.target }
     var canSelectComparisonSite: Bool { !locked && !advisor.busy && !advisor.automaticRequested }
@@ -79,6 +80,7 @@ import ConcertinoCore
     private let engine: MihomoRuntime
     private let advisor: RouteAdvisor
     private let access: Access
+    private let coreUpdate: CoreUpdateHandoff
 
     struct Access: Sendable {
         var enable: @Sendable (MihomoFiles, Int) throws -> Void = { try SystemProxy.enable($0, port: $1) }
@@ -101,13 +103,16 @@ import ConcertinoCore
     @ObservationIgnored private var latency: Task<Void, Never>?
     @ObservationIgnored private var testID = UUID()
     @ObservationIgnored private var retry: [UUID: Date] = [:]
+    @ObservationIgnored private var drainingRelays: [UUID: (runtime: MihomoRuntime, root: URL, task: Task<Void, Never>)] = [:]
     private var quitting = false
     private var managedPort: Int?
     var listeningCompatibilityPort: Int? { running ? managedPort : nil }
 
     init(files: MihomoFiles = .shared, script: URL, advisor: RouteAdvisor,
-         access: Access = Access(), changed: @escaping (Bool) -> Void) {
+         access: Access = Access(), coreUpdate: CoreUpdateHandoff = CoreUpdateHandoff(),
+         changed: @escaping (Bool) -> Void) {
         self.access = access
+        self.coreUpdate = coreUpdate
         self.files = files
         trafficMonitor = ProxyTrafficMonitor(files: files)
         engine = MihomoRuntime(files: files)
@@ -179,7 +184,12 @@ import ConcertinoCore
         }.value
     }
 
-    func clearFailure() { if !damaged { failure = nil } }
+    func clearFailure() {
+        if !damaged {
+            failure = nil
+            pendingCoreUpdate = nil
+        }
+    }
 
     func clearTunnelServiceFailure() {
         if failure == .tunnelService || failure == .tunnelSetup || failure == .tunnelApproval { clearFailure() }
@@ -332,7 +342,7 @@ import ConcertinoCore
 
     /// A relay owns the lifetime of this worker. Restart only with TUN off.
     @discardableResult
-    func restart(update: MihomoRelease? = nil) -> Task<Void, Never>? {
+    func restart(update: MihomoRelease? = nil, allowReconnect: Bool = false) -> Task<Void, Never>? {
         perform {
             guard self.bridge == nil else { throw ProxyFailure.tunnel }
             self.updateSystemStatus()
@@ -350,24 +360,88 @@ import ConcertinoCore
                 throw ProxyFailure.binary
             }
             // A stale confirmation must never download or restart a same-version build.
-            if let update, !update.newer(than: current.version) { throw ProxyFailure.changed }
+            if let update, !update.newer(than: current.version) {
+                self.pendingCoreUpdate = nil
+                throw ProxyFailure.changed
+            }
             let candidate = update.map { _ in
                 MihomoFiles(root: files.root.appendingPathComponent(UUID().uuidString, isDirectory: true))
             }
+            var relayHandedToDrain = false
             defer {
                 self.preparingUpdate = false
-                if let candidate { try? FileManager.default.removeItem(at: candidate.root) }
+                if !relayHandedToDrain, let candidate {
+                    try? FileManager.default.removeItem(at: candidate.root)
+                }
             }
+            let handoff = self.coreUpdate
             if let candidate, let update {
                 self.preparingUpdate = true
                 let ports = [library.port, self.managedPort].compactMap { $0 }
-                try await Self.checkCoreIdle(ports)
                 try await candidate.downloadOfficial(update)
                 try await Task.detached(priority: .utility) { try candidate.seedGeoData(from: files.root) }.value
-                try await candidate.preflight(library, extraPort: self.managedPort, target: update)
-                // A new request might have started while the candidate was being tested.
-                try await Self.checkCoreIdle(ports)
-                self.preparingUpdate = false
+                let (relayRuntime, relayPort) = try await candidate.startVerifiedRelay(
+                    library, extraPort: self.managedPort, target: update, probe: handoff.probe
+                )
+                let useRelay = receipt != nil && self.systemMatches
+                var redirected = false
+                var restored = false
+                var swapped = false
+                @MainActor func performSwap() async throws {
+                    do { try await handoff.checkIdle(ports, allowReconnect) }
+                    catch is CancellationError { throw CancellationError() }
+                    catch {
+                        self.pendingCoreUpdate = update
+                        throw ProxyFailure.coreInUse
+                    }
+                    self.preparingUpdate = false
+                    if !useRelay { self.updateSystemStatus() }
+                    guard !self.quitting, !Task.isCancelled, self.api?.isCurrent == true, await self.engine.running,
+                          self.library == library, try files.load() == library, try SystemProxy.receipt(files) == receipt,
+                          useRelay ? SystemProxy.matches(handoff.liveProxies(), port: relayPort)
+                                   : (receipt == nil || self.systemMatches) else {
+                        throw ProxyFailure.changed
+                    }
+                    self.interruptDiagnostics()
+                    swapped = true
+                    try await self.engine.restart(library, update: candidate, expected: current.fingerprint,
+                                                  target: update, probe: handoff.probe)
+                }
+                do {
+                    if useRelay, let receipt {
+                        try await handoff.withSystemProxyRelay(
+                            receipt: receipt,
+                            port: library.port,
+                            relayPort: relayPort,
+                            onRedirect: { redirected = true },
+                            onRestore: { restored = true },
+                            canReturn: { await self.engine.running && handoff.handoff().listening(library.port) },
+                            work: performSwap
+                        )
+                    } else {
+                        await relayRuntime.stop()
+                        try await performSwap()
+                    }
+                    self.pendingCoreUpdate = nil
+                } catch {
+                    if redirected {
+                        relayHandedToDrain = true
+                        self.drainRelay(relayRuntime, port: relayPort, root: candidate.root,
+                                        keepWhileReferenced: restored ? nil : receipt?.service)
+                    } else {
+                        await relayRuntime.stop()
+                    }
+                    if swapped { await self.publish() }
+                    throw error
+                }
+                if redirected {
+                    relayHandedToDrain = true
+                    self.drainRelay(relayRuntime, port: relayPort, root: candidate.root, keepWhileReferenced: nil)
+                } else {
+                    await relayRuntime.stop()
+                }
+                await self.publish()
+                return
             } else {
                 _ = try await self.engine.check(profile, port: library.port, extraPort: self.managedPort)
             }
@@ -377,19 +451,45 @@ import ConcertinoCore
                   receipt == nil || self.systemMatches else { throw ProxyFailure.changed }
             self.interruptDiagnostics()
             do {
-                try await self.engine.restart(library, update: candidate, expected: current.fingerprint,
-                                              target: update ?? .bundled) {
-                    await MihomoFiles.reachable(port: $0)
-                }
+                try await self.engine.restart(library, update: nil, expected: current.fingerprint,
+                                              target: .bundled, probe: handoff.probe)
             } catch { await self.publish(); throw error }
+            self.pendingCoreUpdate = nil
             await self.publish()
         }
     }
 
-    private static func checkCoreIdle(_ ports: [Int]) async throws {
-        do { try await UpdateConnections.check(ports, allowReconnect: false) }
-        catch is CancellationError { throw CancellationError() }
-        catch { throw ProxyFailure.coreInUse }
+    private func drainRelay(_ runtime: MihomoRuntime, port: Int, root: URL, keepWhileReferenced serviceID: String?) {
+        let id = UUID()
+        let handoff = coreUpdate
+        let task = Task { [weak self] in
+            if let serviceID {
+                while !Task.isCancelled {
+                    let local = handoff.handoff()
+                    let saved = (try? local.read(serviceID).references(port)) ?? true
+                    let live = LocalProxyHandoff.Snapshot(name: "", settings: handoff.liveProxies()).references(port)
+                    if !saved && !live { break }
+                    try? await Task.sleep(for: .seconds(3))
+                }
+            }
+            await handoff.drain(port) {
+                guard !Task.isCancelled else { return false }
+                return await runtime.running
+            }
+            await runtime.stop()
+            try? FileManager.default.removeItem(at: root)
+            await MainActor.run { _ = self?.drainingRelays.removeValue(forKey: id) }
+        }
+        drainingRelays[id] = (runtime, root, task)
+    }
+
+    private func stopDrainingRelays() async {
+        let relays = Array(drainingRelays.values)
+        drainingRelays.removeAll()
+        for relay in relays {
+            relay.task.cancel()
+            await relay.task.value
+        }
     }
 
     @discardableResult
@@ -406,6 +506,7 @@ import ConcertinoCore
     }
 
     private func disconnect() async throws {
+        pendingCoreUpdate = nil
         resumeDeadline = nil
         monitor?.cancel()
         monitor = nil
@@ -455,6 +556,7 @@ import ConcertinoCore
         _ = await usage?.result
         await latency?.value
         await operation?.value
+        await stopDrainingRelays()
         if usageOnly && !active { return true }
         do { try await disconnect(); return true }
         catch {

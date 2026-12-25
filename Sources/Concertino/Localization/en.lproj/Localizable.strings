@@ -1581,3 +1581,10 @@
 "WhatsNew.CoreCatalog.detail" = "Check for verified cores in Settings → Network. Updates wait for an idle proxy and restore the previous core if the connection test fails.";
 "WhatsNew.TrafficDetails.title" = "Read traffic totals at a glance";
 "WhatsNew.TrafficDetails.detail" = "The traffic popover highlights the total, aligns the numbers and uses smaller type for notes.";
+"New connections stay online through a temporary proxy. Active chats and downloads may disconnect briefly." = "New connections stay online through a temporary proxy. Active chats and downloads may disconnect briefly.";
+"WhatsNew.CoreUpdateHandoff.title" = "Keep the proxy online during Mihomo updates";
+"WhatsNew.CoreUpdateHandoff.detail" = "Core updates now route new connections through a temporary verified listener during the swap and offer an explicit Update and reconnect option when active streams remain.";
+"WhatsNew.AntigravityModels.title" = "Updated Antigravity model pricing";
+"WhatsNew.AntigravityModels.detail" = "API estimates and model totals now use current Antigravity model names, include Gemini Helium and Claude Opus 5.5, and recover records missing generation metadata.";
+"WhatsNew.IndependentMihomo.title" = "Update Mihomo independently";
+"WhatsNew.IndependentMihomo.detail" = "Check Concertino’s signed catalog in Settings → Network. Core updates route new traffic through a temporary verified proxy during the swap, offer Update and reconnect when streams remain, and roll back if verification fails.";

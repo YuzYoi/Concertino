@@ -317,7 +317,12 @@ struct ProxySettingsView: View {
     }
 
     private var confirmationTitle: String {
-        if let release = confirm?.release { return lang.text("Update to %@", release.version) }
+        if let release = confirm?.release {
+            if proxy.failure == .coreInUse && proxy.pendingCoreUpdate == release {
+                return lang.text("Update while the proxy is in use?")
+            }
+            return lang.text("Update to %@", release.version)
+        }
         return lang.text("Restart Mihomo?")
     }
 
@@ -347,15 +352,20 @@ struct ProxySettingsView: View {
         .confirmationDialog(Text(confirmationTitle), isPresented: Binding(
             get: { confirm != nil }, set: { if !$0 { confirm = nil } }
         ), titleVisibility: .visible, presenting: confirm) { action in
-            Button(lang.text(action.release != nil ? "Update and restart" : "Restart core")) {
+            let reconnecting = action.release != nil && proxy.failure == .coreInUse && proxy.pendingCoreUpdate == action.release
+            Button(lang.text(action.release != nil ? (reconnecting ? "Update and reconnect" : "Update and restart") : "Restart core")) {
                 guard canChangeCore, proxy.running,
-                      action.release == nil || (update == .upgrade && check?.target == action.release) else { return }
+                      action.release == nil || (update == .upgrade && check?.target == action.release) || reconnecting
+                else { return }
                 store.closeProductPage()
-                proxy.restart(update: action.release)
+                proxy.restart(update: action.release, allowReconnect: reconnecting)
             }
             Button(lang.text("Cancel"), role: .cancel) {}
         } message: { action in
-            Text(lang.text(action.release != nil
+            let reconnecting = action.release != nil && proxy.failure == .coreInUse && proxy.pendingCoreUpdate == action.release
+            Text(lang.text(reconnecting
+                ? "New connections stay online through a temporary proxy. Active chats and downloads may disconnect briefly."
+                : action.release != nil
                 ? "Concertino will test the new core before restarting. Connections may pause briefly. If verification fails, the current core will be restored."
                 : "Connections may pause briefly. Your profile, mode and node selection will stay the same."))
         }
@@ -542,6 +552,9 @@ struct ProxySettingsView: View {
             if needsCore, let failure = proxy.failure, failure == .binary || failure == .save {
                 Text(lang.text(failure.message)).font(.callout).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
+            } else if proxy.failure == .coreInUse, proxy.pendingCoreUpdate != nil, proxy.running, !proxy.tunEnabled {
+                Text(lang.text(ProxyFailure.coreInUse.message)).font(.callout).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if let releaseMessage {
                 Text(verbatim: releaseMessage).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -597,7 +610,10 @@ struct ProxySettingsView: View {
             .help(lang.text(proxy.tunEnabled ? "Turn off TUN before restarting Mihomo." :
                 proxy.running ? "Restart core" : "Start Mihomo without changing system settings."))
         }
-        if update == .upgrade && proxy.running && !proxy.tunEnabled {
+        if proxy.failure == .coreInUse, let pending = proxy.pendingCoreUpdate, proxy.running, !proxy.tunEnabled {
+            Button(lang.text("Update and reconnect")) { confirm = CoreAction(release: pending) }
+                .disabled(!canChangeCore)
+        } else if update == .upgrade && proxy.running && !proxy.tunEnabled {
             Button(lang.text("Update to %@", target.version)) { confirm = CoreAction(release: target) }
                 .disabled(!canChangeCore)
         } else {

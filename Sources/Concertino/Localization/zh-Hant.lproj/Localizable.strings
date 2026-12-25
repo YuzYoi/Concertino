@@ -1581,3 +1581,10 @@
 "WhatsNew.CoreCatalog.detail" = "在「設定 → 網路」中檢查已驗證的核心版本。代理伺服器閒置時才會切換，連線測試失敗會還原原本的核心。";
 "WhatsNew.TrafficDetails.title" = "流量明細更易讀";
 "WhatsNew.TrafficDetails.detail" = "流量彈出視窗中的上傳與下載數字靠右對齊，總計更醒目，下方說明改用較小字級。";
+"New connections stay online through a temporary proxy. Active chats and downloads may disconnect briefly." = "新連線會透過暫時代理伺服器保持上線。進行中的對話與下載可能會短暫中斷並重新連線。";
+"WhatsNew.CoreUpdateHandoff.title" = "更新 Mihomo 時保持代理上線";
+"WhatsNew.CoreUpdateHandoff.detail" = "切換核心時會先透過已驗證的暫時代理伺服器接手新連線；若仍有使用中的連線，可直接確認「更新並重新連線」。";
+"WhatsNew.AntigravityModels.title" = "更新 Antigravity 模型統計";
+"WhatsNew.AntigravityModels.detail" = "改用最新官方模型名稱合併統計，補齊 Gemini Helium 與 Claude Opus 5.5 的 API 等值估算，並補全缺少生成中繼資料的記錄。";
+"WhatsNew.IndependentMihomo.title" = "獨立更新 Mihomo 並保持上線";
+"WhatsNew.IndependentMihomo.detail" = "在「設定 → 網路」透過簽署清單獨立更新核心。切換時會用暫時代理伺服器接手新連線，仍有使用中連線時可確認「更新並重新連線」，驗證失敗會自動還原。";

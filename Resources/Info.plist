@@ -12,12 +12,26 @@
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.2.1</string>
-    <key>ConcertinoPrerelease</key><string>alpha.3</string>
-    <key>CFBundleVersion</key><string>101</string>
-    <key>ConcertinoPublicUpdates</key><false/>
+    <key>CFBundleVersion</key><string>103</string>
+    <key>ConcertinoPublicUpdates</key><true/>
     <key>ConcertinoUpdatePublicKey</key><string>pfHbBJwmAuphn1gy7TN21GX430JnrGEYCyyCVsubGRU=</string>
     <key>ConcertinoReleaseNotes</key>
     <dict>
+        <key>0.2.1</key>
+        <array>
+            <string>WhatsNew.IndependentMihomo</string>
+            <string>WhatsNew.UpdateConnections</string>
+            <string>WhatsNew.AntigravityModels</string>
+            <string>WhatsNew.LocalTraffic</string>
+            <string>WhatsNew.ProjectNote</string>
+            <string>WhatsNew.ShortUsageBars</string>
+            <string>WhatsNew.TimeGlyph</string>
+        </array>
+        <key>0.2.1-alpha.4</key>
+        <array>
+            <string>WhatsNew.CoreUpdateHandoff</string>
+            <string>WhatsNew.AntigravityModels</string>
+        </array>
         <key>0.2.1-alpha.3</key>
         <array>
             <string>WhatsNew.CoreCatalog</string>

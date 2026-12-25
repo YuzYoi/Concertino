@@ -7,7 +7,7 @@ import ConcertinoCore
 
 /// Direct HTTP and SOCKS probes check the listener. A separate request with
 /// no proxy override checks which endpoint a new macOS client actually uses.
-private final class SystemRouteProbe: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+final class SystemRouteProbe: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var port: Int?
 

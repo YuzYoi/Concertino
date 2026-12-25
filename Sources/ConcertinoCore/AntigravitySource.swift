@@ -410,15 +410,18 @@ enum AntigravitySource {
         let requestID: Data
         let id: String
         let label: String
+        let modelEnum: Int?
 
         init?(_ data: Data) {
             guard let generation = WireMessage(data).message(1),
-                  let request = generation.message(4)?.message(11)?.data, !request.isEmpty, request.count <= 512,
+                  let usage = generation.message(4),
+                  let request = usage.message(11)?.data, !request.isEmpty, request.count <= 512,
                   let model = generation.text(19), !model.isEmpty else { return nil }
             let name = generation.text(21)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             requestID = request
             id = model
             label = name.isEmpty ? model : name
+            modelEnum = usage.integer(1)
         }
 
         func matches(_ variant: String) -> Bool {
@@ -458,21 +461,48 @@ enum AntigravitySource {
         }
     }
 
-    private static func modelLabels(in db: ReadDatabase) -> [String: String] {
-        var labels: [String: String] = [:]
+    static func normalizedUsageLabel(_ label: String) -> String {
+        for (legacy, current) in [
+            ("Gemini 4 Neon", "Gemini Neon"),
+            ("Gemini 4 Carbon", "Gemini Carbon"),
+            ("Gemini 4 Hydrogen", "Gemini Hydrogen"),
+            ("Gemini 4 Helium", "Gemini Helium")
+        ] {
+            if label == legacy { return current }
+            if label.hasPrefix(legacy + " (") {
+                return current + label.dropFirst(legacy.count)
+            }
+        }
+        return label
+    }
+
+    private static func modelLabels(in db: ReadDatabase) -> (byRequest: [String: String], byEnum: [Int: String]) {
+        var byRequest: [String: String] = [:]
+        var byEnum: [Int: String] = [:]
+        var ambiguousEnums: Set<Int> = []
         // Some older stores have no generation table. Read each bounded record
-        // once, and retain only a label keyed by the exact native request ID.
+        // once, and retain only a label keyed by the exact native request ID
+        // (plus an unambiguous same-database model-enum fallback).
         try? db.rows("SELECT data FROM gen_metadata WHERE length(data) BETWEEN 1 AND 33554432 ORDER BY idx DESC") { row in
             guard let model = GenerationModel(row.bytes(0)),
-                  let key = String(data: model.requestID, encoding: .utf8), labels[key] == nil else { return }
-            labels[key] = model.label
+                  let key = String(data: model.requestID, encoding: .utf8) else { return }
+            let normalized = normalizedUsageLabel(model.label)
+            if byRequest[key] == nil { byRequest[key] = normalized }
+            if let code = model.modelEnum, !ambiguousEnums.contains(code) {
+                if let existing = byEnum[code], existing != normalized {
+                    byEnum.removeValue(forKey: code)
+                    ambiguousEnums.insert(code)
+                } else {
+                    byEnum[code] = normalized
+                }
+            }
         }
-        return labels
+        return (byRequest, byEnum)
     }
 
     static func usage(in db: ReadDatabase, includingModels: Bool = false) throws -> Metering {
         var meter = Metering()
-        let models = includingModels ? modelLabels(in: db) : [:]
+        let models = includingModels ? modelLabels(in: db) : (byRequest: [:], byEnum: [:])
         // CortexStepMetadata.model_usage is the same request also stored in gen_metadata.
         // Read once. Output already includes the thinking and response subtotals.
         try db.rows("SELECT metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx") { row in
@@ -492,10 +522,12 @@ enum AntigravitySource {
             }
             let modelRequest = usage.nonemptyText(11)
             let key = modelRequest ?? usage.nonemptyText(12) ?? usage.nonemptyText(7)
+            let resolvedModel = modelRequest.flatMap { models.byRequest[$0] }
+                ?? usage.integer(1).flatMap { models.byEnum[$0] }
             meter.events.append(UsageEvent(
                 date: date, tokens: tokens, requestID: key,
                 inputTokens: rawInput + cacheWrite, cachedTokens: cacheRead, outputTokens: output,
-                cacheWriteTokens: cacheWrite, model: modelRequest.flatMap { models[$0] }
+                cacheWriteTokens: cacheWrite, model: resolvedModel
             ))
         }
         return meter
