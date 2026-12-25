@@ -700,15 +700,15 @@
 
 #desktop .en-page .en-wires path.flow {
   stroke: var(--accent);
-  stroke-width: 1.35;
-  stroke-dasharray: 4 4;
+  stroke-width: 1.15;
+  stroke-dasharray: 3 4;
   animation: en-progress 1.15s linear infinite;
 }
 
 #desktop .en-page .en-wires path.collecting {
   stroke: var(--accent);
-  stroke-width: 1.25;
-  stroke-dasharray: 4 4;
+  stroke-width: 1.15;
+  stroke-dasharray: 3 4;
   animation: en-progress 1.0s linear infinite;
 }
 
@@ -737,9 +737,9 @@
 .en-page .en-anchor {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
   background: var(--en-card-bg);
   border: var(--pixel) solid var(--edge);
   transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
@@ -790,13 +790,15 @@
   position: relative;
   display: grid;
   gap: 4px;
-  padding: 9px 12px 10px;
+  align-content: center;
+  min-height: 58px;
+  padding: 8px 11px 9px;
   text-align: left;
   min-width: 0;
   overflow: hidden;
   border-radius: 12px;
   background: var(--en-card-bg);
-  box-shadow: inset 0 0 0 var(--pixel) var(--edge);
+  box-shadow: inset 0 0 0 var(--pixel) color-mix(in srgb, var(--ui-ink) 13%, transparent);
   transition: box-shadow 0.18s ease, background-color 0.16s ease;
 }
 
@@ -805,12 +807,11 @@
 }
 
 .en-page .en-card.running {
-  box-shadow: inset 0 0 0 1.25px color-mix(in srgb, var(--accent) 72%, transparent),
-              0 2px 10px -2px color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 68%, transparent);
 }
 
 .en-page .en-card.past {
-  box-shadow: inset 0 0 0 var(--pixel) color-mix(in srgb, var(--ui-dim) 45%, var(--edge));
+  box-shadow: inset 0 0 0 var(--pixel) color-mix(in srgb, var(--ui-ink) 13%, transparent);
 }
 
 .en-page .en-card[aria-expanded=true] {
@@ -935,65 +936,33 @@
 }
 
 .en-page .en-info-task {
-  color: var(--ui-dim);
+  color: var(--ui-ink);
   margin: 0;
 }
 
-.en-page .en-log {
-  margin: 0;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--ui-ink) 5%, var(--sheet));
-  box-shadow: inset 0 0 0 var(--pixel) var(--edge-inner);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  line-height: 1.55;
-  overflow-x: auto;
-  white-space: pre;
+.en-page .en-info-status {
+  font-size: 11.5px;
+  color: var(--ui-dim);
+}
+
+.en-page .en-info-result {
+  display: grid;
+  gap: 3px;
+  padding-top: 7px;
+  border-top: var(--pixel) solid var(--ui-rule);
+}
+
+.en-page .en-info-result strong {
+  font-size: 12px;
+  font-weight: 550;
   color: var(--ui-ink);
 }
 
-.en-page .en-diff-line { display: block; padding-inline: 4px; border-radius: 3px }
-.en-page .en-diff-add {
-  background: color-mix(in srgb, var(--en-green) 16%, transparent);
-  color: color-mix(in srgb, var(--en-green) 52%, var(--ui-ink));
-}
-.en-page .en-diff-del {
-  background: color-mix(in srgb, var(--en-red) 15%, transparent);
-  color: color-mix(in srgb, var(--en-red) 62%, var(--ui-ink));
-}
-.en-page .en-diff-meta {
-  color: var(--ui-dim);
-}
-
-.en-page .en-table-wrap {
-  overflow-x: auto;
-}
-
-.en-page .en-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 11.5px;
-  line-height: 1.45;
-  font-variant-numeric: tabular-nums;
-}
-
-.en-page .en-table th,
-.en-page .en-table td {
-  padding: 5px 10px 5px 0;
-  text-align: left;
-  border-bottom: var(--pixel) solid var(--ui-rule);
-  vertical-align: top;
-}
-
-.en-page .en-table th {
-  font-weight: 550;
-  color: var(--ui-dim);
-  font-size: 11px;
-}
-
-.en-page .en-table tr:last-child td {
-  border-bottom: 0;
+.en-page .en-info-outcome {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ui-ink);
 }
 
 /* Final synthesized result card */

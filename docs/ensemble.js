@@ -64,11 +64,6 @@ function buildEnsembleScenarios(page) {
           streaming: [
             tr('Scanning Atlas/Maps/TileStore.swift…', '正在扫描 Atlas/Maps/TileStore.swift…', 'Atlas/Maps/TileStore.swift を確認中…'),
             tr('Checking manifest & atomic rename invariants…', '正在核对清单与原子替换约束…', 'マニフェストと原子置換の条件を確認中…')
-          ],
-          log: [
-            '→ read Atlas/Maps/TileStore.swift (184 lines)',
-            '→ invariant: active/ stays read-only during fetch',
-            '→ contract: swap(staging -> active) requires SHA-256 match'
           ]
         },
         {
@@ -78,18 +73,9 @@ function buildEnsembleScenarios(page) {
           result: tr('Updated TileStore.swift to resume at tile 43 and verify SHA-256 before atomic swap.', '已更新 TileStore.swift：断网后从第 43 块续传，全量 SHA-256 通过后原子切换。', 'TileStore.swift を更新し、43 枚目からの再開と検証後の置換を実装しました。'),
           duration: 2.3,
           streaming: [
-            tr('Patching TileStore.download(manifest:)…', '正在修改 TileStore.download(manifest:)…', 'TileStore.download(manifest:) を変更中…'),
-            tr('Adding Range header resume & staging rename…', '正在加入断点续传与临时目录替换…', 'Range 再開と一時フォルダ置換を追加中…'),
-            tr('Running swift test --filter TileStoreTests…', '正在运行 swift test --filter TileStoreTests…', 'TileStoreTests を実行中…')
-          ],
-          diff: [
-            '@@ Atlas/Maps/TileStore.swift @@',
-            '- try data.write(to: activeURL.appending(tile.name))',
-            '+ let staged = stagingURL.appending(tile.name)',
-            '+ try data.write(to: staged, options: .atomic)',
-            '+ guard sha256(staged) == tile.digest else { throw MapError.corruptTile }',
-            '  // Swap only after all 96 tiles verify',
-            '+ try fileManager.replaceItemAt(activeURL, withItemAt: stagingURL)'
+            tr('Updating TileStore.download(manifest:)…', '正在更新 TileStore.download(manifest:)…', 'TileStore.download(manifest:) を変更中…'),
+            tr('Adding Range resume & staging rename…', '正在加入断点续传与临时目录替换…', 'Range 再開と一時フォルダ置換を追加中…'),
+            tr('Verifying TileStoreTests…', '正在核验 TileStoreTests…', 'TileStoreTests を確認中…')
           ]
         },
         {
@@ -100,14 +86,8 @@ function buildEnsembleScenarios(page) {
           duration: 1.9,
           streaming: [
             tr('Simulating drop after tile 42/96…', '正在模拟第 42/96 块后断网…', '42/96 枚目で通信切断を再現中…'),
-            tr('Injecting truncated payload into tile 96…', '正在向第 96 块注入损坏数据…', '96 枚目に破損データを挿入中…'),
+            tr('Checking truncated payload on tile 96…', '正在核验第 96 块损坏数据回退…', '96 枚目の破損データを確認中…'),
             tr('Checking offline relaunch read path…', '正在核验离线重启读取路径…', 'オフライン再起動の読み込みを確認中…')
-          ],
-          table: [
-            [tr('Case', '场景', 'ケース'), tr('Saved map', '旧地图', '保存済み地図'), tr('Retry fetched', '重试拉取', '再取得')],
-            [tr('Drop at 44%', '44% 处中断', '44% で中断'), tr('Available', '可用', '利用可能'), tr('Tiles 43–96', '43–96 块', '43–96 枚目')],
-            [tr('Truncated #96', '96 块损坏', '96 枚目破損'), tr('Preserved', '已保留', '保持済み'), tr('Tile 96 only', '仅第 96 块', '96 枚目のみ')],
-            [tr('Airplane restart', '飞行模式重启', '機内モード起動'), tr('Opened in 120 ms', '120 ms 打开', '120 ms 表示'), '0']
           ]
         },
         {
@@ -118,11 +98,6 @@ function buildEnsembleScenarios(page) {
           duration: 1.1,
           streaming: [
             tr('Refining EN / ZH / JA status copy…', '正在润色中英日状态提示…', '日英中の案内文を調整中…')
-          ],
-          log: [
-            'EN: Offline · Your saved map is ready to use.',
-            'ZH: 当前离线 · 已保存的地图仍可使用。',
-            'JA: オフラインです · 保存済みの地図を使えます。'
           ]
         }
       ],
@@ -164,11 +139,6 @@ function buildEnsembleScenarios(page) {
           duration: 1.5,
           streaming: [
             tr('Reading ProxyRuntime.swift & MihomoUpdate.swift…', '正在阅读 ProxyRuntime.swift 与 MihomoUpdate.swift…', 'ProxyRuntime.swift と MihomoUpdate.swift を解析中…')
-          ],
-          log: [
-            '→ states: idle → verifying → relaying → draining → swapped',
-            '→ risk: SSE stream keeps relay alive past 30s drain window',
-            '→ action: surface "Update and reconnect" action cleanly'
           ]
         },
         {
@@ -180,16 +150,6 @@ function buildEnsembleScenarios(page) {
           streaming: [
             tr('Auditing TemporaryRelay.drain(timeout:)…', '正在审计 TemporaryRelay.drain(timeout:)…', 'TemporaryRelay.drain(timeout:) を監査中…'),
             tr('Verifying rollback path on checksum mismatch…', '正在核对校验失败时的回滚路径…', 'チェックサム不一致時のロールバックを確認中…')
-          ],
-          diff: [
-            '@@ Sources/Concertino/MihomoUpdate.swift @@',
-            '+ guard verifySignature(archive, catalogKey: bundledKey) else {',
-            '+   await relay.stop(keepExistingCore: true)',
-            '+   throw UpdateError.invalidSignature',
-            '+ }',
-            '- try await core.restart(force: true)',
-            '+ let active = await relay.activeConnections()',
-            '+ if active > 0 { return .needsReconnect(count: active) }'
           ]
         },
         {
@@ -201,12 +161,6 @@ function buildEnsembleScenarios(page) {
           streaming: [
             tr('Sending 12 concurrent requests through relay…', '正在通过临时代理并发发送 12 个请求…', '一時プロキシ経由で 12 件の同時通信を検証中…'),
             tr('Testing tampered archive rollback…', '正在测试篡改包回滚…', '改ざんアーカイブのロールバックを確認中…')
-          ],
-          table: [
-            [tr('Check', '检查项', '項目'), tr('Expected', '预期', '期待結果'), tr('Result', '实测', '結果')],
-            [tr('Signed catalog swap', '签名内核切换', '署名済みコア更新'), tr('0 dropped', '0 中断', '切断ゼロ'), tr('12/12 OK', '12/12 正常', '12/12 正常')],
-            [tr('Active stream open', '存在活跃连接', 'アクティブ通信あり'), tr('Prompt user', '弹出确认', '確認を表示'), tr('Shown', '已弹出', '表示済み')],
-            [tr('Bad archive digest', '包摘要不匹配', 'ダイジェスト不一致'), tr('Rollback', '回滚旧版', '旧版へ復元'), tr('40 ms', '40 ms', '40 ms')]
           ]
         },
         {
@@ -217,10 +171,6 @@ function buildEnsembleScenarios(page) {
           duration: 1.0,
           streaming: [
             tr('Polishing confirmation phrasing…', '正在打磨确认提示语…', '確認メッセージを調整中…')
-          ],
-          log: [
-            'Title: Update and reconnect',
-            'Body: New requests stay on the verified relay until streams close.'
           ]
         }
       ],
@@ -262,11 +212,6 @@ function buildEnsembleScenarios(page) {
           duration: 1.3,
           streaming: [
             tr('Auditing APIEstimate.swift & AntigravitySource.swift…', '正在核对 APIEstimate.swift 与 AntigravitySource.swift…', 'APIEstimate.swift と AntigravitySource.swift を確認中…')
-          ],
-          log: [
-            '→ gemini-4-neon   → Gemini Neon',
-            '→ gemini-helium   → Gemini Helium ($0.30 / $1.20)',
-            '→ claude-opus-5.5 → Claude Opus 5.5 ($5.00 / $25.00)'
           ]
         },
         {
@@ -278,14 +223,6 @@ function buildEnsembleScenarios(page) {
           streaming: [
             tr('Updating rate table in APIEstimate.swift…', '正在更新 APIEstimate.swift 费率表…', 'APIEstimate.swift の料金表を更新中…'),
             tr('Backfilling missing generation metadata…', '正在补全缺失的生成元数据…', '欠損メタデータを補完中…')
-          ],
-          diff: [
-            '@@ Sources/ConcertinoCore/APIEstimate.swift @@',
-            '  "Gemini Neon":     Rate(input: 2.50, output: 10.00),',
-            '  "Gemini Carbon":   Rate(input: 1.50, output: 6.00),',
-            '+ "Gemini Helium":   Rate(input: 0.30, output: 1.20),',
-            '+ "Claude Opus 5.5": Rate(input: 5.00, output: 25.00),',
-            '+ "Claude Sonnet 5.5": Rate(input: 3.00, output: 15.00)'
           ]
         },
         {
@@ -296,12 +233,6 @@ function buildEnsembleScenarios(page) {
           duration: 1.6,
           streaming: [
             tr('Checking sum(models) == totalTokens…', '正在校验 sum(models) == totalTokens…', 'sum(models) == totalTokens を検証中…')
-          ],
-          table: [
-            [tr('Model', '模型', 'モデル'), tr('Share', '占比', '構成比'), tr('Status', '状态', '状態')],
-            ['Gemini Neon', '34%', tr('Matched', '已对齐', '一致')],
-            ['Gemini Helium', '12%', tr('Rate added', '已补费率', '料金追加')],
-            ['Claude Opus 5.5', '18%', tr('Recovered', '已补全', '補完済み')]
           ]
         },
         {
@@ -312,9 +243,6 @@ function buildEnsembleScenarios(page) {
           duration: 0.9,
           streaming: [
             tr('Checking release note brevity…', '正在精简更新说明…', 'リリース文面を確認中…')
-          ],
-          log: [
-            '✓ Release note ready across EN / ZH / JA'
           ]
         }
       ],
@@ -513,10 +441,10 @@ function renderEnsemble(ui) {
     const map = {
       draft: tr('Ready', '就绪', '待機中'),
       typing: tr('Drafting prompt', '输入需求中', '依頼を入力中'),
-      analyzing: tr('Planning split', '规划分工中', '分担を作成中'),
+      analyzing: tr('Planning', '正在规划', '計画中'),
       confirm: tr('Awaiting approval', '待确认分工', '承認待ち'),
-      run: tr('In progress', '执行中', '実行中') + ' · ' + Math.min(4, state.stepIndex) + '/4',
-      summarizing: tr('Synthesizing', '汇总结果中', '集約中'),
+      run: tr('In progress', '进行中', '作業中') + ' · ' + Math.min(4, state.stepIndex) + '/4',
+      summarizing: tr('Summarizing', '正在汇总', 'まとめを作成中'),
       pause: tr('Paused', '已暂停', '一時停止'),
       done: tr('Completed', '已完成', '完了')
     }
@@ -749,7 +677,7 @@ function renderEnsemble(ui) {
     const playing = ['typing', 'analyzing', 'run', 'summarizing'].includes(state.phase) ||
       (state.phase === 'confirm' && state.autoPlay)
     const playLabel = playing ? tr('Pause', '暂停', '一時停止')
-      : state.phase === 'done' ? tr('Replay', '重播', 'もう一度')
+      : state.phase === 'done' ? tr('Try again', '重试', 'もう一度試す')
         : tr('Play demo', '播放演示', 'デモを再生')
     const playBtn = button('en-transport-btn' + (playing ? '' : ' is-primary'), () => {
       if (playing) pauseDemo()
@@ -769,7 +697,7 @@ function renderEnsemble(ui) {
     const s = scenario()
     const designer = owner('Designer')
     const folder = box('en-folder', icon('folder'), node('span', '/Projects/' + page))
-    const confirmLabel = tr('Confirm tasks before sending', '分派前确认', '割り振り前に確認')
+    const confirmLabel = tr('Confirm tasks before sending', '分派前确认', '割り当て前に確認')
     const confirmToggle = ui.toggle(confirmLabel, state.confirm, checked => {
       state.confirm = checked
       pauseDemo(true)
@@ -817,7 +745,7 @@ function renderEnsemble(ui) {
     clientSel.prepend(symbol(designer))
     clientSel.classList.add('en-client-select')
 
-    const sessionRows = [['', tr('New conversation', '新建会话', '新規会話')]]
+    const sessionRows = [['', tr('New conversation', '新建会话', '新しい会話')]]
     for (const chat of ui.chats()) {
       if (chat.agent === designer && chat.project === page) sessionRows.push([chat.id, chat.title])
     }
@@ -920,7 +848,9 @@ function renderEnsemble(ui) {
       })
       const top = box('en-field', roleLabel(step.role),
         box('en-client',
-          step.after.length ? node('span', tr('After ', '接续 ', '先行 ') + step.after.map(r => roleLabels[r]).join(' · '), 'en-after-tag') : node('span', ''),
+          step.after.length ? node('span', tr('After ' + step.after.map(r => roleLabels[r]).join(' · '),
+            '在' + step.after.map(r => roleLabels[r]).join(' · ') + '完成后开始',
+            step.after.map(r => roleLabels[r]).join(' · ') + ' の完了後に開始'), 'en-after-tag') : node('span', ''),
           picker
         )
       )
@@ -971,50 +901,31 @@ function renderEnsemble(ui) {
     }
   }
 
-  function renderRichDetails(container, step, completed, fraction) {
+  function renderTaskDetail(container, step, completed, fraction) {
     container.replaceChildren()
     const assigned = owner(step.role)
-    const head = box('en-info-head',
-      box('en-client', roleLabel(step.role),
-        node('span', '·'),
-        node('span', completed ? tr('Completed', '已完成', '完了')
-          : state.phase === 'pause' ? tr('Paused', '已暂停', '一時停止')
-            : tr('Running', '执行中', '実行中'))
-      ),
-      clientChip(assigned)
-    )
-    container.append(head)
-    container.append(node('p', completed ? step.result : step.task, 'en-info-task'))
-
-    if (step.diff) {
-      const pre = node('pre', '', 'en-log')
-      const showCount = completed ? step.diff.length : Math.max(2, Math.ceil(step.diff.length * Math.max(0.35, fraction)))
-      for (const line of step.diff.slice(0, showCount)) {
-        const cls = line.startsWith('+') ? 'en-diff-line en-diff-add'
-          : line.startsWith('-') ? 'en-diff-line en-diff-del'
-            : line.startsWith('@@') ? 'en-diff-line en-diff-meta'
-              : 'en-diff-line'
-        pre.append(node('span', line, cls))
-      }
-      container.append(pre)
-    } else if (step.table) {
-      const wrap = box('en-table-wrap')
-      const table = node('table', '', 'en-table')
-      const rowsToShow = completed ? step.table.length : Math.max(2, Math.ceil(step.table.length * Math.max(0.5, fraction)))
-      step.table.slice(0, rowsToShow).forEach((row, rIdx) => {
-        const trEl = table.insertRow()
-        row.forEach(cell => {
-          const td = node(rIdx === 0 ? 'th' : 'td', cell)
-          trEl.append(td)
-        })
-      })
-      wrap.append(table)
-      container.append(wrap)
-    } else if (step.log) {
-      const pre = node('pre', '', 'en-log')
-      const showCount = completed ? step.log.length : Math.max(1, Math.ceil(step.log.length * Math.max(0.4, fraction)))
-      pre.textContent = step.log.slice(0, showCount).join('\n')
-      container.append(pre)
+    const statusText = completed ? tr('Completed', '已完成', '完了')
+      : state.phase === 'pause' ? tr('Paused', '已暂停', '一時停止')
+        : state.phase === 'run' && step === scenario().steps[state.stepIndex]
+          ? tr('Running', '运行中', '実行中')
+          : tr('Waiting', '待开始', '待機中')
+    const elapsedText = completed ? step.duration.toFixed(1) + 's'
+      : (state.phase === 'run' && step === scenario().steps[state.stepIndex]
+        ? (fraction * step.duration).toFixed(1) + 's' : '')
+    const meta = box('en-client', roleLabel(step.role),
+      node('span', statusText, 'en-info-status'))
+    if (elapsedText) meta.append(node('span', elapsedText, 'en-card-dur'))
+    container.append(box('en-info-head', meta, clientChip(assigned)))
+    if (step.after.length) {
+      const depNames = step.after.map(r => roleLabels[r]).join(' · ')
+      container.append(node('small', tr('After ' + depNames, '在' + depNames + '完成后开始', depNames + ' の完了後に開始'), 'en-after-tag'))
+    }
+    container.append(node('p', step.task, 'en-info-task'))
+    if (completed && step.result) {
+      const outcome = box('en-info-result',
+        node('strong', tr('Result', '结果', '結果')),
+        node('p', step.result, 'en-info-outcome'))
+      container.append(outcome)
     }
   }
 
@@ -1033,27 +944,19 @@ function renderEnsemble(ui) {
     phaseText.setAttribute('role', 'status')
     const timerBadge = node('span', formatClock(state.elapsed), 'en-timer')
 
-    const tools = box('en-client')
-    if (activeRun || summarizing) {
-      tools.append(btn(tr('Pause', '暂停', '一時停止'), pauseDemo, { icon: glyphPause() }))
-    } else if (paused) {
-      tools.append(
-        btn(tr('Step', '单步', 'ステップ'), stepForward, { icon: glyphStep() }),
-        btn(tr('Resume', '继续', '再開'), resumeOrStart, { primary: true, icon: glyphPlay() }),
-        btn(tr('Cancel', '取消', 'キャンセル'), () => { stopTimers(); state.autoPlay = false; state.phase = 'draft'; draw() })
-      )
-    } else if (done) {
-      tools.append(btn(tr('Try again', '再试一次', 'もう一度'), () => startDemo(state.scenarioIndex), { icon: icon('refresh') }))
-    }
-
-    work.append(box('en-progress-head',
+    const headerRow = box('en-progress-head',
       phaseText,
       box('en-hairline-v'),
       clientChip(designer),
       timerBadge,
-      box('desk-spacer'),
-      tools
-    ))
+      box('desk-spacer')
+    )
+    // Match native EnsembleProgress.swift: show only "Stop next steps" while active;
+    // playback controls (Play/Pause/Step/Replay) live solely in the top .en-demo-bar.
+    if (activeRun || summarizing) {
+      headerRow.append(btn(tr('Stop next steps', '停止后续步骤', '以降の手順を停止'), pauseDemo))
+    }
+    work.append(headerRow)
 
     const makeEndpoint = (key, glyph, label) => {
       const el = button('en-endpoint', () => {
@@ -1065,7 +968,7 @@ function renderEnsemble(ui) {
       return el
     }
     const designerNode = makeEndpoint('brief', symbol(designer), 'Designer')
-    const resultNode = makeEndpoint('result', icon('result'), tr('Result', '汇总结果', '結果'))
+    const resultNode = makeEndpoint('result', icon('result'), tr('Result', '结果', '結果'))
     const middle = box('en-cards')
     const graph = box('en-graph', designerNode, middle, resultNode)
     const wires = svgEl('svg', { class: 'en-wires', 'aria-hidden': 'true' })
@@ -1112,7 +1015,7 @@ function renderEnsemble(ui) {
     const replayBtn = btn(tr('Replay', '重播', 'もう一度'), () => startDemo(state.scenarioIndex), { icon: icon('refresh') })
     resultSection.append(
       box('en-result-head',
-        box('en-result-title', symbol(designer), node('span', 'Designer · ' + tr('Synthesized result', '汇总结果', '統合結果'))),
+        box('en-result-title', symbol(designer), node('span', 'Designer · ' + tr('Result', '结果', '結果'))),
         resultMeta
       ),
       resultBody,
@@ -1191,17 +1094,17 @@ function renderEnsemble(ui) {
       } else if (state.detail === 'result') {
         info.hidden = false
         info.replaceChildren(
-          box('en-info-head', node('strong', tr('Result', '汇总结果', '結果')), clientChip(designer)),
+          box('en-info-head', node('strong', tr('Result', '结果', '結果')), clientChip(designer)),
           node('p', done ? s.finalText : tr('Collecting outputs from all 4 roles…', '正在汇总 4 个角色的输出…', '4 つの役割の結果を集約しています…'), 'en-info-task')
         )
       } else if (typeof state.detail === 'number' && steps[state.detail]) {
         info.hidden = false
         const i = state.detail
-        renderRichDetails(info, steps[i], i < state.stepIndex || done || summarizing, i === state.stepIndex ? state.stepFraction : 0)
+        renderTaskDetail(info, steps[i], i < state.stepIndex || done || summarizing, i === state.stepIndex ? state.stepFraction : 0)
       } else if (!done && !summarizing && steps[Math.min(steps.length - 1, state.stepIndex)]) {
         info.hidden = false
         const i = Math.min(steps.length - 1, state.stepIndex)
-        renderRichDetails(info, steps[i], i < state.stepIndex, state.stepFraction)
+        renderTaskDetail(info, steps[i], i < state.stepIndex, state.stepFraction)
       } else {
         info.hidden = true
       }
@@ -1209,10 +1112,10 @@ function renderEnsemble(ui) {
 
     function syncVisuals() {
       const completedCount = done || summarizing ? steps.length : Math.min(steps.length, state.stepIndex)
-      const label = done ? tr('Complete', '已完成', '完了')
-        : summarizing ? tr('Synthesizing', '汇总中', '集約中')
+      const label = done ? tr('Completed', '已完成', '完了')
+        : summarizing ? tr('Summarizing', '正在汇总', 'まとめを作成中')
           : paused ? tr('Paused', '已暂停', '一時停止')
-            : tr('In progress', '执行中', '実行中')
+            : tr('In progress', '进行中', '作業中')
       phaseText.textContent = label + ' · ' + completedCount + '/' + steps.length
       timerBadge.textContent = formatClock(state.elapsed)
       resultNode.classList.toggle('is-collecting', summarizing)
@@ -1237,8 +1140,8 @@ function renderEnsemble(ui) {
         }
         text.textContent = preview
         text.title = preview
-        const statusWord = completed ? tr('Complete', '已完成', '完了')
-          : isCurrent ? tr('Running', '执行中', '実行中')
+        const statusWord = completed ? tr('Completed', '已完成', '完了')
+          : isCurrent ? tr('Running', '运行中', '実行中')
             : tr('Waiting', '待开始', '待機中')
         named(cardBtn, [roleLabels[step.role], assigned, statusWord, preview].join(' · '))
       })
@@ -1324,8 +1227,8 @@ function renderEnsemble(ui) {
       ring.dataset.agent = agent
       const week = box('en-client', symbol(agent), node('span', agent), node('small', tr('Weekly', '每周', '週間')))
       const estimate = tr('About ' + capacityText[agent] + ' tokens left',
-        '预计剩余 ' + capacityText[agent] + ' token',
-        '推定残量 ' + capacityText[agent] + ' トークン')
+        '约 ' + capacityText[agent] + ' token',
+        '約' + capacityText[agent] + ' トークン')
       const meter = box('en-meter', ring, box('en-meter-text', week, node('small', estimate)))
       meter.dataset.agent = agent
       meters.append(meter)
@@ -1337,7 +1240,7 @@ function renderEnsemble(ui) {
     const locked = !['draft', 'confirm'].includes(state.phase)
     const left = box('en-preferences')
     const modes = box('en-modes')
-    for (const [key, label] of [['role', tr('By role', '按职责', '役割別')], ['quota', tr('By capacity', '按额度', '残量別')]]) {
+    for (const [key, label] of [['role', tr('By role', '按职责', '役割別')], ['quota', tr('By capacity', '按额度', '残りの利用枠')]]) {
       const mBtn = button('en-mode-btn', () => {
         if (state.mode === key) return
         if (state.autoPlay && state.phase === 'confirm') state.autoPlay = false
@@ -1372,7 +1275,7 @@ function renderEnsemble(ui) {
 
     const right = box('en-preferences en-models')
     right.append(box('en-field', node('strong', tr('Models & effort', '模型与推理强度', 'モデルと推論の強度'))))
-    right.append(node('p', tr('One conversation per client', '每个客户端使用一条会话', 'クライアントごとに会話を共有'), 'en-hint'))
+    right.append(node('p', tr('One conversation per client', '每端一条会话', '各アプリで 1 会話'), 'en-hint'))
     for (const agent of agents) {
       const modelMenu = ensembleModelMenu(ui, agent, state.models[agent], draw)
       if (locked) {
@@ -1390,11 +1293,11 @@ function renderEnsemble(ui) {
       state.showQuotaNote = !state.showQuotaNote
       renderSettings()
     }, makeIconPath('M8 7.2v3.6M8 4.8h.01M14.5 8a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0Z')),
-    tr('How capacity is estimated', '额度预估说明', '残量推定について'))
+    tr('How capacity is estimated', '如何估算剩余额度', '残りの利用枠の推定方法'))
     const makeNote = () => node('div', tr(
       'Concertino estimates tokens per percentage point from recent local usage. Worker and QC favor more estimated capacity when set to By capacity.',
       'Concertino 根据近期本机用量估算每个百分点对应的 token。设为「按额度」时，执行与质检优先分配给预计余量更多的一端。',
-      '直近のローカル使用量から 1% あたりのトークン数を推定します。「残量別」では実装と検証を推定残量の多い側へ割り当てます。'
+      '直近のローカル使用量から 1% あたりのトークン数を推定します。「残りの利用枠」では実装と検証を推定残量の多い側へ割り当てます。'
     ), 'en-quota-note')
 
     quotaCard.replaceChildren(box('en-field', box('en-client', node('strong', tr('Remaining quota', '剩余额度', '残りの利用枠')), makeInfoBtn())))
@@ -1414,7 +1317,7 @@ function renderEnsemble(ui) {
       return
     }
     historyCard.hidden = false
-    historyCard.replaceChildren(node('strong', tr('Recent runs', '近期记录', '最近の実行')))
+    historyCard.replaceChildren(node('strong', tr('Recent runs', '最近的协奏', '最近の実行')))
     for (const item of state.history) {
       const row = button('en-history-row', () => {
         selectScenario(item.scenarioIndex, false)
