@@ -1568,7 +1568,7 @@
 "WhatsNew.EnsembleResults.detail" = "Choose Codex or Antigravity for each role and see when token estimates guide assignments. Session titles show the request and summaries display formatted tables.";
 "WhatsNew.UpdateConnections.detail" = "Updates now check for active proxy connections before switching versions, so a download or conversation can finish first.";
 "WhatsNew.UpdateConnections.title" = "Protect ongoing connections";
-"WhatsNew.LocalTraffic.detail" = "Click the info button beside Today to see traffic for this profile on this Mac, today and over the last seven days.";
+"WhatsNew.LocalTraffic.detail" = "Traffic totals and units stay visible in narrow windows. Click the info button beside Today to see uploads and downloads for this profile on this Mac.";
 "WhatsNew.LocalTraffic.title" = "Check uploads and downloads";
 "WhatsNew.ProjectNote.detail" = "Hover over a project and click the note beside the menu. The session list stays open.";
 "WhatsNew.ProjectNote.title" = "Open Ensemble in one click";

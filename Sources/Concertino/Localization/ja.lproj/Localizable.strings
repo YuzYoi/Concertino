@@ -1568,7 +1568,7 @@
 "WhatsNew.EnsembleResults.detail" = "役割ごとに Codex か Antigravity を選べます。残量の推定が分担に反映されるタイミングを表示し、会話名には依頼内容を、まとめには表を表示します。";
 "WhatsNew.UpdateConnections.detail" = "更新前にシステムプロキシの接続状況を確認し、進行中のダウンロードや会話が終わるのを待ちます。";
 "WhatsNew.UpdateConnections.title" = "更新時に既存の接続を保護";
-"WhatsNew.LocalTraffic.detail" = "ネットワークで「今日」の横にある情報ボタンを押すと、このMacで選択中のプロファイルの今日と過去7日間の送受信量と合計を確認できます。";
+"WhatsNew.LocalTraffic.detail" = "ウインドウが狭くても通信量の数値と単位がすべて表示されます。「ネットワーク」で「今日」の横の情報ボタンを押すと、このMacで選択中のプロファイルの送受信量を確認できます。";
 "WhatsNew.LocalTraffic.title" = "送受信の内訳を確認";
 "WhatsNew.ProjectNote.detail" = "プロジェクトにポインタを置き、右側の音符をクリックすると、セッション一覧を閉じずにアンサンブルへ戻れます。";
 "WhatsNew.ProjectNote.title" = "ワンクリックでアンサンブルへ";

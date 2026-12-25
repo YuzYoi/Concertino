@@ -185,6 +185,19 @@ enum VPSTrafficChecks {
     }
 
     @MainActor private static func checkTrafficPanel(_ files: MihomoFiles) throws {
+        for lang in AppLanguage.allCases {
+            func heading(_ bytes: UInt64, width: CGFloat) -> CGSize {
+                let view = ProfileTrafficHeading(value: trafficBytes(bytes, in: lang))
+                    .environment(\.appLanguage, lang).environment(\.locale, lang.locale)
+                return NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: 100))
+            }
+            let regular = heading(0, width: 156)
+            let example = heading(UInt64(450.46 * 1_048_576), width: 156)
+            let narrow = heading(UInt64(1023.99 * 1_048_576), width: 122)
+            try expect(example.width <= 156 && example.height == regular.height &&
+                       narrow.width <= 122 && narrow.height > regular.height,
+                       "Keep the full MiB reading inline when possible and move Today above it at narrow widths")
+        }
         let now = Date()
         let sample = ProxyTrafficHistory.Sample(start: now.addingTimeInterval(-1), date: now, download: 200, upload: 80)
         let file = ProxyTrafficFile(files: files)

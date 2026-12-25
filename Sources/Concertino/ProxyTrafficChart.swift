@@ -89,6 +89,47 @@ struct ProfileTrafficDetails: View {
     }
 }
 
+struct ProfileTrafficHeading: View {
+    @Environment(\.appLanguage) private var lang
+    let value: String
+
+    var body: some View {
+        // Keep the unit attached to the reading. A truncated Text can report
+        // that it fits, so compare the intrinsic widths of complete labels.
+        ViewThatFits(in: .horizontal) {
+            inline(24)
+            inline(20)
+            inline(18)
+            inline(16)
+            VStack(alignment: .leading, spacing: 2) {
+                caption
+                amount(18)
+            }
+        }
+        .frame(minHeight: 29, alignment: .bottomLeading)
+        .contentShape(Rectangle())
+    }
+
+    private func inline(_ size: CGFloat) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            amount(size)
+            caption
+        }
+    }
+
+    private func amount(_ size: CGFloat) -> some View {
+        Text(verbatim: value).font(AppTypography.total(size)).monospacedDigit().fixedSize()
+    }
+
+    private var caption: some View {
+        HStack(spacing: 3) {
+            Text(lang.text("Today"))
+            Image(systemName: "info.circle")
+        }
+        .font(.subheadline).foregroundStyle(.secondary).fixedSize()
+    }
+}
+
 struct ProfileTrafficTile: View {
     @Environment(\.appLanguage) private var lang
     let monitor: ProxyTrafficMonitor
@@ -108,16 +149,7 @@ struct ProfileTrafficTile: View {
         let hint = lang.text("Uploads and downloads recorded on this Mac for this profile. Your provider reports the balance separately.")
         VStack(alignment: .leading, spacing: 6) {
             Button { showingDetails.toggle() } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(verbatim: todayText ?? "—").font(AppTypography.total(24)).monospacedDigit()
-                        .lineLimit(1).minimumScaleFactor(0.57)
-                    HStack(spacing: 3) {
-                        Text(lang.text("Today"))
-                        Image(systemName: "info.circle")
-                    }
-                    .font(.subheadline).foregroundStyle(.secondary).fixedSize()
-                }
-                .contentShape(Rectangle())
+                ProfileTrafficHeading(value: todayText ?? "—")
             }
             .buttonStyle(.plain)
             .accessibilityLabel(lang.text("Profile traffic on this Mac"))
@@ -138,10 +170,13 @@ struct ProfileTrafficTile: View {
             }
             .accessibilityHidden(true)
             HStack(alignment: .lastTextBaseline, spacing: 4) {
-                Text(lang.text("Last 7 Days"))
-                Text(verbatim: total ?? "—").monospacedDigit()
+                ViewThatFits(in: .horizontal) {
+                    Text(lang.text("Last 7 Days")).fixedSize()
+                    Text(lang.text("7 days")).fixedSize()
+                }
+                Text(verbatim: total ?? "—").monospacedDigit().fixedSize()
             }
-            .font(.subheadline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
+            .font(.subheadline).foregroundStyle(.secondary)
             .accessibilityElement(children: .ignore).accessibilityLabel(lang.text("Last 7 Days"))
             .accessibilityValue(total ?? lang.text("No readings"))
         }

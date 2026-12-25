@@ -1568,7 +1568,7 @@
 "WhatsNew.EnsembleResults.detail" = "每個角色可直接選擇 Codex 或 Antigravity，也能查看何時按額度分工。協奏對話以需求命名，彙整結果中的表格會分欄顯示。";
 "WhatsNew.UpdateConnections.detail" = "更新前會檢查系統代理伺服器上仍在使用的連線，讓下載和對話有時間完成。";
 "WhatsNew.UpdateConnections.title" = "更新時保護現有連線";
-"WhatsNew.LocalTraffic.detail" = "按一下網路頁面「今天」旁的資訊按鈕，查看這台 Mac 使用目前設定檔時，今天與最近七天的上傳、下載與合計。";
+"WhatsNew.LocalTraffic.detail" = "窄視窗也能完整顯示流量數值和單位。按一下網路頁面「今天」旁的資訊按鈕，查看這台 Mac 使用目前設定檔時的上傳與下載明細。";
 "WhatsNew.LocalTraffic.title" = "查看上傳與下載明細";
 "WhatsNew.ProjectNote.detail" = "移到專案列後，按右側音符即可開啟協奏，對話列表會保留原本的展開狀態。";
 "WhatsNew.ProjectNote.title" = "一鍵回到協奏";
