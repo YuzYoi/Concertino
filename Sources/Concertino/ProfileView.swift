@@ -1,32 +1,6 @@
 import SwiftUI
 import ConcertinoCore
 
-/// Key for the three categories. The bar below shows the actual proportions.
-struct TokenBreakdownGlyph: View {
-    let cached: Color
-    let input: Color
-    let output: Color
-
-    var body: some View {
-        Canvas { context, size in
-            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let stroke = StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round)
-            let radius = min(center.x, center.y) - stroke.lineWidth / 2
-            // Each sector owns one spoke so the dividers stay a single stroke wide.
-            for (start, end, color) in [(90, 270, cached), (-90, 0, input), (0, 90, output)] {
-                var path = Path()
-                path.addArc(center: center, radius: radius, startAngle: .degrees(Double(start)),
-                            endAngle: .degrees(Double(end)), clockwise: false)
-                path.addLine(to: center)
-                context.stroke(path, with: .color(color), style: stroke)
-            }
-        }
-        .frame(width: 14, height: 14)
-        .frame(width: RailGlyph.side, height: RailGlyph.side)
-        .accessibilityHidden(true)
-    }
-}
-
 struct ProfileView: View {
     @Environment(\.detailLayout) private var pageLayout
     @Environment(\.colorScheme) private var scheme
@@ -101,7 +75,7 @@ struct ProfileView: View {
                         if threeColumns {
                             rankings(profile, recent: recent).frame(width: rankingWidth)
                         }
-                        tokenBreakdownCard(profile: profile)
+                        tokenBreakdownCard(profile: profile, tint: tint)
                         if !threeColumns { hourlyRhythmCard(profile: profile, tint: tint) }
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -163,16 +137,13 @@ struct ProfileView: View {
                         HStack(spacing: 6) {
                             Text(lang.text("30-day API equivalent"))
                             Spacer(minLength: 0)
-                            if entry.dollars != nil, entry.partial {
-                                Text(lang.text("Partial"))
-                            }
                             Text(verbatim: CombinedUsage.approximateUSD(entry.dollars)).monospacedDigit().foregroundStyle(.primary)
                         }
                         .font(.subheadline).foregroundStyle(.secondary)
                         .padding(.horizontal, 6).padding(.vertical, 4)
                     }
                     .buttonStyle(DetailRowStyle()).padding(.horizontal, -6).padding(.vertical, -4)
-                    .help(lang.text("API estimate by model"))
+                    .help(entry.priceHint(in: lang))
                     .popover(isPresented: $showEstimate) {
                         APIEstimateDetails(usage: store.combinedUsage, entry: entry)
                     }
@@ -386,19 +357,19 @@ struct ProfileView: View {
 
     // MARK: - Token breakdown, models and hourly activity
 
-    private func tokenBreakdownCard(profile: Profile) -> some View {
+    private func tokenBreakdownCard(profile: Profile, tint: Color) -> some View {
         let breakdown = profile.breakdown
         let models = profile.modelTokens.filter { $0.value > 0 }.sorted { $0.value > $1.value }
         let items = [
             ("Cached", breakdown.cached, AppPalette.emerald),
             ("Input", breakdown.input, AppPalette.cobalt),
-            ("Output", breakdown.output, AppPalette.amber)
+            ("Output", breakdown.output, AppPalette.outputOrange)
         ]
 
         return SectionCard {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    TokenBreakdownGlyph(cached: items[0].2, input: items[1].2, output: items[2].2)
+                    CardIcon(kind: .breakdown, color: tint)
                     Text(lang.text("Token breakdown")).font(AppTypography.sectionTitle).lineLimit(1)
                     Spacer(minLength: 6)
                     if let hitRate = breakdown.cacheHitRate {

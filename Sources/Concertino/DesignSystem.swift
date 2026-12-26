@@ -203,6 +203,7 @@ enum AppPalette {
     static let cobalt  = dynamic(light: (62, 118, 224), dark: (114, 164, 252))
     static let iris    = dynamic(light: (98, 102, 206), dark: (146, 150, 246))
     static let ocean   = dynamic(light: (48, 152, 172), dark: (94, 198, 216))
+    static let outputOrange = dynamic(light: (255, 149, 0), dark: (255, 166, 42))
     static let amber   = dynamic(light: (212, 132, 34), dark: (242, 174, 82))
     static let coral   = dynamic(light: (210, 74, 82),  dark: (242, 116, 122))
 }
@@ -299,7 +300,7 @@ enum OverviewCardIcon: View {
 struct CardIcon: View {
     enum Kind: CaseIterable {
         case network, vpn, connection, profiles, nodes, subagents
-        case windows, rhythm, traffic, latency
+        case windows, breakdown, rhythm, traffic, latency
 
         var symbolName: String {
             switch self {
@@ -310,6 +311,7 @@ struct CardIcon: View {
             case .profiles: "square.stack"
             case .vpn: "airplane.departure"
             case .windows: "gauge.with.needle"
+            case .breakdown: "chart.pie"
             case .rhythm: "chart.bar.xaxis"
             case .traffic: "waveform"
             case .latency: "stopwatch"
@@ -322,7 +324,7 @@ struct CardIcon: View {
 
     var body: some View {
         Image(systemName: kind.symbolName)
-            .symbolRenderingMode([.network, .windows, .rhythm].contains(kind) ? .monochrome : .hierarchical)
+            .symbolRenderingMode([.network, .windows, .breakdown, .rhythm].contains(kind) ? .monochrome : .hierarchical)
             .font(.system(size: kind == .network ? DesignTokens.railSymbolSize : DesignTokens.headerIconSize,
                           weight: kind == .network ? .light : .medium))
             .foregroundStyle(color)

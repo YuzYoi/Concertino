@@ -38,6 +38,31 @@ struct CombinedUsage: Codable, Sendable {
             if let priced = estimate?.dollars { return priced }
             return estimate != nil && !partial ? 0 : nil
         }
+
+        func priceHint(in lang: AppLanguage) -> String {
+            var parts = [String]()
+            if let estimate, estimate.unpricedTokens > 0 {
+                let unlabeled = estimate.unlabeledTokens ?? 0
+                let missingRate = estimate.unknownModelTokens - unlabeled
+                let incomplete = estimate.unpricedTokens - estimate.unknownModelTokens
+                if unlabeled > 0 {
+                    parts.append(lang.text("No model recorded for %@", lang.tokens(unlabeled, compact: true)))
+                }
+                if missingRate > 0 {
+                    parts.append(lang.text("No model rate for %@", lang.tokens(missingRate, compact: true)))
+                }
+                if incomplete > 0 {
+                    parts.append(lang.text("Incomplete breakdown for %@", lang.tokens(incomplete, compact: true)))
+                }
+            }
+            if estimateIncomplete { parts.append(lang.text("Local records are incomplete.")) }
+            return parts.isEmpty ? lang.text("API estimate by model") : parts.joined(separator: "\n")
+        }
+    }
+
+    static func priceHint(for entries: [Entry], in lang: AppLanguage) -> String {
+        let notes = entries.filter(\.partial).map { $0.id.name + " · " + $0.priceHint(in: lang) }
+        return notes.isEmpty ? lang.text("API estimate by model") : notes.joined(separator: "\n")
     }
 
     let entries: [Entry]
@@ -188,7 +213,7 @@ struct CombinedActivityCard: View {
     }
 
     private func estimateButton(_ usage: CombinedUsage, stacked: Bool = false) -> some View {
-        let coverage = usage.partial && usage.dollars != nil ? " · " + lang.text("Partial coverage") : ""
+        let hint = CombinedUsage.priceHint(for: usage.entries, in: lang)
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
                              : AnyLayout(HStackLayout(spacing: 5))
         let button = Button { showEstimate.toggle() } label: {
@@ -213,9 +238,10 @@ struct CombinedActivityCard: View {
                 button.buttonStyle(InlineActionStyle(inset: 11, minimumHeight: 30, presented: showEstimate))
             }
         }
-        .help(lang.text("API estimate by model") + coverage)
+        .help(hint)
         .accessibilityLabel(lang.text("30-day API equivalent"))
-        .accessibilityValue(CombinedUsage.approximateUSD(usage.dollars) + coverage)
+        .accessibilityValue(CombinedUsage.approximateUSD(usage.dollars))
+        .accessibilityHint(hint)
         .popover(isPresented: $showEstimate) {
             APIEstimateDetails(usage: usage)
         }
@@ -224,15 +250,11 @@ struct CombinedActivityCard: View {
 
 struct APIEstimateDetails: View {
     @Environment(\.appLanguage) private var lang
-    @EnvironmentObject private var store: AppStore
-    @ViewState private var showDetails = false
-    let edition: APIPriceCatalog.Edition?
     let entries: [CombinedUsage.Entry]
     let dollars: Double?
     let pricePeriod: ClosedRange<Date>
 
     init(usage: CombinedUsage, entry: CombinedUsage.Entry? = nil) {
-        edition = usage.priceEdition
         pricePeriod = usage.pricePeriod
         if let entry {
             entries = [entry]
@@ -250,6 +272,7 @@ struct APIEstimateDetails: View {
                     Text(lang.text("30-day API equivalent")).font(AppTypography.sectionTitle)
                     Spacer()
                     Text(verbatim: CombinedUsage.approximateUSD(dollars)).font(AppTypography.sectionTitle).monospacedDigit()
+                        .help(CombinedUsage.priceHint(for: entries, in: lang))
                 }
                 Text(verbatim: lang.usageDates(pricePeriod))
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -259,19 +282,6 @@ struct APIEstimateDetails: View {
                 ScrollView { modelRows }.frame(height: 342)
             }
             .frame(maxHeight: 342)
-            Hairline()
-            Button { showDetails.toggle() } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: showDetails ? "chevron.down" : "chevron.right")
-                        .font(.caption.weight(.medium)).frame(width: 10)
-                    Text(lang.text("Pricing details"))
-                    Spacer()
-                    if entries.contains(where: \.partial) { Text(lang.text("Partial coverage")) }
-                }
-                .font(.subheadline).foregroundStyle(.secondary).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if showDetails { priceControls }
         }
         .lineSpacing(2)
         .frame(width: 348, alignment: .leading)
@@ -289,6 +299,7 @@ struct APIEstimateDetails: View {
                         Text(verbatim: entry.id.name)
                         Spacer()
                         Text(verbatim: CombinedUsage.usd(entry.dollars)).monospacedDigit()
+                            .help(entry.priceHint(in: lang))
                     }.font(.callout.weight(.medium))
                     ForEach(entry.estimate?.lines ?? []) { line in
                         HStack(spacing: 8) {
@@ -301,78 +312,12 @@ struct APIEstimateDetails: View {
                         }
                         .font(.subheadline).monospacedDigit()
                     }
-                    if showDetails, let estimate = entry.estimate, estimate.pricedRequests + estimate.unpricedRequests > 0 {
-                        let total = estimate.pricedRequests + estimate.unpricedRequests
-                        let coverage = "\(lang.number(estimate.pricedRequests))/\(lang.number(total))"
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(lang.text("%@ requests priced", coverage))
-                            if let kept = estimate.retained {
-                                let tokens = lang.tokens(kept.tokens, compact: true)
-                                Text(lang.text("Saved usage · %@", tokens +
-                                    (kept.dollars.map { " · " + CombinedUsage.usd($0) } ?? "")))
-                                    .help(lang.text("Usage from moved or deleted conversations is kept on this Mac without message text. Restored requests count once."))
-                            }
-                            let unlabeled = estimate.unlabeledTokens ?? 0
-                            if unlabeled > 0 {
-                                Text(lang.text("No model recorded for %@", lang.tokens(unlabeled, compact: true)))
-                            }
-                            if estimate.unknownModelTokens > unlabeled {
-                                Text(lang.text("No model rate for %@", lang.tokens(estimate.unknownModelTokens - unlabeled, compact: true)))
-                            }
-                            let missing = estimate.unpricedTokens - estimate.unknownModelTokens
-                            if missing > 0 {
-                                Text(lang.text("Incomplete breakdown for %@", lang.tokens(missing, compact: true)))
-                            }
-                        }
-                        .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-                    }
-                    if showDetails && entry.estimateIncomplete {
-                        Text(lang.text("Local records are incomplete.")).font(.subheadline).foregroundStyle(.secondary)
-                    }
                     if entry.historySaveFailed == true {
                         Text(lang.text("Couldn’t save some usage locally. Keep the original conversations."))
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
             }
-        }
-    }
-
-    private var priceControls: some View {
-        let updates = store.priceUpdates
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                if let edition, edition.revision > 0 {
-                    Text(lang.text("Price list · %@", edition.published)).monospacedDigit()
-                } else {
-                    Text(lang.text("Price list unavailable"))
-                }
-                Spacer(minLength: 0)
-                Button { store.checkAPIPrices() } label: {
-                    HStack(spacing: 6) {
-                        RefreshGlyph(placement: .menu).foregroundStyle(.secondary)
-                        Text(lang.text(updates.checking ? "Checking…" : "Check prices"))
-                    }
-                }
-                .buttonStyle(InlineActionStyle(inset: 5))
-                .disabled(updates.checking)
-            }
-            .font(.subheadline)
-            .help(lang.text("Last 30 local days, including today. Input, caching and output use standard text API rates on the usage date, or base rates where history is unavailable. Your bill may differ."))
-            if let notice {
-                Text(notice).font(.caption).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private var notice: String? {
-        switch store.priceUpdates.result {
-        case .current: return lang.text("Prices are up to date.")
-        case .updated: return lang.text("Prices updated.")
-        case .unavailable: return lang.text("Couldn’t check prices. Using local rates.")
-        case .rejected: return lang.text("Price list not verified. Keeping local rates.")
-        case .saveFailed: return lang.text("Couldn’t save the new price list. Keeping local rates.")
-        case nil: return nil
         }
     }
 }

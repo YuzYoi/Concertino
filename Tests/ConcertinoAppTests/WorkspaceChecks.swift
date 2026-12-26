@@ -90,37 +90,42 @@ import SystemConfiguration
     }
 
     private static func usageIcons() throws {
-        let icons = HStack(spacing: 0) {
-            CardIcon(kind: .windows, color: .purple)
-            TokenBreakdownGlyph(cached: .green, input: .blue, output: .orange)
-        }.environment(\.displayScale, 2)
-        let renderer = ImageRenderer(content: icons)
-        renderer.scale = 2
-        guard let image = renderer.cgImage else { throw AppCheckFailure("Missing usage icons") }
-        let pixels = NSBitmapImageRep(cgImage: image)
+        let kinds: [CardIcon.Kind] = [.windows, .breakdown, .rhythm]
+        try expect(kinds.map(\.symbolName) == ["gauge.with.needle", "chart.pie", "chart.bar.xaxis"],
+                   "Keep the original open dial and pie and the hourly bar chart")
         let side = Int(RailGlyph.side * 2)
-        var ring = 0, sectors = Set<Int>()
-        for x in 0..<side {
-            for y in 0..<side {
-                guard let gauge = pixels.colorAt(x: x, y: y),
-                      let pie = pixels.colorAt(x: x + side, y: y)?.usingColorSpace(.sRGB) else {
-                    throw AppCheckFailure("Missing usage icon pixel")
+        for tint in [Color(red: 0.66, green: 0.4, blue: 1), Color(red: 0.44, green: 0.8, blue: 1)] {
+            let icons = HStack(spacing: 0) {
+                ForEach(kinds.indices, id: \.self) { CardIcon(kind: kinds[$0], color: tint) }
+                // Sample the swatch through the same display color conversion as the symbols.
+                tint.frame(width: RailGlyph.side, height: RailGlyph.side)
+            }.environment(\.displayScale, 2)
+            let renderer = ImageRenderer(content: icons)
+            renderer.scale = 2
+            guard let image = renderer.cgImage, image.width == (kinds.count + 1) * side else {
+                throw AppCheckFailure("Missing usage icons")
+            }
+            let pixels = NSBitmapImageRep(cgImage: image)
+            guard let target = pixels.colorAt(x: kinds.count * side + side / 2, y: side / 2)?.usingColorSpace(.sRGB) else {
+                throw AppCheckFailure("Missing client color swatch")
+            }
+            for index in kinds.indices {
+                var outerInk = 0
+                for x in 0..<side {
+                    for y in 0..<side {
+                        guard let c = pixels.colorAt(x: index * side + x, y: y)?.usingColorSpace(.sRGB),
+                              c.alphaComponent > 0.85 else { continue }
+                        let dx = x - side / 2, dy = y - side / 2
+                        if dx * dx + dy * dy > 100 { outerInk += 1 }
+                        try expect(abs(c.redComponent - target.redComponent) < 0.02 &&
+                                   abs(c.greenComponent - target.greenComponent) < 0.02 &&
+                                   abs(c.blueComponent - target.blueComponent) < 0.02,
+                                   "Usage icons use the selected client color throughout")
+                    }
                 }
-                let dx = x - side / 2, dy = y - side / 2
-                let distanceSquared = dx * dx + dy * dy
-                if distanceSquared > 100 && gauge.alphaComponent > 0.85 { ring += 1 }
-                if abs(dx) >= 4 && abs(dy) >= 4 && distanceSquared < 100 {
-                    try expect(pie.alphaComponent < 0.1, "Leave pie sectors clear")
-                }
-                if pie.alphaComponent > 0.9 {
-                    let channels = [pie.redComponent, pie.greenComponent, pie.blueComponent]
-                    if let peak = channels.indices.max(by: { channels[$0] < channels[$1] }) { sectors.insert(peak) }
-                }
+                try expect(outerInk > 40, "Keep the outlines opaque in the selected client color")
             }
         }
-        try expect(CardIcon.Kind.windows.symbolName == "gauge.with.needle" && ring > 40,
-                   "Keep the quota dial hollow with an opaque outline")
-        try expect(sectors.count == 3, "Draw all three categories in the pie outline")
     }
 
     private static func overviewIcons() throws {
