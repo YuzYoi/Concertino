@@ -376,7 +376,7 @@ private extension AppLanguage {
             return text("Estimate in about %@ min", number(minutes))
         }
         if includeRange, let band = value.recentRange {
-            return text("Early estimate · %@", rangeLabel(band))
+            return text("About %@", rangeLabel(band))
         }
         if value.stillNeeded == 0 { return text("Checking the next usage change") }
         if value.stillNeeded == 1 { return text("1 more reading to estimate") }

@@ -1370,7 +1370,6 @@
 "Usage varies too much to estimate" = "消耗波動較大，暫不估算";
 "Quota recovering · %@/3 readings" = "額度回升中 · 已取樣 %@/3 次";
 "Checking quota…" = "正在取得額度…";
-"Early estimate · %@" = "初估 %@";
 "%@ readings · Recent range %@" = "取樣 %@ 次 · 近期估算範圍 %@";
 "Clients report percentages. Token estimates use recent local usage per percentage point and the tightest limit." = "百分比來自用戶端。依這台 Mac 每消耗 1 個百分點的用量估算剩餘 token，取各時段中的最小值。";
 "Each reading needs matching usage and a drop of 1 point for fractional quotas or 2 for whole numbers. A rebound starts a new interval." = "有對應的本機用量時，額度讀數帶小數需下降 1 個百分點，整數需下降 2 個百分點，記為一次。回升後從新讀數開始。";
@@ -1611,5 +1610,13 @@
 "WhatsNew.CoreUpdateHandoff.detail" = "切換核心時會先透過已驗證的暫時代理伺服器接手新連線；若仍有使用中的連線，可直接確認「更新並重新連線」。";
 "WhatsNew.AntigravityModels.title" = "更新 Antigravity 模型統計";
 "WhatsNew.AntigravityModels.detail" = "改用最新官方模型名稱合併統計，補齊 Gemini Helium 與 Claude Opus 5.5 的 API 等值估算，並補全缺少生成中繼資料的記錄。";
+"WhatsNew.EnsembleCapacity.title" = "查看協奏剩餘額度";
+"WhatsNew.EnsembleCapacity.detail" = "兩次相近的用量紀錄就能提供初步的 token 範圍。按一下額度環，查看各週期的限制和取樣進度。";
+"WhatsNew.RetainedUsage.title" = "移除對話後保留用量";
+"WhatsNew.RetainedUsage.detail" = "移動或刪除對話後，這台 Mac 仍會保留用量紀錄。還原對話時，同一筆請求只計算一次。用量紀錄不含對話內容。";
+"WhatsNew.EquivalentCoverage.title" = "瞭解 API 等值費用";
+"WhatsNew.EquivalentCoverage.detail" = "按一下 30 天 API 等值金額，查看已計價的請求數，以及因缺少模型或費率而未計價的用量。";
+"WhatsNew.PriceCatalog.title" = "獨立更新 API 價格";
+"WhatsNew.PriceCatalog.detail" = "Concertino 可單獨驗證並更新已簽署的價目表。檢查失敗時，會繼續使用本機價格。";
 "WhatsNew.IndependentMihomo.title" = "獨立更新 Mihomo 並保持上線";
 "WhatsNew.IndependentMihomo.detail" = "在「設定 → 網路」透過簽署清單獨立更新核心。切換時會用暫時代理伺服器接手新連線，仍有使用中連線時可確認「更新並重新連線」，驗證失敗會自動還原。";

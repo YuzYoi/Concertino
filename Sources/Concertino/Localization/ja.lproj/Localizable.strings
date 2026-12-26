@@ -1370,7 +1370,6 @@
 "Usage varies too much to estimate" = "使用量の変動が大きく推定できません";
 "Quota recovering · %@/3 readings" = "残量が回復中 · 記録 %@/3 回";
 "Checking quota…" = "残量を取得中…";
-"Early estimate · %@" = "暫定 %@";
 "%@ readings · Recent range %@" = "記録 %@ 回 · 直近の推定範囲 %@";
 "Clients report percentages. Token estimates use recent local usage per percentage point and the tightest limit." = "残量の割合は各アプリの報告値です。この Mac での 1 ポイントあたりの使用量から残りのトークン数を推定し、各期間の最小値を表示します。";
 "Each reading needs matching usage and a drop of 1 point for fractional quotas or 2 for whole numbers. A rebound starts a new interval." = "対応する使用記録があり、残量が小数表示で 1 ポイント、整数表示で 2 ポイント減るごとに 1 回記録します。回復した区間は除外します。";
@@ -1611,5 +1610,13 @@
 "WhatsNew.CoreUpdateHandoff.detail" = "コア切り替え時に検証済みの一時プロキシへ新しい接続を引き継ぎます。既存の通信が残っている場合は「更新して再接続」を選べます。";
 "WhatsNew.AntigravityModels.title" = "Antigravity モデル統計を更新";
 "WhatsNew.AntigravityModels.detail" = "最新の公式モデル名で集計し、Gemini Helium と Claude Opus 5.5 の API 換算額を追加しました。生成メタデータが欠けた記録も補完します。";
+"WhatsNew.EnsembleCapacity.title" = "アンサンブルの残りの利用枠";
+"WhatsNew.EnsembleCapacity.detail" = "消費ペースが近い記録が 2 件集まると、残りのトークン数の目安を範囲で表示できます。リングをクリックすると、期間ごとの上限と記録件数を確認できます。";
+"WhatsNew.RetainedUsage.title" = "セッションを移動しても使用量を保持";
+"WhatsNew.RetainedUsage.detail" = "セッションを移動・削除しても、この Mac に使用量が残ります。復元後も同じリクエストは一度だけ集計します。使用量の記録に会話の本文は含まれません。";
+"WhatsNew.EquivalentCoverage.title" = "API 換算額の内訳を確認";
+"WhatsNew.EquivalentCoverage.detail" = "30 日間の API 換算額をクリックすると、計算済みのリクエスト数と、モデル名や単価が不明で計算できなかった使用量を確認できます。";
+"WhatsNew.PriceCatalog.title" = "API 料金表を個別に更新";
+"WhatsNew.PriceCatalog.detail" = "アプリを更新せずに、署名付きの料金表を検証して取り込めます。確認に失敗した場合は、この Mac に保存した料金表を使い続けます。";
 "WhatsNew.IndependentMihomo.title" = "Mihomo を独立更新して接続を維持";
 "WhatsNew.IndependentMihomo.detail" = "「設定 → ネットワーク」で署名付きリストからコアを個別に更新できます。切り替え時は検証済みの一時プロキシへ新しい接続を引き継ぎ、通信が残る場合は「更新して再接続」を選べます。検証に失敗すると元のコアに戻します。";

@@ -1370,7 +1370,6 @@
 "Usage varies too much to estimate" = "Usage varies too much to estimate";
 "Quota recovering · %@/3 readings" = "Quota recovering · %@/3 readings";
 "Checking quota…" = "Checking quota…";
-"Early estimate · %@" = "Early estimate · %@";
 "%@ readings · Recent range %@" = "%@ readings · Recent range %@";
 "Clients report percentages. Token estimates use recent local usage per percentage point and the tightest limit." = "Clients report percentages. Token estimates use recent local usage per percentage point and the tightest limit.";
 "Each reading needs matching usage and a drop of 1 point for fractional quotas or 2 for whole numbers. A rebound starts a new interval." = "Each reading needs matching usage and a drop of 1 point for fractional quotas or 2 for whole numbers. A rebound starts a new interval.";
@@ -1611,5 +1610,13 @@
 "WhatsNew.CoreUpdateHandoff.detail" = "Core updates now route new connections through a temporary verified listener during the swap and offer an explicit Update and reconnect option when active streams remain.";
 "WhatsNew.AntigravityModels.title" = "Updated Antigravity model pricing";
 "WhatsNew.AntigravityModels.detail" = "API estimates and model totals now use current Antigravity model names, include Gemini Helium and Claude Opus 5.5, and recover records missing generation metadata.";
+"WhatsNew.EnsembleCapacity.title" = "Check remaining capacity in Ensemble";
+"WhatsNew.EnsembleCapacity.detail" = "Ensemble can show an initial token range after two similar readings. Click a quota ring to see which limits apply and how many readings are ready.";
+"WhatsNew.RetainedUsage.title" = "Keep usage when sessions move";
+"WhatsNew.RetainedUsage.detail" = "This Mac keeps usage counts when a session moves or is deleted. Restoring the session counts each request once. The usage history contains no messages.";
+"WhatsNew.EquivalentCoverage.title" = "See what the estimate covers";
+"WhatsNew.EquivalentCoverage.detail" = "Open the 30-day API equivalent to check which requests were priced and how much usage still lacks a model or rate.";
+"WhatsNew.PriceCatalog.title" = "Update API prices separately";
+"WhatsNew.PriceCatalog.detail" = "Concertino can verify a signed price list without an app upgrade. It keeps using local prices if a check fails.";
 "WhatsNew.IndependentMihomo.title" = "Update Mihomo independently";
 "WhatsNew.IndependentMihomo.detail" = "Check Concertino’s signed catalog in Settings → Network. Core updates route new traffic through a temporary verified proxy during the swap, offer Update and reconnect when streams remain, and roll back if verification fails.";
