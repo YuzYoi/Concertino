@@ -571,7 +571,7 @@ final class AppStore: ObservableObject {
             for claude in (agent == .antigravity ? [false, true] : [false]) {
                 let live = workspace.enabledAgents.contains(agent) && !usesCachedQuota(for: agent)
                 let values = live ? (claude ? claudeMenuQuotas : readings(for: agent, at: now)) : []
-                let budget = calibration.budget(values, for: agent, cached: !live, at: now)
+                let budget = ensembleBudget(values, for: agent, at: now)
                 EnsembleBalance.store(budget, agent: agent, claude: claude, readings: values, defaults: defaults)
             }
         }
@@ -579,11 +579,32 @@ final class AppStore: ObservableObject {
 
     func ensembleBudgets(at now: Date = Date()) -> EnsembleStore.Budgets {
         return Dictionary(uniqueKeysWithValues: workspace.enabledAgents.map { agent in
-            let readings = agent == .antigravity && ensemble.rules.usesClaude
-                ? claudeMenuQuotas : readings(for: agent, at: now)
-            return (agent, calibration.budget(readings, for: agent,
-                                       cached: usesCachedQuota(for: agent), at: now))
+            (agent, ensembleBudget(ensembleReadings(for: agent, at: now), for: agent, at: now))
         })
+    }
+
+    private func ensembleBudget(_ readings: [Quota], for agent: Agent, at now: Date) -> EnsembleBudget {
+        var value = calibration.budget(readings, for: agent, cached: usesCachedQuota(for: agent), at: now)
+        if ready, library.profiles[agent]?.available != true, let percent = value.percent, percent > 0 {
+            value = .init(percent: percent, windowMinutes: value.windowMinutes, reason: .missingUsage)
+        }
+        return value
+    }
+
+    private func ensembleReadings(for agent: Agent, at now: Date) -> [Quota] {
+        agent == .antigravity && ensemble.rules.usesClaude
+            ? claudeMenuQuotas : readings(for: agent, at: now)
+    }
+
+    func ensembleWindows(for agent: Agent, at now: Date = Date()) -> [EnsembleBudget] {
+        guard workspace.enabledAgents.contains(agent) else { return [] }
+        return ensembleReadings(for: agent, at: now).filter {
+            [300, 10_080].contains($0.minutes) && !$0.hasEnded(at: now)
+        }.map { quota in
+            var value = ensembleBudget([quota], for: agent, at: now)
+            value.windowMinutes = quota.minutes
+            return value
+        }
     }
 
     func ensembleAccess() -> EnsembleStore.Access {
@@ -711,6 +732,11 @@ final class AppStore: ObservableObject {
 
     func refreshInBackground(ifOlderThan age: TimeInterval = 0) {
         refreshLocalRecords(ifOlderThan: age)
+        if contentVisible && route?.ensemblePath != nil {
+            // Reuse the coalesced quota check while viewing Ensemble. A timer
+            // repaint alone can't recover an expired or failed Codex reading.
+            refreshMenuIfNeeded()
+        }
         refreshGeminiQuotaIfStale(maxAge: 300, retryAfterFailure: 60)
     }
 
@@ -842,11 +868,13 @@ final class AppStore: ObservableObject {
             defer { codexRequest = .idle }
             let report = await Task.detached(priority: .utility, operation: fetchCodexQuota).value
             guard generation == sourceGeneration else { return }
-            if let report {
-                acceptQuotaReport(report)
-            }
             codexQuotaRefreshFailed = report == nil
             codexQuotaFailedAt = report == nil ? Date() : nil
+            if let report {
+                acceptQuotaReport(report)
+            } else {
+                recordCapacity()
+            }
         }
     }
 
@@ -887,10 +915,10 @@ final class AppStore: ObservableObject {
             claudeMenuQuotas = report.claude
             geminiReport = report.gemini
             quotaTrends.record(report.gemini, for: .antigravity)
-            recordCapacity()
             lastQuotaSuccess = .now
             if let data = try? JSONEncoder().encode(report.gemini) { defaults.set(data, forKey: Self.geminiReportKey) }
         }
+        recordCapacity()
         if combinedUsage.entries.map(\.id) != detectedAgents {
             combinedUsage = CombinedUsage(library, agents: detectedAgents)
         }

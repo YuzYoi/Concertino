@@ -1143,6 +1143,12 @@ private enum LibraryChecks {
                        cachedTokens: cached, outputTokens: output, cacheWriteTokens: writes, model: model)
         }
         var estimate = APIEstimate()
+        var sol = APIEstimate()
+        let shortSol = sol.add(request("gpt-6.1-sol", 20_000, 252_000, 10_000, writes: 1_000))
+        let longSol = sol.add(request("GPT-6.1 Sol", 20_000, 252_001, 10_000, writes: 1_000))
+        try check(abs((shortSol ?? 0) - 0.1657) < 1e-9 && abs((longSol ?? 0) - 0.2814002) < 1e-9 &&
+                  sol.lines.map(\.id) == ["GPT-6.1 Sol"] && sol.unpricedRequests == 0,
+                  "Sol 6.1 uses per-request input thresholds and separates cache reads from writes")
         let standard = request("gpt-6.2-sol", 20_000, 252_000, 10_000)
         let price = estimate.add(standard)
         try check(price == estimate.dollars, "history and overview must share the exact same per-request price")
@@ -1174,8 +1180,12 @@ private enum LibraryChecks {
         estimate.add(UsageEvent(date: now, tokens: 10, requestID: nil, model: "gpt-6.3-astra"))
         estimate.add(UsageEvent(date: now, tokens: 10, requestID: nil, inputTokens: 8, cachedTokens: 3,
                                 outputTokens: 2, model: "gpt-6.2-astra"))
-        try check(estimate.unpricedRequests == 6 && estimate.unpricedTokens == 44 && estimate.dollars == total,
+        try check(estimate.unpricedRequests == 6 && estimate.unpricedTokens == 44 &&
+                  estimate.unknownModelTokens == 18 && estimate.dollars == total,
                   "unknown prices and incomplete or inconsistent records remain unpriced")
+        let restored = try JSONDecoder().decode(APIEstimate.self, from: JSONEncoder().encode(estimate))
+        try check(restored.unknownModelTokens == 18 && restored.unpricedTokens == 44 && restored.pricedRequests == 9,
+                  "The overview cache must preserve both reasons for excluded usage")
         try check(AntigravitySource.normalizedUsageLabel("Gemini 4 Neon (High)") == "Gemini Neon (High)" &&
                   AntigravitySource.normalizedUsageLabel("Gemini 4 Carbon (High)") == "Gemini Carbon (High)" &&
                   AntigravitySource.normalizedUsageLabel("Gemini 4 Hydrogen (Medium)") == "Gemini Hydrogen (Medium)" &&
@@ -2629,6 +2639,16 @@ private enum LibraryChecks {
     }
 
     static func codexQuotaRefresh() throws {
+        var observations = Metering()
+        let t = Date(timeIntervalSinceReferenceDate: 780_000_000)
+        for step in 0...4 {
+            let stamp = t.addingTimeInterval(Double(step * 60))
+            let item = Quota(minutes: 300, usedPercent: Double(step / 2), resets: t.addingTimeInterval(600), observed: stamp)
+            observations.recordQuotas([item], observed: stamp, keepChanges: true)
+        }
+        let disk = try JSONDecoder().decode(Metering.self, from: JSONEncoder().encode(observations))
+        try check(observations.quotaChanges.map(\.usedPercent) == [0, 1, 2] && disk.quotaChanges.isEmpty &&
+                  disk.quotas[300] == observations.quotas[300], "Retain changes in memory only, without altering live quota")
         let time = Date(timeIntervalSince1970: 1_800_000_000)
         let week = ["windowDurationMins": 10080, "usedPercent": 0, "resetsAt": 1_800_604_800]
         let codex: [String: Any] = ["limitId": "codex", "primary": week, "secondary": NSNull()]

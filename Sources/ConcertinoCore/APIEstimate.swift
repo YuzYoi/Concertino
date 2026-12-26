@@ -17,10 +17,13 @@ public struct APIEstimate: Sendable, Codable {
     public private(set) var pricedRequests = 0
     public private(set) var unpricedRequests = 0
     public private(set) var unpricedTokens = 0
+    public private(set) var unknownModelTokens = 0
     private var byModel: [String: Line] = [:]
     // Consecutive requests usually share a model. Don't serialize this lookup hint.
     private var lastRate: (name: String, rate: Rate)?
-    private enum CodingKeys: String, CodingKey { case pricedRequests, unpricedRequests, unpricedTokens, byModel }
+    private enum CodingKeys: String, CodingKey {
+        case pricedRequests, unpricedRequests, unpricedTokens, unknownModelTokens, byModel
+    }
 
     private mutating func rate(for model: String) -> Rate? {
         if let lastRate, lastRate.name == model { return lastRate.rate }
@@ -41,13 +44,14 @@ public struct APIEstimate: Sendable, Codable {
     mutating func add(_ event: UsageEvent) -> Double? {
         guard event.tokens > 0 else { return nil }
         let write = event.cacheWriteTokens ?? 0
-        guard let model = event.model, let rate = rate(for: model),
-              let input = event.inputTokens, (0...event.tokens).contains(input),
+        let matched = event.model.flatMap { rate(for: $0) }
+        guard let rate = matched, let input = event.inputTokens, (0...event.tokens).contains(input),
               let read = event.cachedTokens, (0...(event.tokens - input)).contains(read),
               let output = event.outputTokens, output == event.tokens - input - read,
               (0...input).contains(write) else {
             unpricedRequests += 1
             unpricedTokens += event.tokens
+            if matched == nil { unknownModelTokens += event.tokens }
             return nil
         }
 
@@ -64,8 +68,9 @@ public struct APIEstimate: Sendable, Codable {
         return cost
     }
 
-    // Standard USD per million tokens, checked 2026-12-25.
-    // https://developers.openai.com/api/docs/models/
+    // Standard USD per million tokens, checked 2026-12-26.
+    // https://developers.openai.com/api/docs/pricing/
+    // https://developers.openai.com/api/docs/models/gpt-6.1-sol
     // https://ai.google.dev/gemini-api/docs/pricing
     // https://platform.claude.com/docs/en/about-claude/pricing
     private struct Rate: Sendable {
@@ -103,6 +108,8 @@ public struct APIEstimate: Sendable, Codable {
             switch key {
             case "gpt-6.1-terra", "gpt-6.1 terra":
                 return Self("GPT-6.1 Terra", 1, 0.05, 5, write: 1.25, longContext: true)
+            case "gpt-6.1-sol", "gpt-6.1 sol":
+                return Self("GPT-6.1 Sol", 2, 0.10, 10, write: 2.50, longContext: true)
             case "gpt-6.2-sol", "gpt-6.2 sol":
                 return Self("GPT-6.2 Sol", 2, 0.10, 10, write: 2.50, longContext: true)
             case "gpt-6.2-astra", "gpt-6.2 astra":

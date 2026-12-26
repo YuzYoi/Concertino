@@ -190,8 +190,11 @@ struct CombinedActivityCard: View {
             layout {
                 Text(lang.text("30 Days equivalent")).font(stacked ? .subheadline : .callout).foregroundStyle(.secondary)
                 HStack(spacing: 4) {
-                    Text(verbatim: CombinedUsage.usd(usage.dollars))
+                    Text(verbatim: CombinedUsage.approximateUSD(usage.dollars))
                         .font((stacked ? Font.body : .callout).weight(.medium)).monospacedDigit()
+                    if usage.partial && usage.dollars != nil {
+                        Image(systemName: "info.circle").font(.caption).foregroundStyle(.secondary)
+                    }
                     if stacked {
                         Image(systemName: "chevron.forward").font(.system(size: 9, weight: .medium))
                             .foregroundStyle(.secondary)
@@ -263,15 +266,29 @@ struct APIEstimateDetails: View {
                         }
                         .font(.subheadline).monospacedDigit()
                     }
-                    if let estimate = entry.estimate, estimate.unpricedRequests > 0 {
-                        let coverage = "\(lang.number(estimate.pricedRequests))/\(lang.number(estimate.pricedRequests + estimate.unpricedRequests))"
-                        Text(lang.text("%@ records included", coverage))
-                            .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-                    } else if entry.estimateIncomplete {
+                    if let estimate = entry.estimate, estimate.pricedRequests + estimate.unpricedRequests > 0 {
+                        let total = estimate.pricedRequests + estimate.unpricedRequests
+                        let coverage = "\(lang.number(estimate.pricedRequests))/\(lang.number(total))"
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(lang.text("%@ records included", coverage))
+                            if estimate.unknownModelTokens > 0 {
+                                Text(lang.text("No model rate for %@", lang.tokens(estimate.unknownModelTokens, compact: true)))
+                            }
+                            let missing = estimate.unpricedTokens - estimate.unknownModelTokens
+                            if missing > 0 {
+                                Text(lang.text("Incomplete breakdown for %@", lang.tokens(missing, compact: true)))
+                            }
+                        }
+                        .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    if entry.estimateIncomplete {
                         Text(lang.text("Local records are incomplete.")).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
             }
+            Hairline()
+            Text(lang.text("Estimated at standard text API rates for input, caching and output over 30 local days including today. Your subscription bill may differ."))
+                .font(.caption).foregroundStyle(.secondary)
         }
         .lineSpacing(2)
         .frame(width: 348, alignment: .leading)

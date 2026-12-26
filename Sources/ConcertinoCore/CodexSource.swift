@@ -552,7 +552,7 @@ enum CodexSource {
                     return quota
                 }
                 if !windows.isEmpty || (limits["primary"] is NSNull && limits["secondary"] is NSNull) {
-                    meter.recordQuotas(windows, observed: at)
+                    meter.recordQuotas(windows, observed: at, keepChanges: true)
                 }
             }
             return true

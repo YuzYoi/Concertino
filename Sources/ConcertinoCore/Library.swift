@@ -200,12 +200,28 @@ struct Metering: Codable, Sendable {
     var quotas: [Int: Quota] = [:]
     private var quotaReportDate: Date?
     var unattributed = 0
+    // A cold start can learn from changes already in the local Codex log.
+    // Never serialize the sequence or use it as the current provider report.
+    private(set) var quotaChanges: [Quota] = []
+    private enum CodingKeys: CodingKey {
+        case invalidUsage, cursor, events, quotas, quotaReportDate, unattributed
+    }
 
     // Older activity caches stored individual windows without a report timestamp.
     var latestQuotaReport: Date? { quotaReportDate ?? quotas.values.map(\.observed).max() }
 
-    mutating func recordQuotas(_ windows: [Quota], observed: Date) {
+    mutating func recordQuotas(_ windows: [Quota], observed: Date, keepChanges: Bool = false) {
         if let previous = latestQuotaReport, previous > observed { return }
+        if keepChanges {
+            for window in windows where window.minutes == 300 || window.minutes == 10_080 {
+                let prior = quotas[window.minutes]
+                if prior?.usedPercent != window.usedPercent || prior?.resets != window.resets ||
+                    prior?.planName != window.planName {
+                    quotaChanges.append(window)
+                }
+            }
+            if quotaChanges.count > 512 { quotaChanges.removeFirst(256) }
+        }
         quotaReportDate = observed
         quotas.removeAll(keepingCapacity: true)
         for window in windows { quotas[window.minutes] = window }
@@ -240,6 +256,7 @@ public struct Profile: Sendable {
     public internal(set) var readings: [SessionTokenReading] = []
     public var events: [UsageEvent] = []
     public var quotas: [Quota] = []
+    public internal(set) var quotaChanges: [Quota] = []
     var quotaReportDate: Date?
     public var sessions = 0
     public var issues: [String] = []

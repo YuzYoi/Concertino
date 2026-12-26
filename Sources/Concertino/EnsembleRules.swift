@@ -145,6 +145,15 @@ struct EnsembleBudget: Equatable, Codable, Sendable {
     var samples = 0
     var windowMinutes: Int?
     var minutesToEstimate: Int?
+    // Display diagnostics stay in the app. Only confirmed estimates may
+    // reach the numeric balance consumed by a headless assignment.
+    enum Reason: Equatable, Sendable {
+        case unavailable, stale, expired, noReset, indexing, missingUsage, variable, recovering
+    }
+    var reason: Reason?
+    var recentRange: ClosedRange<Int>?
+    var pendingWindow: Int?
+    private enum CodingKeys: CodingKey { case percent, tokens, samples, windowMinutes, minutesToEstimate }
     var stillNeeded: Int { max(0, Self.minimumSamples - samples) }
     var depleted: Bool { percent == 0 || tokens == 0 }
 }
@@ -187,6 +196,14 @@ struct EnsembleCalibration {
         var baseline: Quota
         var latest: Quota
         var samples: [Sample] = []
+        var reason: EnsembleBudget.Reason?
+
+        // Integer readings include rounding noise at both ends. A fractional
+        // observation can resolve a smaller change without counting a refresh.
+        private func minimumDrop(to q: Quota) -> Double {
+            func fractional(_ value: Double) -> Bool { abs(value.rounded() - value) > 0.0001 }
+            return fractional(baseline.usedPercent) || fractional(q.usedPercent) ? 1 : 2
+        }
 
         // The same window can be reported with a few seconds of clock drift.
         private func sameReset(_ q: Quota) -> Bool {
@@ -199,52 +216,99 @@ struct EnsembleCalibration {
             var budget = EnsembleBudget(percent: pct, windowMinutes: q.minutes)
             guard q.source == latest.source, q.planName == latest.planName,
                   q.observed >= latest.observed, q.usedPercent >= latest.usedPercent,
-                  sameReset(q) else { return budget }
+                  sameReset(q) else {
+                budget.reason = q.resets == nil ? .noReset : .indexing
+                return budget
+            }
             let valid = samples.filter { $0.valid(at: now) }
             let n = valid.count
             budget.samples = n
-            guard n >= EnsembleBudget.minimumSamples else {
-                // Estimate time at the recent pace only while actively consuming
-                // quota. A pause or an imminent reset invalidates that projection.
-                guard let last = valid.last, let reset = q.resets,
-                      last.end >= reset.addingTimeInterval(-Double(q.minutes) * 60),
-                      now.timeIntervalSince(last.end) <= max(300, 2 * last.seconds) else { return budget }
-                let partial = min(1, max(0, (q.usedPercent - baseline.usedPercent) / 2))
-                let needed = Double(budget.stillNeeded) - partial
-                let seconds = valid.map(\.seconds).reduce(0, +) / Double(n) * needed
-                if needed > 0, pct >= needed * 2, reset.timeIntervalSince(now) > seconds {
-                    budget.minutesToEstimate = max(1, Int(ceil(seconds / 60)))
-                }
-                return budget
-            }
+            budget.reason = reason
+            guard reason != .missingUsage else { return budget }
             let rates = valid.map(\.rate).sorted()
-            let median = (rates[n / 2] + rates[(n - 1) / 2]) / 2
-            guard rates.filter({ (median / 2...median * 2).contains($0) }).count * 4 >= 3 * n,
-                  let tokens = Int(exactly: (median * pct).rounded()) else { return budget }
-            budget.tokens = max(1, tokens)
+            if n >= 2 {
+                let median = (rates[n / 2] + rates[(n - 1) / 2]) / 2
+                let consistent = rates.filter { (median / 2...median * 2).contains($0) }
+                // With two observations show only a provisional range. Keep it
+                // separate from tokens, which can change automatic assignments.
+                guard consistent.count * 4 >= 3 * n,
+                      let low = consistent.first, let high = consistent.last,
+                      high <= low * 2 || n > EnsembleBudget.minimumSamples,
+                      let lower = Int(exactly: (low * pct).rounded()),
+                      let upper = Int(exactly: (high * pct).rounded()) else {
+                    budget.reason = .variable
+                    return budget
+                }
+                budget.recentRange = max(1, lower)...max(1, upper)
+                if n >= EnsembleBudget.minimumSamples {
+                    guard let tokens = Int(exactly: (median * pct).rounded()) else { return budget }
+                    budget.tokens = max(1, tokens)
+                    budget.reason = nil
+                    return budget
+                }
+            }
+            // Stop projecting a time during idle periods or close to a reset.
+            guard reason == nil, let last = valid.last, let reset = q.resets,
+                  last.end >= reset.addingTimeInterval(-Double(q.minutes) * 60),
+                  now.timeIntervalSince(last.end) <= max(300, 2 * last.seconds) else { return budget }
+            let step = minimumDrop(to: q)
+            let partial = min(1, max(0, (q.usedPercent - baseline.usedPercent) / step))
+            let needed = Double(budget.stillNeeded) - partial
+            let seconds = valid.map(\.seconds).reduce(0, +) / Double(n) * needed
+            if needed > 0, pct >= needed * step, reset.timeIntervalSince(now) > seconds {
+                budget.minutesToEstimate = max(1, Int(ceil(seconds / 60)))
+            }
             return budget
+        }
+
+        // Local Codex token reports already carry quota changes. Replay only
+        // the current reset, with a known matching plan and no duplicate span.
+        // A live reading covered by the index is still required to get here.
+        static func start(_ q: Quota, for agent: Agent, profile: Profile, saved: [Sample]) -> Window {
+            let empty = Window(baseline: q, latest: q, samples: saved)
+            guard agent == .codex, q.planName != nil, let reset = q.resets,
+                  saved.count < EnsembleBudget.minimumSamples else { return empty }
+            let start = max(saved.last?.end ?? .distantPast, reset.addingTimeInterval(-Double(q.minutes) * 60))
+            let changes = profile.quotaChanges.filter {
+                $0.minutes == q.minutes && $0.observed >= start && $0.observed < q.observed &&
+                $0.source == q.source && $0.group == q.group && $0.planName == q.planName &&
+                $0.resets == reset && (0...100).contains($0.usedPercent)
+            }.sorted { $0.observed < $1.observed }
+            guard let first = changes.first else { return empty }
+            var window = Window(baseline: first, latest: first, samples: saved)
+            for change in changes.dropFirst() { window.record(change, for: agent, profile: profile) }
+            return window
         }
 
         mutating func record(_ q: Quota, for agent: Agent, profile: Profile) {
             guard q.observed > latest.observed else { return }
             let elapsed = q.observed.timeIntervalSince(baseline.observed)
-            if q.source != latest.source || q.planName != latest.planName ||
-                q.usedPercent < latest.usedPercent || !sameReset(q) || elapsed > 3600 {
+            let changed = q.source != latest.source || q.planName != latest.planName
+            let recovery = latest.usedPercent - q.usedPercent
+            if changed || recovery > 0 || !sameReset(q) || elapsed > 3600 {
                 // A different provider, account, reset boundary or missing span
                 // must never supply the denominator for the next interval.
-                if q.source != latest.source || q.planName != latest.planName ||
-                    (q.usedPercent < latest.usedPercent && sameReset(q)) {
+                // Gemini can gradually return fractions of a point while idle.
+                // End the interval, but don't erase a week of measured rates.
+                let gradual = agent == .antigravity && recovery > 0 && recovery <= 1 &&
+                    !changed && sameReset(q) && minimumDrop(to: q) == 1
+                if changed || (recovery > 0 && sameReset(q) && !gradual) {
                     samples.removeAll()
                 }
+                reason = gradual ? .recovering : nil
                 baseline = q
                 latest = q
                 return
             }
             latest = q
             let points = q.usedPercent - baseline.usedPercent
-            guard points >= 2 else { return }
+            if points == 0, (profile.events.last?.date ?? .distantPast) <= baseline.observed {
+                baseline = q
+            }
+            guard points + 0.0001 >= minimumDrop(to: q) else { return }
             let start = baseline.observed
             baseline = q
+            reason = .missingUsage
             guard !profile.hasIncompleteUsage(since: start, through: q.observed) else { return }
 
             // LocalIndex publishes date-sorted events. Visit the interval only,
@@ -271,6 +335,7 @@ struct EnsembleCalibration {
                 tokens += Double(event.tokens)
             }
             guard tokens > 0, tokens.isFinite else { return }
+            reason = nil
             samples.append(Sample(end: q.observed, rate: tokens / points, seconds: elapsed))
             if samples.count > 24 { samples.removeFirst(samples.count - 24) }
         }
@@ -321,16 +386,25 @@ struct EnsembleCalibration {
         prune(at: now)
         windows = windows.filter { (0...Self.lifetime).contains(now.timeIntervalSince($0.value.latest.observed)) }
         pending = pending.filter { valid($0.value, for: $0.key.agent, at: now) }
-        for q in readings where valid(q, for: agent, at: now) && q.resets != nil {
+        // A newer quota report may arrive just ahead of every index scan.
+        // Consume the covered pending report before queueing its replacement.
+        let queued = pending.filter { $0.key.agent == agent && $0.value.observed <= library.refreshed }
+        for key in queued.keys { pending[key] = nil }
+        let candidates = Array(queued.values) + readings
+        for q in candidates.sorted(by: { $0.observed < $1.observed })
+            where valid(q, for: agent, at: now) && q.resets != nil {
             let key = Key(agent, q)
-            if let newer = pending[key], newer.observed >= q.observed { continue }
-            pending[key] = q
-        }
-        for (key, q) in pending where key.agent == agent && q.observed <= library.refreshed {
-            pending[key] = nil
-            guard let profile = library.profiles[agent], profile.available else { continue }
+            guard q.observed <= library.refreshed else {
+                if q.observed > (pending[key]?.observed ?? .distantPast) { pending[key] = q }
+                continue
+            }
+            guard let profile = library.profiles[agent], profile.available else {
+                windows[key] = nil
+                continue
+            }
+            if let current = windows[key], current.latest == q { continue }
             let id = key.historyID(for: q)
-            var window = windows[key] ?? Window(baseline: q, latest: q, samples: history[id] ?? [])
+            var window = windows[key] ?? Window.start(q, for: agent, profile: profile, saved: history[id] ?? [])
             guard q.observed >= window.latest.observed else { continue }
             let oldID = key.historyID(for: window.latest)
             if oldID != id {
@@ -346,26 +420,52 @@ struct EnsembleCalibration {
     }
 
     func budget(_ readings: [Quota], for agent: Agent, cached: Bool, at now: Date) -> EnsembleBudget {
-        let relevant = readings.filter { eligible($0, for: agent) && !$0.hasEnded(at: now) }
-        guard !cached, !relevant.isEmpty else { return .init() }
+        let supported = readings.filter { eligible($0, for: agent) }
+        guard !supported.isEmpty else { return .init(reason: .unavailable) }
+        let relevant = supported.filter { !$0.hasEnded(at: now) }
+        guard !relevant.isEmpty else { return .init(reason: .expired) }
+        guard !cached else { return .init(reason: .stale) }
         let fresh = relevant.filter { valid($0, for: agent, at: now) }
         if let empty = fresh.first(where: { $0.remainingPercent == 0 }) {
             return .init(percent: 0, tokens: 0, windowMinutes: empty.minutes)
         }
-        guard fresh.count == relevant.count, Set(fresh.map(\.displayGroup)).count == 1 else { return .init() }
-        let estimates = fresh.map { q in
-            windows[Key(agent, q)]?.estimate(for: q, at: now) ?? .init(percent: q.remainingPercent, windowMinutes: q.minutes)
+        guard fresh.count == relevant.count else { return .init(reason: .stale) }
+        guard Set(fresh.map(\.displayGroup)).count == 1 else { return .init(reason: .unavailable) }
+        let estimates: [EnsembleBudget] = fresh.map { q in
+            if let window = windows[Key(agent, q)] { return window.estimate(for: q, at: now) }
+            return .init(percent: q.remainingPercent, windowMinutes: q.minutes,
+                         reason: q.resets == nil ? .noReset : .indexing)
         }
         let pending = estimates.filter { $0.tokens == nil }
-        if let limiting = fresh.min(by: { $0.remainingPercent < $1.remainingPercent }), !pending.isEmpty {
-            // A first estimate needs every active window, even if the
-            // smallest known percentage happens to belong to a different one.
+        var result: EnsembleBudget
+        if let waiting = pending.min(by: { $0.samples < $1.samples }),
+           let limiting = fresh.min(by: { $0.remainingPercent < $1.remainingPercent }) {
+            // Show the limiting percentage and the window that needs more data
+            // separately. A partial estimate must never decide an assignment.
             let times = pending.compactMap(\.minutesToEstimate)
-            let eta = times.count == pending.count ? times.max() : nil
-            return .init(percent: limiting.remainingPercent, samples: pending.map(\.samples).min() ?? 0,
-                         windowMinutes: limiting.minutes, minutesToEstimate: eta)
+            result = waiting
+            result.pendingWindow = pending.count == 1 ? waiting.windowMinutes : nil
+            result.percent = limiting.remainingPercent
+            result.windowMinutes = limiting.minutes
+            result.minutesToEstimate = times.count == pending.count ? times.max() : nil
+        } else {
+            result = estimates.min { ($0.tokens ?? .max) < ($1.tokens ?? .max) } ?? .init()
         }
-        return estimates.min { ($0.tokens ?? .max) < ($1.tokens ?? .max) } ?? .init()
+        let ranges = estimates.compactMap(\.recentRange)
+        if ranges.count == estimates.count, let low = ranges.map(\.lowerBound).min(),
+           let high = ranges.map(\.upperBound).min() {
+            result.recentRange = low...high
+            if result.tokens == nil {
+                // Keep the ring aligned with the provisional token bottleneck.
+                let tightest = estimates.min { ($0.recentRange?.upperBound ?? .max) < ($1.recentRange?.upperBound ?? .max) }
+                result.windowMinutes = tightest?.windowMinutes
+                result.percent = tightest?.percent
+                result.pendingWindow = nil
+            }
+        } else {
+            result.recentRange = nil
+        }
+        return result
     }
 
     private func eligible(_ q: Quota, for agent: Agent) -> Bool {
@@ -396,7 +496,11 @@ struct EnsembleBalance: Equatable, Codable {
             if defaults.data(forKey: key) != nil { defaults.removeObject(forKey: key) }
             return
         }
-        let next = Self(observed: observed, reset: readings.compactMap(\.resets).min(), budget: budget)
+        // Compare like for like. Local diagnostics are intentionally absent
+        // when the shared balance is decoded, even if its values are unchanged.
+        let shared = EnsembleBudget(percent: budget.percent, tokens: budget.tokens, samples: budget.samples,
+                                    windowMinutes: budget.windowMinutes, minutesToEstimate: budget.minutesToEstimate)
+        let next = Self(observed: observed, reset: readings.compactMap(\.resets).min(), budget: shared)
         if let bytes = defaults.data(forKey: key), (try? JSONDecoder().decode(Self.self, from: bytes)) == next { return }
         defaults.set(try? JSONEncoder().encode(next), forKey: key)
     }

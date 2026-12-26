@@ -236,6 +236,11 @@ public actor LocalIndex {
                         combined.recordQuotas(meter.quotas.values.filter { $0.observed == observed }, observed: observed)
                     }
                     if inPriceWindow, let meter = entry.meter {
+                        if agent == .codex {
+                            profile.quotaChanges.append(contentsOf: meter.quotaChanges.lazy.filter {
+                                $0.observed >= since && $0.observed <= now
+                            })
+                        }
                         if meter.invalidUsage == true {
                             profile.markIncompleteUsage(from: session.created, through: lastEvidence)
                             profile.issues.append("Some session files could not be read.")
