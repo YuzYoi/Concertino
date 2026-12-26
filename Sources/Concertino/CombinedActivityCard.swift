@@ -137,10 +137,6 @@ struct CombinedUsage: Codable, Sendable {
         if amount > 0, amount < 0.01 { return "<$0.01" }
         return amount.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")))
     }
-
-    static func approximateUSD(_ amount: Double?) -> String {
-        (amount ?? 0) >= 0.01 ? "≈ " + usd(amount) : usd(amount)
-    }
 }
 
 struct CombinedActivityCard: View {
@@ -214,13 +210,14 @@ struct CombinedActivityCard: View {
 
     private func estimateButton(_ usage: CombinedUsage, stacked: Bool = false) -> some View {
         let hint = CombinedUsage.priceHint(for: usage.entries, in: lang)
+        let amount = CombinedUsage.usd(usage.dollars)
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
                              : AnyLayout(HStackLayout(spacing: 5))
         let button = Button { showEstimate.toggle() } label: {
             layout {
                 Text(lang.text("30 Days equivalent")).font(stacked ? .subheadline : .callout).foregroundStyle(.secondary)
                 HStack(spacing: 4) {
-                    Text(verbatim: CombinedUsage.approximateUSD(usage.dollars))
+                    Text(verbatim: amount)
                         .font((stacked ? Font.body : .callout).weight(.medium)).monospacedDigit()
                     if stacked {
                         Image(systemName: "chevron.forward").font(.system(size: 9, weight: .medium))
@@ -240,7 +237,7 @@ struct CombinedActivityCard: View {
         }
         .help(hint)
         .accessibilityLabel(lang.text("30-day API equivalent"))
-        .accessibilityValue(CombinedUsage.approximateUSD(usage.dollars))
+        .accessibilityValue(amount)
         .accessibilityHint(hint)
         .popover(isPresented: $showEstimate) {
             APIEstimateDetails(usage: usage)
@@ -271,7 +268,7 @@ struct APIEstimateDetails: View {
                 HStack {
                     Text(lang.text("30-day API equivalent")).font(AppTypography.sectionTitle)
                     Spacer()
-                    Text(verbatim: CombinedUsage.approximateUSD(dollars)).font(AppTypography.sectionTitle).monospacedDigit()
+                    Text(verbatim: CombinedUsage.usd(dollars)).font(AppTypography.sectionTitle).monospacedDigit()
                         .help(CombinedUsage.priceHint(for: entries, in: lang))
                 }
                 Text(verbatim: lang.usageDates(pricePeriod))

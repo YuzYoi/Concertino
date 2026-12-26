@@ -1340,6 +1340,8 @@ enum UsageChecks {
         let missing = CombinedUsage(library)
         try expect(missing.partial && missing.week.lowerBound && missing.today.lowerBound,
                    "An absent agent must mark aggregate readings as lower bounds")
+        try expect(CombinedUsage.usd(12345.67) == "$12,345.67" && CombinedUsage.usd(0) == "$0.00",
+                   "API equivalents should display plain USD amounts with two decimal places")
         try expect(CombinedUsage.usd(0.00005) == "<$0.01" && CombinedUsage.usd(nil) == "—",
                    "Missing and tiny charges need distinct display values")
     }

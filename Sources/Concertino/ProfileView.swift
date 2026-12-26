@@ -137,7 +137,7 @@ struct ProfileView: View {
                         HStack(spacing: 6) {
                             Text(lang.text("30-day API equivalent"))
                             Spacer(minLength: 0)
-                            Text(verbatim: CombinedUsage.approximateUSD(entry.dollars)).monospacedDigit().foregroundStyle(.primary)
+                            Text(verbatim: CombinedUsage.usd(entry.dollars)).monospacedDigit().foregroundStyle(.primary)
                         }
                         .font(.subheadline).foregroundStyle(.secondary)
                         .padding(.horizontal, 6).padding(.vertical, 4)
