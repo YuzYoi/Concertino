@@ -127,13 +127,20 @@ public struct Project: Identifiable, Hashable, Sendable {
 public struct UsageEvent: Codable, Hashable, Sendable {
     public let date: Date
     public let tokens: Int
-    let requestID: String?
+    var requestID: String?
     public let inputTokens: Int?
     public let cachedTokens: Int?
     public let outputTokens: Int?
     // Included in inputTokens. Some sources separately identify cache creation.
     let cacheWriteTokens: Int?
     public let model: String?
+
+    var validCounters: Bool {
+        let range = Metering.counterRange
+        return date.timeIntervalSince1970.isFinite && range.contains(tokens) &&
+            range.contains(inputTokens ?? 0) && range.contains(cachedTokens ?? 0) &&
+            range.contains(outputTokens ?? 0) && range.contains(cacheWriteTokens ?? 0)
+    }
 
     init(date: Date, tokens: Int, requestID: String?,
          inputTokens: Int? = nil, cachedTokens: Int? = nil, outputTokens: Int? = nil,
@@ -254,6 +261,9 @@ public struct SessionTokenReading: Sendable {
 
 public struct Profile: Sendable {
     public internal(set) var readings: [SessionTokenReading] = []
+    // Detached usage never becomes a selectable session or a quota reading.
+    var retainedEvents: [UsageEvent] = []
+    public internal(set) var historySaveFailed = false
     public var events: [UsageEvent] = []
     public var quotas: [Quota] = []
     public internal(set) var quotaChanges: [Quota] = []
@@ -305,6 +315,7 @@ public struct Library: Sendable {
     public var projects: [Project] = []
     public internal(set) var originalNames: [Agent: [String: Set<String>]] = [:]
     public internal(set) var codexProjectIDs: [String: Set<String>] = [:]
+    public internal(set) var priceEdition: APIPriceCatalog.Edition?
     public var refreshed: Date
     public init(refreshed: Date = Date()) { self.refreshed = refreshed }
 

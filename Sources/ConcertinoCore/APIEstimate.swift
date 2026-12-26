@@ -18,17 +18,23 @@ public struct APIEstimate: Sendable, Codable {
     public private(set) var unpricedRequests = 0
     public private(set) var unpricedTokens = 0
     public private(set) var unknownModelTokens = 0
+    public private(set) var unlabeledTokens: Int?
+    public struct Retained: Codable, Sendable {
+        public fileprivate(set) var tokens = 0
+        public fileprivate(set) var dollars: Double?
+    }
+    public private(set) var retained: Retained?
     private var byModel: [String: Line] = [:]
     // Consecutive requests usually share a model. Don't serialize this lookup hint.
-    private var lastRate: (name: String, rate: Rate)?
+    private var lastModel: (raw: String, edition: APIPriceCatalog.Edition, timeline: APIPriceCatalog.Timeline)?
     private enum CodingKeys: String, CodingKey {
-        case pricedRequests, unpricedRequests, unpricedTokens, unknownModelTokens, byModel
+        case pricedRequests, unpricedRequests, unpricedTokens, unknownModelTokens, unlabeledTokens, byModel, retained
     }
 
-    private mutating func rate(for model: String) -> Rate? {
-        if let lastRate, lastRate.name == model { return lastRate.rate }
-        guard let result = Rate.lookup(model) else { return nil }
-        lastRate = (model, result)
+    private mutating func timeline(for model: String, in catalog: APIPriceCatalog) -> APIPriceCatalog.Timeline? {
+        if let lastModel, lastModel.raw == model, lastModel.edition == catalog.edition { return lastModel.timeline }
+        guard let result = catalog.timeline(for: model) else { return nil }
+        lastModel = (model, catalog.edition, result)
         return result
     }
 
@@ -40,97 +46,42 @@ public struct APIEstimate: Sendable, Codable {
         return byModel.values.reduce(0) { $0 + $1.dollars }
     }
 
+    mutating func addRetained(_ event: UsageEvent, prices: APIPriceCatalog) {
+        var part = retained ?? Retained()
+        part.tokens += event.tokens
+        if let amount = add(event, prices: prices) { part.dollars = (part.dollars ?? 0) + amount }
+        retained = part
+    }
+
     @discardableResult
-    mutating func add(_ event: UsageEvent) -> Double? {
+    mutating func add(_ event: UsageEvent, prices: APIPriceCatalog = .bundled) -> Double? {
         guard event.tokens > 0 else { return nil }
         let write = event.cacheWriteTokens ?? 0
-        let matched = event.model.flatMap { rate(for: $0) }
-        guard let rate = matched, let input = event.inputTokens, (0...event.tokens).contains(input),
+        let model = event.model.flatMap { timeline(for: $0, in: prices) }
+        let matched = model?.rate(at: event.date)
+        guard let model, let rate = matched, let input = event.inputTokens, (0...event.tokens).contains(input),
               let read = event.cachedTokens, (0...(event.tokens - input)).contains(read),
               let output = event.outputTokens, output == event.tokens - input - read,
               (0...input).contains(write) else {
             unpricedRequests += 1
             unpricedTokens += event.tokens
-            if matched == nil { unknownModelTokens += event.tokens }
+            if matched == nil {
+                unknownModelTokens += event.tokens
+                if event.model?.isEmpty != false { unlabeledTokens = (unlabeledTokens ?? 0) + event.tokens }
+            }
             return nil
         }
 
         // The long-context threshold is per prompt, including cache hits. It is
         // not applied to a total across multiple calls, or to generated tokens.
-        let long = rate.longContext && input + read > 272_000
-        let prompt = Double(input - write) * rate.input + Double(read) * rate.read + Double(write) * rate.write
-        let cost = (prompt * (long ? 2 : 1) + Double(output) * rate.output * (long ? 1.5 : 1)) / 1_000_000
-        var line = byModel[rate.name] ?? Line(id: rate.name)
+        let tier = rate.long.flatMap { input + read > $0.above ? $0.prices : nil } ?? rate.standard
+        let prompt = Double(input - write) * tier.input + Double(read) * tier.read + Double(write) * tier.write
+        let cost = (prompt + Double(output) * tier.output) / 1_000_000
+        var line = byModel[model.name] ?? Line(id: model.name)
         line.tokens += event.tokens
         line.dollars += cost
-        byModel[rate.name] = line
+        byModel[model.name] = line
         pricedRequests += 1
         return cost
-    }
-
-    // Standard USD per million tokens, checked 2026-12-26.
-    // https://developers.openai.com/api/docs/pricing/
-    // https://developers.openai.com/api/docs/models/gpt-6.1-sol
-    // https://ai.google.dev/gemini-api/docs/pricing
-    // https://platform.claude.com/docs/en/about-claude/pricing
-    private struct Rate: Sendable {
-        let name: String
-        let input, read, write, output: Double
-        let longContext: Bool
-
-        init(_ name: String, _ input: Double, _ read: Double, _ output: Double,
-             write: Double? = nil, longContext: Bool = false) {
-            self.name = name
-            self.input = input
-            self.read = read
-            self.output = output
-            self.write = write ?? input
-            self.longContext = longContext
-        }
-
-        static func lookup(_ model: String) -> Self? {
-            var key = model.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-            // Antigravity may append the selected effort to a model display name
-            // or raw model ID (e.g. "Gemini Neon (High)", "claude-opus-5-5-high",
-            // "gemini-4-hydrogen-tiered-high").
-            if let effort = key.lastIndex(of: "("), effort > key.startIndex,
-               key[key.index(before: effort)] == " ",
-               ["(low)", "(medium)", "(high)", "(xhigh)", "(max)", "(minimal)"].contains(key[effort...]) {
-                key = String(key[..<key.index(before: effort)])
-            }
-            for suffix in ["-low", "-medium", "-high", "-xhigh", "-max", "-minimal"] where key.hasSuffix(suffix) {
-                key = String(key.dropLast(suffix.count))
-                break
-            }
-            if key.hasSuffix("-tiered") {
-                key = String(key.dropLast("-tiered".count))
-            }
-            switch key {
-            case "gpt-6.1-terra", "gpt-6.1 terra":
-                return Self("GPT-6.1 Terra", 1, 0.05, 5, write: 1.25, longContext: true)
-            case "gpt-6.1-sol", "gpt-6.1 sol":
-                return Self("GPT-6.1 Sol", 2, 0.10, 10, write: 2.50, longContext: true)
-            case "gpt-6.2-sol", "gpt-6.2 sol":
-                return Self("GPT-6.2 Sol", 2, 0.10, 10, write: 2.50, longContext: true)
-            case "gpt-6.2-astra", "gpt-6.2 astra":
-                return Self("GPT-6.2 Astra", 8, 0.40, 40, write: 10, longContext: true)
-            case "gpt-6.3-astra", "gpt-6.3 astra":
-                return Self("GPT-6.3 Astra", 8, 0.40, 40, write: 10, longContext: true)
-            case "gemini neon", "gemini-neon", "gemini 4 neon", "gemini-4-neon":
-                return Self("Gemini Neon", 3, 0.15, 15)
-            case "gemini hydrogen", "gemini-hydrogen", "gemini 4 hydrogen", "gemini-4-hydrogen":
-                return Self("Gemini Hydrogen", 1.50, 0.075, 7.50)
-            case "gemini helium", "gemini-helium", "gemini 4 helium", "gemini-4-helium":
-                return Self("Gemini Helium", 1.50, 0.075, 7.50)
-            case "gemini carbon", "gemini-carbon", "gemini 4 carbon", "gemini-4-carbon":
-                return Self("Gemini Carbon", 4, 0.20, 20)
-            case "claude opus 5.5", "claude-opus-5-5":
-                return Self("Claude Opus 5.5", 4, 0.20, 20, write: 5)
-            case "claude sonnet 5.5", "claude-sonnet-5-5":
-                return Self("Claude Sonnet 5.5", 2, 0.10, 10, write: 2.50)
-            default:
-                return nil
-            }
-        }
     }
 }

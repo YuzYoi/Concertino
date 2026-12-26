@@ -42,7 +42,7 @@ struct AppUpdate: Decodable, Equatable, Sendable {
 
     typealias Fetch = (URLRequest) async throws -> (Data, HTTPURLResponse)
 
-    static func withClient<T>(_ operation: (Fetch) async throws -> T) async rethrows -> T {
+    static func withClient<T>(limit: Int = 1_048_576, _ operation: (Fetch) async throws -> T) async rethrows -> T {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
@@ -57,7 +57,7 @@ struct AppUpdate: Decodable, Equatable, Sendable {
             guard http.statusCode == 200 else { return (Data(), http) }
             var data = Data()
             for try await byte in bytes {
-                guard data.count < 1_048_576 else { throw Status.failed }
+                guard data.count < limit else { throw Status.failed }
                 data.append(byte)
             }
             return (data, http)

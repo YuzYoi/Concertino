@@ -360,6 +360,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         vps.network.trafficMonitor.finish()
         wakeObserver?.cancel()
         store.updateChecks.stop()
+        store.priceUpdates.stop()
         store.appActivity.configure([])
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
     }

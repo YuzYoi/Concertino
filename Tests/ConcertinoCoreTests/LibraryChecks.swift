@@ -1136,6 +1136,136 @@ private enum LibraryChecks {
         try check(interrupted.isEmpty, "a cancelled generation must invalidate the previous final answer")
     }
 
+    static func retainedUsage() async throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: home) }
+        let root = home.appendingPathComponent(".codex")
+        let sessions = root.appendingPathComponent("sessions")
+        let legacy = home.appendingPathComponent("cache")
+        let history = home.appendingPathComponent("counts")
+        try fm.createDirectory(at: sessions, withIntermediateDirectories: true)
+        let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        let id = UUID().uuidString.lowercased()
+        let iso = ISO8601DateFormatter()
+        let timestamp = iso.string(from: now)
+        let path = sessions.appendingPathComponent("rollout-\(id).jsonl")
+        let log = [
+            #"{"type":"session_meta","timestamp":"\#(timestamp)","payload":{"id":"\#(id)"}}"#,
+            #"{"type":"turn_context","payload":{"model":"gpt-6.3-astra"}}"#,
+            #"{"type":"event_msg","timestamp":"\#(timestamp)","payload":{"type":"user_message","message":"private body"}}"#,
+            #"{"type":"event_msg","timestamp":"\#(timestamp)","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":100},"last_token_usage":{"total_tokens":100,"input_tokens":90,"cached_input_tokens":10,"output_tokens":10}}}}"#
+        ].joined(separator: "\n")
+        try log.write(to: path, atomically: true, encoding: .utf8)
+        let old = await LocalIndex(home: home, activityCacheDirectory: legacy).scan(now: now, agents: [.codex])
+        guard let original = old.profiles[.codex]?.apiEstimate.dollars else { throw CheckFailed("missing original estimate") }
+        // A pre-upgrade conversation is gone. Its only surviving record is a
+        // counter cache, not a live or archived session.
+        try fm.removeItem(at: path)
+        let hidden = LocalIndex(home: home, activityCacheDirectory: legacy, usageHistoryDirectory: history)
+        _ = await hidden.catalog(now: now)
+        _ = await hidden.scan(now: now, agents: [])
+        try check(!fm.fileExists(atPath: history.path), "metadata-only reads and disabled sources never open usage history")
+        let isolated = LocalIndex(home: home, codexHome: home.appendingPathComponent("elsewhere"),
+                                  activityCacheDirectory: legacy, usageHistoryDirectory: history)
+        let other = await isolated.scan(now: now, agents: [.codex])
+        try check(other.profiles[.codex]?.apiEstimate.pricedRequests == 0, "never import counts across client homes")
+        func reader() -> LocalIndex {
+            LocalIndex(home: home, activityCacheDirectory: legacy, usageHistoryDirectory: history)
+        }
+        for index in [hidden, reader()] {
+            let saved = await index.scan(now: now, agents: [.codex])
+            let chart = await index.tokenActivity(for: .codex, in: saved)
+            guard let profile = saved.profiles[.codex] else { throw CheckFailed("missing usage profile") }
+            try check(profile.apiEstimate.retained?.dollars == original && profile.apiEstimate.dollars == original &&
+                      profile.apiEstimate.retained?.tokens == 100 && profile.recordedWeekTokens == 100 &&
+                      profile.todayHourlyTokens.reduce(0,+) == 100 && profile.breakdown.total == 100 &&
+                      chart.tokens.values.reduce(0,+) == 100, "detached counts survive restarts and match both charts")
+            try check(saved.sessions.isEmpty && saved.projects.isEmpty && profile.readings.isEmpty &&
+                      profile.topSessions.isEmpty && profile.quotas.isEmpty, "counts never recreate a thread or a quota report")
+            if fm.fileExists(atPath: legacy.path) { try fm.removeItem(at: legacy) }
+        }
+        let afterRestart = reader()
+        let clean = await isolated.scan(now: now, agents: [.codex])
+        try check(clean.profiles[.codex]?.apiEstimate.retained == nil, "persisted history is scoped to the exact client home")
+        let clone = UUID().uuidString.lowercased()
+        try log.replacingOccurrences(of: id, with: clone).write(to: path, atomically: true, encoding: .utf8)
+        let copy = await afterRestart.scan(now: now, agents: [.codex])
+        let chart = await afterRestart.tokenActivity(for: .codex, in: copy)
+        try check(copy.profiles[.codex]?.apiEstimate.dollars == original &&
+                  copy.profiles[.codex]?.apiEstimate.retained == nil &&
+                  chart.tokens.values.reduce(0,+) == 100, "the same request in a different live UUID wins once")
+        try fm.removeItem(at: path)
+        let both = await afterRestart.scan(now: now, agents: [.codex])
+        try check(both.profiles[.codex]?.apiEstimate.retained?.tokens == 100, "two detached copies are deduplicated")
+        let archive = root.appendingPathComponent("archived_sessions")
+        try fm.createDirectory(at: archive, withIntermediateDirectories: true)
+        try log.write(to: archive.appendingPathComponent(path.lastPathComponent), atomically: true, encoding: .utf8)
+        let restored = await afterRestart.scan(now: now, agents: [.codex])
+        try check(restored.profiles[.codex]?.apiEstimate.dollars == original &&
+                  restored.profiles[.codex]?.apiEstimate.retained == nil && restored.sessions.count == 1,
+                  "moving a session to an archive does not inflate the estimate")
+        let restoredFile = archive.appendingPathComponent(path.lastPathComponent)
+        let appended = log + "\n" + log.split(separator: "\n").last!
+            .replacingOccurrences(of: #""total_token_usage":{"total_tokens":100"#,
+                                  with: #""total_token_usage":{"total_tokens":200"#)
+        try appended.write(to: restoredFile, atomically: true, encoding: .utf8)
+        let extended = await afterRestart.scan(now: now, agents: [.codex])
+        try check(extended.profiles[.codex]?.apiEstimate.dollars == 2 * original, "save newly observed requests")
+        try log.write(to: restoredFile, atomically: true, encoding: .utf8)
+        for index in [afterRestart, reader()] {
+            let partial = await index.scan(now: now, agents: [.codex])
+            let series = await index.tokenActivity(for: .codex, in: partial)
+            try check(partial.profiles[.codex]?.apiEstimate.retained?.tokens == 100 &&
+                      partial.profiles[.codex]?.apiEstimate.dollars == 2 * original &&
+                      series.tokens.values.reduce(0,+) == 200, "a partial restore cannot discard a later request")
+        }
+        try appended.write(to: restoredFile, atomically: true, encoding: .utf8)
+        let complete = await afterRestart.scan(now: now, agents: [.codex])
+        try check(complete.profiles[.codex]?.apiEstimate.retained == nil &&
+                  complete.profiles[.codex]?.apiEstimate.dollars == 2 * original, "full sync takes over retained counts")
+        let pastWindow = await afterRestart.scan(now: now.addingTimeInterval(32 * 86400), agents: [.codex])
+        try check(pastWindow.profiles[.codex]?.apiEstimate.dollars == nil, "retention never extends the rolling window")
+
+        let ag = home.appendingPathComponent(".gemini/antigravity")
+        let folders = ag.appendingPathComponent("conversations")
+        try fm.createDirectory(at: folders, withIntermediateDirectories: true)
+        let uuid = UUID().uuidString.lowercased()
+        let summary = ag.appendingPathComponent("conversation_summaries.db")
+        try database(summary, """
+            CREATE TABLE conversation_summaries (conversation_id TEXT,title TEXT,workspace_uris TEXT,last_modified_time TEXT,project_id TEXT,parent_conversation_id TEXT);
+            INSERT INTO conversation_summaries VALUES ('\(uuid)','private title','[]','\(timestamp)','project','');
+            """)
+        let agFile = folders.appendingPathComponent(uuid + ".db")
+        let data = integer(1, 12) + integer(2, 90) + integer(3, 10) + string(11, "private-request")
+        let metadata = field(8, integer(1, Int(now.timeIntervalSince1970))) + field(9, data)
+        let gen = field(1, field(4, data) + string(19, "gemini-4-neon") + string(21, "Gemini Neon"))
+        try database(agFile, """
+            CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB);
+            CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+            INSERT INTO steps VALUES (1,\(blob(metadata)));
+            INSERT INTO gen_metadata VALUES (1,\(blob(gen)));
+            """)
+        let live = await reader().scan(now: now, agents: [.antigravity])
+        guard let amount = live.profiles[.antigravity]?.apiEstimate.dollars else { throw CheckFailed("missing Antigravity quote") }
+        try fm.removeItem(at: agFile)
+        try database(summary, "DELETE FROM conversation_summaries;")
+        let detached = await reader().scan(now: now, agents: [.antigravity])
+        try check(detached.sessions.isEmpty && detached.profiles[.antigravity]?.apiEstimate.retained?.dollars == amount,
+                  "a model-aware Antigravity receipt survives loss of both summary and body")
+        let retained = UsageHistory(agent: .antigravity, root: ag, directory: history).directory
+        let files = try fm.contentsOfDirectory(at: retained, includingPropertiesForKeys: nil).filter { $0.pathExtension == "plist" }
+        guard let receipt = files.first, files.count == 1 else { throw CheckFailed("missing private usage receipt") }
+        let obj = try PropertyListSerialization.propertyList(from: Data(contentsOf: receipt), format: nil)
+        let description = receipt.lastPathComponent + String(describing: obj)
+        try check(![uuid, "private-request", "private title", home.path, "quotas", "cursor", "source"].contains(where: description.contains),
+                  "private usage storage excludes identifiers, user content, native paths and subscription data")
+        try Data("broken".utf8).write(to: receipt)
+        let corrupt = await reader().scan(now: now, agents: [.antigravity])
+        try check(corrupt.profiles[.antigravity]?.apiEstimate.dollars == nil &&
+                  corrupt.profiles[.antigravity]?.usageIndexIncomplete == true, "skip corrupt receipts and flag incomplete totals")
+    }
+
     static func apiEstimates() throws {
         let now = Date(timeIntervalSince1970: 1_797_000_000)
         func request(_ model: String?, _ input: Int, _ cached: Int, _ output: Int, writes: Int? = nil) -> UsageEvent {
@@ -3603,6 +3733,7 @@ private enum LibraryChecks {
             try CodexAppServerChecks.boundedWrites()
             try LibraryChecks.profileAccents()
             try LibraryChecks.apiEstimates()
+            try await LibraryChecks.retainedUsage()
             try await LibraryChecks.history()
             try await LibraryChecks.messageSearchAndNotes()
             try await LibraryChecks.adapters()
@@ -3632,6 +3763,7 @@ private enum LibraryChecks {
 final class LibraryTests: XCTestCase {
     func testMessageSearchAndNotes() async throws { try await LibraryChecks.messageSearchAndNotes() }
     func testHistory() async throws { try await LibraryChecks.history() }
+    func testRetainedUsage() async throws { try await LibraryChecks.retainedUsage() }
     func testAPIEstimates() throws { try LibraryChecks.apiEstimates() }
     func testNetwork() async throws { try await LibraryChecks.network() }
     func testNetworkRecovery() async throws { try await LibraryChecks.networkRecovery() }

@@ -186,6 +186,7 @@ final class AppStore: ObservableObject {
     private(set) var proxySettings: ProxySettingsDraft?
     private(set) var updateRequest = 0
     let updateChecks: DailyUpdateCheck
+    let priceUpdates: APIPriceUpdates
     @Published private(set) var installation: AppUpdate?
     var contentVisible: Bool { libraryVisible && productPage == nil }
     @Published private(set) var settingsTab: SettingsTab = .general
@@ -257,6 +258,7 @@ final class AppStore: ObservableObject {
     private let linkPreferences: SessionLinkPreferences
 
     init(defaults: UserDefaults = SessionLinks.preferences, localIndex: LocalIndex? = nil,
+         priceUpdates: APIPriceUpdates? = nil,
          appInstallations: [PersonalApp: URL] = [:], fetchCodexQuota: (@Sendable () -> CodexQuotaReport?)? = nil) {
         self.defaults = defaults
         calibration = EnsembleCalibration(defaults: defaults)
@@ -264,6 +266,11 @@ final class AppStore: ObservableObject {
         expandedFolders = Set(defaults.stringArray(forKey: "library.expanded.v1") ?? [])
         ensemble = EnsembleStore(defaults: defaults)
         updateChecks = DailyUpdateCheck(defaults: defaults)
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("io.github.idealstarry.concertino", isDirectory: true)
+        let priceFile = support?.appendingPathComponent("pricing/api-prices.json")
+        self.priceUpdates = priceUpdates ?? APIPriceUpdates(defaults: defaults,
+            store: APIPriceStore(file: localIndex == nil ? priceFile : nil))
         networkJournal = NetworkJournal(defaults: defaults)
         workspace = WorkspacePreferences.load(from: defaults)
         appActivity = AppActivityMonitor(defaults: defaults)
@@ -281,7 +288,8 @@ final class AppStore: ObservableObject {
         let root = LocalIndex.codexDirectory()
         self.fetchCodexQuota = fetchCodexQuota ?? { CodexQuotaReport.fetch(codexHome: root) }
         overviewCache = localIndex == nil ? cache.map { CombinedUsage.cacheURL(in: $0, codexHome: root) } : nil
-        index = localIndex ?? LocalIndex(codexHome: root, activityCacheDirectory: cache)
+        index = localIndex ?? LocalIndex(codexHome: root, activityCacheDirectory: cache,
+            usageHistoryDirectory: support?.appendingPathComponent("usage-v1", isDirectory: true))
         profileAccents = Dictionary(uniqueKeysWithValues: ProfileAccent.Target.allCases.map {
             ($0, ProfileAccent.load(for: $0, from: defaults))
         })
@@ -316,6 +324,14 @@ final class AppStore: ObservableObject {
     func checkForUpdatesIfDue() {
         guard installation?.status != .preparing, productPage != .updates else { return }
         updateChecks.checkIfDue()
+        if updateChecks.enabled { checkAPIPrices(automatic: true) }
+    }
+
+    func checkAPIPrices(automatic: Bool = false) {
+        priceUpdates.check(automatic: automatic) { [weak self] in
+            self?.startupUsage = nil
+            self?.reloadLibrary()
+        }
     }
 
     func checkForUpdates() async -> AppUpdate {
@@ -756,12 +772,16 @@ final class AppStore: ObservableObject {
         let generation = sourceGeneration
         let enabled = workspace.enabledAgents
         Task {
+            let priceGeneration = priceUpdates.generation
+            let prices = await priceUpdates.store.snapshot()
             if !ready, !enabled.isEmpty, let overviewCache {
-                let preview = await Task.detached { CombinedUsage.saved(at: overviewCache, allowed: enabled) }.value
-                if generation == sourceGeneration { startupUsage = preview }
+                let preview = await Task.detached {
+                    CombinedUsage.saved(at: overviewCache, allowed: enabled, prices: prices.edition)
+                }.value
+                if generation == sourceGeneration, priceGeneration == priceUpdates.generation { startupUsage = preview }
             }
-            var snapshot = await index.scan(agents: enabled)
-            guard generation == sourceGeneration else {
+            var snapshot = await index.scan(agents: enabled, prices: prices)
+            guard generation == sourceGeneration, priceGeneration == priceUpdates.generation else {
                 loading = false
                 reloadLibrary()
                 return

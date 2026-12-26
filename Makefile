@@ -41,6 +41,7 @@ dmg: app
 
 test: test-app-state $(LOCAL_RELAUNCH) $(TUN_HELPER)
 	mkdir -p .build/checks
+	cp Sources/ConcertinoCore/api-prices.json .build/checks/
 	$(CC) -O2 -std=c17 -I Sources/CTOML/include -c Sources/CTOML/tomlc17.c -o .build/checks/tomlc17.o
 	swiftc -O -parse-as-library -DCONCERTINO_PORTABLE_TEST -module-cache-path "$(CLANG_MODULE_CACHE_PATH)" $(C_MODULES) Sources/ConcertinoCore/*.swift Tests/ConcertinoCoreTests/*.swift .build/checks/tomlc17.o $(APP_CHECK_DIR)/zstd.o -o .build/checks/ConcertinoChecks
 	.build/checks/ConcertinoChecks
@@ -63,7 +64,7 @@ ci: test test-workflow
 	bash Tests/BundleChecks.sh "$(APP)" .build/PackageApp
 
 test-app-state: $(APP_CHECK_DIR)/ConcertinoAppChecks
-	cp -R docs/mihomo.json Sources/Concertino/Marks Sources/Concertino/KaTeX Sources/Concertino/EnsembleApp Sources/Concertino/Localization/*.lproj $(APP_CHECK_DIR)/
+	cp -R Sources/ConcertinoCore/api-prices.json docs/mihomo.json Sources/Concertino/Marks Sources/Concertino/KaTeX Sources/Concertino/EnsembleApp Sources/Concertino/Localization/*.lproj $(APP_CHECK_DIR)/
 	$(APP_CHECK_DIR)/ConcertinoAppChecks
 
 $(APP_CHECK_DIR)/libConcertinoCore.a: $(wildcard Sources/ConcertinoCore/*.swift) $(wildcard Sources/CTOML/include/* Sources/CZstd/include/*) Makefile

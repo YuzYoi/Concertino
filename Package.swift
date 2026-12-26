@@ -14,6 +14,7 @@ let package = Package(
         .target(name: "CTOML", exclude: ["LICENSE"]),
         .target(name: "CZstd", exclude: ["LICENSE", "zstddeclib.inc"]),
         .target(name: "ConcertinoCore", dependencies: ["CTOML", "CZstd"],
+                resources: [.copy("api-prices.json")],
                 linkerSettings: [.linkedLibrary("sqlite3")]),
         .executableTarget(name: "Concertino", dependencies: ["ConcertinoCore"], resources: [
             .copy("Marks"), .copy("Probe"), .copy("KaTeX"), .copy("EnsembleApp"), .process("Localization")

@@ -15,7 +15,7 @@ public struct UsageSchedule: Sendable {
     public let timeZone: TimeZone
 
     init?(profile: Profile, through now: Date, calendar: Calendar = .current) {
-        guard profile.available, !profile.readings.isEmpty else { return nil }
+        guard profile.available, !profile.readings.isEmpty || !profile.retainedEvents.isEmpty else { return nil }
         let today = calendar.startOfDay(for: now)
         let days = (0...29).compactMap { calendar.date(byAdding: .day, value: $0 - 29, to: today) }
         guard days.count == 30 else { return nil }
@@ -25,6 +25,9 @@ public struct UsageSchedule: Sendable {
         var slots = Set<Int>()
         for reading in profile.readings where reading.tokens > 0 && reading.date >= days[0] && reading.date < today {
             slots.insert(Int(floor(reading.date.timeIntervalSince1970 / 900)))
+        }
+        for event in profile.retainedEvents where event.tokens > 0 && event.date >= days[0] && event.date < today {
+            slots.insert(Int(floor(event.date.timeIntervalSince1970 / 900)))
         }
         guard slots.count >= 12 else { return nil }
 

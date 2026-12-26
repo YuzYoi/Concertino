@@ -32,6 +32,7 @@ struct CombinedUsage: Codable, Sendable {
         var week: WindowUsage { WindowUsage(combining: intervals.map(\.usage)) }
         let estimate: APIEstimate?
         let estimateIncomplete: Bool
+        let historySaveFailed: Bool?
         var partial: Bool { estimateIncomplete || (estimate?.unpricedTokens ?? 0) > 0 }
         var dollars: Double? {
             if let priced = estimate?.dollars { return priced }
@@ -43,6 +44,7 @@ struct CombinedUsage: Codable, Sendable {
     private let timeZone: String
     let period: ClosedRange<Date>
     let pricePeriod: ClosedRange<Date>
+    let priceEdition: APIPriceCatalog.Edition?
     let today: WindowUsage
     let week: WindowUsage
     let dollars: Double?
@@ -54,6 +56,7 @@ struct CombinedUsage: Codable, Sendable {
         period = TokenActivity.lastSevenDays(through: now)[0]...now
         let pricesFrom = APIEstimate.period(through: now)
         pricePeriod = pricesFrom
+        priceEdition = library.priceEdition
         entries = agents.map { agent in
             let profile = library.profiles[agent]
             return Entry(id: agent,
@@ -62,7 +65,8 @@ struct CombinedUsage: Codable, Sendable {
                          intervals: Interval.week(profile, endingAt: now),
                          estimate: profile?.apiEstimate,
                          estimateIncomplete: profile?.hasIncompleteUsage(since: pricesFrom.lowerBound,
-                                                                       through: now, includingStart: true) ?? true)
+                                                                       through: now, includingStart: true) ?? true,
+                         historySaveFailed: profile?.historySaveFailed)
         }
         today = WindowUsage(combining: entries.map(\.today))
         week = WindowUsage(combining: entries.map(\.week))
@@ -77,11 +81,12 @@ struct CombinedUsage: Codable, Sendable {
         return directory.appendingPathComponent("overview-v1-" + key.map { String(format: "%02x", $0) }.joined() + ".plist")
     }
 
-    static func saved(at file: URL, now: Date = Date(), allowed: Set<Agent> = Set(Agent.allCases)) -> Self? {
+    static func saved(at file: URL, now: Date = Date(), allowed: Set<Agent> = Set(Agent.allCases),
+                      prices: APIPriceCatalog.Edition? = nil) -> Self? {
         let days = TokenActivity.lastSevenDays(through: now)
         guard let data = try? Data(contentsOf: file), data.count < 128 * 1024,
               let value = try? PropertyListDecoder().decode(Self.self, from: data),
-              value.timeZone == TimeZone.current.identifier,
+              value.priceEdition == prices, value.timeZone == TimeZone.current.identifier,
               value.period.lowerBound == days[0], value.period.upperBound >= days[6], value.period.upperBound <= now,
               value.pricePeriod == APIEstimate.period(through: value.period.upperBound),
               !value.entries.isEmpty, value.entries.allSatisfy({ allowed.contains($0.id) }),
@@ -222,11 +227,14 @@ struct CombinedActivityCard: View {
 
 struct APIEstimateDetails: View {
     @Environment(\.appLanguage) private var lang
+    @EnvironmentObject private var store: AppStore
+    let edition: APIPriceCatalog.Edition?
     let entries: [CombinedUsage.Entry]
     let dollars: Double?
     let pricePeriod: ClosedRange<Date>
 
     init(usage: CombinedUsage, entry: CombinedUsage.Entry? = nil) {
+        edition = usage.priceEdition
         pricePeriod = usage.pricePeriod
         if let entry {
             entries = [entry]
@@ -248,6 +256,24 @@ struct APIEstimateDetails: View {
                 Text(verbatim: lang.usageDates(pricePeriod))
                     .font(.subheadline).foregroundStyle(.secondary)
             }
+            if entries.reduce(0, { $0 + ($1.estimate?.lines.count ?? 0) }) > 11 {
+                ScrollView { modelRows }.frame(height: 342)
+            } else {
+                modelRows
+            }
+            Hairline()
+            priceControls
+            Text(lang.text("Last 30 local days, including today. Input, caching and output use standard text API rates on the usage date, or base rates where history is unavailable. Your bill may differ."))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .lineSpacing(2)
+        .frame(width: 348, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(16)
+    }
+
+    private var modelRows: some View {
+        VStack(alignment: .leading, spacing: 12) {
             ForEach(entries) { entry in
                 if entry.id != entries.first?.id { Hairline() }
                 VStack(alignment: .leading, spacing: 8) {
@@ -259,10 +285,12 @@ struct APIEstimateDetails: View {
                     }.font(.callout.weight(.medium))
                     ForEach(entry.estimate?.lines ?? []) { line in
                         HStack(spacing: 8) {
-                            Text(verbatim: line.id)
+                            Text(verbatim: line.id).lineLimit(1).truncationMode(.middle)
+                                .help(Text(verbatim: line.id))
                             Spacer(minLength: 0)
-                            Text(lang.tokens(line.tokens, compact: true)).foregroundStyle(.secondary)
-                            Text(verbatim: CombinedUsage.usd(line.dollars)).frame(minWidth: 68, alignment: .trailing)
+                            Text(lang.tokens(line.tokens, compact: true)).foregroundStyle(.secondary).layoutPriority(1)
+                            Text(verbatim: CombinedUsage.usd(line.dollars))
+                                .frame(minWidth: 68, alignment: .trailing).layoutPriority(1)
                         }
                         .font(.subheadline).monospacedDigit()
                     }
@@ -270,9 +298,19 @@ struct APIEstimateDetails: View {
                         let total = estimate.pricedRequests + estimate.unpricedRequests
                         let coverage = "\(lang.number(estimate.pricedRequests))/\(lang.number(total))"
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(lang.text("%@ records included", coverage))
-                            if estimate.unknownModelTokens > 0 {
-                                Text(lang.text("No model rate for %@", lang.tokens(estimate.unknownModelTokens, compact: true)))
+                            Text(lang.text("%@ requests priced", coverage))
+                            if let kept = estimate.retained {
+                                let tokens = lang.tokens(kept.tokens, compact: true)
+                                Text(lang.text("Saved usage · %@", tokens +
+                                    (kept.dollars.map { " · " + CombinedUsage.usd($0) } ?? "")))
+                                    .help(lang.text("Usage from moved or deleted conversations is kept on this Mac without message text. Restored requests count once."))
+                            }
+                            let unlabeled = estimate.unlabeledTokens ?? 0
+                            if unlabeled > 0 {
+                                Text(lang.text("No model recorded for %@", lang.tokens(unlabeled, compact: true)))
+                            }
+                            if estimate.unknownModelTokens > unlabeled {
+                                Text(lang.text("No model rate for %@", lang.tokens(estimate.unknownModelTokens - unlabeled, compact: true)))
                             }
                             let missing = estimate.unpricedTokens - estimate.unknownModelTokens
                             if missing > 0 {
@@ -284,15 +322,49 @@ struct APIEstimateDetails: View {
                     if entry.estimateIncomplete {
                         Text(lang.text("Local records are incomplete.")).font(.subheadline).foregroundStyle(.secondary)
                     }
+                    if entry.historySaveFailed == true {
+                        Text(lang.text("Couldn’t save some usage locally. Keep the original conversations."))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
                 }
             }
-            Hairline()
-            Text(lang.text("Estimated at standard text API rates for input, caching and output over 30 local days including today. Your subscription bill may differ."))
-                .font(.caption).foregroundStyle(.secondary)
         }
-        .lineSpacing(2)
-        .frame(width: 348, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(16)
+    }
+
+    private var priceControls: some View {
+        let updates = store.priceUpdates
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                if let edition, edition.revision > 0 {
+                    Text(lang.text("Price list · %@", edition.published)).monospacedDigit()
+                } else {
+                    Text(lang.text("Price list unavailable"))
+                }
+                Spacer(minLength: 0)
+                Button { store.checkAPIPrices() } label: {
+                    HStack(spacing: 6) {
+                        RefreshGlyph(placement: .menu).foregroundStyle(.secondary)
+                        Text(lang.text(updates.checking ? "Checking…" : "Check prices"))
+                    }
+                }
+                .buttonStyle(InlineActionStyle(inset: 5))
+                .disabled(updates.checking)
+            }
+            .font(.subheadline)
+            if let notice {
+                Text(notice).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var notice: String? {
+        switch store.priceUpdates.result {
+        case .current: return lang.text("Prices are up to date.")
+        case .updated: return lang.text("Prices updated.")
+        case .unavailable: return lang.text("Couldn’t check prices. Using local rates.")
+        case .rejected: return lang.text("Price list not verified. Keeping local rates.")
+        case .saveFailed: return lang.text("Couldn’t save the new price list. Keeping local rates.")
+        case nil: return nil
+        }
     }
 }

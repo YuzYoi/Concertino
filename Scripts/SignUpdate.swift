@@ -11,6 +11,17 @@ import Security
 /// and rollback tests, run sign-mihomo <official release JSON> <asset directory>
 /// with both original Darwin .gz files. Verify the output before publishing
 /// docs/mihomo.json on main. No app release, new key or core upload is needed.
+///
+/// Price catalogs use -D CONCERTINO_PRICES_SIGNER and
+/// Sources/ConcertinoCore/APIPriceCatalog.swift, in addition to UpdateSignature.swift.
+/// Run from the checkout root. Start with Sources/ConcertinoCore/api-prices.json
+/// or the previous envelope's catalog. Keep the old rates, append new rates with
+/// "from": "YYYY-MM-DD" (UTC), bump revision and published, then run:
+///   SignUpdate check-prices <draft.json>    # no Keychain access
+///   SignUpdate sign-prices <draft.json> > <new-file-outside-repo>
+///   SignUpdate verify-prices <new-file-outside-repo>
+/// After verification publish only the new envelope at docs/api-prices.json.
+/// Never redirect into the previous envelope, which is checked for continuity.
 @main enum SignUpdate {
     private typealias Key = Curve25519.Signing.PrivateKey
 
@@ -176,7 +187,58 @@ import Security
     }
     #endif
 
+    #if CONCERTINO_PRICES_SIGNER
+    private static func prices(_ command: String, path: String) throws -> String {
+        func bytes(_ file: String) throws -> Data {
+            var data = Data()
+            _ = try read(file, limit: APIPriceCatalog.limit) { data.append($0) }
+            return data
+        }
+        let info = try bytes("Resources/Info.plist")
+        guard let plist = try PropertyListSerialization.propertyList(from: info, format: nil) as? [String: Any],
+              let pinned = plist["ConcertinoUpdatePublicKey"] as? String else { throw Failure.invalidFile }
+        let decoder = JSONDecoder()
+        let seed = try decoder.decode(APIPriceCatalog.Document.self, from: bytes("Sources/ConcertinoCore/api-prices.json"))
+        guard var previous = APIPriceCatalog(seed) else { throw Failure.invalidFile }
+        let prior = "docs/api-prices.json"
+        if FileManager.default.fileExists(atPath: prior) {
+            guard let live = try APIPriceCatalog(signed: bytes(prior), publicKey: pinned),
+                  live.edition == previous.edition || live.supersedes(previous) else { throw Failure.invalidRelease }
+            previous = live
+        }
+        let input = try bytes(path)
+        if command == "verify-prices" {
+            guard let verified = APIPriceCatalog(signed: input, publicKey: pinned),
+                  verified.edition == previous.edition || verified.supersedes(previous) else { throw Failure.invalidRelease }
+            return "Verified API price revision " + String(verified.edition.revision)
+        }
+        let document = try decoder.decode(APIPriceCatalog.Document.self, from: input)
+        guard let candidate = APIPriceCatalog(document),
+              candidate.edition == previous.edition || candidate.supersedes(previous)
+        else { throw Failure.invalidRelease }
+        if command == "check-prices" {
+            return "Validated revision " + String(document.revision) + " (" + String(document.models.count) + " models)"
+        }
+        let message = try APIPriceCatalog.message(document)
+        let key = try load()
+        guard key.publicKey.rawRepresentation.base64EncodedString() == pinned else { throw Failure.wrongKey }
+        let signature = try key.signature(for: message).base64EncodedString()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(APIPriceCatalog.Envelope(catalog: document, signature: signature))
+        guard data.count < APIPriceCatalog.limit,
+              APIPriceCatalog(signed: data, publicKey: pinned)?.edition == candidate.edition
+        else { throw Failure.invalidRelease }
+        return String(decoding: data, as: UTF8.self)
+    }
+    #endif
+
     private static func run(_ args: [String]) throws -> String {
+        #if CONCERTINO_PRICES_SIGNER
+        if args.count == 2, ["check-prices", "sign-prices", "verify-prices"].contains(args[0]) {
+            return try prices(args[0], path: args[1])
+        }
+        #endif
         #if CONCERTINO_MIHOMO_SIGNER
         if args.count == 3, args[0] == "sign-mihomo" { return try signCore(args[1], directory: args[2]) }
         #endif

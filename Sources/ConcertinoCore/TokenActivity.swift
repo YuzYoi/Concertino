@@ -140,9 +140,7 @@ struct ActivityFileCache: Sendable {
             guard range.contains(metering.unattributed),
                   range.contains(metering.cursor?.previous ?? 0),
                   range.contains(metering.cursor?.pendingTokens ?? 0),
-                  metering.events.allSatisfy({ range.contains($0.tokens) && range.contains($0.inputTokens ?? 0) &&
-                      range.contains($0.cachedTokens ?? 0) && range.contains($0.outputTokens ?? 0) &&
-                      range.contains($0.cacheWriteTokens ?? 0) }) else { return false }
+                  metering.events.allSatisfy(\.validCounters) else { return false }
             if codexMeteringVersion == version { return true }
             // In v2 and v3, a fork's inherited increments could affect the
             // baseline without leaving an event in the cache. Only trust the
@@ -154,6 +152,40 @@ struct ActivityFileCache: Sendable {
             guard created == nil, metering.unattributed == 0 else { return false }
             return metering.events.allSatisfy { $0.requestID?.contains("/-") == false }
         }
+    }
+
+    /// Read only the usage counters of an absent source. Reject unrecognized
+    /// layouts, other profiles, old metering rules and still-present files.
+    func detachedEvents(named name: String, agent: Agent, root: URL, uuid: String) -> [UsageEvent]? {
+        guard let file = directory?.appendingPathComponent(name),
+              let stamp = UsageFileStamp(file), (1...128 * 1024 * 1024).contains(stamp.size),
+              let bytes = try? Data(contentsOf: file, options: .mappedIfSafe),
+              let record = try? PropertyListDecoder().decode(Record.self, from: bytes),
+              record.source.isFileURL, record.metering.invalidUsage != true,
+              record.codexMeteringVersion == (agent == .codex ? 4 : 2),
+              record.canReuse(version: agent == .codex ? 4 : 2, activityOnly: false) else { return nil }
+        let source = record.source.standardizedFileURL
+        // Directory enumeration can report /private/var for a root under
+        // /var. Resolve the trusted root, since the old file no longer exists.
+        var roots = [root.standardizedFileURL]
+        if let physical = realpath(root.path, nil) {
+            roots.append(URL(fileURLWithPath: String(cString: physical), isDirectory: true))
+            free(physical)
+        }
+        switch agent {
+        case .codex:
+            guard roots.contains(where: { home in
+                ["sessions", "archived_sessions"].contains { source.path.hasPrefix(home.path + "/" + $0 + "/") }
+            }), ["jsonl", "zst"].contains(source.pathExtension) else { return nil }
+        case .antigravity:
+            guard roots.contains(where: { home in
+                [AntigravitySource.Origin.desktop, .cli].contains {
+                    AntigravitySource.nativeBody(for: $0, conversation: uuid, at: home).path == source.path
+                }
+            }) else { return nil }
+        }
+        guard !FileManager.default.fileExists(atPath: source.path) else { return nil }
+        return record.metering.events
     }
 
     func read(_ session: Session, stamp: UsageFileStamp, activityOnly: Bool = false) throws -> Metering {

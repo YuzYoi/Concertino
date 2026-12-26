@@ -55,6 +55,8 @@ public actor LocalIndex {
         let meter: Metering?
         let created: Date?
         var activityOnly = false
+        var historySaveFailed = false
+        var retained: [UsageEvent] = []
 
         func matches(_ stamp: UsageFileStamp, for session: Session) -> Bool {
             self.stamp == stamp && (session.agent != .codex || created == session.created)
@@ -66,13 +68,18 @@ public actor LocalIndex {
     private let antigravity: URL
     private let quotaHistory: URL
     private let activityFiles: ActivityFileCache
+    private var histories: [Agent: UsageHistory] = [:]
 
     public init(home: URL = FileManager.default.homeDirectoryForCurrentUser, codexHome: URL? = nil,
-                activityCacheDirectory: URL? = nil) {
+                activityCacheDirectory: URL? = nil, usageHistoryDirectory: URL? = nil) {
         codex = codexHome ?? home.appendingPathComponent(".codex")
         antigravity = home.appendingPathComponent(".gemini/antigravity")
         quotaHistory = home.appendingPathComponent("Library/Application Support/com.steipete.codexbar/history/antigravity.json")
         activityFiles = ActivityFileCache(directory: activityCacheDirectory)
+        if let directory = usageHistoryDirectory {
+            histories[.codex] = UsageHistory(agent: .codex, root: codex, directory: directory)
+            histories[.antigravity] = UsageHistory(agent: .antigravity, root: antigravity, directory: directory)
+        }
     }
 
     private enum Detail { case creation, usage, activity }
@@ -106,7 +113,7 @@ public actor LocalIndex {
                 results[i].stamp = stamp
                 guard let kind = detail(session, max(session.updated, stamp.lastWrite)) else { continue }
                 let old = cache[file]
-                if let old, old.matches(stamp, for: session),
+                if let old, !old.historySaveFailed, old.matches(stamp, for: session),
                    kind == .creation || (old.meter != nil && (kind == .activity || !old.activityOnly)) {
                     results[i].entry = old
                     continue
@@ -116,17 +123,33 @@ public actor LocalIndex {
                     pending -= 1
                 }
                 results[i].read = true
+                let history = histories[session.agent]
                 pending += 1
                 group.addTask(priority: .utility) {
                     let entry = try? autoreleasepool { () -> Entry in
+                        var meter: Metering
+                        let created: Date?
                         if session.agent == .antigravity && kind != .activity {
                             let db = try ReadDatabase(file)
-                            let meter = kind == .usage ? try AntigravitySource.usage(in: db, includingModels: true) : nil
-                            return Entry(stamp: stamp, meter: meter, created: try AntigravitySource.created(in: db))
+                            created = try AntigravitySource.created(in: db)
+                            if kind == .creation { return Entry(stamp: stamp, meter: nil, created: created) }
+                            meter = try AntigravitySource.usage(in: db, includingModels: true)
+                        } else {
+                            meter = try files.read(session, stamp: stamp, activityOnly: kind == .activity)
+                            created = session.agent == .antigravity ? (old?.created ?? session.created) : session.created
                         }
-                        let meter = try files.read(session, stamp: stamp, activityOnly: kind == .activity)
-                        let created = session.agent == .antigravity ? (old?.created ?? session.created) : session.created
-                        return Entry(stamp: stamp, meter: meter, created: created, activityOnly: kind == .activity)
+                        var saveFailed = false
+                        var retained: [UsageEvent] = []
+                        if let history {
+                            UsageHistory.deidentify(&meter.events)
+                            if meter.invalidUsage != true, UsageFileStamp(file) == stamp {
+                                do {
+                                    retained = try history.remember(meter.events, for: session.uuid, onlyIfNew: kind == .activity)
+                                } catch { saveFailed = true }
+                            }
+                        }
+                        return Entry(stamp: stamp, meter: meter, created: created, activityOnly: kind == .activity,
+                                     historySaveFailed: saveFailed, retained: retained)
                     }
                     return (i, entry)
                 }
@@ -145,17 +168,19 @@ public actor LocalIndex {
     }
 
     /// Limit disk access at the source, before reading either agent's index or quota history.
-    public func scan(now: Date = Date(), agents: Set<Agent> = Set(Agent.allCases)) async -> Library {
-        await load(now: now, agents: agents, includeUsage: true)
+    public func scan(now: Date = Date(), agents: Set<Agent> = Set(Agent.allCases),
+                     prices: APIPriceCatalog = .bundled) async -> Library {
+        await load(now: now, agents: agents, prices: prices)
     }
 
     /// The command-line index only needs registered folders, placements and
     /// session metadata. Leave the metering cache intact for the next scan.
     public func catalog(now: Date = Date(), agents: Set<Agent> = Set(Agent.allCases)) async -> Library {
-        await load(now: now, agents: agents, includeUsage: false)
+        await load(now: now, agents: agents, prices: nil)
     }
 
-    private func load(now: Date, agents: Set<Agent>, includeUsage: Bool) async -> Library {
+    private func load(now: Date, agents: Set<Agent>, prices: APIPriceCatalog?) async -> Library {
+        let includeUsage = prices != nil
         let calendar = Calendar.current
         let since = TokenActivity.lastSevenDays(through: now, calendar: calendar)[0]
         let priceWindow = APIEstimate.period(through: now, calendar: calendar)
@@ -180,13 +205,14 @@ public actor LocalIndex {
         let loadedAGQuotas = await antigravityQuotas
 
         var library = Library(refreshed: now), registered: [String: Set<Agent>] = [:]
+        library.priceEdition = prices?.edition
         var retained: Set<URL> = []
         for agent in Agent.allCases where agents.contains(agent) {
             guard let index = indexes[agent] else { continue }
             library.originalNames[agent] = index.projectNames
             if agent == .codex { library.codexProjectIDs = index.projectIDs }
             for path in index.registered { registered[path, default: []].insert(agent) }
-            if !includeUsage {
+            guard let prices else {
                 library.sessions += index.sessions.filter {
                     agent != .antigravity || FileManager.default.fileExists(atPath: $0.sourceFile.path)
                         || FileManager.default.fileExists(atPath: $0.meteringFile.path)
@@ -203,6 +229,19 @@ public actor LocalIndex {
             var breakdown = TokenBreakdown()
             var modelTokens: [String: Int] = [:]
             var hours = HourlyTokens(through: now, calendar: calendar)
+            func addWeek(_ event: UsageEvent) {
+                combined.events.append(event)
+                hours.add(event)
+                if let i = event.inputTokens, let c = event.cachedTokens, let o = event.outputTokens {
+                    breakdown.input += i
+                    breakdown.cached += c
+                    breakdown.output += o
+                }
+                if let model = event.model, !model.isEmpty {
+                    modelTokens[model, default: 0] += event.tokens
+                }
+            }
+            var active = Set<String>()
             let records = await readings(index.sessions[...]) { session, lastWrite in
                 if lastWrite >= priceWindow.lowerBound { return .usage }
                 return agent == .antigravity && session.updated >= historyStart ? .creation : nil
@@ -227,8 +266,11 @@ public actor LocalIndex {
                 // The rollout or SQLite WAL can receive new usage before the session index catches up.
                 let lastEvidence = min(now, max(session.updated, stamp.lastWrite))
                 let inPriceWindow = lastEvidence >= priceWindow.lowerBound
+                if !inPriceWindow || record.entry?.meter?.events.isEmpty == false { active.insert(session.uuid) }
                 if session.updated >= cacheRetention, cache[file] != nil { retained.insert(file) }
                 if let entry = record.entry {
+                    if entry.historySaveFailed { profile.historySaveFailed = true }
+                    profile.retainedEvents.append(contentsOf: entry.retained)
                     retained.insert(file)
                     session.created = entry.created
                     if let meter = entry.meter, let observed = meter.latestQuotaReport,
@@ -259,23 +301,14 @@ public actor LocalIndex {
                                 }
                             } else {
                                 if let key = event.requestID { priced[key] = profile.readings.count }
-                                reading.dollars = profile.apiEstimate.add(event)
+                                reading.dollars = profile.apiEstimate.add(event, prices: prices)
                                 profile.readings.append(reading)
                             }
                             guard event.date >= since else { continue }
                             if let key = event.requestID, !seen.insert(key).inserted { continue }
-                            combined.events.append(event)
+                            addWeek(event)
                             sessionTotal += event.tokens
                             sessionTurns += 1
-                            hours.add(event)
-                            if let i = event.inputTokens, let c = event.cachedTokens, let o = event.outputTokens {
-                                breakdown.input += i
-                                breakdown.cached += c
-                                breakdown.output += o
-                            }
-                            if let model = event.model, !model.isEmpty {
-                                modelTokens[model, default: 0] += event.tokens
-                            }
                         }
                         if sessionTotal > 0 {
                             sessionSummaries.append(SessionUsageSummary(sessionID: session.id, tokens: sessionTotal, turns: sessionTurns))
@@ -289,6 +322,20 @@ public actor LocalIndex {
                     profile.markIncompleteUsage(from: session.created ?? session.updated, through: lastEvidence)
                 }
                 library.sessions.append(session)
+            }
+            if let history = histories[agent]?.retained(excluding: active, cache: activityFiles) {
+                if history.incomplete { profile.usageIndexIncomplete = true }
+                profile.retainedEvents.append(contentsOf: history.events)
+                // Native rows win. A copied request can still occur under a
+                // different UUID, or in two formerly independent mirrors.
+                var added = Set<String>()
+                for event in profile.retainedEvents where priceWindow.contains(event.date) {
+                    if let id = event.requestID, priced[id] != nil || !added.insert(id).inserted { continue }
+                    profile.apiEstimate.addRetained(event, prices: prices)
+                    guard event.date >= since else { continue }
+                    addWeek(event)
+                    profile.projectTokens[.unidentified, default: 0] += event.tokens
+                }
             }
             if missingRecent > 0 { profile.issues.append("Missing local usage files for \(missingRecent) recent sessions.") }
             profile.issues = Array(Set(profile.issues)).sorted()
@@ -347,6 +394,9 @@ public actor LocalIndex {
                 await progress(result)
                 lastReport = .now
             }
+        }
+        if let retained = library.profiles[agent]?.retainedEvents {
+            result.add(retained, seen: &seen)
         }
         result.remaining(through: nil)
         return result

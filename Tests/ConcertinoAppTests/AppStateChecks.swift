@@ -22,6 +22,7 @@ func expect(_ condition: Bool, _ message: String) throws {
             try await LocalControlChecks.run()
             print("Passed: CLI, socket isolation, approval, cancellation, stale state and single-use changes")
             try await checkUpdates()
+            try await checkAPIPrices()
             print("Passed: public release versions, same-tag builds, anonymous requests and invalid responses")
             try await WorkspaceChecks.run()
             try await EnsembleChecks.run()
@@ -97,6 +98,7 @@ final class AppStateTests: XCTestCase {
     @MainActor func testRouteAdvisor() async throws { try await RouteChecks.run() }
     @MainActor func testSiteTiming() async throws { try await IPMeasurementChecks.timing() }
     @MainActor func testUpdates() async throws { try await checkUpdates() }
+    @MainActor func testAPIPrices() async throws { try await checkAPIPrices() }
     @MainActor func testWorkspace() async throws { try await WorkspaceChecks.run() }
     @MainActor func testNetworkProxy() async throws { try await NetworkProxyChecks.run() }
     @MainActor func testMenuReopen() throws { try UsageChecks.menuReopen() }
