@@ -266,6 +266,37 @@ struct ReplyControls: View {
     }
 }
 
+/// Keep the label edge, row pitch and menu column identical in both model popovers.
+struct ModelSettingsPanel<Header: View, Rows: View>: View {
+    @ViewBuilder let header: () -> Header
+    @ViewBuilder let rows: () -> Rows
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            header().frame(height: 24).padding(.bottom, 4)
+            rows()
+        }
+        .padding(.vertical, 12).padding(.horizontal, 16).frame(width: 294)
+    }
+}
+
+struct ModelSettingRow<Items: View>: View {
+    let title: String
+    let value: String
+    var menuTitle: String?
+    var locked = false
+    @ViewBuilder let items: () -> Items
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(verbatim: title).foregroundStyle(.secondary).fixedSize()
+            Spacer(minLength: 0)
+            InlineValueMenu(title: menuTitle ?? title, value: value, locked: locked, items: items)
+        }
+        .font(.callout).frame(height: 28)
+    }
+}
+
 struct ReplySettingsPanel: View {
     @Environment(\.appLanguage) private var lang
     let session: Session
@@ -281,7 +312,7 @@ struct ReplySettingsPanel: View {
         let current = ReplySummary(session: session, recorded: recorded, catalog: catalog, selection: selection)
         let choices = current.effectiveModel?.efforts ?? []
         let modes = catalog?.modes ?? []
-        return VStack(alignment: .leading, spacing: 4) {
+        return ModelSettingsPanel {
             HStack {
                 Text(lang.text("Reply settings")).font(.body.weight(.medium))
                 Spacer()
@@ -300,7 +331,7 @@ struct ReplySettingsPanel: View {
                     .help(lang.text("Refresh")).accessibilityLabel(lang.text("Refresh"))
                 }
             }
-            .padding(.bottom, 4)
+        } rows: {
             if issue != nil, current.model != nil, selection.model == nil {
                 Text(lang.text("Last reply")).font(.caption).foregroundStyle(.secondary)
             }
@@ -358,18 +389,12 @@ struct ReplySettingsPanel: View {
                 }.padding(.top, 5)
             }
         }
-        .padding(.vertical, 12).padding(.horizontal, 16).frame(width: 294)
     }
 
     private func row<Items: View>(_ key: String, _ value: String?, locked: Bool,
                                   @ViewBuilder items: @escaping () -> Items) -> some View {
-        HStack(spacing: 8) {
-            Text(lang.text(key)).foregroundStyle(.secondary).fixedSize()
-            Spacer(minLength: 0)
-            InlineValueMenu(title: lang.text(key), value: value ?? lang.text("Use session settings"),
-                            locked: locked || loading, items: items)
-        }
-        .font(.callout).frame(height: 28)
+        ModelSettingRow(title: lang.text(key), value: value ?? lang.text("Use session settings"),
+                        locked: locked || loading, items: items)
     }
 
     @ViewBuilder private func inherit(_ detail: String?, selected: Bool, action: @escaping () -> Void) -> some View {

@@ -13,7 +13,7 @@
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.2.2</string>
     <key>ConcertinoPrerelease</key><string>alpha.1</string>
-    <key>CFBundleVersion</key><string>106</string>
+    <key>CFBundleVersion</key><string>107</string>
     <key>ConcertinoPublicUpdates</key><false/>
     <key>ConcertinoUpdatePublicKey</key><string>pfHbBJwmAuphn1gy7TN21GX430JnrGEYCyyCVsubGRU=</string>
     <key>ConcertinoReleaseNotes</key>
@@ -24,6 +24,7 @@
             <string>WhatsNew.RetainedUsage</string>
             <string>WhatsNew.EquivalentCoverage</string>
             <string>WhatsNew.PriceCatalog</string>
+            <string>WhatsNew.ModelSettingsLayout</string>
         </array>
         <key>0.2.1</key>
         <array>

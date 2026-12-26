@@ -1602,5 +1602,7 @@
 "WhatsNew.EquivalentCoverage.detail" = "30 日間の換算額を選ぶと、モデル別の使用量と費用が表示されます。金額にポインタを合わせると、集計から除外された使用量を確認できます。";
 "WhatsNew.PriceCatalog.title" = "API 料金表を個別に更新";
 "WhatsNew.PriceCatalog.detail" = "アプリを更新せずに、署名付きの料金表を検証して取り込めます。確認に失敗した場合は、この Mac に保存した料金表を使い続けます。";
+"WhatsNew.ModelSettingsLayout.title" = "モデル設定の表示を統一";
+"WhatsNew.ModelSettingsLayout.detail" = "アンサンブルと会話のどちらでも、モデルと推論の強度の項目名を左、選択値を右に揃えました。";
 "WhatsNew.IndependentMihomo.title" = "Mihomo を独立更新して接続を維持";
 "WhatsNew.IndependentMihomo.detail" = "「設定 → ネットワーク」で署名付きリストからコアを個別に更新できます。切り替え時は検証済みの一時プロキシへ新しい接続を引き継ぎ、通信が残る場合は「更新して再接続」を選べます。検証に失敗すると元のコアに戻します。";

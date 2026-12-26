@@ -72,36 +72,26 @@ private struct EnsembleModels: View {
     private var inherit: Bool { session?.isAntigravityDesktop == true && selected == nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        ModelSettingsPanel {
             HStack(spacing: 6) {
                 AgentIcon(agent: agent, size: .inline)
-                Text(verbatim: agent.name).fontWeight(.medium)
+                Text(verbatim: agent.name).font(.body.weight(.medium))
                 Spacer(minLength: 4)
                 if failed {
                     Button(lang.text("Retry")) { retry += 1 }.buttonStyle(.plain)
                 } else if catalog == nil {
-                    ProgressView().controlSize(.small)
-                }
-            }.frame(height: 22)
-            Grid(horizontalSpacing: 12, verticalSpacing: 3) {
-                GridRow {
-                    Text(lang.text("Model"))
-                    modelPicker.frame(maxWidth: .infinity, alignment: .trailing)
-                }
-                GridRow {
-                    Text(lang.text("Reasoning effort"))
-                    effortPicker.frame(maxWidth: .infinity, alignment: .trailing)
+                    ProgressView().controlSize(.mini).frame(width: 24, height: 24)
                 }
             }
-            .lineLimit(1)
-            Divider()
+        } rows: {
+            modelPicker
+            effortPicker
+            Divider().padding(.vertical, 4)
             Text(lang.text(issue ?? (inherit ? "Existing Antigravity conversations keep their desktop model and effort."
                 : selected == nil && designWork ? "Automatic effort applies to Designer and Planner. Choose a model to set effort for all roles on this client."
                 : "Roles on the same client share one conversation and its model settings.")))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        .frame(width: 312)
-        .padding(14)
         .disabled(coordinator.phase.locked)
         .task(id: retry) {
             guard let project, let source = session ?? project.reference(for: agent) else { failed = true; return }
@@ -127,8 +117,10 @@ private struct EnsembleModels: View {
         let options = catalog?.models ?? []
         let automatic = lang.text(inherit ? "Use session settings" : "Automatic")
         let name = selected.map { ReplySummary.displayName($0.title) } ?? automatic
-        let label = agent.name + " · " + lang.text("Model")
-        return Menu {
+        let field = lang.text("Model")
+        let label = agent.name + " · " + field
+        return ModelSettingRow(title: field, value: name, menuTitle: label,
+                               locked: options.isEmpty && selected == nil) {
             Button { coordinator.rules.select(nil, for: agent) } label: {
                 let title = lang.text(session?.isAntigravityDesktop == true ? "Use session settings" : "Automatic")
                 if selected == nil { Label(title, systemImage: "checkmark") }
@@ -144,19 +136,18 @@ private struct EnsembleModels: View {
                     else { Text(verbatim: title) }
                 }
             }
-        } label: { EnsembleMenuLabel(title: name) }
-        .ensembleMenu(label, value: name)
+        }
         .help(label + " · " + name)
-        .disabled(options.isEmpty && selected == nil)
     }
 
     @ViewBuilder private var effortPicker: some View {
         let current = catalog?.models.first { $0.id == selected?.id }
-        let label = agent.name + " · " + lang.text("Reasoning effort")
+        let field = lang.text("Reasoning effort")
+        let label = agent.name + " · " + field
         if let selected {
             if let current, !current.efforts.isEmpty {
                 let title = selected.effort.map(lang.replyEffort) ?? lang.text("Default")
-                Menu {
+                ModelSettingRow(title: field, value: title, menuTitle: label) {
                     if current.requiredEffort == nil {
                         Button(lang.text("Client default")) { coordinator.rules.select(.init(current), for: agent) }
                     }
@@ -168,31 +159,27 @@ private struct EnsembleModels: View {
                             else { Text(lang.replyEffort(level)) }
                         }
                     }
-                } label: { EnsembleMenuLabel(title: title) }
-                .ensembleMenu(label, value: title)
+                }
                 .help(label + " · " + title)
             } else {
-                Text(current == nil ? selected.effort.map(lang.replyEffort) ?? lang.text("Default") : lang.text("Unavailable"))
-                    .foregroundStyle(.secondary).padding(.trailing, 19)
-                    .accessibilityLabel(label).frame(height: 26)
+                let title = current == nil ? selected.effort.map(lang.replyEffort) ?? lang.text("Default") : lang.text("Unavailable")
+                ModelSettingRow(title: field, value: title, menuTitle: label, locked: true) { EmptyView() }
             }
         } else if inherit || !designWork {
-            Text(lang.text(inherit ? "Use session settings" : "Client default"))
-                .foregroundStyle(.secondary).padding(.trailing, 19)
-                .accessibilityLabel(label).frame(height: 26)
+            ModelSettingRow(title: field, value: lang.text(inherit ? "Use session settings" : "Client default"),
+                            menuTitle: label, locked: true) { EmptyView() }
         } else {
             let effort = coordinator.rules.defaultEffort(for: agent)
             let title = effort == .inherited ? lang.text("Default") : level(effort)
             let scope = lang.text("Design and planning")
-            Menu {
+            ModelSettingRow(title: field, value: title, menuTitle: label + " · " + scope) {
                 ForEach(EnsembleRules.Effort.allCases, id: \.self) { value in
                     Button { coordinator.rules.setEffort(value, for: agent) } label: {
                         if value == effort { Label(level(value), systemImage: "checkmark") }
                         else { Text(level(value)) }
                     }
                 }
-            } label: { EnsembleMenuLabel(title: title) }
-            .ensembleMenu(label + " · " + scope, value: title)
+            }
             .help(label + " · " + scope)
         }
     }

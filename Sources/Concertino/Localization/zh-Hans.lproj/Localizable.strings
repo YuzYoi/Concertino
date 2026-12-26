@@ -1462,7 +1462,7 @@
 "Allow both apps to work in this folder before sending." = "发送前，先允许两个应用在这个目录协作。";
 "Models & effort" = "模型与推理强度";
 "One conversation per client" = "每端一条会话";
-"Roles on the same client share one conversation and its model settings." = "同一客户端的角色共用一条会话和一组模型设置。";
+"Roles on the same client share one conversation and its model settings." = "同一客户端的角色共用会话和模型设置。";
 "Automatic effort applies to Designer and Planner. Choose a model to set effort for all roles on this client." = "自动模式下，推理强度只用于设计和规划。指定模型后，此客户端的所有角色共用这组设置。";
 "The selected model or effort is no longer available. Check Models & effort." = "选定的模型或推理强度已不可用，请在「模型与推理强度」中重新选择。";
 "Today’s hourly usage" = "今日分时用量";
@@ -1602,5 +1602,7 @@
 "WhatsNew.EquivalentCoverage.detail" = "点击 30 天等值金额查看各模型用量与费用。将鼠标悬停在金额上，可查看未计入的用量。";
 "WhatsNew.PriceCatalog.title" = "独立更新 API 价格";
 "WhatsNew.PriceCatalog.detail" = "Concertino 可以单独校验并更新已签名的价格表。检查失败时，继续使用本机价格。";
+"WhatsNew.ModelSettingsLayout.title" = "统一模型设置";
+"WhatsNew.ModelSettingsLayout.detail" = "协奏和会话中的模型与推理强度选项现在按相同顺序左右对齐。";
 "WhatsNew.IndependentMihomo.title" = "独立更新 Mihomo 并保持在线";
 "WhatsNew.IndependentMihomo.detail" = "在「设置 → 网络」通过签名清单独立更新内核。切换时用临时代理接管新连接，存在活跃流时支持确认「更新并重新连接」，校验失败自动回滚。";

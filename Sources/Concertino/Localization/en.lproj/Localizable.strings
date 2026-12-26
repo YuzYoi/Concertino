@@ -1602,5 +1602,7 @@
 "WhatsNew.EquivalentCoverage.detail" = "Select the 30-day estimate for costs by model. Hover over an amount to see which usage was excluded.";
 "WhatsNew.PriceCatalog.title" = "Update API prices separately";
 "WhatsNew.PriceCatalog.detail" = "Concertino can verify a signed price list without an app upgrade. It keeps using local prices if a check fails.";
+"WhatsNew.ModelSettingsLayout.title" = "Consistent model settings";
+"WhatsNew.ModelSettingsLayout.detail" = "Ensemble and session popovers now align model and reasoning effort labels on the left and choices on the right.";
 "WhatsNew.IndependentMihomo.title" = "Update Mihomo independently";
 "WhatsNew.IndependentMihomo.detail" = "Check Concertino’s signed catalog in Settings → Network. Core updates route new traffic through a temporary verified proxy during the swap, offer Update and reconnect when streams remain, and roll back if verification fails.";
