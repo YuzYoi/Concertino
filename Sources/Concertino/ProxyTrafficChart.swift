@@ -126,11 +126,7 @@ struct ProfileTrafficHeading: View {
     }
 
     private var caption: some View {
-        HStack(spacing: 3) {
-            Text(lang.text("Today"))
-            Image(systemName: "info.circle")
-        }
-        .font(.subheadline).foregroundStyle(.secondary).fixedSize()
+        Text(lang.text("Today")).font(.subheadline).foregroundStyle(.secondary).fixedSize()
     }
 }
 

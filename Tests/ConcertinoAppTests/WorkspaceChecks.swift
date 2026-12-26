@@ -18,6 +18,7 @@ import SystemConfiguration
         }
         try clientRows(home, defaults)
         try overviewIcons()
+        try usageIcons()
         try layout(defaults)
         try windowSurfaces()
         try expect(NetworkTab.sections == [.proxy, .ip, .vps] &&
@@ -86,6 +87,40 @@ import SystemConfiguration
         try expect(rings.prefix(36).contains(true) && rings.suffix(36).contains(true) &&
                    !rings[(middle - 16)..<(middle + 16)].contains(true),
                    "Use the available height for two distinct quota rows in the paired Ensemble layout")
+    }
+
+    private static func usageIcons() throws {
+        let icons = HStack(spacing: 0) {
+            CardIcon(kind: .windows, color: .purple)
+            TokenBreakdownGlyph(cached: .green, input: .blue, output: .orange)
+        }.environment(\.displayScale, 2)
+        let renderer = ImageRenderer(content: icons)
+        renderer.scale = 2
+        guard let image = renderer.cgImage else { throw AppCheckFailure("Missing usage icons") }
+        let pixels = NSBitmapImageRep(cgImage: image)
+        let side = Int(RailGlyph.side * 2)
+        var ring = 0, sectors = Set<Int>()
+        for x in 0..<side {
+            for y in 0..<side {
+                guard let gauge = pixels.colorAt(x: x, y: y),
+                      let pie = pixels.colorAt(x: x + side, y: y)?.usingColorSpace(.sRGB) else {
+                    throw AppCheckFailure("Missing usage icon pixel")
+                }
+                let dx = x - side / 2, dy = y - side / 2
+                let distanceSquared = dx * dx + dy * dy
+                if distanceSquared > 100 && gauge.alphaComponent > 0.85 { ring += 1 }
+                if abs(dx) >= 4 && abs(dy) >= 4 && distanceSquared < 100 {
+                    try expect(pie.alphaComponent < 0.1, "Leave pie sectors clear")
+                }
+                if pie.alphaComponent > 0.9 {
+                    let channels = [pie.redComponent, pie.greenComponent, pie.blueComponent]
+                    if let peak = channels.indices.max(by: { channels[$0] < channels[$1] }) { sectors.insert(peak) }
+                }
+            }
+        }
+        try expect(CardIcon.Kind.windows.symbolName == "gauge.with.needle" && ring > 40,
+                   "Keep the quota dial hollow with an opaque outline")
+        try expect(sectors.count == 3, "Draw all three categories in the pie outline")
     }
 
     private static func overviewIcons() throws {

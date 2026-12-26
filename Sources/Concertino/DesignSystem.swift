@@ -299,7 +299,7 @@ enum OverviewCardIcon: View {
 struct CardIcon: View {
     enum Kind: CaseIterable {
         case network, vpn, connection, profiles, nodes, subagents
-        case windows, breakdown, rhythm, traffic, latency
+        case windows, rhythm, traffic, latency
 
         var symbolName: String {
             switch self {
@@ -310,7 +310,6 @@ struct CardIcon: View {
             case .profiles: "square.stack"
             case .vpn: "airplane.departure"
             case .windows: "gauge.with.needle"
-            case .breakdown: "chart.pie"
             case .rhythm: "chart.bar.xaxis"
             case .traffic: "waveform"
             case .latency: "stopwatch"
@@ -323,7 +322,7 @@ struct CardIcon: View {
 
     var body: some View {
         Image(systemName: kind.symbolName)
-            .symbolRenderingMode(kind == .network ? .monochrome : .hierarchical)
+            .symbolRenderingMode([.network, .windows, .rhythm].contains(kind) ? .monochrome : .hierarchical)
             .font(.system(size: kind == .network ? DesignTokens.railSymbolSize : DesignTokens.headerIconSize,
                           weight: kind == .network ? .light : .medium))
             .foregroundStyle(color)

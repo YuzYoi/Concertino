@@ -2768,7 +2768,43 @@ private enum LibraryChecks {
                   "return the entire long assistant reply across read_session pages")
     }
 
+    private static func quotaCacheReplay() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let file = home.appendingPathComponent("quota.jsonl")
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        let session = Session(agent: .codex, uuid: UUID().uuidString, title: "Quota", roots: [], created: base,
+                              updated: base.addingTimeInterval(500), archived: false, isChild: false, isSideChat: false,
+                              projectID: nil, sourceFile: file)
+        let cache = ActivityFileCache(directory: home)
+        func line(_ i: Int) -> String {
+            let date = ISO8601DateFormatter().string(from: base.addingTimeInterval(Double(i * 60)))
+            return #"{"type":"event_msg","timestamp":"\#(date)","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","plan_type":"plus","primary":{"used_percent":\#(i * 2),"window_minutes":10080,"resets_at":1800604800}}}}"# + "\n"
+        }
+        let text = String(repeating: "x", count: 270_000) + "\n" + (-1...3).map(line).joined()
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        guard let stamp = UsageFileStamp(file) else { throw CheckFailed("missing quota fixture") }
+        let first = try cache.read(session, stamp: stamp, quotaSince: base)
+        let history = try cache.read(session, stamp: stamp, activityOnly: true)
+        let warm = try cache.read(session, stamp: stamp, quotaSince: base)
+        try check(history.quotaChanges.isEmpty && history.quotas[10_080]?.planName == nil &&
+                  warm.quotaChanges == first.quotaChanges && warm.quotas == first.quotas &&
+                  warm.quotaChanges.map(\.usedPercent) == [0, 2, 4, 6] && warm.quotas[10_080]?.planName == "Plus",
+                  "recover the recent quota series only from matching local logs, not the activity cache")
+        let recent = try cache.read(session, stamp: stamp, quotaSince: base.addingTimeInterval(120))
+        try check(recent.quotaChanges.map(\.usedPercent) == [4, 6], "honor the requested quota cutoff")
+        var stale = history
+        stale.restoreQuotaChanges(Metering())
+        try check(stale.quotaChanges.isEmpty && stale.quotas == history.quotas, "do not replace a live report from a mismatched log")
+        try (text + line(4)).write(to: file, atomically: true, encoding: .utf8)
+        guard let next = UsageFileStamp(file) else { throw CheckFailed("missing extended quota fixture") }
+        let more = try cache.read(session, stamp: next, quotaSince: base)
+        try check(more.quotaChanges.map(\.usedPercent) == [0, 2, 4, 6, 8], "retain observations once when the session grows")
+    }
+
     static func codexQuotaRefresh() throws {
+        try quotaCacheReplay()
         var observations = Metering()
         let t = Date(timeIntervalSinceReferenceDate: 780_000_000)
         for step in 0...4 {

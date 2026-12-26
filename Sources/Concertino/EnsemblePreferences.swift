@@ -152,7 +152,7 @@ struct EnsemblePreferences: View {
         }
         switch rules.allocation(in: budgets) {
         case .roles: return lang.text("Roles stay assigned unless quota runs out.")
-        case .awaitingEstimates: return lang.text("Using roles until both estimates are ready.")
+        case .awaitingEstimates: return lang.text("Using roles until both clients have enough measured quota changes.")
         case .equal: return lang.text("Equal token estimates. Using roles.")
         case .moreTokens(let agent): return lang.text("%@ has more tokens. Fixed roles stay assigned.", agent.name)
         }
@@ -216,15 +216,11 @@ struct EnsembleCapacity: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if standalone {
-                HStack(spacing: 6) {
+                Button { showEstimates = true } label: {
                     Text(lang.text("Remaining quota")).font(AppTypography.sectionTitle)
-                    Button { showEstimates = true } label: {
-                        Image(systemName: "info.circle").font(.body).foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help(lang.text("How capacity is estimated"))
-                    .accessibilityLabel(lang.text("How capacity is estimated"))
                 }
+                .buttonStyle(.plain)
+                .help(lang.text("How capacity is estimated"))
             }
             let stacked = width < 515
             let accounts = stacked
@@ -274,7 +270,7 @@ struct EnsembleCapacity: View {
                     }
                     ViewThatFits(in: .horizontal) {
                         Text(label).fixedSize()
-                        if let tokens = value.tokens, tokens > 0 {
+                        if let tokens = value.displayTokens, tokens > 0 {
                             Text(verbatim: "≈ " + lang.tokens(tokens, compact: true)).fixedSize()
                         }
                         Text(label).lineLimit(2, reservesSpace: true).fixedSize(horizontal: false, vertical: true)
@@ -332,10 +328,13 @@ struct EnsembleEstimateDetails: View {
                             Text(lang.quotaWindow(value.windowMinutes ?? 0))
                             Text(verbatim: value.percent.map(lang.quotaPercent) ?? "–")
                             Spacer(minLength: 2)
-                            Text(lang.estimateLabel(value, includeRange: false)).multilineTextAlignment(.trailing)
+                            Text(lang.estimateLabel(value)).multilineTextAlignment(.trailing)
                         }
-                        if let band = value.recentRange {
-                            Text(lang.text("%@ readings · Recent range %@", lang.number(value.samples), lang.rangeLabel(band)))
+                        if value.basedOnPeriod {
+                            Text(lang.text("Based on local usage since reset. For reference only."))
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else if value.displayTokens != nil && value.samples > 0 {
+                            Text(lang.text("Measured quota changes · %@", lang.number(value.samples)))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -343,12 +342,8 @@ struct EnsembleEstimateDetails: View {
                 .font(.subheadline).monospacedDigit()
             }
             Hairline()
-            VStack(alignment: .leading, spacing: 6) {
-                Text(lang.text("Clients report percentages. Token estimates use recent local usage per percentage point and the tightest limit."))
-                Text(lang.text("Each reading needs matching usage and a drop of 1 point for fractional quotas or 2 for whole numbers. A rebound starts a new interval."))
-                Text(lang.text("Two similar readings give a range. Assignments use the median only after three consistent readings in 7 days for every active window."))
-            }
-            .font(.caption).foregroundStyle(.secondary)
+            Text(lang.text("Automatic assignments use the median after three consistent readings per active window in seven days."))
+                .font(.caption).foregroundStyle(.secondary)
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(width: 348, alignment: .leading).padding(16)
@@ -356,8 +351,8 @@ struct EnsembleEstimateDetails: View {
 }
 
 private extension AppLanguage {
-    func estimateLabel(_ value: EnsembleBudget, includeRange: Bool = true) -> String {
-        if let tokens = value.tokens {
+    func estimateLabel(_ value: EnsembleBudget) -> String {
+        if let tokens = value.displayTokens {
             return tokens == 0 ? text("Quota exhausted") : text("About %@", self.tokens(tokens, compact: true))
         }
         switch value.reason {
@@ -368,24 +363,13 @@ private extension AppLanguage {
         case .indexing: return text("Checking local usage")
         case .missingUsage: return text("No matching local usage")
         case .variable: return text("Usage varies too much to estimate")
-        case .recovering: return text("Quota recovering · %@/3 readings", number(value.samples))
+        case .recovering: return text("Quota recovering")
         case nil: break
         }
         guard value.percent != nil else { return text("No quota reported") }
         if let minutes = value.minutesToEstimate {
             return text("Estimate in about %@ min", number(minutes))
         }
-        if includeRange, let band = value.recentRange {
-            return text("About %@", rangeLabel(band))
-        }
-        if value.stillNeeded == 0 { return text("Checking the next usage change") }
-        if value.stillNeeded == 1 { return text("1 more reading to estimate") }
-        return text("%@ more readings to estimate", number(value.stillNeeded))
-    }
-
-    func rangeLabel(_ band: ClosedRange<Int>) -> String {
-        let first = compactNumber(band.lowerBound)
-        let last = tokens(band.upperBound, compact: true)
-        return first == compactNumber(band.upperBound) ? last : first + "–" + last
+        return text("Not enough usage this period")
     }
 }

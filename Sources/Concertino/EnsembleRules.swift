@@ -151,7 +151,9 @@ struct EnsembleBudget: Equatable, Codable, Sendable {
         case unavailable, stale, expired, noReset, indexing, missingUsage, variable, recovering
     }
     var reason: Reason?
-    var recentRange: ClosedRange<Int>?
+    var referenceTokens: Int?
+    var basedOnPeriod = false
+    var displayTokens: Int? { tokens ?? referenceTokens }
     var pendingWindow: Int?
     private enum CodingKeys: CodingKey { case percent, tokens, samples, windowMinutes, minutesToEstimate }
     var stillNeeded: Int { max(0, Self.minimumSamples - samples) }
@@ -197,6 +199,8 @@ struct EnsembleCalibration {
         var latest: Quota
         var samples: [Sample] = []
         var reason: EnsembleBudget.Reason?
+        var periodRate: Double?
+        var periodInterrupted = false
 
         // Integer readings include rounding noise at both ends. A fractional
         // observation can resolve a smaller change without counting a refresh.
@@ -225,27 +229,27 @@ struct EnsembleCalibration {
             budget.samples = n
             budget.reason = reason
             guard reason != .missingUsage else { return budget }
-            let rates = valid.map(\.rate).sorted()
             if n >= 2 {
+                let rates = valid.map(\.rate).sorted()
                 let median = (rates[n / 2] + rates[(n - 1) / 2]) / 2
                 let consistent = rates.filter { (median / 2...median * 2).contains($0) }
-                // With two observations show only a provisional range. Keep it
-                // separate from tokens, which can change automatic assignments.
                 guard consistent.count * 4 >= 3 * n,
                       let low = consistent.first, let high = consistent.last,
                       high <= low * 2 || n > EnsembleBudget.minimumSamples,
-                      let lower = Int(exactly: (low * pct).rounded()),
-                      let upper = Int(exactly: (high * pct).rounded()) else {
+                      let tokens = Int(exactly: (median * pct).rounded()) else {
                     budget.reason = .variable
                     return budget
                 }
-                budget.recentRange = max(1, lower)...max(1, upper)
                 if n >= EnsembleBudget.minimumSamples {
-                    guard let tokens = Int(exactly: (median * pct).rounded()) else { return budget }
                     budget.tokens = max(1, tokens)
                     budget.reason = nil
                     return budget
                 }
+                if reason == nil { budget.referenceTokens = max(1, tokens) }
+            } else if reason == nil, let periodRate,
+                      let tokens = Int(exactly: (periodRate * pct).rounded()) {
+                budget.referenceTokens = max(1, tokens)
+                budget.basedOnPeriod = true
             }
             // Stop projecting a time during idle periods or close to a reset.
             guard reason == nil, let last = valid.last, let reset = q.resets,
@@ -272,7 +276,8 @@ struct EnsembleCalibration {
             let changes = profile.quotaChanges.filter {
                 $0.minutes == q.minutes && $0.observed >= start && $0.observed < q.observed &&
                 $0.source == q.source && $0.group == q.group && $0.planName == q.planName &&
-                $0.resets == reset && (0...100).contains($0.usedPercent)
+                abs(($0.resets ?? .distantPast).timeIntervalSince(reset)) <= 5 &&
+                (0...100).contains($0.usedPercent)
             }.sorted { $0.observed < $1.observed }
             guard let first = changes.first else { return empty }
             var window = Window(baseline: first, latest: first, samples: saved)
@@ -295,6 +300,7 @@ struct EnsembleCalibration {
                 if changed || (recovery > 0 && sameReset(q) && !gradual) {
                     samples.removeAll()
                 }
+                periodInterrupted = sameReset(q) && (periodInterrupted || changed || recovery > 0)
                 reason = gradual ? .recovering : nil
                 baseline = q
                 latest = q
@@ -309,35 +315,71 @@ struct EnsembleCalibration {
             let start = baseline.observed
             baseline = q
             reason = .missingUsage
-            guard !profile.hasIncompleteUsage(since: start, through: q.observed) else { return }
-
-            // LocalIndex publishes date-sorted events. Visit the interval only,
-            // not a year of history on every refresh.
-            let events = profile.events
-            var low = 0, high = events.count
-            while low < high {
-                let mid = low + (high - low) / 2
-                if events[mid].date <= start { low = mid + 1 } else { high = mid }
-            }
-            var tokens = 0.0
-            for event in events[low...] {
-                if event.date > q.observed { break }
-                guard event.tokens >= 0 else { return }
-                if agent == .antigravity {
-                    guard let model = event.model, !model.isEmpty else { return }
-                    let name = model.lowercased()
-                    if Quota.isGeminiGroup(q.group) {
-                        if !name.contains("gemini") { continue }
-                    } else if !name.contains("claude") && !(q.group == "Claude + GPT" && name.contains("gpt")) {
-                        continue
-                    }
-                }
-                tokens += Double(event.tokens)
-            }
-            guard tokens > 0, tokens.isFinite else { return }
+            guard let tokens = Self.usage(for: agent, profile: profile, from: start, to: q, wholePeriod: false)
+            else { return }
             reason = nil
             samples.append(Sample(end: q.observed, rate: tokens / points, seconds: elapsed))
             if samples.count > 24 { samples.removeFirst(samples.count - 24) }
+        }
+
+        // The provider gives us the end of its own window. Use the matching
+        // consumption since that window began, never the chart's calendar week.
+        // This is a display estimate only. It creates no calibration samples.
+        mutating func updatePeriodRate(for agent: Agent, profile: Profile) {
+            periodRate = nil
+            let q = latest
+            guard samples.count < 2, reason == nil, !periodInterrupted,
+                  let end = q.resets, q.usedPercent >= 5, q.remainingPercent > 0 else { return }
+            let start = end.addingTimeInterval(-Double(q.minutes) * 60)
+            guard start < q.observed,
+                  let earliest = profile.quotaLeadIn.first?.date ?? profile.events.first?.date,
+                  earliest <= start else { return }
+            if agent == .codex {
+                guard let plan = q.planName, !profile.quotaChanges.contains(where: {
+                    $0.minutes == q.minutes && $0.observed >= start && $0.observed <= q.observed &&
+                    ($0.planName != plan || abs(($0.resets ?? .distantPast).timeIntervalSince(end)) > 5)
+                }) else { return }
+            }
+            if let tokens = Self.usage(for: agent, profile: profile, from: start, to: q, wholePeriod: true) {
+                periodRate = tokens / q.usedPercent
+            }
+        }
+
+        private static func usage(for agent: Agent, profile: Profile, from start: Date, to q: Quota,
+                                  wholePeriod: Bool) -> Double? {
+            guard !profile.hasIncompleteUsage(since: start, through: q.observed, includingStart: wholePeriod)
+            else { return nil }
+            var tokens = 0.0, unidentified = 0.0, count = 0
+            for events in [profile.quotaLeadIn, profile.events] {
+                var low = 0, high = events.count
+                while low < high {
+                    let mid = low + (high - low) / 2
+                    let date = events[mid].date
+                    if date < start || (!wholePeriod && date == start) { low = mid + 1 } else { high = mid }
+                }
+                for event in events[low...] {
+                    if event.date > q.observed { break }
+                    guard event.tokens >= 0 else { return nil }
+                    if agent == .antigravity {
+                        guard let name = event.model?.lowercased(), !name.isEmpty else {
+                            if !wholePeriod { return nil }
+                            unidentified += Double(event.tokens)
+                            continue
+                        }
+                        if Quota.isGeminiGroup(q.group) {
+                            if !name.contains("gemini") { continue }
+                        } else if !name.contains("claude") && !(q.group == "Claude + GPT" && name.contains("gpt")) {
+                            continue
+                        }
+                    }
+                    tokens += Double(event.tokens)
+                    if event.tokens > 0 { count += 1 }
+                }
+            }
+            // Never assign unlabelled tokens to a pool. Suppress the reference
+            // if missing models could materially change it or usage is sparse.
+            if wholePeriod && (count < 3 || unidentified > tokens * 0.05) { return nil }
+            return tokens > 0 && tokens.isFinite ? tokens : nil
         }
     }
 
@@ -409,10 +451,13 @@ struct EnsembleCalibration {
             let oldID = key.historyID(for: window.latest)
             if oldID != id {
                 history[oldID] = nil
-                window = Window(baseline: q, latest: q)
+                // A mid-window source or plan switch invalidates the period
+                // total even if the new report happens to have the same reset.
+                window = Window(baseline: q, latest: q, periodInterrupted: true)
             }
             window.samples.removeAll { !$0.valid(at: now) }
             window.record(q, for: agent, profile: profile)
+            window.updatePeriodRate(for: agent, profile: profile)
             windows[key] = window
             history[id] = window.samples.isEmpty ? nil : window.samples
         }
@@ -437,33 +482,28 @@ struct EnsembleCalibration {
                          reason: q.resets == nil ? .noReset : .indexing)
         }
         let pending = estimates.filter { $0.tokens == nil }
-        var result: EnsembleBudget
-        if let waiting = pending.min(by: { $0.samples < $1.samples }),
-           let limiting = fresh.min(by: { $0.remainingPercent < $1.remainingPercent }) {
-            // Show the limiting percentage and the window that needs more data
-            // separately. A partial estimate must never decide an assignment.
-            let times = pending.compactMap(\.minutesToEstimate)
-            result = waiting
-            result.pendingWindow = pending.count == 1 ? waiting.windowMinutes : nil
-            result.percent = limiting.remainingPercent
-            result.windowMinutes = limiting.minutes
-            result.minutesToEstimate = times.count == pending.count ? times.max() : nil
-        } else {
-            result = estimates.min { ($0.tokens ?? .max) < ($1.tokens ?? .max) } ?? .init()
+        guard let waiting = pending.min(by: { $0.samples < $1.samples }) else {
+            return estimates.min { ($0.tokens ?? .max) < ($1.tokens ?? .max) } ?? .init()
         }
-        let ranges = estimates.compactMap(\.recentRange)
-        if ranges.count == estimates.count, let low = ranges.map(\.lowerBound).min(),
-           let high = ranges.map(\.upperBound).min() {
-            result.recentRange = low...high
-            if result.tokens == nil {
-                // Keep the ring aligned with the provisional token bottleneck.
-                let tightest = estimates.min { ($0.recentRange?.upperBound ?? .max) < ($1.recentRange?.upperBound ?? .max) }
-                result.windowMinutes = tightest?.windowMinutes
-                result.percent = tightest?.percent
-                result.pendingWindow = nil
-            }
+        // If every window has a figure, show the token bottleneck. Otherwise
+        // scope the reference to the ring's own window, never its neighbour.
+        let allEstimated = estimates.allSatisfy { $0.displayTokens != nil }
+        let limiting = estimates.min {
+            if allEstimated { return ($0.displayTokens ?? .max) < ($1.displayTokens ?? .max) }
+            return ($0.percent ?? 100) < ($1.percent ?? 100)
+        } ?? waiting
+        var result = waiting
+        result.percent = limiting.percent
+        result.windowMinutes = limiting.windowMinutes
+        result.referenceTokens = limiting.displayTokens
+        result.basedOnPeriod = limiting.basedOnPeriod
+        if limiting.displayTokens != nil {
+            result.reason = nil
+            result.pendingWindow = nil
         } else {
-            result.recentRange = nil
+            result.pendingWindow = pending.count == 1 ? waiting.windowMinutes : nil
+            let times = pending.compactMap(\.minutesToEstimate)
+            result.minutesToEstimate = times.count == pending.count ? times.max() : nil
         }
         return result
     }

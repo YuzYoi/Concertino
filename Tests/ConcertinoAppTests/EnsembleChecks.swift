@@ -19,6 +19,7 @@ import AppKit
     static func run() async throws {
         try capacity()
         try calibrationProgress()
+        try periodEstimate()
         try allocationModes()
         try display()
         try planning()
@@ -163,9 +164,9 @@ import AppKit
             calibration.record([report(i, 0.25 + Double(i))], for: .antigravity, in: library, at: now)
         }
         let early = budget([report(2, 2.25)])
-        try expect(early.recentRange == 97_750...117_300 && early.tokens == nil && early.samples == 2 &&
+        try expect(early.displayTokens == 107_525 && early.tokens == nil && early.samples == 2 &&
                    EnsembleRules().allocation(in: [.codex: .init(tokens: 100), .antigravity: early]) == .awaitingEstimates,
-                   "An early range from fractional observations is display-only")
+                   "Show one median from two fractional observations without enabling assignment")
         var twoWindows = calibration
         for i in 0...2 {
             let weekly = report(i, 30.25 + Double(i), minutes: 10_080)
@@ -174,7 +175,7 @@ import AppKit
         let tight = twoWindows.budget([report(2, 2.25), report(2, 32.25, minutes: 10_080)],
                                       for: .antigravity, cached: false, at: now)
         try expect(tight.windowMinutes == 10_080 && tight.percent == 67.75 &&
-                   tight.recentRange == 67_750...81_300 && tight.tokens == nil,
+                   tight.displayTokens == 74_525 && tight.tokens == nil,
                    "A provisional estimate must reflect the tightest window and stay out of dispatch")
         let rebound = report(3, 1.75)
         calibration.record([rebound], for: .antigravity, in: library, at: now)
@@ -193,7 +194,7 @@ import AppKit
         try expect(missing.reason == .missingUsage && missing.tokens == nil && missing.percent == 96.25,
                    "Keep the provider percentage but withhold token estimates after unmatched consumption")
         let both = budget([current, week])
-        try expect(both.tokens == nil && both.recentRange == nil && both.percent == 50 && both.samples == 0 &&
+        try expect(both.tokens == nil && both.displayTokens == nil && both.percent == 50 && both.samples == 0 &&
                    both.pendingWindow == 10_080, "Every window must support the estimate, even if the other window is ready")
         let resetBack = report(5, 0)
         calibration.record([resetBack], for: .antigravity, in: library, at: now)
@@ -230,6 +231,57 @@ import AppKit
         cold.record([otherPlan], for: .codex, in: library, at: now)
         try expect(cold.budget([otherPlan], for: .codex, cached: false, at: now).samples == 0,
                    "Do not transfer locally observed rates to a different plan")
+    }
+
+    private static func periodEstimate() throws {
+        let now = Date(timeIntervalSinceReferenceDate: 790_000_000)
+        let start = now.addingTimeInterval(-6 * 86_400 - 2_000)
+        func event(_ seconds: Double, _ tokens: Int, _ model: String? = "gemini-4") -> UsageEvent {
+            UsageEvent(date: start.addingTimeInterval(seconds), tokens: tokens, requestID: nil, model: model)
+        }
+        var profile = Profile()
+        profile.available = true
+        profile.quotaLeadIn = [event(-1, 60_000), event(0, 2_000)]
+        profile.events = [event(4_000, 40_000, "claude-opus"), event(6_000, 1_000),
+                          event(7_000, 50, nil), event(9_000, 1_000), event(900_000, 20_000)]
+        let short = Quota(minutes: 300, usedPercent: 1, resets: now.addingTimeInterval(600),
+                          observed: now, group: "Gemini", source: "Antigravity CLI")
+        let week = Quota(minutes: 10_080, usedPercent: 25, resets: start.addingTimeInterval(604_800),
+                         observed: now, group: "Gemini", source: "Antigravity CLI")
+        func value(_ profile: Profile, _ readings: [Quota]) -> EnsembleBudget {
+            var library = Library(refreshed: now)
+            library.profiles[.antigravity] = profile
+            var calibration = EnsembleCalibration()
+            calibration.record(readings, for: .antigravity, in: library, at: now)
+            return calibration.budget(readings, for: .antigravity, cached: false, at: now)
+        }
+        let weekly = value(profile, [week, short])
+        try expect(weekly.percent == 75 && weekly.windowMinutes == 10_080 && weekly.displayTokens == 12_000 &&
+                   weekly.basedOnPeriod && weekly.samples == 0 && weekly.tokens == nil,
+                   "Show a single weekly reference using matched Gemini events including the partial eighth calendar day")
+        let shared = try JSONDecoder().decode(EnsembleBudget.self, from: JSONEncoder().encode(weekly))
+        try expect(shared.displayTokens == nil && !shared.basedOnPeriod &&
+                   EnsembleRules().allocation(in: [.codex: .init(tokens: 10), .antigravity: weekly]) == .awaitingEstimates,
+                   "Period references must not leak into MCP or determine assignments")
+        try expect(value(profile, [short]).displayTokens == nil, "Do not use a weekly estimate for the five-hour window")
+        var library = Library(refreshed: now)
+        library.profiles[.antigravity] = profile
+        var history = EnsembleCalibration()
+        history.record([week], for: .antigravity, in: library, at: now)
+        var switched = week
+        switched.planName = "New plan"
+        history.record([switched], for: .antigravity, in: library, at: now)
+        try expect(history.budget([switched], for: .antigravity, cached: false, at: now).displayTokens == nil,
+                   "Do not reuse the period total after a plan change")
+        var incomplete = profile
+        incomplete.markIncompleteUsage(from: start, through: now)
+        try expect(value(incomplete, [week]).displayTokens == nil, "Skip periods with known gaps")
+        incomplete = profile
+        incomplete.events.insert(event(4_500, 1_000, nil), at: 1)
+        try expect(value(incomplete, [week]).displayTokens == nil, "Do not guess when model coverage is poor")
+        incomplete = profile
+        incomplete.quotaLeadIn = []
+        try expect(value(incomplete, [week]).displayTokens == nil, "Never extrapolate a partially observed week")
     }
 
     private static func allocationModes() throws {

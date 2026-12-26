@@ -197,9 +197,6 @@ struct CombinedActivityCard: View {
                 HStack(spacing: 4) {
                     Text(verbatim: CombinedUsage.approximateUSD(usage.dollars))
                         .font((stacked ? Font.body : .callout).weight(.medium)).monospacedDigit()
-                    if usage.partial && usage.dollars != nil {
-                        Image(systemName: "info.circle").font(.caption).foregroundStyle(.secondary)
-                    }
                     if stacked {
                         Image(systemName: "chevron.forward").font(.system(size: 9, weight: .medium))
                             .foregroundStyle(.secondary)
@@ -228,6 +225,7 @@ struct CombinedActivityCard: View {
 struct APIEstimateDetails: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
+    @ViewState private var showDetails = false
     let edition: APIPriceCatalog.Edition?
     let entries: [CombinedUsage.Entry]
     let dollars: Double?
@@ -256,15 +254,24 @@ struct APIEstimateDetails: View {
                 Text(verbatim: lang.usageDates(pricePeriod))
                     .font(.subheadline).foregroundStyle(.secondary)
             }
-            if entries.reduce(0, { $0 + ($1.estimate?.lines.count ?? 0) }) > 11 {
+            ViewThatFits(in: .vertical) {
+                modelRows.fixedSize(horizontal: false, vertical: true)
                 ScrollView { modelRows }.frame(height: 342)
-            } else {
-                modelRows
             }
+            .frame(maxHeight: 342)
             Hairline()
-            priceControls
-            Text(lang.text("Last 30 local days, including today. Input, caching and output use standard text API rates on the usage date, or base rates where history is unavailable. Your bill may differ."))
-                .font(.caption).foregroundStyle(.secondary)
+            Button { showDetails.toggle() } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: showDetails ? "chevron.down" : "chevron.right")
+                        .font(.caption.weight(.medium)).frame(width: 10)
+                    Text(lang.text("Pricing details"))
+                    Spacer()
+                    if entries.contains(where: \.partial) { Text(lang.text("Partial coverage")) }
+                }
+                .font(.subheadline).foregroundStyle(.secondary).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if showDetails { priceControls }
         }
         .lineSpacing(2)
         .frame(width: 348, alignment: .leading)
@@ -294,7 +301,7 @@ struct APIEstimateDetails: View {
                         }
                         .font(.subheadline).monospacedDigit()
                     }
-                    if let estimate = entry.estimate, estimate.pricedRequests + estimate.unpricedRequests > 0 {
+                    if showDetails, let estimate = entry.estimate, estimate.pricedRequests + estimate.unpricedRequests > 0 {
                         let total = estimate.pricedRequests + estimate.unpricedRequests
                         let coverage = "\(lang.number(estimate.pricedRequests))/\(lang.number(total))"
                         VStack(alignment: .leading, spacing: 3) {
@@ -319,7 +326,7 @@ struct APIEstimateDetails: View {
                         }
                         .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                     }
-                    if entry.estimateIncomplete {
+                    if showDetails && entry.estimateIncomplete {
                         Text(lang.text("Local records are incomplete.")).font(.subheadline).foregroundStyle(.secondary)
                     }
                     if entry.historySaveFailed == true {
@@ -351,6 +358,7 @@ struct APIEstimateDetails: View {
                 .disabled(updates.checking)
             }
             .font(.subheadline)
+            .help(lang.text("Last 30 local days, including today. Input, caching and output use standard text API rates on the usage date, or base rates where history is unavailable. Your bill may differ."))
             if let notice {
                 Text(notice).font(.caption).foregroundStyle(.secondary)
             }

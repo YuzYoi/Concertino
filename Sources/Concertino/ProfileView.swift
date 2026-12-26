@@ -1,6 +1,32 @@
 import SwiftUI
 import ConcertinoCore
 
+/// Key for the three categories. The bar below shows the actual proportions.
+struct TokenBreakdownGlyph: View {
+    let cached: Color
+    let input: Color
+    let output: Color
+
+    var body: some View {
+        Canvas { context, size in
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            let stroke = StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round)
+            let radius = min(center.x, center.y) - stroke.lineWidth / 2
+            // Each sector owns one spoke so the dividers stay a single stroke wide.
+            for (start, end, color) in [(90, 270, cached), (-90, 0, input), (0, 90, output)] {
+                var path = Path()
+                path.addArc(center: center, radius: radius, startAngle: .degrees(Double(start)),
+                            endAngle: .degrees(Double(end)), clockwise: false)
+                path.addLine(to: center)
+                context.stroke(path, with: .color(color), style: stroke)
+            }
+        }
+        .frame(width: 14, height: 14)
+        .frame(width: RailGlyph.side, height: RailGlyph.side)
+        .accessibilityHidden(true)
+    }
+}
+
 struct ProfileView: View {
     @Environment(\.detailLayout) private var pageLayout
     @Environment(\.colorScheme) private var scheme
@@ -167,7 +193,7 @@ struct ProfileView: View {
         return SectionCard {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
-                    CardIcon(kind: .windows, color: .primary)
+                    CardIcon(kind: .windows, color: tint)
                     Text(lang.text("Remaining quota")).font(AppTypography.sectionTitle).lineLimit(1)
                     if refreshing { ProgressView().controlSize(.mini) }
                     Spacer(minLength: 6)
@@ -363,11 +389,16 @@ struct ProfileView: View {
     private func tokenBreakdownCard(profile: Profile) -> some View {
         let breakdown = profile.breakdown
         let models = profile.modelTokens.filter { $0.value > 0 }.sorted { $0.value > $1.value }
+        let items = [
+            ("Cached", breakdown.cached, AppPalette.emerald),
+            ("Input", breakdown.input, AppPalette.cobalt),
+            ("Output", breakdown.output, AppPalette.amber)
+        ]
 
         return SectionCard {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    CardIcon(kind: .breakdown, color: .primary)
+                    TokenBreakdownGlyph(cached: items[0].2, input: items[1].2, output: items[2].2)
                     Text(lang.text("Token breakdown")).font(AppTypography.sectionTitle).lineLimit(1)
                     Spacer(minLength: 6)
                     if let hitRate = breakdown.cacheHitRate {
@@ -379,11 +410,6 @@ struct ProfileView: View {
                 }
 
                 if breakdown.total > 0 {
-                    let items = [
-                        ("Cached", breakdown.cached, AppPalette.emerald),
-                        ("Input", breakdown.input, AppPalette.cobalt),
-                        ("Output", breakdown.output, AppPalette.amber)
-                    ]
                     Canvas { context, size in
                         let widths = Self.segmentWidths(counts: items.map(\.1), width: size.width)
                         var origin = CGFloat.zero
@@ -449,7 +475,7 @@ struct ProfileView: View {
         return SectionCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    CardIcon(kind: .rhythm, color: .primary)
+                    CardIcon(kind: .rhythm, color: tint)
                     ViewThatFits(in: .horizontal) {
                         Text(lang.text("Today’s hourly usage")).fixedSize()
                         Text(lang.text("Today")).fixedSize()

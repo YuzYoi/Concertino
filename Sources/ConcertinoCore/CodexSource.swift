@@ -541,25 +541,56 @@ enum CodexSource {
                     inputTokens: newInput, cachedTokens: cached, outputTokens: output, model: cursor.currentModel
                 ))
             }
-            if let limits = payload["rate_limits"] as? [String: Any],
-               (limits["limit_id"] as? String ?? "codex") == "codex" {
-                let windows = ["primary", "secondary"].compactMap { field -> Quota? in
-                    guard let window = limits[field] as? [String: Any], let minutes = window["window_minutes"] as? Int, minutes > 0,
-                          let used = window["used_percent"] as? Double, (0...100).contains(used) else { return nil }
-                    let resets = (window["resets_at"] as? Double).map(Date.init(timeIntervalSince1970:))
-                    var quota = Quota(minutes: minutes, usedPercent: used, resets: resets, observed: at)
-                    quota.planName = CodexQuotaReport.planName(limits["plan_type"])
-                    return quota
-                }
-                if !windows.isEmpty || (limits["primary"] is NSNull && limits["secondary"] is NSNull) {
-                    meter.recordQuotas(windows, observed: at, keepChanges: true)
-                }
-            }
+            recordQuota(payload, at: at, into: &meter)
             return true
         }
         // An unterminated final line may be completed by the next write.
         meter.cursor = complete ? cursor : nil
         return meter
+    }
+
+    private static func recordQuota(_ payload: [String: Any], at: Date, into meter: inout Metering) {
+        if let limits = payload["rate_limits"] as? [String: Any],
+           (limits["limit_id"] as? String ?? "codex") == "codex" {
+            let windows = ["primary", "secondary"].compactMap { field -> Quota? in
+                guard let window = limits[field] as? [String: Any], let minutes = window["window_minutes"] as? Int, minutes > 0,
+                      let used = window["used_percent"] as? Double, (0...100).contains(used) else { return nil }
+                let resets = (window["resets_at"] as? Double).map(Date.init(timeIntervalSince1970:))
+                var quota = Quota(minutes: minutes, usedPercent: used, resets: resets, observed: at)
+                quota.planName = CodexQuotaReport.planName(limits["plan_type"])
+                return quota
+            }
+            if !windows.isEmpty || (limits["primary"] is NSNull && limits["secondary"] is NSNull) {
+                meter.recordQuotas(windows, observed: at, keepChanges: true)
+            }
+        }
+    }
+
+    // Usage caches intentionally omit plan names and quota history. Read a
+    // bounded tail of recent local logs, never the whole chat on each launch.
+    static func recentQuotas(in session: Session, size: Int, since: Date) throws -> Metering {
+        var result = Metering()
+        guard session.sourceFile.pathExtension == "jsonl", size > 0 else { return result }
+        let clock = TimestampReader()
+        let offset = max(0, size - 256 * 1024)
+        var skipPartial = offset != 0
+        var left = size - offset
+        try readLines(session.sourceFile, prepare: { fd in
+            if lseek(fd, off_t(offset), SEEK_SET) != offset { left = 0 }
+        }) { line in
+            left -= line.count
+            guard left >= 0 else { return false }
+            if skipPartial { skipPartial = false; return true }
+            guard line.containsMarker(#""rate_limits""#), line.containsMarker(#""token_count""#),
+                  let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  obj["type"] as? String == "event_msg", let payload = obj["payload"] as? [String: Any],
+                  payload["type"] as? String == "token_count",
+                  let at = clock.read(obj["timestamp"] as? String ?? ""),
+                  at >= since, at >= (session.created ?? .distantPast) else { return true }
+            recordQuota(payload, at: at, into: &result)
+            return true
+        }
+        return result
     }
 
     static func messages(in session: Session) throws -> [Message] {

@@ -102,7 +102,8 @@ public actor LocalIndex {
 
     // Limit simultaneous decoders. Fold the results back in
     // source order so duplicate requests always belong to the same session.
-    private func readings(_ sessions: ArraySlice<Session>, detail: (Session, Date) -> Detail?) async -> [Reading] {
+    private func readings(_ sessions: ArraySlice<Session>, quotaSince: Date? = nil,
+                          detail: (Session, Date) -> Detail?) async -> [Reading] {
         var results = Array(repeating: Reading(), count: sessions.count)
         let files = activityFiles
         await withTaskGroup(of: (Int, Entry?).self) { group in
@@ -135,7 +136,8 @@ public actor LocalIndex {
                             if kind == .creation { return Entry(stamp: stamp, meter: nil, created: created) }
                             meter = try AntigravitySource.usage(in: db, includingModels: true)
                         } else {
-                            meter = try files.read(session, stamp: stamp, activityOnly: kind == .activity)
+                            meter = try files.read(session, stamp: stamp, activityOnly: kind == .activity,
+                                                   quotaSince: quotaSince)
                             created = session.agent == .antigravity ? (old?.created ?? session.created) : session.created
                         }
                         var saveFailed = false
@@ -186,6 +188,8 @@ public actor LocalIndex {
         let priceWindow = APIEstimate.period(through: now, calendar: calendar)
         // A provider's weekly quota can still be active before our first local midnight.
         let quotaSince = now.addingTimeInterval(-7 * 86400)
+        // A live weekly report can predate the index by up to an hour.
+        let coverageStart = quotaSince.addingTimeInterval(-3600)
         let historyStart = now.addingTimeInterval(-183 * 86400)
         let cacheRetention = now.addingTimeInterval(-TimeInterval(TokenActivity.historyWeeks) * 7 * 86400)
         let codexDir = codex, antigravityDir = antigravity, quotaFile = quotaHistory
@@ -242,7 +246,8 @@ public actor LocalIndex {
                 }
             }
             var active = Set<String>()
-            let records = await readings(index.sessions[...]) { session, lastWrite in
+            var leadIn: [UsageEvent] = []
+            let records = await readings(index.sessions[...], quotaSince: quotaSince) { session, lastWrite in
                 if lastWrite >= priceWindow.lowerBound { return .usage }
                 return agent == .antigravity && session.updated >= historyStart ? .creation : nil
             }
@@ -280,7 +285,7 @@ public actor LocalIndex {
                     if inPriceWindow, let meter = entry.meter {
                         if agent == .codex {
                             profile.quotaChanges.append(contentsOf: meter.quotaChanges.lazy.filter {
-                                $0.observed >= since && $0.observed <= now
+                                $0.observed >= quotaSince && $0.observed <= now
                             })
                         }
                         if meter.invalidUsage == true {
@@ -303,6 +308,7 @@ public actor LocalIndex {
                                 if let key = event.requestID { priced[key] = profile.readings.count }
                                 reading.dollars = profile.apiEstimate.add(event, prices: prices)
                                 profile.readings.append(reading)
+                                if event.date >= coverageStart && event.date < since { leadIn.append(event) }
                             }
                             guard event.date >= since else { continue }
                             if let key = event.requestID, !seen.insert(key).inserted { continue }
@@ -332,6 +338,7 @@ public actor LocalIndex {
                 for event in profile.retainedEvents where priceWindow.contains(event.date) {
                     if let id = event.requestID, priced[id] != nil || !added.insert(id).inserted { continue }
                     profile.apiEstimate.addRetained(event, prices: prices)
+                    if event.date >= coverageStart && event.date < since { leadIn.append(event) }
                     guard event.date >= since else { continue }
                     addWeek(event)
                     profile.projectTokens[.unidentified, default: 0] += event.tokens
@@ -339,6 +346,9 @@ public actor LocalIndex {
             }
             if missingRecent > 0 { profile.issues.append("Missing local usage files for \(missingRecent) recent sessions.") }
             profile.issues = Array(Set(profile.issues)).sorted()
+            profile.quotaLeadIn = leadIn.filter { event in
+                event.requestID.map { !seen.contains($0) } ?? true
+            }.sorted { $0.date < $1.date }
             profile.events = combined.events.sorted { $0.date < $1.date }
             profile.quotas = agent == .codex ? Array(combined.quotas.values) : loadedAGQuotas
             if agent == .codex { profile.quotaReportDate = combined.latestQuotaReport }

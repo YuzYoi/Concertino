@@ -217,6 +217,19 @@ struct Metering: Codable, Sendable {
     // Older activity caches stored individual windows without a report timestamp.
     var latestQuotaReport: Date? { quotaReportDate ?? quotas.values.map(\.observed).max() }
 
+    mutating func restoreQuotaChanges(_ recent: Metering) {
+        // Only rehydrate an exact match to the indexed report. A tail from
+        // a newer, replaced or truncated log cannot supply this snapshot.
+        guard let date = latestQuotaReport, recent.latestQuotaReport == date,
+              quotas.count == recent.quotas.count, quotas.allSatisfy({ minutes, q in
+                  guard var fresh = recent.quotas[minutes] else { return false }
+                  fresh.planName = nil
+                  return q == fresh
+              }) else { return }
+        quotaChanges = recent.quotaChanges
+        quotas = recent.quotas
+    }
+
     mutating func recordQuotas(_ windows: [Quota], observed: Date, keepChanges: Bool = false) {
         if let previous = latestQuotaReport, previous > observed { return }
         if keepChanges {
@@ -265,6 +278,8 @@ public struct Profile: Sendable {
     var retainedEvents: [UsageEvent] = []
     public internal(set) var historySaveFailed = false
     public var events: [UsageEvent] = []
+    // A rolling week can begin before the seven calendar days in the charts.
+    public internal(set) var quotaLeadIn: [UsageEvent] = []
     public var quotas: [Quota] = []
     public internal(set) var quotaChanges: [Quota] = []
     var quotaReportDate: Date?

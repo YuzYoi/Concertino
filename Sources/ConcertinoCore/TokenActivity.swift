@@ -188,7 +188,8 @@ struct ActivityFileCache: Sendable {
         return record.metering.events
     }
 
-    func read(_ session: Session, stamp: UsageFileStamp, activityOnly: Bool = false) throws -> Metering {
+    func read(_ session: Session, stamp: UsageFileStamp, activityOnly: Bool = false,
+              quotaSince: Date? = nil) throws -> Metering {
         let file = directory?.appendingPathComponent("\(session.agent.rawValue)-\(session.uuid).plist")
         let source = session.meteringFile
         let codexMeteringVersion = session.agent == .codex ? 4 : 2
@@ -197,9 +198,16 @@ struct ActivityFileCache: Sendable {
            let record = try? PropertyListDecoder().decode(Record.self, from: data),
            record.source == source, record.created == session.created,
            record.canReuse(version: codexMeteringVersion, activityOnly: activityOnly) {
-            if record.stamp == stamp { return record.metering }
+            var cached = record.metering
+            if session.agent == .codex, !activityOnly, let quotaSince,
+               let latest = cached.latestQuotaReport, latest >= quotaSince,
+               record.stamp.size <= stamp.size,
+               let recent = try? CodexSource.recentQuotas(in: session, size: record.stamp.size, since: quotaSince) {
+                cached.restoreQuotaChanges(recent)
+            }
+            if record.stamp == stamp { return cached }
             if record.stamp.size < stamp.size, record.codexMeteringVersion == codexMeteringVersion {
-                prior = (record.metering, record.stamp.size)
+                prior = (cached, record.stamp.size)
             }
         }
         let metering: Metering
