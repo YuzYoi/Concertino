@@ -18,6 +18,7 @@ import SystemConfiguration
         }
         try clientRows(home, defaults)
         try overviewIcons()
+        try usageIcons()
         try layout(defaults)
         try windowSurfaces()
         try expect(NetworkTab.sections == [.proxy, .ip, .vps] &&
@@ -86,6 +87,45 @@ import SystemConfiguration
         try expect(rings.prefix(36).contains(true) && rings.suffix(36).contains(true) &&
                    !rings[(middle - 16)..<(middle + 16)].contains(true),
                    "Use the available height for two distinct quota rows in the paired Ensemble layout")
+    }
+
+    private static func usageIcons() throws {
+        let kinds: [CardIcon.Kind] = [.windows, .breakdown, .rhythm]
+        try expect(kinds.map(\.symbolName) == ["gauge.with.needle", "chart.pie", "chart.bar.xaxis"],
+                   "Keep the original open dial and pie and the hourly bar chart")
+        let side = Int(RailGlyph.side * 2)
+        for tint in [Color(red: 0.66, green: 0.4, blue: 1), Color(red: 0.44, green: 0.8, blue: 1)] {
+            let icons = HStack(spacing: 0) {
+                ForEach(kinds.indices, id: \.self) { CardIcon(kind: kinds[$0], color: tint) }
+                // Sample the swatch through the same display color conversion as the symbols.
+                tint.frame(width: RailGlyph.side, height: RailGlyph.side)
+            }.environment(\.displayScale, 2)
+            let renderer = ImageRenderer(content: icons)
+            renderer.scale = 2
+            guard let image = renderer.cgImage, image.width == (kinds.count + 1) * side else {
+                throw AppCheckFailure("Missing usage icons")
+            }
+            let pixels = NSBitmapImageRep(cgImage: image)
+            guard let target = pixels.colorAt(x: kinds.count * side + side / 2, y: side / 2)?.usingColorSpace(.sRGB) else {
+                throw AppCheckFailure("Missing client color swatch")
+            }
+            for index in kinds.indices {
+                var outerInk = 0
+                for x in 0..<side {
+                    for y in 0..<side {
+                        guard let c = pixels.colorAt(x: index * side + x, y: y)?.usingColorSpace(.sRGB),
+                              c.alphaComponent > 0.85 else { continue }
+                        let dx = x - side / 2, dy = y - side / 2
+                        if dx * dx + dy * dy > 100 { outerInk += 1 }
+                        try expect(abs(c.redComponent - target.redComponent) < 0.02 &&
+                                   abs(c.greenComponent - target.greenComponent) < 0.02 &&
+                                   abs(c.blueComponent - target.blueComponent) < 0.02,
+                                   "Usage icons use the selected client color throughout")
+                    }
+                }
+                try expect(outerInk > 40, "Keep the outlines opaque in the selected client color")
+            }
+        }
     }
 
     private static func overviewIcons() throws {

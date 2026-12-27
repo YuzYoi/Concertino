@@ -9,23 +9,20 @@ struct ProxyTrafficPanel: View {
     let automatic: Bool
 
     var body: some View {
-        let history = monitor.history
-        let hasWeek = monitor.saving && !history.days.isEmpty
-        let hasTrace = !history.samples.isEmpty
+        let history = monitor.history.filtered(monitor.route)
+        let hasWeek = monitor.saving && !monitor.history.days.isEmpty
+        let hasTrace = !monitor.history.samples.isEmpty
         let week = hasWeek && (monitor.weekly || !hasTrace)
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                CardIcon(kind: .traffic, color: AppPalette.ocean)
-                Text(lang.text("Network traffic")).font(AppTypography.sectionTitle)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                if automatic { SummaryLabel(text: lang.text("Automatic"), dot: AppPalette.emerald) }
-                if hasTrace && hasWeek {
-                    @Bindable var monitor = monitor
-                    ChartModePicker(selection: $monitor.weekly, modes: [false, true],
-                                    label: lang.text("Mihomo traffic")) { weekly in
-                        lang.text(weekly ? "7 days" : "5 min")
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    title.fixedSize()
+                    Spacer(minLength: 0)
+                    controls(periods: hasTrace && hasWeek)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    title
+                    controls(periods: hasTrace && hasWeek)
                 }
             }.frame(minHeight: 26)
             if week || hasTrace {
@@ -33,13 +30,42 @@ struct ProxyTrafficPanel: View {
                 // plot yields room to its second line of values inside it.
                 let extraHeight = 6 * pageLayout.extra
                 Group {
-                    if week { ProxyTrafficWeek(days: history.days, extraHeight: extraHeight) }
+                    if week ? history.days.isEmpty : history.samples.isEmpty {
+                        Text(lang.text("No readings")).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                    } else if week { ProxyTrafficWeek(days: history.days, extraHeight: extraHeight) }
                     else { ProxyTrafficChart(history: history) }
                 }
                 .frame(height: plotHeight + extraHeight)
             }
         }
         .font(.callout)
+    }
+
+    private var title: some View {
+        HStack(spacing: 8) {
+            CardIcon(kind: .traffic, color: AppPalette.ocean)
+            Text(lang.text("Network traffic")).font(AppTypography.sectionTitle)
+                .accessibilityAddTraits(.isHeader)
+            if automatic { SummaryLabel(text: lang.text("Automatic"), dot: AppPalette.emerald) }
+        }
+    }
+
+    private func controls(periods: Bool) -> some View {
+        @Bindable var monitor = monitor
+        return HStack(spacing: 9) {
+            ChartModePicker(selection: $monitor.route, modes: ProxyTrafficHistory.Route.allCases,
+                            label: lang.text("Network traffic")) { route in
+                lang.text(route == .all ? "All" : route == .proxy ? "Proxy" : "Direct")
+            }
+            .help(lang.text("All includes traffic whose route could not be identified."))
+            if periods {
+                Divider().frame(height: 13)
+                ChartModePicker(selection: $monitor.weekly, modes: [false, true],
+                                label: lang.text("Mihomo traffic")) { weekly in
+                    lang.text(weekly ? "7 days" : "5 min")
+                }
+            }
+        }
     }
 }
 
@@ -58,7 +84,7 @@ struct ProfileTrafficDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(lang.text("Profile traffic on this Mac")).font(AppTypography.sectionTitle)
+            Text(lang.text("Proxied traffic on this Mac")).font(AppTypography.sectionTitle)
             Grid(alignment: .trailing, horizontalSpacing: 18, verticalSpacing: 8) {
                 GridRow {
                     Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
@@ -76,7 +102,7 @@ struct ProfileTrafficDetails: View {
                 if [today, week].compactMap({ $0 }).contains(where: { $0.download == nil }) {
                     Text(lang.text("Some earlier records contain only the total."))
                 }
-                Text(lang.text("Days start at local midnight. A server may count traffic again when forwarding it. 1 GiB ≈ 1.074 GB."))
+                Text(lang.text("Days start at local midnight. Only confirmed proxy traffic is counted here."))
             }
             .font(.subheadline).foregroundStyle(.secondary)
             .frame(width: 306, alignment: .leading).fixedSize(horizontal: false, vertical: true)
@@ -126,11 +152,7 @@ struct ProfileTrafficHeading: View {
     }
 
     private var caption: some View {
-        HStack(spacing: 3) {
-            Text(lang.text("Today"))
-            Image(systemName: "info.circle")
-        }
-        .font(.subheadline).foregroundStyle(.secondary).fixedSize()
+        Text(lang.text("Today")).font(.subheadline).foregroundStyle(.secondary).fixedSize()
     }
 }
 
@@ -143,20 +165,20 @@ struct ProfileTrafficTile: View {
     var body: some View {
         let days = monitor.history.days
         let dates = TokenActivity.lastSevenDays(through: Date())
-        let readings = dates.map { days[$0]?.traffic(for: scope) }
+        let readings = dates.map { days[$0]?.proxyTraffic(for: scope) }
         let values = readings.map { $0?.bytes }
         let week = ProxyTrafficHistory.ProfileTraffic.sum(readings)
         let peak = max(1, values.compactMap { $0 }.max() ?? 0)
         let today = readings.last ?? nil
         let todayText = today.map { trafficBytes($0.bytes, in: lang) }
         let total = week.map { trafficBytes($0.bytes, in: lang) }
-        let hint = lang.text("Uploads and downloads recorded on this Mac for this profile. Your provider reports the balance separately.")
+        let hint = lang.text("Only uploads and downloads observed through this profile’s proxy nodes. Your provider reports the balance separately.")
         VStack(alignment: .leading, spacing: 6) {
             Button { showingDetails.toggle() } label: {
                 ProfileTrafficHeading(value: todayText ?? "—")
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(lang.text("Profile traffic on this Mac"))
+            .accessibilityLabel(lang.text("Proxied traffic on this Mac"))
             .accessibilityValue(lang.text("Today") + " " + (todayText ?? lang.text("No readings")))
             .help(hint)
             .popover(isPresented: $showingDetails) {
@@ -333,13 +355,15 @@ struct ProxyTrafficChart: View {
     }
 
     private var accumulated: some View {
-        HStack(spacing: 12) {
-            Text(lang.text("Since Mihomo started")).foregroundStyle(.secondary)
-            TransferReading(direction: .download, value: history.totals.map { trafficBytes($0.download, in: lang) })
-            TransferReading(direction: .upload, value: history.totals.map { trafficBytes($0.upload, in: lang) })
+        let recent = history.recentVolume
+        return HStack(spacing: 12) {
+            Text(lang.text(recent == nil ? "Since Mihomo started" : "Last 5 minutes")).foregroundStyle(.secondary)
+            TransferReading(direction: .download, value: (recent?.download ?? history.totals?.download).map { trafficBytes($0, in: lang) })
+            TransferReading(direction: .upload, value: (recent?.upload ?? history.totals?.upload).map { trafficBytes($0, in: lang) })
         }
         .accessibilityElement(children: .combine)
-        .help(lang.text("Totals reset when Mihomo restarts or its counters are cleared."))
+        .help(lang.text(recent == nil ? "Totals reset when Mihomo restarts or its counters are cleared."
+                                      : "All includes traffic whose route could not be identified."))
     }
 
     private func draw(in context: inout GraphicsContext, size: CGSize, ceiling: Double,

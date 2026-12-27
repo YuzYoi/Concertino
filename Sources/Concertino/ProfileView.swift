@@ -75,7 +75,7 @@ struct ProfileView: View {
                         if threeColumns {
                             rankings(profile, recent: recent).frame(width: rankingWidth)
                         }
-                        tokenBreakdownCard(profile: profile)
+                        tokenBreakdownCard(profile: profile, tint: tint)
                         if !threeColumns { hourlyRhythmCard(profile: profile, tint: tint) }
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -93,7 +93,10 @@ struct ProfileView: View {
             store.loadActivity(for: agent)
         }
         .task(id: agent) {
-            if agent == .antigravity { store.refreshGeminiQuotaIfStale(maxAge: 90) }
+            switch agent {
+            case .codex: store.refreshCodexQuotaIfStale()
+            case .antigravity: store.refreshGeminiQuotaIfStale(maxAge: 90)
+            }
         }
     }
 
@@ -137,16 +140,13 @@ struct ProfileView: View {
                         HStack(spacing: 6) {
                             Text(lang.text("30-day API equivalent"))
                             Spacer(minLength: 0)
-                            if entry.dollars != nil, entry.partial {
-                                Text(lang.text("Partial"))
-                            }
-                            Text(verbatim: CombinedUsage.approximateUSD(entry.dollars)).monospacedDigit().foregroundStyle(.primary)
+                            Text(verbatim: CombinedUsage.usd(entry.dollars)).monospacedDigit().foregroundStyle(.primary)
                         }
                         .font(.subheadline).foregroundStyle(.secondary)
                         .padding(.horizontal, 6).padding(.vertical, 4)
                     }
                     .buttonStyle(DetailRowStyle()).padding(.horizontal, -6).padding(.vertical, -4)
-                    .help(lang.text("API estimate by model"))
+                    .help(entry.priceHint(in: lang))
                     .popover(isPresented: $showEstimate) {
                         APIEstimateDetails(usage: store.combinedUsage, entry: entry)
                     }
@@ -167,7 +167,7 @@ struct ProfileView: View {
         return SectionCard {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
-                    CardIcon(kind: .windows, color: .primary)
+                    CardIcon(kind: .windows, color: tint)
                     Text(lang.text("Remaining quota")).font(AppTypography.sectionTitle).lineLimit(1)
                     if refreshing { ProgressView().controlSize(.mini) }
                     Spacer(minLength: 6)
@@ -184,7 +184,8 @@ struct ProfileView: View {
                                 cached: cached, outlook: outlook, diameter: 60, lineWidth: 6.5, labelSpacing: 11
                             )
                             if let quota, let outlook {
-                                QuotaOutlook(quota: quota, now: now, outlook: outlook)
+                                QuotaOutlook(quota: quota, now: now, outlook: outlook,
+                                             budget: store.usageBudget(for: quota, agent: agent, at: now))
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .top)
@@ -360,14 +361,19 @@ struct ProfileView: View {
 
     // MARK: - Token breakdown, models and hourly activity
 
-    private func tokenBreakdownCard(profile: Profile) -> some View {
+    private func tokenBreakdownCard(profile: Profile, tint: Color) -> some View {
         let breakdown = profile.breakdown
         let models = profile.modelTokens.filter { $0.value > 0 }.sorted { $0.value > $1.value }
+        let items = [
+            ("Cached", breakdown.cached, AppPalette.emerald),
+            ("Input", breakdown.input, AppPalette.cobalt),
+            ("Output", breakdown.output, AppPalette.outputOrange)
+        ]
 
         return SectionCard {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    CardIcon(kind: .breakdown, color: .primary)
+                    CardIcon(kind: .breakdown, color: tint)
                     Text(lang.text("Token breakdown")).font(AppTypography.sectionTitle).lineLimit(1)
                     Spacer(minLength: 6)
                     if let hitRate = breakdown.cacheHitRate {
@@ -379,11 +385,6 @@ struct ProfileView: View {
                 }
 
                 if breakdown.total > 0 {
-                    let items = [
-                        ("Cached", breakdown.cached, AppPalette.emerald),
-                        ("Input", breakdown.input, AppPalette.cobalt),
-                        ("Output", breakdown.output, AppPalette.amber)
-                    ]
                     Canvas { context, size in
                         let widths = Self.segmentWidths(counts: items.map(\.1), width: size.width)
                         var origin = CGFloat.zero
@@ -449,7 +450,7 @@ struct ProfileView: View {
         return SectionCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    CardIcon(kind: .rhythm, color: .primary)
+                    CardIcon(kind: .rhythm, color: tint)
                     ViewThatFits(in: .horizontal) {
                         Text(lang.text("Today’s hourly usage")).fixedSize()
                         Text(lang.text("Today")).fixedSize()

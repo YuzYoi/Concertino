@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "published": "2026-12-26",
+  "models": [
+    {
+      "name": "GPT-6.1 Terra", "aliases": ["gpt-6.1-terra"],
+      "rates": [{
+        "standard": {"input": 1, "read": 0.05, "write": 1.25, "output": 5},
+        "long": {"above": 272000, "prices": {"input": 2, "read": 0.1, "write": 2.5, "output": 7.5}}
+      }]
+    },
+    {
+      "name": "GPT-6.1 Sol", "aliases": ["gpt-6.1-sol"],
+      "rates": [{
+        "standard": {"input": 2, "read": 0.1, "write": 2.5, "output": 10},
+        "long": {"above": 272000, "prices": {"input": 4, "read": 0.2, "write": 5, "output": 15}}
+      }]
+    },
+    {
+      "name": "GPT-6.2 Sol", "aliases": ["gpt-6.2-sol"],
+      "rates": [{
+        "standard": {"input": 2, "read": 0.1, "write": 2.5, "output": 10},
+        "long": {"above": 272000, "prices": {"input": 4, "read": 0.2, "write": 5, "output": 15}}
+      }]
+    },
+    {
+      "name": "GPT-6.2 Astra", "aliases": ["gpt-6.2-astra"],
+      "rates": [{
+        "standard": {"input": 8, "read": 0.4, "write": 10, "output": 40},
+        "long": {"above": 272000, "prices": {"input": 16, "read": 0.8, "write": 20, "output": 60}}
+      }]
+    },
+    {
+      "name": "GPT-6.3 Astra", "aliases": ["gpt-6.3-astra"],
+      "rates": [{
+        "standard": {"input": 8, "read": 0.4, "write": 10, "output": 40},
+        "long": {"above": 272000, "prices": {"input": 16, "read": 0.8, "write": 20, "output": 60}}
+      }]
+    },
+    {
+      "name": "Gemini Neon", "aliases": ["gemini-neon", "gemini 4 neon", "gemini-4-neon"],
+      "rates": [{"standard": {"input": 3, "read": 0.15, "write": 3, "output": 15}}]
+    },
+    {
+      "name": "Gemini Hydrogen", "aliases": ["gemini-hydrogen", "gemini 4 hydrogen", "gemini-4-hydrogen"],
+      "rates": [{"standard": {"input": 1.5, "read": 0.075, "write": 1.5, "output": 7.5}}]
+    },
+    {
+      "name": "Gemini Helium", "aliases": ["gemini-helium", "gemini 4 helium", "gemini-4-helium"],
+      "rates": [{"standard": {"input": 1.5, "read": 0.075, "write": 1.5, "output": 7.5}}]
+    },
+    {
+      "name": "Gemini Carbon", "aliases": ["gemini-carbon", "gemini 4 carbon", "gemini-4-carbon"],
+      "rates": [{"standard": {"input": 4, "read": 0.2, "write": 4, "output": 20}}]
+    },
+    {
+      "name": "Claude Opus 5.5", "aliases": ["claude-opus-5-5"],
+      "rates": [{"standard": {"input": 4, "read": 0.2, "write": 5, "output": 20}}]
+    },
+    {
+      "name": "Claude Sonnet 5.5", "aliases": ["claude-sonnet-5-5"],
+      "rates": [{"standard": {"input": 2, "read": 0.1, "write": 2.5, "output": 10}}]
+    }
+  ]
+}

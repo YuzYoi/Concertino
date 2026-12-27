@@ -163,9 +163,13 @@ struct SettingsView: View {
                 HStack(spacing: 12) {
                     Toggle(lang.text("Check for updates daily"), isOn: Binding(
                         get: { store.updateChecks.enabled },
-                        set: { store.updateChecks.enabled = $0 }
+                        set: {
+                            store.updateChecks.enabled = $0
+                            if !$0 { store.priceUpdates.cancelAutomatic() }
+                        }
                     ))
                     .toggleStyle(AppSwitchStyle(labeled: true))
+                    .help(lang.text("Check for app updates and API prices daily. Usage stays on this Mac."))
                     Button { store.openProductPage(.updates) } label: {
                         Text(lang.text("Check Now")).frame(width: SettingsMenuLabel.columnWidth)
                     }

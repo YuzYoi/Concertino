@@ -548,6 +548,16 @@ import WebKit
                 return NSHostingView(rootView: view).fittingSize
             }
             let size = panel(ReplySelection())
+            let rows = ModelSettingsPanel {
+                Text(verbatim: Agent.antigravity.name)
+            } rows: {
+                ModelSettingRow(title: language.text("Model"), value: alternate.title) { Text("A") }
+                ModelSettingRow(title: language.text("Reasoning effort"), value: language.text("Use session settings"),
+                                locked: true) { EmptyView() }
+            }
+            let settingsSize = NSHostingView(rootView: rows).fittingSize
+            try expect(settingsSize.width == size.width && settingsSize.height + 32 == size.height,
+                       "Model settings share the reply width and reserve one row for speed in \(language)")
             try expect(size == panel(selection) && size.width < 320 && size.height < 200,
                        "Changing a reply override should not move or resize the settings panel in \(language)")
             let unavailable = ReplySettingsPanel(session: desktop, recorded: prior, catalog: nil, loading: false,

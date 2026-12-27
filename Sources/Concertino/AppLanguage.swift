@@ -115,10 +115,13 @@ enum AppLanguage: String, CaseIterable {
     func currentProjectCount(_ count: Int) -> String {
         text(count == 1 ? "%@ current project" : "%@ current projects", number(count))
     }
-    func tokens(_ count: Int, compact: Bool = false) -> String {
+    func compactNumber(_ count: Int) -> String {
         let format = IntegerFormatStyle<Int>.number.notation(.compactName)
             .precision(.significantDigits(1...3)).locale(locale)
-        return text(count == 1 ? "%@ token" : "%@ tokens", compact ? count.formatted(format) : number(count))
+        return count.formatted(format)
+    }
+    func tokens(_ count: Int, compact: Bool = false) -> String {
+        text(count == 1 ? "%@ token" : "%@ tokens", compact ? compactNumber(count) : number(count))
     }
     func percent(_ value: Double) -> String {
         (value.rounded() / 100).formatted(.percent.precision(.fractionLength(0)).locale(locale))

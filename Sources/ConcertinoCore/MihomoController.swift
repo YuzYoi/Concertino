@@ -12,6 +12,7 @@ public struct MihomoController: RouteController, Equatable {
     public struct TrafficReading: Sendable {
         public let rate: VPSByteRate
         public let totals: VPSApplicationSnapshot.Totals?
+        public internal(set) var routes: TrafficSplit?
     }
 
     static func trafficReading(_ line: String, date: Date = Date(),
@@ -47,6 +48,24 @@ public struct MihomoController: RouteController, Equatable {
 
     public func observeTraffic(_ receive: @Sendable (VPSByteRate) async -> Void) async {
         await observeTrafficReadings { await receive($0.rate) }
+    }
+
+    /// Use the controller's actual outbound types. A selector or a direct
+    /// outbound renamed by the subscription is not a paid proxy.
+    public func observeRoutes(nodes: Set<String>?, since: Date? = nil,
+                              _ receive: @Sendable (TrafficReading) async -> Void) async -> Bool {
+        guard let data = try? await request("/proxies"),
+              var meter = try? RouteMeter(catalog: data, nodes: nodes, since: since), isCurrent, !Task.isCancelled else { return false }
+        var received = false
+        let stream = AsyncStream<RouteMeter.Frame>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        defer { stream.continuation.finish() }
+        RouteMeter.start(socket: path, into: stream.continuation)
+        for await sample in stream.stream {
+            guard isCurrent, !Task.isCancelled, let reading = meter.read(sample) else { break }
+            received = true
+            await receive(reading)
+        }
+        return received
     }
 
     /// A local read-only stream. Unlike /connections this contains no site,

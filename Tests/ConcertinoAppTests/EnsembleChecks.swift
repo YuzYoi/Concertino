@@ -18,6 +18,13 @@ import AppKit
 
     static func run() async throws {
         try capacity()
+        try calibrationProgress()
+        try periodEstimate()
+        try pairedWindows()
+        try concurrentCodexReadings()
+        try independentInstallations()
+        try representativeUsage()
+        try workloadCalibration()
         try allocationModes()
         try display()
         try planning()
@@ -138,6 +145,406 @@ import AppKit
         try expect(rules.assignments(readings)[.composer] == .antigravity, "Unknown is not confirmed spare capacity")
     }
 
+    private static func calibrationProgress() throws {
+        let t = Date(timeIntervalSinceReferenceDate: 790_000_000)
+        let reset = t.addingTimeInterval(10_000)
+        let now = t.addingTimeInterval(420)
+        func report(_ i: Int, _ used: Double, minutes: Int = 300) -> Quota {
+            Quota(minutes: minutes, usedPercent: used, resets: reset,
+                  observed: t.addingTimeInterval(Double(i * 60)), group: "Gemini", source: "Antigravity CLI")
+        }
+        var profile = Profile()
+        profile.available = true
+        profile.events = (1...6).map { i in
+            UsageEvent(date: t.addingTimeInterval(Double(i * 60)), tokens: i == 2 ? 1_200 : 1_000,
+                       requestID: nil, model: "gemini-4-neon")
+        }
+        var library = Library(refreshed: now)
+        library.profiles[.antigravity] = profile
+        var calibration = EnsembleCalibration()
+        func budget(_ readings: [Quota]) -> EnsembleBudget {
+            calibration.budget(readings, for: .antigravity, cached: false, at: now)
+        }
+        for i in 0...2 {
+            calibration.record([report(i, 0.25 + Double(i))], for: .antigravity, in: library, at: now)
+        }
+        let early = budget([report(2, 2.25)])
+        try expect(early.displayTokens == 107_525 && early.tokens == nil && early.samples == 2 &&
+                   EnsembleRules().allocation(in: [.codex: .init(tokens: 100), .antigravity: early]) == .moreTokens(.antigravity),
+                   "Two consistent observations guide assignments without becoming a measured balance")
+        var twoWindows = calibration
+        for i in 0...2 {
+            let weekly = report(i, 30.25 + Double(i), minutes: 10_080)
+            twoWindows.record([weekly], for: .antigravity, in: library, at: now)
+        }
+        let tight = twoWindows.budget([report(2, 2.25), report(2, 32.25, minutes: 10_080)],
+                                      for: .antigravity, cached: false, at: now)
+        try expect(tight.windowMinutes == 10_080 && tight.percent == 67.75 &&
+                   tight.displayTokens == 74_525 && tight.tokens == nil && tight.projection?.tokens == tight.displayTokens,
+                   "Use the tightest window for both display and comparison")
+        let rebound = report(3, 1.75)
+        calibration.record([rebound], for: .antigravity, in: library, at: now)
+        try expect(budget([rebound]).samples == 2 && budget([rebound]).reason == .recovering &&
+                   budget([rebound]).minutesToEstimate == nil, "A small recovery cuts the interval, not the measured history")
+        let current = report(4, 2.75)
+        let week = report(4, 50, minutes: 10_080)
+        calibration.record([current, week], for: .antigravity, in: library, at: now)
+        try expect(budget([current]).tokens == 97_250, "Ignore tokens from the recovered interval")
+        var incomplete = library
+        incomplete.profiles[.antigravity]?.events = []
+        var disconnected = calibration
+        let skipped = report(5, 3.75)
+        disconnected.record([skipped], for: .antigravity, in: incomplete, at: now)
+        let missing = disconnected.budget([skipped], for: .antigravity, cached: false, at: now)
+        try expect(missing.reason == .missingUsage && missing.tokens == nil && missing.percent == 96.25,
+                   "Keep the provider percentage but withhold token estimates after unmatched consumption")
+        let both = budget([current, week])
+        try expect(both.tokens == nil && both.displayTokens == nil && both.percent == 50 && both.samples == 0 &&
+                   both.pendingWindow == 10_080, "Every window must support the estimate, even if the other window is ready")
+        let resetBack = report(5, 0)
+        calibration.record([resetBack], for: .antigravity, in: library, at: now)
+        try expect(budget([resetBack]).samples == 0, "A large same-window correction still invalidates history")
+        try expect(budget([]).reason == .unavailable &&
+                   calibration.budget([current], for: .antigravity, cached: true, at: now).reason == .stale &&
+                   calibration.budget([current], for: .antigravity, cached: false, at: reset).reason == .expired,
+                   "Distinguish missing, cached and expired quota from calibration progress")
+
+        // The index is always one provider report behind. Don't starve the previous reading.
+        var delayed = EnsembleCalibration()
+        for i in 0...4 {
+            library.refreshed = t.addingTimeInterval(Double(i * 60 - 1))
+            delayed.record([report(i, Double(i * 2))], for: .antigravity, in: library, at: now)
+        }
+        try expect(delayed.budget([report(3, 6)], for: .antigravity, cached: false, at: now).samples == 3,
+                   "Consume the covered observation before replacing it")
+
+        func codex(_ i: Int) -> Quota {
+            var q = Quota(minutes: 300, usedPercent: Double(i * 2), resets: reset, observed: t.addingTimeInterval(Double(i * 60)))
+            q.planName = "Plus"
+            return q
+        }
+        profile.events = profile.events.map { UsageEvent(date: $0.date, tokens: $0.tokens, requestID: nil, model: "gpt-6.1-sol") }
+        profile.quotaChanges = [codex(2), codex(0), codex(1), codex(2)]
+        library.refreshed = now
+        library.profiles[.codex] = profile
+        var cold = EnsembleCalibration()
+        cold.record([codex(3)], for: .codex, in: library, at: now)
+        let estimate = cold.budget([codex(3)], for: .codex, cached: false, at: now)
+        try expect(estimate.samples == 3 && estimate.tokens == 47_000, "Seed from matching, dated Codex changes only once")
+        var otherPlan = codex(3)
+        otherPlan.planName = "Team"
+        cold.record([otherPlan], for: .codex, in: library, at: now)
+        try expect(cold.budget([otherPlan], for: .codex, cached: false, at: now).samples == 0,
+                   "Do not transfer locally observed rates to a different plan")
+    }
+
+    private static func pairedWindows() throws {
+        let now = Date(timeIntervalSinceReferenceDate: 790_000_000)
+        let suite = "PairedCapacity." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func quota(_ minutes: Int, _ used: Double, _ step: Int = 4, group: String = "Gemini",
+                   reset: Double = 600) -> Quota {
+            Quota(minutes: minutes, usedPercent: used, resets: now.addingTimeInterval(reset),
+                  observed: now.addingTimeInterval(Double(step - 4) * 60), group: group, source: "Antigravity CLI")
+        }
+        var profile = Profile()
+        profile.available = true
+        // Weekly readings span two bursts each. The short-window token rate
+        // alone varies too much, but both pairs measure 2 / 10 of capacity.
+        profile.events = [100, 1900, 100, 1900].enumerated().map { index, tokens in
+            UsageEvent(date: now.addingTimeInterval(Double(index - 3) * 60), tokens: tokens,
+                       requestID: nil, model: "gemini")
+        }
+        var library = Library(refreshed: now)
+        library.profiles[.antigravity] = profile
+        func trained(_ steps: [Double], save: Bool = false, interrupt: Bool = false) -> EnsembleCalibration {
+            var result = EnsembleCalibration(defaults: save ? defaults : nil, now: now)
+            for (i, step) in steps.enumerated() {
+                let short = quota(300, step, i, reset: interrupt && i == 1 ? 800 : 600)
+                let week = quota(10_080, Double(30 + i), i)
+                result.record([short, week], for: .antigravity, in: library, at: now)
+            }
+            return result
+        }
+        let steps: [Double] = [5, 10, 15, 20, 25]
+        let measured = trained(steps, save: true)
+        let short = quota(300, 25), week = quota(10_080, 34)
+        let pair = [short, week]
+        let value = measured.budget(pair, for: .antigravity, cached: false, at: now)
+        let single = measured.budget([short], for: .antigravity, cached: false, at: now, pairedWith: pair)
+        try expect(value.basedOnRatio && value.referenceTokens == 15_000 && value.percent == 75 &&
+                   value.windowMinutes == 300 && value.tokens == nil && single.displayTokens == value.displayTokens,
+                   "Apply the observed capacity ratio to the full window before applying its remaining percent")
+        let shared = try JSONDecoder().decode(EnsembleBudget.self, from: JSONEncoder().encode(value))
+        try expect(shared.displayTokens == nil && !shared.basedOnRatio &&
+                   EnsembleRules().allocation(in: [.codex: .init(tokens: 10), .antigravity: shared]) == .moreTokens(.antigravity),
+                   "A supported ratio can guide a comparison without sharing the calibration history")
+        var otherPlan = week
+        otherPlan.planName = "Team"
+        for peers in [[], [otherPlan], [quota(10_080, 34, 3)], [quota(10_080, 34, group: "Claude")]] {
+            let isolated = measured.budget([short], for: .antigravity, cached: false, at: now, pairedWith: peers)
+            try expect(isolated.displayTokens == nil, "Only use a simultaneous report from the same pool and plan")
+        }
+        try expect(measured.budget(pair, for: .antigravity, cached: true, at: now).displayTokens == nil,
+                   "A restored snapshot cannot drive the conversion")
+        for (invalid, q) in [(trained(steps, interrupt: true), short),
+                             (trained([5, 10, 15, 35, 55]), quota(300, 55))] {
+            let result = invalid.budget([q], for: .antigravity, cached: false, at: now, pairedWith: [week])
+            try expect(!result.basedOnRatio, "Do not learn a share across a reset or conflicting intervals")
+        }
+        // Mutating a copy would still write to the same defaults suite.
+        var corrected = trained(steps)
+        let later = now.addingTimeInterval(60)
+        library.refreshed = later
+        let rollback = [quota(300, 0, 5), quota(10_080, 34, 5)]
+        corrected.record(rollback, for: .antigravity, in: library, at: later)
+        try expect(corrected.budget([rollback[0]], for: .antigravity, cached: false, at: later,
+                                    pairedWith: rollback).displayTokens == nil,
+                   "A correction without a reset must invalidate a previous ratio")
+        var changed = trained(steps)
+        var switched = pair
+        for index in switched.indices { switched[index].planName = "Team" }
+        changed.record(switched, for: .antigravity, in: library, at: now)
+        try expect(changed.budget(switched, for: .antigravity, cached: false, at: now).displayTokens == nil,
+                   "Do not carry a measured share to a new plan")
+        var reopened = EnsembleCalibration(defaults: defaults, now: now)
+        let full = [quota(300, 0, reset: 1_800), quota(10_080, 0, reset: 60_000)]
+        library.refreshed = now.addingTimeInterval(-1)
+        reopened.record(full, for: .antigravity, in: library, at: now)
+        let live = reopened.budget(full, for: .antigravity, cached: false, at: now)
+        try expect(live.referenceTokens == 20_000 && live.tokens == nil && live.basedOnRatio,
+                   "A live full window can reuse matching rates while the local index catches up")
+        let unknown = EnsembleCalibration().budget(full, for: .antigravity, cached: false, at: now)
+        try expect(unknown.displayTokens == nil && AppLanguage.english.estimateLabel(unknown) == "No usage yet",
+                   "Full percentages alone do not reveal capacity or imply an ongoing scan")
+        // Historical rate-only samples can be matched by BOTH timestamps.
+        // Three short observations, two weekly, one common interval.
+        var legacy = EnsembleCalibration()
+        library.refreshed = now
+        profile.events = [1000, 3000, 250, 1000].enumerated().map { index, tokens in
+            UsageEvent(date: now.addingTimeInterval(Double(index - 3) * 60), tokens: tokens,
+                       requestID: nil, model: "gemini")
+        }
+        library.profiles[.antigravity] = profile
+        for i in 1...4 {
+            legacy.record([quota(300, steps[i], i)], for: .antigravity, in: library, at: now)
+        }
+        for q in [quota(10_080, 30, 0, reset: 120), quota(10_080, 32, 1, reset: 120),
+                  quota(10_080, 32, 3), week] {
+            legacy.record([q], for: .antigravity, in: library, at: now)
+        }
+        let matched = legacy.budget([short], for: .antigravity, cached: false, at: now, pairedWith: pair)
+        try expect(!matched.basedOnRatio && matched.displayTokens == nil && matched.tokens == nil,
+                   "A single paired interval is not independent of either rate median")
+        let remaining = legacy.budget(pair, for: .antigravity, cached: false, at: now)
+        try expect(remaining.windowMinutes == 10_080 && remaining.referenceTokens == 33_000 &&
+                   !remaining.basedOnRatio && remaining.tokens == nil,
+                   "Keep the independently measured weekly reference scoped to its own window")
+    }
+
+    private static func representativeUsage() throws {
+        let now = Date(timeIntervalSinceReferenceDate: 790_000_000)
+        let suite = "CapacityVolume." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func event(_ offset: Double, _ tokens: Int, cached: Int = 0, model: String = "gemini") -> UsageEvent {
+            UsageEvent(date: now.addingTimeInterval(offset), tokens: tokens, requestID: nil,
+                       inputTokens: tokens - cached, cachedTokens: cached, outputTokens: 0, model: model)
+        }
+        func week(_ offset: Double, _ used: Double, reset: Double = 86_400) -> Quota {
+            Quota(minutes: 10_080, usedPercent: used, resets: now.addingTimeInterval(reset),
+                  observed: now.addingTimeInterval(offset), group: "Gemini", source: "Antigravity CLI")
+        }
+        var profile = Profile()
+        profile.available = true
+        profile.events = [event(-120, 400_000), event(-60, 400_000), event(0, 400_000)]
+        var library = Library(refreshed: now)
+        library.profiles[.antigravity] = profile
+        var calibration = EnsembleCalibration(defaults: defaults, now: now)
+        for i in 0...3 {
+            calibration.record([week(Double(i - 3) * 60, 0.25 + Double(i))],
+                               for: .antigravity, in: library, at: now)
+        }
+        let full = week(0, 0, reset: 604_800)
+        func replay(_ profile: Profile, lag: Double = 0) -> EnsembleBudget {
+            var saved = EnsembleCalibration(defaults: defaults, now: now)
+            var scan = Library(refreshed: now.addingTimeInterval(-lag))
+            scan.profiles[.antigravity] = profile
+            saved.record([full], for: .antigravity, in: scan, at: now)
+            return saved.budget([full], for: .antigravity, cached: false, at: now)
+        }
+        var differentPool = profile
+        differentPool.quotaLeadIn = [event(-600_000, 150_000_000, model: "claude")]
+        try expect(replay(differentPool).tokens == 40_000_000, "A different pool cannot veto a measured rate")
+        profile.quotaLeadIn = [event(-600_000, 150_000_000, cached: 140_000_000)]
+        for lag in [0.0, 1.0] {
+            let rejected = replay(profile, lag: lag)
+            try expect(rejected.percent == 100 && rejected.displayTokens == nil && rejected.tokens == nil,
+                       "A large cached day contradicts the tiny projection even before the newest report is indexed")
+        }
+        // A covered cycle can supply a reference even when the last three
+        // rate samples were all small. Do not treat the prior peak as capacity.
+        profile.events.insert(event(-40_000, 98_800_000, cached: 90_000_000), at: 0)
+        library.profiles[.antigravity] = profile
+        var covered = EnsembleCalibration(defaults: defaults, now: now)
+        let half = week(0, 50)
+        covered.record([half], for: .antigravity, in: library, at: now)
+        let result = covered.budget([half], for: .antigravity, cached: false, at: now)
+        try expect(result.referenceTokens == 100_000_000 && result.tokens == nil && result.basedOnPeriod,
+                   "Use observed spend since reset, without converting a provisional result to dispatch capacity")
+        var active = profile
+        active.quotaLeadIn = [event(-600_000, 1)]
+        active.events[0] = event(-40_000, 48_800_000, cached: 45_000_000)
+        library.profiles[.antigravity] = active
+        var spent = EnsembleCalibration(defaults: defaults, now: now)
+        spent.record([half], for: .antigravity, in: library, at: now)
+        let current = spent.budget([half], for: .antigravity, cached: false, at: now)
+        try expect(current.referenceTokens == 50_000_000 && current.tokens == nil && current.basedOnPeriod,
+                   "The current window alone has already exceeded the sampled full capacity")
+        var gap = profile
+        gap.markIncompleteUsage(from: now.addingTimeInterval(-50_000), through: now)
+        library.profiles[.antigravity] = gap
+        var incomplete = EnsembleCalibration(defaults: defaults, now: now)
+        incomplete.record([half], for: .antigravity, in: library, at: now)
+        try expect(incomplete.budget([half], for: .antigravity, cached: false, at: now).displayTokens == nil,
+                   "Incomplete coverage cannot justify substituting a period projection")
+    }
+
+    private static func periodEstimate() throws {
+        let now = Date(timeIntervalSinceReferenceDate: 790_000_000)
+        let start = now.addingTimeInterval(-6 * 86_400 - 2_000)
+        func event(_ seconds: Double, _ tokens: Int, _ model: String? = "gemini-4") -> UsageEvent {
+            UsageEvent(date: start.addingTimeInterval(seconds), tokens: tokens, requestID: nil, model: model)
+        }
+        var profile = Profile()
+        profile.available = true
+        profile.quotaLeadIn = [event(-1, 60_000), event(0, 2_000)]
+        profile.events = [event(4_000, 40_000, "claude-opus"), event(6_000, 1_000),
+                          event(7_000, 50, nil), event(9_000, 1_000), event(900_000, 20_000)]
+        let short = Quota(minutes: 300, usedPercent: 1, resets: now.addingTimeInterval(600),
+                          observed: now, group: "Gemini", source: "Antigravity CLI")
+        let week = Quota(minutes: 10_080, usedPercent: 25, resets: start.addingTimeInterval(604_800),
+                         observed: now, group: "Gemini", source: "Antigravity CLI")
+        func value(_ profile: Profile, _ readings: [Quota]) -> EnsembleBudget {
+            var library = Library(refreshed: now)
+            library.profiles[.antigravity] = profile
+            var calibration = EnsembleCalibration()
+            calibration.record(readings, for: .antigravity, in: library, at: now)
+            return calibration.budget(readings, for: .antigravity, cached: false, at: now)
+        }
+        let weekly = value(profile, [week, short])
+        try expect(weekly.percent == 75 && weekly.windowMinutes == 10_080 && weekly.displayTokens == 12_000 &&
+                   weekly.basedOnPeriod && weekly.samples == 0 && weekly.tokens == nil,
+                   "Show a single weekly reference using matched Gemini events including the partial eighth calendar day")
+        let shared = try JSONDecoder().decode(EnsembleBudget.self, from: JSONEncoder().encode(weekly))
+        try expect(shared.displayTokens == nil && !shared.basedOnPeriod &&
+                   EnsembleRules().allocation(in: [.codex: .init(tokens: 10), .antigravity: weekly]) == .awaitingEstimates,
+                   "A weekly projection cannot win when the short window is unknown")
+        try expect(value(profile, [short]).displayTokens == nil, "Do not use a weekly estimate for the five-hour window")
+        var library = Library(refreshed: now)
+        library.profiles[.antigravity] = profile
+        var history = EnsembleCalibration()
+        history.record([week], for: .antigravity, in: library, at: now)
+        var switched = week
+        switched.planName = "New plan"
+        history.record([switched], for: .antigravity, in: library, at: now)
+        try expect(history.budget([switched], for: .antigravity, cached: false, at: now).displayTokens == nil,
+                   "Do not reuse the period total after a plan change")
+        var incomplete = profile
+        incomplete.markIncompleteUsage(from: start, through: now)
+        try expect(value(incomplete, [week]).displayTokens == nil, "Skip periods with known gaps")
+        incomplete = profile
+        incomplete.events.insert(event(4_500, 1_000, nil), at: 1)
+        try expect(value(incomplete, [week]).displayTokens == nil, "Do not guess when model coverage is poor")
+        incomplete = profile
+        incomplete.quotaLeadIn = []
+        try expect(value(incomplete, [week]).displayTokens == nil, "Never extrapolate a partially observed week")
+    }
+
+    private static func concurrentCodexReadings() throws {
+        let now = Date(timeIntervalSinceReferenceDate: 790_000_000)
+        func report(_ seconds: Double, _ used: Double, plan: String? = "Plus", drift: Double = 0) -> Quota {
+            var q = Quota(minutes: 10_080, usedPercent: used, resets: now.addingTimeInterval(3600 + drift),
+                          observed: now.addingTimeInterval(seconds))
+            q.planName = plan
+            return q
+        }
+        let live = report(0, 39)
+        func replay(_ extra: Quota, gap: Bool = false, lag: Bool = false, last: Quota? = nil) -> EnsembleBudget {
+            var profile = Profile()
+            profile.available = true
+            profile.quotaChanges = [report(-20, 40), extra, report(-600, 35), report(-1200, 30)]
+            profile.events = [-900, -700, -300, -100].map {
+                UsageEvent(date: now.addingTimeInterval(Double($0)), tokens: 2500, requestID: nil)
+            }
+            if gap { profile.markIncompleteUsage(from: now.addingTimeInterval(-900), through: now) }
+            var library = Library(refreshed: now.addingTimeInterval(lag ? -1 : 0))
+            library.profiles[.codex] = profile
+            var calibration = EnsembleCalibration()
+            let q = last ?? live
+            calibration.record([q], for: .codex, in: library, at: now)
+            return calibration.budget([q], for: .codex, cached: false, at: now)
+        }
+        let untyped = report(-500, 36, plan: nil)
+        for lag in [false, true] {
+            let value = replay(untyped, lag: lag)
+            try expect(value.displayTokens == 61_000 && value.basedOnPeriod && value.tokens == nil &&
+                       value.projection?.tokens == 61_000 && value.percent == 61,
+                       "A delayed integer report cannot erase two matching spans or change the live percentage")
+        }
+        for other in [report(-500, 36, plan: "Team"), report(-500, 36, drift: 3600), report(-500, 14)] {
+            try expect(replay(other).projection == nil, "Do not bridge other plans, resets or large counter reversals")
+        }
+        try expect(replay(untyped, gap: true).displayTokens == nil &&
+                   replay(untyped, last: report(0, 10)).displayTokens == nil,
+                   "Never project across incomplete usage or a reset-like correction")
+    }
+
+    private static func independentInstallations() throws {
+        // Identical counters, plans and clocks. Only the local usage differs.
+        let now = Date(timeIntervalSinceReferenceDate: 790_000_000)
+        let rules = EnsembleRules()
+        for larger in [Agent.codex, .antigravity] {
+            let name = "LocalCapacity." + UUID().uuidString
+            let defaults = UserDefaults(suiteName: name)!
+            defer { defaults.removePersistentDomain(forName: name) }
+            var calibration = EnsembleCalibration(defaults: defaults, now: now)
+            var budgets = [Agent: EnsembleBudget]()
+            try expect(EnsembleBalance.read(rules, defaults: defaults, now: now).isEmpty,
+                       "No dispatch balance before this installation observes usage")
+            for agent in Agent.allCases {
+                let volume = agent == larger ? 80_000 : 20_000
+                let dates = [-120, -60, 0].map { now.addingTimeInterval(Double($0)) }
+                var library = Library(refreshed: now), profile = Profile()
+                profile.available = true
+                profile.events = dates.dropFirst().map {
+                    UsageEvent(date: $0, tokens: volume, requestID: nil, model: agent == .codex ? "gpt" : "gemini-4")
+                }
+                library.profiles[agent] = profile
+                for (i, time) in dates.enumerated() {
+                    let q = Quota(minutes: 300, usedPercent: Double(46 + 2 * i),
+                                  resets: now.addingTimeInterval(3600), observed: time,
+                                  group: agent == .codex ? "" : "Gemini", source: agent.name)
+                    calibration.record([q], for: agent, in: library, at: now)
+                    let value = calibration.budget([q], for: agent, cached: false, at: now)
+                    if i == 0 {
+                        try expect(value.displayTokens == nil && value.projection == nil,
+                                   "A percentage alone must not inherit another installation's capacity")
+                    } else if i == 2 {
+                        try expect(value.displayTokens == volume * 25 && value.projection?.tokens == volume * 25,
+                                   "Learn the local tokens per point at the same 50 percent remaining")
+                        budgets[agent] = value
+                        EnsembleBalance.store(value, agent: agent, claude: false, readings: [q], defaults: defaults)
+                    }
+                }
+            }
+            let shared = EnsembleBalance.read(rules, defaults: defaults, now: now)
+            try expect(rules.assignments(budgets)[.worker] == larger && rules.assignments(shared)[.worker] == larger,
+                       "The app and MCP should reverse decisions when only the local usage is reversed")
+        }
+    }
+
     private static func allocationModes() throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: home) }
@@ -176,6 +583,39 @@ import AppKit
         partial[.codex]?.tokens = 600_000
         try expect(rules.allocation(in: partial) == .equal && rules.assignments(partial)[.worker] == .codex,
                    "Equal capacity should not shuffle assignments")
+        let suite = "CapacityRouting." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let now = Date()
+        let reading = Quota(minutes: 10_080, usedPercent: 50, resets: now.addingTimeInterval(600), observed: now)
+        var projected: [Agent: EnsembleBudget] = [:]
+        for agent in Agent.allCases {
+            let count = agent == .codex ? 100_000 : 125_000
+            let value = EnsembleBudget(percent: 50, projection: .init(tokens: count, partial: false), referenceTokens: count)
+            projected[agent] = value
+            EnsembleBalance.store(value, agent: agent, claude: false, readings: [reading], defaults: defaults)
+        }
+        let restored = EnsembleBalance.read(rules, defaults: defaults, now: now)
+        let native = try EnsembleRequest(project: project, designer: nil, rules: rules, budgets: projected,
+                                         goal: "Estimate assignment", confirm: true)
+        let caller = EnsembleCommand.Identity(client: .codex, sessionID: session(.codex).id, path: path, project: pid)
+        let command = EnsembleCommand(identity: caller, goal: "Estimate assignment", request: UUID(),
+                                      verified: true, created: now)
+        let ticket = try bridge.start(command, plan: steps, rules: rules, balances: restored)
+        try expect(native.assignments[.worker] == .antigravity &&
+                   ticket.flow.steps.map(\.client) == [.codex, .antigravity, .antigravity, .antigravity] &&
+                   EnsembleBalance.read(rules, defaults: defaults, now: now.addingTimeInterval(301)).isEmpty,
+                   "Native and MCP use the same projections until expiry, with the caller as Designer")
+        projected[.antigravity]?.projection = .init(tokens: 124_999, partial: false)
+        try expect(rules.allocation(in: projected) == .equal, "Close projections retain roles")
+        projected[.antigravity]?.projection = .init(tokens: 200_000, partial: true)
+        try expect(rules.allocation(in: projected) == .awaitingEstimates, "A partial upper limit cannot win")
+        projected[.antigravity]?.projection = .init(tokens: 50_000, partial: true)
+        try expect(rules.allocation(in: projected) == .moreTokens(.codex), "The full estimate beats a smaller upper limit")
+        rules[.worker] = .codex
+        try expect(rules.assignments(restored)[.worker] == .codex, "Projected capacity respects manual choices")
+        rules.useCapacity = false
+        try expect(rules.allocation(in: restored) == .roles, "Role mode ignores projected capacity")
     }
 
     private static func display() throws {

@@ -75,7 +75,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             guard let self else { return }
             vps.vpn = workspace.vpn
             vps.network.trafficMonitor.configure(workspace: workspace, managed: vps.network.api,
-                                                 profile: vps.network.current?.trafficScope)
+                                                 profile: vps.network.current?.trafficScope, nodes: vps.network.current?.nodes)
         }
         let agentCheck = Task.detached(priority: .utility) { await ProxyBackground.checkForUpdate() }
         vps.network.launchIfRequested(agentCheck: agentCheck, relay: UpdateRelay.fromLaunch())
@@ -360,6 +360,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         vps.network.trafficMonitor.finish()
         wakeObserver?.cancel()
         store.updateChecks.stop()
+        store.priceUpdates.stop()
         store.appActivity.configure([])
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
     }

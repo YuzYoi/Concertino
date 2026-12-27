@@ -186,6 +186,7 @@ final class AppStore: ObservableObject {
     private(set) var proxySettings: ProxySettingsDraft?
     private(set) var updateRequest = 0
     let updateChecks: DailyUpdateCheck
+    let priceUpdates: APIPriceUpdates
     @Published private(set) var installation: AppUpdate?
     var contentVisible: Bool { libraryVisible && productPage == nil }
     @Published private(set) var settingsTab: SettingsTab = .general
@@ -257,6 +258,7 @@ final class AppStore: ObservableObject {
     private let linkPreferences: SessionLinkPreferences
 
     init(defaults: UserDefaults = SessionLinks.preferences, localIndex: LocalIndex? = nil,
+         priceUpdates: APIPriceUpdates? = nil,
          appInstallations: [PersonalApp: URL] = [:], fetchCodexQuota: (@Sendable () -> CodexQuotaReport?)? = nil) {
         self.defaults = defaults
         calibration = EnsembleCalibration(defaults: defaults)
@@ -264,6 +266,11 @@ final class AppStore: ObservableObject {
         expandedFolders = Set(defaults.stringArray(forKey: "library.expanded.v1") ?? [])
         ensemble = EnsembleStore(defaults: defaults)
         updateChecks = DailyUpdateCheck(defaults: defaults)
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("io.github.idealstarry.concertino", isDirectory: true)
+        let priceFile = support?.appendingPathComponent("pricing/api-prices.json")
+        self.priceUpdates = priceUpdates ?? APIPriceUpdates(defaults: defaults,
+            store: APIPriceStore(file: localIndex == nil ? priceFile : nil))
         networkJournal = NetworkJournal(defaults: defaults)
         workspace = WorkspacePreferences.load(from: defaults)
         appActivity = AppActivityMonitor(defaults: defaults)
@@ -281,7 +288,8 @@ final class AppStore: ObservableObject {
         let root = LocalIndex.codexDirectory()
         self.fetchCodexQuota = fetchCodexQuota ?? { CodexQuotaReport.fetch(codexHome: root) }
         overviewCache = localIndex == nil ? cache.map { CombinedUsage.cacheURL(in: $0, codexHome: root) } : nil
-        index = localIndex ?? LocalIndex(codexHome: root, activityCacheDirectory: cache)
+        index = localIndex ?? LocalIndex(codexHome: root, activityCacheDirectory: cache,
+            usageHistoryDirectory: support?.appendingPathComponent("usage-v1", isDirectory: true))
         profileAccents = Dictionary(uniqueKeysWithValues: ProfileAccent.Target.allCases.map {
             ($0, ProfileAccent.load(for: $0, from: defaults))
         })
@@ -316,6 +324,14 @@ final class AppStore: ObservableObject {
     func checkForUpdatesIfDue() {
         guard installation?.status != .preparing, productPage != .updates else { return }
         updateChecks.checkIfDue()
+        if updateChecks.enabled { checkAPIPrices(automatic: true) }
+    }
+
+    func checkAPIPrices(automatic: Bool = false) {
+        priceUpdates.check(automatic: automatic) { [weak self] in
+            self?.startupUsage = nil
+            self?.reloadLibrary()
+        }
     }
 
     func checkForUpdates() async -> AppUpdate {
@@ -571,7 +587,7 @@ final class AppStore: ObservableObject {
             for claude in (agent == .antigravity ? [false, true] : [false]) {
                 let live = workspace.enabledAgents.contains(agent) && !usesCachedQuota(for: agent)
                 let values = live ? (claude ? claudeMenuQuotas : readings(for: agent, at: now)) : []
-                let budget = calibration.budget(values, for: agent, cached: !live, at: now)
+                let budget = ensembleBudget(values, for: agent, at: now)
                 EnsembleBalance.store(budget, agent: agent, claude: claude, readings: values, defaults: defaults)
             }
         }
@@ -579,11 +595,40 @@ final class AppStore: ObservableObject {
 
     func ensembleBudgets(at now: Date = Date()) -> EnsembleStore.Budgets {
         return Dictionary(uniqueKeysWithValues: workspace.enabledAgents.map { agent in
-            let readings = agent == .antigravity && ensemble.rules.usesClaude
-                ? claudeMenuQuotas : readings(for: agent, at: now)
-            return (agent, calibration.budget(readings, for: agent,
-                                       cached: usesCachedQuota(for: agent), at: now))
+            (agent, ensembleBudget(ensembleReadings(for: agent, at: now), for: agent, at: now))
         })
+    }
+
+    private func ensembleBudget(_ readings: [Quota], for agent: Agent, at now: Date,
+                                pairedWith peers: [Quota] = []) -> EnsembleBudget {
+        var value = calibration.budget(readings, for: agent, cached: usesCachedQuota(for: agent), at: now,
+                                       pairedWith: peers)
+        if ready, library.profiles[agent]?.available != true, let percent = value.percent, percent > 0 {
+            value = .init(percent: percent, windowMinutes: value.windowMinutes, reason: .missingUsage)
+        }
+        return value
+    }
+
+    // Usage follows the displayed pool, even when Ensemble is set to Claude.
+    func usageBudget(for quota: Quota, agent: Agent, at now: Date) -> EnsembleBudget {
+        guard workspace.enabledAgents.contains(agent) else { return .init(reason: .unavailable) }
+        let peers = agent == .antigravity && !Quota.isGeminiGroup(quota.group)
+            ? claudeMenuQuotas : readings(for: agent, at: now)
+        var value = ensembleBudget([quota], for: agent, at: now, pairedWith: peers)
+        value.windowMinutes = quota.minutes
+        return value
+    }
+
+    private func ensembleReadings(for agent: Agent, at now: Date) -> [Quota] {
+        agent == .antigravity && ensemble.rules.usesClaude
+            ? claudeMenuQuotas : readings(for: agent, at: now)
+    }
+
+    func ensembleWindows(for agent: Agent, at now: Date = Date()) -> [EnsembleBudget] {
+        guard workspace.enabledAgents.contains(agent) else { return [] }
+        return ensembleReadings(for: agent, at: now).filter {
+            [300, 10_080].contains($0.minutes) && !$0.hasEnded(at: now)
+        }.map { usageBudget(for: $0, agent: agent, at: now) }
     }
 
     func ensembleAccess() -> EnsembleStore.Access {
@@ -711,6 +756,13 @@ final class AppStore: ObservableObject {
 
     func refreshInBackground(ifOlderThan age: TimeInterval = 0) {
         refreshLocalRecords(ifOlderThan: age)
+        if contentVisible && route?.ensemblePath != nil {
+            // Reuse the coalesced quota check while viewing Ensemble. A timer
+            // repaint alone can't recover an expired or failed Codex reading.
+            refreshMenuIfNeeded()
+        } else if contentVisible && route == .profile(.codex) {
+            refreshCodexQuotaIfStale()
+        }
         refreshGeminiQuotaIfStale(maxAge: 300, retryAfterFailure: 60)
     }
 
@@ -730,12 +782,16 @@ final class AppStore: ObservableObject {
         let generation = sourceGeneration
         let enabled = workspace.enabledAgents
         Task {
+            let priceGeneration = priceUpdates.generation
+            let prices = await priceUpdates.store.snapshot()
             if !ready, !enabled.isEmpty, let overviewCache {
-                let preview = await Task.detached { CombinedUsage.saved(at: overviewCache, allowed: enabled) }.value
-                if generation == sourceGeneration { startupUsage = preview }
+                let preview = await Task.detached {
+                    CombinedUsage.saved(at: overviewCache, allowed: enabled, prices: prices.edition)
+                }.value
+                if generation == sourceGeneration, priceGeneration == priceUpdates.generation { startupUsage = preview }
             }
-            var snapshot = await index.scan(agents: enabled)
-            guard generation == sourceGeneration else {
+            var snapshot = await index.scan(agents: enabled, prices: prices)
+            guard generation == sourceGeneration, priceGeneration == priceUpdates.generation else {
                 loading = false
                 reloadLibrary()
                 return
@@ -821,7 +877,11 @@ final class AppStore: ObservableObject {
     func refreshMenuIfNeeded() {
         let agents = menuAgents
         if agents.contains(.antigravity) { refreshGeminiQuotaIfStale(maxAge: 60) }
-        guard agents.contains(.codex) else { return }
+        if agents.contains(.codex) { refreshCodexQuotaIfStale() }
+    }
+
+    func refreshCodexQuotaIfStale() {
+        guard workspace.enabledAgents.contains(.codex) else { return }
         // Don't launch an app server for each open or each countdown tick.
         if let lastCodexAttempt, lastCodexAttempt.duration(to: .now) < .seconds(60) { return }
         let now = Date()
@@ -842,11 +902,13 @@ final class AppStore: ObservableObject {
             defer { codexRequest = .idle }
             let report = await Task.detached(priority: .utility, operation: fetchCodexQuota).value
             guard generation == sourceGeneration else { return }
-            if let report {
-                acceptQuotaReport(report)
-            }
             codexQuotaRefreshFailed = report == nil
             codexQuotaFailedAt = report == nil ? Date() : nil
+            if let report {
+                acceptQuotaReport(report)
+            } else {
+                recordCapacity()
+            }
         }
     }
 
@@ -887,10 +949,10 @@ final class AppStore: ObservableObject {
             claudeMenuQuotas = report.claude
             geminiReport = report.gemini
             quotaTrends.record(report.gemini, for: .antigravity)
-            recordCapacity()
             lastQuotaSuccess = .now
             if let data = try? JSONEncoder().encode(report.gemini) { defaults.set(data, forKey: Self.geminiReportKey) }
         }
+        recordCapacity()
         if combinedUsage.entries.map(\.id) != detectedAgents {
             combinedUsage = CombinedUsage(library, agents: detectedAgents)
         }

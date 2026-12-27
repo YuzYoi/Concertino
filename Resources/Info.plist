@@ -11,12 +11,40 @@
     <key>NSHumanReadableCopyright</key><string>Copyright © 2026 YuzYoi. GPL-3.0-only.</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.2.1</string>
-    <key>CFBundleVersion</key><string>103</string>
+    <key>CFBundleShortVersionString</key><string>0.2.2</string>
+    <key>CFBundleVersion</key><string>113</string>
     <key>ConcertinoPublicUpdates</key><true/>
     <key>ConcertinoUpdatePublicKey</key><string>pfHbBJwmAuphn1gy7TN21GX430JnrGEYCyyCVsubGRU=</string>
     <key>ConcertinoReleaseNotes</key>
     <dict>
+        <key>0.2.2</key>
+        <array>
+            <string>WhatsNew.UsageCapacity</string>
+            <string>WhatsNew.MatchedWindows</string>
+            <string>WhatsNew.UsageMix</string>
+            <string>WhatsNew.QuotaAssignment</string>
+            <string>WhatsNew.RetainedUsage</string>
+            <string>WhatsNew.EquivalentCoverage</string>
+            <string>WhatsNew.PriceCatalog</string>
+            <string>WhatsNew.ProxyTraffic</string>
+            <string>WhatsNew.ModelSettingsLayout</string>
+        </array>
+        <key>0.2.2-alpha.2</key>
+        <array>
+            <string>WhatsNew.UsageCapacity</string>
+            <string>WhatsNew.MatchedWindows</string>
+            <string>WhatsNew.UsageMix</string>
+            <string>WhatsNew.QuotaAssignment</string>
+            <string>WhatsNew.ProxyTraffic</string>
+        </array>
+        <key>0.2.2-alpha.1</key>
+        <array>
+            <string>WhatsNew.EnsembleCapacity</string>
+            <string>WhatsNew.RetainedUsage</string>
+            <string>WhatsNew.EquivalentCoverage</string>
+            <string>WhatsNew.PriceCatalog</string>
+            <string>WhatsNew.ModelSettingsLayout</string>
+        </array>
         <key>0.2.1</key>
         <array>
             <string>WhatsNew.IndependentMihomo</string>
@@ -184,7 +212,7 @@
             <string>WhatsNew.ConfirmQuit</string>
         </array>
     </dict>
-    <key>ConcertinoReleaseDate</key><date>2026-12-25T00:00:00Z</date>
+    <key>ConcertinoReleaseDate</key><date>2026-12-27T00:00:00Z</date>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key><true/>

@@ -127,13 +127,20 @@ public struct Project: Identifiable, Hashable, Sendable {
 public struct UsageEvent: Codable, Hashable, Sendable {
     public let date: Date
     public let tokens: Int
-    let requestID: String?
+    var requestID: String?
     public let inputTokens: Int?
     public let cachedTokens: Int?
     public let outputTokens: Int?
     // Included in inputTokens. Some sources separately identify cache creation.
     let cacheWriteTokens: Int?
     public let model: String?
+
+    var validCounters: Bool {
+        let range = Metering.counterRange
+        return date.timeIntervalSince1970.isFinite && range.contains(tokens) &&
+            range.contains(inputTokens ?? 0) && range.contains(cachedTokens ?? 0) &&
+            range.contains(outputTokens ?? 0) && range.contains(cacheWriteTokens ?? 0)
+    }
 
     init(date: Date, tokens: Int, requestID: String?,
          inputTokens: Int? = nil, cachedTokens: Int? = nil, outputTokens: Int? = nil,
@@ -200,12 +207,41 @@ struct Metering: Codable, Sendable {
     var quotas: [Int: Quota] = [:]
     private var quotaReportDate: Date?
     var unattributed = 0
+    // A cold start can learn from changes already in the local Codex log.
+    // Never serialize the sequence or use it as the current provider report.
+    private(set) var quotaChanges: [Quota] = []
+    private enum CodingKeys: CodingKey {
+        case invalidUsage, cursor, events, quotas, quotaReportDate, unattributed
+    }
 
     // Older activity caches stored individual windows without a report timestamp.
     var latestQuotaReport: Date? { quotaReportDate ?? quotas.values.map(\.observed).max() }
 
-    mutating func recordQuotas(_ windows: [Quota], observed: Date) {
+    mutating func restoreQuotaChanges(_ recent: Metering) {
+        // Only rehydrate an exact match to the indexed report. A tail from
+        // a newer, replaced or truncated log cannot supply this snapshot.
+        guard let date = latestQuotaReport, recent.latestQuotaReport == date,
+              quotas.count == recent.quotas.count, quotas.allSatisfy({ minutes, q in
+                  guard var fresh = recent.quotas[minutes] else { return false }
+                  fresh.planName = nil
+                  return q == fresh
+              }) else { return }
+        quotaChanges = recent.quotaChanges
+        quotas = recent.quotas
+    }
+
+    mutating func recordQuotas(_ windows: [Quota], observed: Date, keepChanges: Bool = false) {
         if let previous = latestQuotaReport, previous > observed { return }
+        if keepChanges {
+            for window in windows where window.minutes == 300 || window.minutes == 10_080 {
+                let prior = quotas[window.minutes]
+                if prior?.usedPercent != window.usedPercent || prior?.resets != window.resets ||
+                    prior?.planName != window.planName {
+                    quotaChanges.append(window)
+                }
+            }
+            if quotaChanges.count > 512 { quotaChanges.removeFirst(256) }
+        }
         quotaReportDate = observed
         quotas.removeAll(keepingCapacity: true)
         for window in windows { quotas[window.minutes] = window }
@@ -238,8 +274,14 @@ public struct SessionTokenReading: Sendable {
 
 public struct Profile: Sendable {
     public internal(set) var readings: [SessionTokenReading] = []
+    // Detached usage never becomes a selectable session or a quota reading.
+    var retainedEvents: [UsageEvent] = []
+    public internal(set) var historySaveFailed = false
     public var events: [UsageEvent] = []
+    // A rolling week can begin before the seven calendar days in the charts.
+    public internal(set) var quotaLeadIn: [UsageEvent] = []
     public var quotas: [Quota] = []
+    public internal(set) var quotaChanges: [Quota] = []
     var quotaReportDate: Date?
     public var sessions = 0
     public var issues: [String] = []
@@ -288,6 +330,7 @@ public struct Library: Sendable {
     public var projects: [Project] = []
     public internal(set) var originalNames: [Agent: [String: Set<String>]] = [:]
     public internal(set) var codexProjectIDs: [String: Set<String>] = [:]
+    public internal(set) var priceEdition: APIPriceCatalog.Edition?
     public var refreshed: Date
     public init(refreshed: Date = Date()) { self.refreshed = refreshed }
 

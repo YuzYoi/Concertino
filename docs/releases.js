@@ -5,6 +5,42 @@
 ;(() => {
   const releases = [
     {
+      version: '0.2.2',
+      date: null,
+      changes: [
+        [
+          tr('Estimate remaining tokens', '估算剩余 token', '残りのトークン数を推定'),
+          tr('Usage and Ensemble estimate the five-hour and weekly limits separately. Estimates reflect the models you use, cache reads and recent changes in your quota.',
+             '用量页和协奏分别估算 5 小时和每周剩余的 token 数。估算会参考这台 Mac 上使用的模型、缓存读取量和近期额度变化。',
+             '使用量とアンサンブルでは、5 時間枠と週間枠の残りトークン数を個別に推定します。この Mac で使ったモデル、キャッシュの読み取り量、最近の残量の変化を考慮します。')
+        ],
+        [
+          tr('Assign roles by quota', '按额度分工', '残量に応じた役割分担'),
+          tr('Ensemble can use remaining token estimates to assign roles in the app and in MCP conversations. Roles you assign yourself stay in place.',
+             '在应用和 MCP 会话中，协奏都可以参考剩余 token 估算值自动分工。你指定的角色保持不变。',
+             'アプリでも MCP の会話でも、アンサンブルは推定残量に応じて役割を割り当てます。手動で指定した担当は変わりません。')
+        ],
+        [
+          tr('Keep usage when sessions move', '移走会话后保留用量', 'セッション移動後も使用量を保持'),
+          tr('When you move or delete a session, its usage and estimated cost stay on this Mac without the conversation text. Restoring it counts each request only once.',
+             '移动或删除会话后，这台 Mac 会保留用量和估算费用。用量记录不含对话正文，恢复会话也不会重复计数。',
+             'セッションを移動または削除しても、使用量と推定費用はこの Mac に残ります。記録に会話本文は含まれず、復元後もリクエストは重複して集計されません。')
+        ],
+        [
+          tr('Update API prices independently', '独立更新 API 价格', 'API 料金表を個別に更新'),
+          tr('Concertino can verify and load a signed price list without an app update. If the check fails, estimates continue to use local rates.',
+             'Concertino 可单独验证并载入签名价格表，无需更新应用。检查失败时，继续使用本机价格估算。',
+             'アプリを更新せずに署名付きの料金表を検証して読み込めます。確認に失敗した場合は、この Mac に保存した料金で計算を続けます。')
+        ],
+        [
+          tr('Separate proxy and direct traffic', '分开查看代理和直连流量', 'プロキシ通信と直接通信を区別'),
+          tr('The subscription card counts only traffic routed through a proxy. The network chart separates proxy and direct traffic and keeps unclassified history in the total.',
+             '订阅卡片只统计经过代理的流量。网络图可分别查看代理和直连流量，无法分类的历史用量保留在总量中。',
+             '契約の通信量にはプロキシ経由の通信だけを集計します。グラフではプロキシ通信と直接通信を切り替えられ、分類できない過去の通信は合計に含まれます。')
+        ]
+      ]
+    },
+    {
       version: '0.2.1',
       date: '2026-12-25',
       changes: [

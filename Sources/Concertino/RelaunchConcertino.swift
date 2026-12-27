@@ -421,7 +421,8 @@ struct RelaunchConcertino {
 
     /// Subscribe before requesting quit. AppKit can lag behind the process
     /// exit event. No polling of an NSRunningApplication cache gates launch.
-    static func quit(_ old: NSRunningApplication, handback: UpdateRelay.Handback) async throws {
+    static func quit(_ old: NSRunningApplication, handback: UpdateRelay.Handback,
+                     relayActive: Bool = false) async throws {
         let queue = kqueue()
         guard queue >= 0 else { throw ProxyFailure.start }
         defer { close(queue) }
@@ -430,14 +431,25 @@ struct RelaunchConcertino {
         guard kevent(queue, &event, 1, nil, 0, nil) == 0, !old.isTerminated, old.terminate()
         else { throw ProxyFailure.changed }
         handback.requestedQuit(of: old.processIdentifier)
-        let end = ContinuousClock.now.advanced(by: .seconds(18))
+        let start = ContinuousClock.now
         var timeout = timespec()
-        repeat {
+        try await waitForQuit(relayActive: relayActive, elapsed: { start.duration(to: .now) }) {
             let count = kevent(queue, nil, 0, &event, 1, &timeout)
-            if count == 1 && event.fflags & UInt32(NOTE_EXIT) != 0 { return }
             if count < 0 && errno != EINTR { throw ProxyFailure.changed }
-            try await Task.sleep(for: .milliseconds(15))
-        } while ContinuousClock.now < end
+            return count == 1 && event.fflags & UInt32(NOTE_EXIT) != 0
+        }
+    }
+
+    // With a verified relay handling new traffic, allow AppKit to finish
+    // asynchronous network cleanup before falling back to the old build.
+    static func waitForQuit(relayActive: Bool, elapsed: () -> Duration,
+                            pause: () async throws -> Void = { try await Task.sleep(for: .milliseconds(15)) },
+                            exited: () throws -> Bool) async throws {
+        let limit = Duration.seconds(relayActive ? 90 : 18)
+        repeat {
+            if try exited() { return }
+            try await pause()
+        } while elapsed() < limit
         throw ProxyFailure.changed
     }
 
@@ -634,7 +646,7 @@ struct RelaunchConcertino {
             try holdForQuit()
             do {
                 return try await finishQuit(pid: app.processIdentifier, handback: handback,
-                    request: { try await quit(app, handback: handback) },
+                    request: { try await quit(app, handback: handback, relayActive: true) },
                     terminated: { app.isTerminated }, referenced: { referenced }, restore: receipt)
             } catch {
                 // If the user moved away from the relay during a delayed quit,

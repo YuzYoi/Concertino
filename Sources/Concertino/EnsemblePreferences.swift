@@ -152,8 +152,8 @@ struct EnsemblePreferences: View {
         }
         switch rules.allocation(in: budgets) {
         case .roles: return lang.text("Roles stay assigned unless quota runs out.")
-        case .awaitingEstimates: return lang.text("Using roles until both estimates are ready.")
-        case .equal: return lang.text("Equal token estimates. Using roles.")
+        case .awaitingEstimates: return lang.text("Not enough data to compare. Using roles.")
+        case .equal: return lang.text("Similar estimates. Using roles.")
         case .moreTokens(let agent): return lang.text("%@ has more tokens. Fixed roles stay assigned.", agent.name)
         }
     }
@@ -216,15 +216,11 @@ struct EnsembleCapacity: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if standalone {
-                HStack(spacing: 6) {
+                Button { showEstimates = true } label: {
                     Text(lang.text("Remaining quota")).font(AppTypography.sectionTitle)
-                    Button { showEstimates = true } label: {
-                        Image(systemName: "info.circle").font(.body).foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help(lang.text("How capacity is estimated"))
-                    .accessibilityLabel(lang.text("How capacity is estimated"))
                 }
+                .buttonStyle(.plain)
+                .help(lang.text("How capacity is estimated"))
             }
             let stacked = width < 515
             let accounts = stacked
@@ -237,25 +233,16 @@ struct EnsembleCapacity: View {
                 }
             }
         }
-        .popover(isPresented: $showEstimates) { explanation }
-    }
-
-    private func estimateLabel(_ value: EnsembleBudget) -> String {
-        if let tokens = value.tokens {
-            return tokens == 0 ? lang.text("Quota exhausted") : lang.text("About %@", lang.tokens(tokens, compact: true))
+        .popover(isPresented: $showEstimates) {
+            EnsembleEstimateDetails(budgets: budgets, usesClaude: usesClaude)
         }
-        guard value.percent != nil else { return lang.text("Waiting for a quota update") }
-        if let minutes = value.minutesToEstimate {
-            return lang.text("Estimate in about %@ min", lang.number(minutes))
-        }
-        if value.stillNeeded == 0 { return lang.text("Checking the next usage change") }
-        if value.stillNeeded == 1 { return lang.text("1 more reading to estimate") }
-        return lang.text("%@ more readings to estimate", lang.number(value.stillNeeded))
     }
 
     private func budget(_ agent: Agent) -> some View {
         let value = budgets[agent] ?? .init()
-        let label = estimateLabel(value)
+        let checking = agent == .codex ? store.refreshingCodexQuota : store.refreshingGeminiQuota
+        let window = value.pendingWindow.flatMap { $0 != value.windowMinutes ? lang.quotaWindow($0) + " · " : nil } ?? ""
+        let label = checking && value.percent == nil ? lang.text("Checking quota…") : window + lang.estimateLabel(value)
         let percent = value.percent.map(lang.quotaPercent) ?? "–"
         return Button { showEstimates = true } label: {
             HStack(spacing: 9) {
@@ -283,7 +270,7 @@ struct EnsembleCapacity: View {
                     }
                     ViewThatFits(in: .horizontal) {
                         Text(label).fixedSize()
-                        if let tokens = value.tokens, tokens > 0 {
+                        if let tokens = value.displayTokens, tokens > 0 {
                             Text(verbatim: "≈ " + lang.tokens(tokens, compact: true)).fixedSize()
                         }
                         Text(label).lineLimit(2, reservesSpace: true).fixedSize(horizontal: false, vertical: true)
@@ -301,16 +288,97 @@ struct EnsembleCapacity: View {
         .buttonStyle(InlineActionStyle(inset: 3))
         .help(lang.text("How capacity is estimated"))
     }
+}
 
-    private var explanation: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text(lang.text("How capacity is estimated")).font(AppTypography.sectionTitle)
-            Text(lang.text("Concertino estimates tokens per percentage point from recent local usage. The tightest limit applies."))
-            Text(lang.text("Each reading needs a drop of at least 2 percentage points and matching local token usage. Three consistent readings within 7 days give the first estimate."))
-            Text(lang.text("Times assume your recent pace continues. Until both estimates are ready, roles decide. If quota runs out, the other client can take over unsent steps."))
-            Text(lang.text("Worker and QC favor more capacity. Designer and Planner use the selected reasoning effort."))
+struct EnsembleEstimateDetails: View {
+    @Environment(\.appLanguage) private var lang
+    @EnvironmentObject private var store: AppStore
+    let budgets: EnsembleStore.Budgets
+    let usesClaude: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(lang.text("How capacity is estimated")).font(AppTypography.sectionTitle)
+                Spacer()
+                Button { store.refreshFromUserAction(quotas: store.workspace.enabledAgents) } label: {
+                    HStack(spacing: 6) {
+                        RefreshGlyph(placement: .menu).foregroundStyle(.secondary)
+                        Text(lang.text("Refresh"))
+                    }
+                }
+                .buttonStyle(InlineActionStyle(inset: 6))
+                .disabled(store.refreshingCodexQuota || store.refreshingGeminiQuota)
+            }
+            ForEach(Agent.allCases, id: \.self) { agent in
+                let windows = store.ensembleWindows(for: agent)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        AgentIcon(agent: agent, size: .inline)
+                        Text(verbatim: agent.name).font(.callout.weight(.medium))
+                        if agent == .antigravity {
+                            Text(verbatim: usesClaude ? "Claude" : "Gemini").foregroundStyle(.secondary)
+                        }
+                    }
+                    if windows.isEmpty {
+                        Text(lang.estimateLabel(budgets[agent] ?? .init())).foregroundStyle(.secondary)
+                    }
+                    ForEach(windows, id: \.windowMinutes) { value in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(lang.quotaWindow(value.windowMinutes ?? 0))
+                            Text(verbatim: value.percent.map(lang.quotaPercent) ?? "–")
+                            Spacer(minLength: 2)
+                            Text(lang.estimateLabel(value)).multilineTextAlignment(.trailing)
+                        }
+                        if value.basedOnWorkload {
+                            Text(lang.text("Based on the recent request mix."))
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else if value.basedOnRatio {
+                            Text(lang.text("Based on matched five-hour and weekly usage."))
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else if value.basedOnPeriod {
+                            Text(lang.text("Based on local usage in this window."))
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else if value.displayTokens != nil && value.samples > 0 {
+                            Text(lang.text("Measured quota changes · %@", lang.number(value.samples)))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .font(.subheadline).monospacedDigit()
+            }
+            Hairline()
+            Text(lang.text("Each client is limited by its tightest window. With projections, a 25% lead is required to reassign automatic roles."))
+                .font(.caption).foregroundStyle(.secondary)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .frame(width: 295, alignment: .leading).padding(15)
+        .frame(width: 348, alignment: .leading).padding(16)
+    }
+}
+
+extension AppLanguage {
+    func estimateLabel(_ value: EnsembleBudget) -> String {
+        if let tokens = value.displayTokens {
+            return tokens == 0 ? text("Quota exhausted") : text("About %@", self.tokens(tokens, compact: true))
+        }
+        if value.percent == 100, value.reason == nil || value.reason == .indexing {
+            return text("No usage yet")
+        }
+        switch value.reason {
+        case .unavailable: return text("No quota reported")
+        case .stale: return text("Refresh for current quota")
+        case .expired: return text("Quota reset · Refresh")
+        case .noReset: return text("Reset time unavailable")
+        case .indexing: return text("Checking local usage")
+        case .missingUsage: return text("No matching local usage")
+        case .variable: return text("Usage varies too much to estimate")
+        case .recovering: return text("Quota recovering")
+        case nil: break
+        }
+        guard value.percent != nil else { return text("No quota reported") }
+        if let minutes = value.minutesToEstimate {
+            return text("Estimate in about %@ min", number(minutes))
+        }
+        return text("Not enough usage this period")
     }
 }

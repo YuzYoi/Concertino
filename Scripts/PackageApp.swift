@@ -118,6 +118,8 @@ import Security
         try fm.copyItem(at: URL(fileURLWithPath: "Sources/Concertino/EnsembleApp"), to: resources.appendingPathComponent("EnsembleApp"))
         try fm.copyItem(at: URL(fileURLWithPath: "Sources/Concertino/KaTeX"), to: resources.appendingPathComponent("KaTeX"))
         try fm.copyItem(at: URL(fileURLWithPath: "docs/mihomo.json"), to: resources.appendingPathComponent("mihomo.json"))
+        try fm.copyItem(at: URL(fileURLWithPath: "Sources/ConcertinoCore/api-prices.json"),
+                        to: resources.appendingPathComponent("api-prices.json"))
         for name in ["LICENSE", "NOTICE"] {
             try fm.copyItem(at: URL(fileURLWithPath: name), to: resources.appendingPathComponent(name + ".txt"))
         }

@@ -32,17 +32,44 @@ struct CombinedUsage: Codable, Sendable {
         var week: WindowUsage { WindowUsage(combining: intervals.map(\.usage)) }
         let estimate: APIEstimate?
         let estimateIncomplete: Bool
+        let historySaveFailed: Bool?
         var partial: Bool { estimateIncomplete || (estimate?.unpricedTokens ?? 0) > 0 }
         var dollars: Double? {
             if let priced = estimate?.dollars { return priced }
             return estimate != nil && !partial ? 0 : nil
         }
+
+        func priceHint(in lang: AppLanguage) -> String {
+            var parts = [String]()
+            if let estimate, estimate.unpricedTokens > 0 {
+                let unlabeled = estimate.unlabeledTokens ?? 0
+                let missingRate = estimate.unknownModelTokens - unlabeled
+                let incomplete = estimate.unpricedTokens - estimate.unknownModelTokens
+                if unlabeled > 0 {
+                    parts.append(lang.text("No model recorded for %@", lang.tokens(unlabeled, compact: true)))
+                }
+                if missingRate > 0 {
+                    parts.append(lang.text("No model rate for %@", lang.tokens(missingRate, compact: true)))
+                }
+                if incomplete > 0 {
+                    parts.append(lang.text("Incomplete breakdown for %@", lang.tokens(incomplete, compact: true)))
+                }
+            }
+            if estimateIncomplete { parts.append(lang.text("Local records are incomplete.")) }
+            return parts.isEmpty ? lang.text("API estimate by model") : parts.joined(separator: "\n")
+        }
+    }
+
+    static func priceHint(for entries: [Entry], in lang: AppLanguage) -> String {
+        let notes = entries.filter(\.partial).map { $0.id.name + " · " + $0.priceHint(in: lang) }
+        return notes.isEmpty ? lang.text("API estimate by model") : notes.joined(separator: "\n")
     }
 
     let entries: [Entry]
     private let timeZone: String
     let period: ClosedRange<Date>
     let pricePeriod: ClosedRange<Date>
+    let priceEdition: APIPriceCatalog.Edition?
     let today: WindowUsage
     let week: WindowUsage
     let dollars: Double?
@@ -54,6 +81,7 @@ struct CombinedUsage: Codable, Sendable {
         period = TokenActivity.lastSevenDays(through: now)[0]...now
         let pricesFrom = APIEstimate.period(through: now)
         pricePeriod = pricesFrom
+        priceEdition = library.priceEdition
         entries = agents.map { agent in
             let profile = library.profiles[agent]
             return Entry(id: agent,
@@ -62,7 +90,8 @@ struct CombinedUsage: Codable, Sendable {
                          intervals: Interval.week(profile, endingAt: now),
                          estimate: profile?.apiEstimate,
                          estimateIncomplete: profile?.hasIncompleteUsage(since: pricesFrom.lowerBound,
-                                                                       through: now, includingStart: true) ?? true)
+                                                                       through: now, includingStart: true) ?? true,
+                         historySaveFailed: profile?.historySaveFailed)
         }
         today = WindowUsage(combining: entries.map(\.today))
         week = WindowUsage(combining: entries.map(\.week))
@@ -77,11 +106,12 @@ struct CombinedUsage: Codable, Sendable {
         return directory.appendingPathComponent("overview-v1-" + key.map { String(format: "%02x", $0) }.joined() + ".plist")
     }
 
-    static func saved(at file: URL, now: Date = Date(), allowed: Set<Agent> = Set(Agent.allCases)) -> Self? {
+    static func saved(at file: URL, now: Date = Date(), allowed: Set<Agent> = Set(Agent.allCases),
+                      prices: APIPriceCatalog.Edition? = nil) -> Self? {
         let days = TokenActivity.lastSevenDays(through: now)
         guard let data = try? Data(contentsOf: file), data.count < 128 * 1024,
               let value = try? PropertyListDecoder().decode(Self.self, from: data),
-              value.timeZone == TimeZone.current.identifier,
+              value.priceEdition == prices, value.timeZone == TimeZone.current.identifier,
               value.period.lowerBound == days[0], value.period.upperBound >= days[6], value.period.upperBound <= now,
               value.pricePeriod == APIEstimate.period(through: value.period.upperBound),
               !value.entries.isEmpty, value.entries.allSatisfy({ allowed.contains($0.id) }),
@@ -106,10 +136,6 @@ struct CombinedUsage: Codable, Sendable {
         guard let amount else { return "—" }
         if amount > 0, amount < 0.01 { return "<$0.01" }
         return amount.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")))
-    }
-
-    static func approximateUSD(_ amount: Double?) -> String {
-        (amount ?? 0) >= 0.01 ? "≈ " + usd(amount) : usd(amount)
     }
 }
 
@@ -183,14 +209,15 @@ struct CombinedActivityCard: View {
     }
 
     private func estimateButton(_ usage: CombinedUsage, stacked: Bool = false) -> some View {
-        let coverage = usage.partial && usage.dollars != nil ? " · " + lang.text("Partial coverage") : ""
+        let hint = CombinedUsage.priceHint(for: usage.entries, in: lang)
+        let amount = CombinedUsage.usd(usage.dollars)
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
                              : AnyLayout(HStackLayout(spacing: 5))
         let button = Button { showEstimate.toggle() } label: {
             layout {
                 Text(lang.text("30 Days equivalent")).font(stacked ? .subheadline : .callout).foregroundStyle(.secondary)
                 HStack(spacing: 4) {
-                    Text(verbatim: CombinedUsage.usd(usage.dollars))
+                    Text(verbatim: amount)
                         .font((stacked ? Font.body : .callout).weight(.medium)).monospacedDigit()
                     if stacked {
                         Image(systemName: "chevron.forward").font(.system(size: 9, weight: .medium))
@@ -208,9 +235,10 @@ struct CombinedActivityCard: View {
                 button.buttonStyle(InlineActionStyle(inset: 11, minimumHeight: 30, presented: showEstimate))
             }
         }
-        .help(lang.text("API estimate by model") + coverage)
+        .help(hint)
         .accessibilityLabel(lang.text("30-day API equivalent"))
-        .accessibilityValue(CombinedUsage.approximateUSD(usage.dollars) + coverage)
+        .accessibilityValue(amount)
+        .accessibilityHint(hint)
         .popover(isPresented: $showEstimate) {
             APIEstimateDetails(usage: usage)
         }
@@ -240,11 +268,26 @@ struct APIEstimateDetails: View {
                 HStack {
                     Text(lang.text("30-day API equivalent")).font(AppTypography.sectionTitle)
                     Spacer()
-                    Text(verbatim: CombinedUsage.approximateUSD(dollars)).font(AppTypography.sectionTitle).monospacedDigit()
+                    Text(verbatim: CombinedUsage.usd(dollars)).font(AppTypography.sectionTitle).monospacedDigit()
+                        .help(CombinedUsage.priceHint(for: entries, in: lang))
                 }
                 Text(verbatim: lang.usageDates(pricePeriod))
                     .font(.subheadline).foregroundStyle(.secondary)
             }
+            ViewThatFits(in: .vertical) {
+                modelRows.fixedSize(horizontal: false, vertical: true)
+                ScrollView { modelRows }.frame(height: 342)
+            }
+            .frame(maxHeight: 342)
+        }
+        .lineSpacing(2)
+        .frame(width: 348, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(16)
+    }
+
+    private var modelRows: some View {
+        VStack(alignment: .leading, spacing: 12) {
             ForEach(entries) { entry in
                 if entry.id != entries.first?.id { Hairline() }
                 VStack(alignment: .leading, spacing: 8) {
@@ -253,29 +296,25 @@ struct APIEstimateDetails: View {
                         Text(verbatim: entry.id.name)
                         Spacer()
                         Text(verbatim: CombinedUsage.usd(entry.dollars)).monospacedDigit()
+                            .help(entry.priceHint(in: lang))
                     }.font(.callout.weight(.medium))
                     ForEach(entry.estimate?.lines ?? []) { line in
                         HStack(spacing: 8) {
-                            Text(verbatim: line.id)
+                            Text(verbatim: line.id).lineLimit(1).truncationMode(.middle)
+                                .help(Text(verbatim: line.id))
                             Spacer(minLength: 0)
-                            Text(lang.tokens(line.tokens, compact: true)).foregroundStyle(.secondary)
-                            Text(verbatim: CombinedUsage.usd(line.dollars)).frame(minWidth: 68, alignment: .trailing)
+                            Text(lang.tokens(line.tokens, compact: true)).foregroundStyle(.secondary).layoutPriority(1)
+                            Text(verbatim: CombinedUsage.usd(line.dollars))
+                                .frame(minWidth: 68, alignment: .trailing).layoutPriority(1)
                         }
                         .font(.subheadline).monospacedDigit()
                     }
-                    if let estimate = entry.estimate, estimate.unpricedRequests > 0 {
-                        let coverage = "\(lang.number(estimate.pricedRequests))/\(lang.number(estimate.pricedRequests + estimate.unpricedRequests))"
-                        Text(lang.text("%@ records included", coverage))
-                            .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-                    } else if entry.estimateIncomplete {
-                        Text(lang.text("Local records are incomplete.")).font(.subheadline).foregroundStyle(.secondary)
+                    if entry.historySaveFailed == true {
+                        Text(lang.text("Couldn’t save some usage locally. Keep the original conversations."))
+                            .font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
             }
         }
-        .lineSpacing(2)
-        .frame(width: 348, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(16)
     }
 }
