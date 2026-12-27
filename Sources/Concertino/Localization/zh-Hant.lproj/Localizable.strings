@@ -1604,6 +1604,12 @@
 "WhatsNew.EquivalentCoverage.detail" = "點選 30 天等值金額查看各模型用量與費用。將游標移到金額上，可查看未計入的用量。";
 "WhatsNew.PriceCatalog.title" = "獨立更新 API 價格";
 "WhatsNew.PriceCatalog.detail" = "Concertino 可單獨驗證並更新已簽署的價目表。檢查失敗時，會繼續使用本機價格。";
+"WhatsNew.UsageCapacity.title" = "在用量頁查看剩餘 token";
+"WhatsNew.UsageCapacity.detail" = "Codex 和 Antigravity 的用量頁會在額度環下顯示各時段的估算值，與協奏使用相同的演算法。";
+"WhatsNew.MatchedWindows.title" = "分別估算 5 小時和每週額度";
+"WhatsNew.MatchedWindows.detail" = "只有兩個時段多次記錄到同一批用量，且比例穩定時，才會用一個時段推算另一個。";
+"WhatsNew.UsageMix.title" = "考量模型和快取的影響";
+"WhatsNew.UsageMix.detail" = "當少量樣本不具代表性時，會依近期的模型、快取讀取、輸入和輸出估算。參考值不參與自動分工。";
 "WhatsNew.ModelSettingsLayout.title" = "統一模型設定";
 "WhatsNew.ModelSettingsLayout.detail" = "協奏和對話中的模型與推理強度選項現在依相同順序左右對齊。";
 "WhatsNew.IndependentMihomo.title" = "獨立更新 Mihomo 並保持上線";

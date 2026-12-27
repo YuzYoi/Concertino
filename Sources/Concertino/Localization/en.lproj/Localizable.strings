@@ -1604,6 +1604,12 @@
 "WhatsNew.EquivalentCoverage.detail" = "Select the 30-day estimate for costs by model. Hover over an amount to see which usage was excluded.";
 "WhatsNew.PriceCatalog.title" = "Update API prices separately";
 "WhatsNew.PriceCatalog.detail" = "Concertino can verify a signed price list without an app upgrade. It keeps using local prices if a check fails.";
+"WhatsNew.UsageCapacity.title" = "Remaining tokens in Usage";
+"WhatsNew.UsageCapacity.detail" = "The Codex and Antigravity usage pages show an estimate below each quota ring using the same calculation as Ensemble.";
+"WhatsNew.MatchedWindows.title" = "Five-hour and weekly estimates";
+"WhatsNew.MatchedWindows.detail" = "Concertino uses one window to estimate the other only when repeated measurements of the same activity show a stable ratio.";
+"WhatsNew.UsageMix.title" = "Estimates that reflect how you work";
+"WhatsNew.UsageMix.detail" = "When samples are unrepresentative, estimates can account for recent models, cache reads, input and output. These estimates do not affect automatic assignments.";
 "WhatsNew.ModelSettingsLayout.title" = "Consistent model settings";
 "WhatsNew.ModelSettingsLayout.detail" = "Ensemble and session popovers now align model and reasoning effort labels on the left and choices on the right.";
 "WhatsNew.IndependentMihomo.title" = "Update Mihomo independently";

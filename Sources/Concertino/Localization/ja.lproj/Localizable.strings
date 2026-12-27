@@ -1604,6 +1604,12 @@
 "WhatsNew.EquivalentCoverage.detail" = "30 日間の換算額を選ぶと、モデル別の使用量と費用が表示されます。金額にポインタを合わせると、集計から除外された使用量を確認できます。";
 "WhatsNew.PriceCatalog.title" = "API 料金表を個別に更新";
 "WhatsNew.PriceCatalog.detail" = "アプリを更新せずに、署名付きの料金表を検証して取り込めます。確認に失敗した場合は、この Mac に保存した料金表を使い続けます。";
+"WhatsNew.UsageCapacity.title" = "使用量の画面に残りのトークン数を表示";
+"WhatsNew.UsageCapacity.detail" = "Codex と Antigravity の各利用枠の下に、アンサンブルと同じ方法で算出した目安を表示します。";
+"WhatsNew.MatchedWindows.title" = "5 時間枠と週間枠を個別に推定";
+"WhatsNew.MatchedWindows.detail" = "同じ利用分を両方の枠で複数回計測し、消費率の比が安定している場合に限り、一方から他方を推定します。";
+"WhatsNew.UsageMix.title" = "利用状況を反映した推定";
+"WhatsNew.UsageMix.detail" = "計測値に偏りがある場合は、最近のモデル、キャッシュ読み取り、入出力の内訳を考慮します。この参考値は自動割り当てには使いません。";
 "WhatsNew.ModelSettingsLayout.title" = "モデル設定の表示を統一";
 "WhatsNew.ModelSettingsLayout.detail" = "アンサンブルと会話のどちらでも、モデルと推論の強度の項目名を左、選択値を右に揃えました。";
 "WhatsNew.IndependentMihomo.title" = "Mihomo を独立更新して接続を維持";
