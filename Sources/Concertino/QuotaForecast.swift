@@ -184,9 +184,20 @@ struct QuotaOutlook: View {
     let quota: Quota
     let now: Date
     let outlook: QuotaForecast
+    let budget: EnsembleBudget
 
     var body: some View {
+        let hasEstimate = (budget.displayTokens ?? 0) > 0
         VStack(spacing: 3) {
+            if hasEstimate {
+                let estimate = Text(lang.estimateLabel(budget)).foregroundStyle(.primary)
+                    .lineLimit(1).minimumScaleFactor(0.85)
+                if case .projection(let forecast) = outlook, !forecast.usesSchedule {
+                    estimate.help(lang.text(forecast.pace) + " · " + rate(forecast.average))
+                } else {
+                    estimate
+                }
+            }
             switch outlook {
             case .refresh:
                 Text(lang.text("Refresh for a forecast"))
@@ -196,23 +207,29 @@ struct QuotaOutlook: View {
             case .exhausted:
                 Text(lang.text("Quota used up")).foregroundStyle(AppPalette.coral)
             case .unused:
-                Text(lang.text("No usage yet"))
+                if !hasEstimate { Text(lang.text("No usage yet")) }
             case .projection(let forecast) where quota.minutes == 10_080 && forecast.provisional && !forecast.usesSchedule:
                 Text(verbatim: rate(forecast.sustainable, limit: true))
                     .font(.callout).foregroundStyle(.primary)
             case .projection(let forecast):
-                if !forecast.usesSchedule {
+                if !hasEstimate && !forecast.usesSchedule {
                     Text(verbatim: lang.text(forecast.pace) + " · " + rate(forecast.average))
                         .foregroundStyle(forecast.provisional || forecast.depletion == nil ? Color.primary : AppPalette.coral)
                 }
                 if let end = forecast.depletion {
+                    let left = Duration.seconds(max(60, end.timeIntervalSince(now))).formatted(
+                        .units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 1).locale(lang.locale))
                     if forecast.provisional && !forecast.usesSchedule {
-                        let left = Duration.seconds(max(60, end.timeIntervalSince(now))).formatted(
-                            .units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 1).locale(lang.locale))
                         Text(lang.text("About %@ remaining", left))
                     } else {
-                        Text(lang.text("May run out %@", timestamp(end))).minimumScaleFactor(0.93)
-                            .foregroundStyle(forecast.provisional ? Color.primary : AppPalette.coral)
+                        let warning = lang.text("May run out %@", timestamp(end))
+                        ViewThatFits(in: .horizontal) {
+                            Text(warning).fixedSize()
+                            Text(lang.text("About %@ remaining", left))
+                        }
+                        .help(warning)
+                        .accessibilityLabel(warning)
+                        .foregroundStyle(forecast.provisional ? Color.primary : AppPalette.coral)
                     }
                     Text(verbatim: rate(forecast.sustainable, limit: true))
                 } else if forecast.remainingAtReset < 0.5 {

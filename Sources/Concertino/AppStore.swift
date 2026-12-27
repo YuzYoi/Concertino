@@ -599,11 +599,23 @@ final class AppStore: ObservableObject {
         })
     }
 
-    private func ensembleBudget(_ readings: [Quota], for agent: Agent, at now: Date) -> EnsembleBudget {
-        var value = calibration.budget(readings, for: agent, cached: usesCachedQuota(for: agent), at: now)
+    private func ensembleBudget(_ readings: [Quota], for agent: Agent, at now: Date,
+                                pairedWith peers: [Quota] = []) -> EnsembleBudget {
+        var value = calibration.budget(readings, for: agent, cached: usesCachedQuota(for: agent), at: now,
+                                       pairedWith: peers)
         if ready, library.profiles[agent]?.available != true, let percent = value.percent, percent > 0 {
             value = .init(percent: percent, windowMinutes: value.windowMinutes, reason: .missingUsage)
         }
+        return value
+    }
+
+    // Usage follows the displayed pool, even when Ensemble is set to Claude.
+    func usageBudget(for quota: Quota, agent: Agent, at now: Date) -> EnsembleBudget {
+        guard workspace.enabledAgents.contains(agent) else { return .init(reason: .unavailable) }
+        let peers = agent == .antigravity && !Quota.isGeminiGroup(quota.group)
+            ? claudeMenuQuotas : readings(for: agent, at: now)
+        var value = ensembleBudget([quota], for: agent, at: now, pairedWith: peers)
+        value.windowMinutes = quota.minutes
         return value
     }
 
@@ -616,11 +628,7 @@ final class AppStore: ObservableObject {
         guard workspace.enabledAgents.contains(agent) else { return [] }
         return ensembleReadings(for: agent, at: now).filter {
             [300, 10_080].contains($0.minutes) && !$0.hasEnded(at: now)
-        }.map { quota in
-            var value = ensembleBudget([quota], for: agent, at: now)
-            value.windowMinutes = quota.minutes
-            return value
-        }
+        }.map { usageBudget(for: $0, agent: agent, at: now) }
     }
 
     func ensembleAccess() -> EnsembleStore.Access {
@@ -752,6 +760,8 @@ final class AppStore: ObservableObject {
             // Reuse the coalesced quota check while viewing Ensemble. A timer
             // repaint alone can't recover an expired or failed Codex reading.
             refreshMenuIfNeeded()
+        } else if contentVisible && route == .profile(.codex) {
+            refreshCodexQuotaIfStale()
         }
         refreshGeminiQuotaIfStale(maxAge: 300, retryAfterFailure: 60)
     }
@@ -867,7 +877,11 @@ final class AppStore: ObservableObject {
     func refreshMenuIfNeeded() {
         let agents = menuAgents
         if agents.contains(.antigravity) { refreshGeminiQuotaIfStale(maxAge: 60) }
-        guard agents.contains(.codex) else { return }
+        if agents.contains(.codex) { refreshCodexQuotaIfStale() }
+    }
+
+    func refreshCodexQuotaIfStale() {
+        guard workspace.enabledAgents.contains(.codex) else { return }
         // Don't launch an app server for each open or each countdown tick.
         if let lastCodexAttempt, lastCodexAttempt.duration(to: .now) < .seconds(60) { return }
         let now = Date()

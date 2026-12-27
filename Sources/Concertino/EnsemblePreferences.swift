@@ -330,7 +330,10 @@ struct EnsembleEstimateDetails: View {
                             Spacer(minLength: 2)
                             Text(lang.estimateLabel(value)).multilineTextAlignment(.trailing)
                         }
-                        if value.basedOnPeriod {
+                        if value.basedOnRatio {
+                            Text(lang.text("Based on matching five-hour and weekly usage. For reference only."))
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else if value.basedOnPeriod {
                             Text(lang.text("Based on local usage since reset. For reference only."))
                                 .font(.caption).foregroundStyle(.secondary)
                         } else if value.displayTokens != nil && value.samples > 0 {
@@ -350,10 +353,13 @@ struct EnsembleEstimateDetails: View {
     }
 }
 
-private extension AppLanguage {
+extension AppLanguage {
     func estimateLabel(_ value: EnsembleBudget) -> String {
         if let tokens = value.displayTokens {
             return tokens == 0 ? text("Quota exhausted") : text("About %@", self.tokens(tokens, compact: true))
+        }
+        if value.percent == 100, value.reason == nil || value.reason == .indexing {
+            return text("No usage yet")
         }
         switch value.reason {
         case .unavailable: return text("No quota reported")

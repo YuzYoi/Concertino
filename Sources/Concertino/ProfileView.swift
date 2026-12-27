@@ -93,7 +93,10 @@ struct ProfileView: View {
             store.loadActivity(for: agent)
         }
         .task(id: agent) {
-            if agent == .antigravity { store.refreshGeminiQuotaIfStale(maxAge: 90) }
+            switch agent {
+            case .codex: store.refreshCodexQuotaIfStale()
+            case .antigravity: store.refreshGeminiQuotaIfStale(maxAge: 90)
+            }
         }
     }
 
@@ -181,7 +184,8 @@ struct ProfileView: View {
                                 cached: cached, outlook: outlook, diameter: 60, lineWidth: 6.5, labelSpacing: 11
                             )
                             if let quota, let outlook {
-                                QuotaOutlook(quota: quota, now: now, outlook: outlook)
+                                QuotaOutlook(quota: quota, now: now, outlook: outlook,
+                                             budget: store.usageBudget(for: quota, agent: agent, at: now))
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .top)

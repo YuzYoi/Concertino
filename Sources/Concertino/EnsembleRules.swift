@@ -153,6 +153,7 @@ struct EnsembleBudget: Equatable, Codable, Sendable {
     var reason: Reason?
     var referenceTokens: Int?
     var basedOnPeriod = false
+    var basedOnRatio = false
     var displayTokens: Int? { tokens ?? referenceTokens }
     var pendingWindow: Int?
     private enum CodingKeys: CodingKey { case percent, tokens, samples, windowMinutes, minutesToEstimate }
@@ -170,10 +171,24 @@ struct EnsembleCalibration {
         let end: Date
         let rate: Double
         let seconds: TimeInterval
+        // nil identifies rate-only samples (including Codex log replay).
+        // Zero excludes a weekly interval after a reset or clipped counter.
+        var shortShare: Double?
 
         func valid(at now: Date) -> Bool {
             (0...EnsembleCalibration.lifetime).contains(now.timeIntervalSince(end)) &&
                 rate > 0 && rate.isFinite && seconds > 0 && seconds <= 3600
+        }
+    }
+
+    // Both counters must describe the very same spend. A five-hour window
+    // may consume several measurable intervals before the weekly one ticks.
+    private static func companion(of quota: Quota, in readings: [Quota]) -> Quota? {
+        readings.first {
+            $0.minutes == (quota.minutes == 300 ? 10_080 : 300) &&
+            $0.observed == quota.observed && $0.displayGroup == quota.displayGroup &&
+            $0.source == quota.source && $0.planName == quota.planName &&
+            $0.resets != nil && !$0.hasEnded(at: quota.observed) && (0...100).contains($0.usedPercent)
         }
     }
 
@@ -201,6 +216,8 @@ struct EnsembleCalibration {
         var reason: EnsembleBudget.Reason?
         var periodRate: Double?
         var periodInterrupted = false
+        var shortAtBaseline: Quota?
+        var previousShort: Quota?
 
         // Integer readings include rounding noise at both ends. A fractional
         // observation can resolve a smaller change without counting a refresh.
@@ -285,8 +302,23 @@ struct EnsembleCalibration {
             return window
         }
 
-        mutating func record(_ q: Quota, for agent: Agent, profile: Profile) {
+        mutating func record(_ q: Quota, for agent: Agent, profile: Profile, short: Quota? = nil) {
+            if q == baseline {
+                shortAtBaseline = short
+                previousShort = short
+            }
             guard q.observed > latest.observed else { return }
+            if let previousShort, let short, let reset = short.resets, let previous = previousShort.resets {
+                if abs(reset.timeIntervalSince(previous)) > 5 || short.usedPercent < previousShort.usedPercent {
+                    shortAtBaseline = nil
+                }
+            } else {
+                shortAtBaseline = nil
+            }
+            defer {
+                previousShort = short
+                if baseline == q { shortAtBaseline = short }
+            }
             let elapsed = q.observed.timeIntervalSince(baseline.observed)
             let changed = q.source != latest.source || q.planName != latest.planName
             let recovery = latest.usedPercent - q.usedPercent
@@ -318,7 +350,16 @@ struct EnsembleCalibration {
             guard let tokens = Self.usage(for: agent, profile: profile, from: start, to: q, wholePeriod: false)
             else { return }
             reason = nil
-            samples.append(Sample(end: q.observed, rate: tokens / points, seconds: elapsed))
+            var sample = Sample(end: q.observed, rate: tokens / points, seconds: elapsed,
+                                shortShare: short == nil ? nil : 0)
+            if let short, let initial = shortAtBaseline, initial.observed == start,
+               short.usedPercent < 100, q.usedPercent < 100 {
+                let shortPoints = short.usedPercent - initial.usedPercent
+                // Equal work costs a larger fraction of the smaller window.
+                // Ignore tiny, rounded changes and counters clipped at zero.
+                if shortPoints >= max(2, points) { sample.shortShare = points / shortPoints }
+            }
+            samples.append(sample)
             if samples.count > 24 { samples.removeFirst(samples.count - 24) }
         }
 
@@ -456,7 +497,8 @@ struct EnsembleCalibration {
                 window = Window(baseline: q, latest: q, periodInterrupted: true)
             }
             window.samples.removeAll { !$0.valid(at: now) }
-            window.record(q, for: agent, profile: profile)
+            let short = q.minutes == 10_080 ? Self.companion(of: q, in: candidates) : nil
+            window.record(q, for: agent, profile: profile, short: short)
             window.updatePeriodRate(for: agent, profile: profile)
             windows[key] = window
             history[id] = window.samples.isEmpty ? nil : window.samples
@@ -464,7 +506,82 @@ struct EnsembleCalibration {
         if history != previous { persist() }
     }
 
-    func budget(_ readings: [Quota], for agent: Agent, cached: Bool, at now: Date) -> EnsembleBudget {
+    // A live, newly reset counter is often newer than the local index.
+    // Recent measured rates can still inform the display. Never promote
+    // these estimates to a balance until the index covers the observation.
+    private func direct(_ q: Quota, for agent: Agent, at now: Date) -> EnsembleBudget {
+        let key = Key(agent, q)
+        let current = windows[key]
+        var value = current?.estimate(for: q, at: now) ??
+            EnsembleBudget(percent: q.remainingPercent, windowMinutes: q.minutes,
+                           reason: q.resets == nil ? .noReset : .indexing)
+        guard value.reason == .indexing, pending[key] == q, q.usedPercent == 0 else { return value }
+        if let current {
+            guard current.latest.observed < q.observed, current.latest.hasEnded(at: q.observed),
+                  current.latest.source == q.source, current.latest.planName == q.planName else { return value }
+        }
+        let saved = history[key.historyID(for: q)] ?? []
+        value = Window(baseline: q, latest: q, samples: saved).estimate(for: q, at: now)
+        value.referenceTokens = value.displayTokens
+        value.tokens = nil
+        return value
+    }
+
+    // For a matched interval, Δweekly / Δ5h = capacity5h / capacityWeekly.
+    // Older samples store only tokens per percentage point. The tokens
+    // cancel only when BOTH ends of their time intervals match.
+    private func shortShare(short: Quota, week: Quota, agent: Agent, at now: Date) -> Double? {
+        func samples(_ q: Quota) -> [Sample] {
+            (history[Key(agent, q).historyID(for: q)] ?? []).filter { $0.valid(at: now) }
+        }
+        func median(_ values: [Double]) -> Double {
+            let sorted = values.sorted()
+            return (sorted[sorted.count / 2] + sorted[(sorted.count - 1) / 2]) / 2
+        }
+        let hours = samples(short), weeks = samples(week)
+        let shares = weeks.compactMap { sample -> Double? in
+            if let ratio = sample.shortShare { return ratio }
+            guard let match = hours.first(where: { $0.end == sample.end && $0.seconds == sample.seconds })
+            else { return nil }
+            return match.rate / sample.rate
+        }.filter { $0 > 0 && $0 <= 1 }
+        guard let latest = shares.last else { return nil }
+        let ratio = median(shares)
+        let band = (ratio * 0.8)...(ratio * 1.2)
+        if shares.count == 1 {
+            // One synchronized reading alone is too noisy. Require agreement
+            // with the typical rates in BOTH independently sampled windows.
+            guard hours.count >= 2, weeks.count >= 2, hours.count + weeks.count >= 5,
+                  band.contains(median(hours.map(\.rate)) / median(weeks.map(\.rate))) else { return nil }
+        } else {
+            guard band.contains(latest),
+                  shares.filter(band.contains).count * 4 >= shares.count * 3 else { return nil }
+        }
+        return ratio
+    }
+
+    private func estimate(_ q: Quota, for agent: Agent, peers: [Quota], at now: Date) -> EnsembleBudget {
+        var value = direct(q, for: agent, at: now)
+        guard value.displayTokens == nil, value.reason == nil || value.reason == .variable,
+              windows[Key(agent, q)]?.periodInterrupted != true,
+              let other = Self.companion(of: q, in: peers), valid(other, for: agent, at: now),
+              other.remainingPercent > 0, windows[Key(agent, other)]?.periodInterrupted != true,
+              let anchor = direct(other, for: agent, at: now).displayTokens, anchor > 0,
+              let share = shortShare(short: q.minutes == 300 ? q : other, week: q.minutes == 300 ? other : q,
+                                     agent: agent, at: now) else { return value }
+        // Scale *capacity*, then apply this window's own remaining percentage.
+        // Never recursively cross-calibrate or count the result as a reading.
+        let rate = Double(anchor) / other.remainingPercent * (q.minutes == 300 ? share : 1 / share)
+        guard let tokens = Int(exactly: (rate * q.remainingPercent).rounded()), tokens > 0 else { return value }
+        value.referenceTokens = tokens
+        value.basedOnRatio = true
+        value.reason = nil
+        value.minutesToEstimate = nil
+        return value
+    }
+
+    func budget(_ readings: [Quota], for agent: Agent, cached: Bool, at now: Date,
+                pairedWith peers: [Quota] = []) -> EnsembleBudget {
         let supported = readings.filter { eligible($0, for: agent) }
         guard !supported.isEmpty else { return .init(reason: .unavailable) }
         let relevant = supported.filter { !$0.hasEnded(at: now) }
@@ -476,11 +593,7 @@ struct EnsembleCalibration {
         }
         guard fresh.count == relevant.count else { return .init(reason: .stale) }
         guard Set(fresh.map(\.displayGroup)).count == 1 else { return .init(reason: .unavailable) }
-        let estimates: [EnsembleBudget] = fresh.map { q in
-            if let window = windows[Key(agent, q)] { return window.estimate(for: q, at: now) }
-            return .init(percent: q.remainingPercent, windowMinutes: q.minutes,
-                         reason: q.resets == nil ? .noReset : .indexing)
-        }
+        let estimates = fresh.map { estimate($0, for: agent, peers: peers.isEmpty ? fresh : peers, at: now) }
         let pending = estimates.filter { $0.tokens == nil }
         guard let waiting = pending.min(by: { $0.samples < $1.samples }) else {
             return estimates.min { ($0.tokens ?? .max) < ($1.tokens ?? .max) } ?? .init()
@@ -497,6 +610,7 @@ struct EnsembleCalibration {
         result.windowMinutes = limiting.windowMinutes
         result.referenceTokens = limiting.displayTokens
         result.basedOnPeriod = limiting.basedOnPeriod
+        result.basedOnRatio = limiting.basedOnRatio
         if limiting.displayTokens != nil {
             result.reason = nil
             result.pendingWindow = nil

@@ -686,10 +686,17 @@ enum UsageChecks {
         let suite = "io.github.idealstarry.concertino.check." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let store = AppStore(defaults: defaults)
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home), fetchCodexQuota: { nil })
         let now = Date()
 
         // Measure the real layout without presenting a window or running profile refresh tasks.
+        @MainActor func measure(_ store: AppStore, width: CGFloat) -> CGFloat {
+            let view = ProfileView(agent: .codex, availableWidth: width)
+                .modifier(AppEnvironment(store: store))
+                .frame(width: width)
+            return NSHostingView(rootView: view).fittingSize.height
+        }
         @MainActor func height(width: CGFloat, used: Double?, early: Bool = false, weeklyOnly: Bool = false) -> CGFloat {
             var profile = Profile()
             profile.available = true
@@ -702,17 +709,59 @@ enum UsageChecks {
             var library = Library(refreshed: now)
             library.profiles[.codex] = profile
             store.library = library
-            let view = ProfileView(agent: .codex, availableWidth: width)
-                .modifier(AppEnvironment(store: store))
-                .frame(width: width)
-            return NSHostingView(rootView: view).fittingSize.height
+            return measure(store, width: width)
         }
 
-        for width in [DesignTokens.profileTwoColumnBreakpoint, DesignTokens.contentMaxWidth] {
+        let widths = [DesignTokens.profileTwoColumnBreakpoint, DesignTokens.profileThreeColumnBreakpoint,
+                      DesignTokens.contentMaxWidth]
+        var baseline: [CGFloat: CGFloat] = [:]
+        for width in widths {
             let heights = [nil, 0, 25, 85, 100].map { height(width: width, used: $0) }
                 + [height(width: width, used: 3, early: true, weeklyOnly: true), height(width: width, used: 3, early: true)]
             try expect(heights[0] > 0 && Set(heights).count == 1,
                        "Forecast length moved the usage cards at width \(width): \(heights)")
+            baseline[width] = heights[0]
+        }
+
+        // Three equal bursts consume different percentages of the same account's two windows.
+        for minutes in [[10_080], [300, 10_080]] {
+            let name = suite + ".\(minutes.count)"
+            let isolated = UserDefaults(suiteName: name)!
+            defer { isolated.removePersistentDomain(forName: name) }
+            let measured = AppStore(defaults: isolated, localIndex: LocalIndex(home: home), fetchCodexQuota: { nil })
+            var profile = Profile()
+            profile.available = true
+            for step in 0...3 {
+                let observed = now.addingTimeInterval(Double(step - 3) * 60)
+                if step > 0 {
+                    profile.events.append(UsageEvent(date: observed.addingTimeInterval(-30), tokens: 140_000_000,
+                                                     requestID: nil, model: "gpt"))
+                }
+                profile.quotas = minutes.map { window in
+                    let used = window == 300 ? 55 + step * 10 : 76 + step * 2
+                    return Quota(minutes: window, usedPercent: Double(used),
+                                 resets: now.addingTimeInterval(Double(window) * 30), observed: observed)
+                }
+                var library = Library(refreshed: observed)
+                library.profiles[.codex] = profile
+                measured.library = library
+            }
+            let ensemble = measured.ensembleWindows(for: .codex, at: now)
+            try expect(ensemble.count == minutes.count, "Unexpected quota windows for \(minutes)")
+            for quota in profile.quotas {
+                let usage = measured.usageBudget(for: quota, agent: .codex, at: now)
+                let matching = ensemble.first { $0.windowMinutes == quota.minutes }
+                try expect(usage.displayTokens == (quota.minutes == 300 ? 210_000_000 : 1_260_000_000)
+                           && usage.displayTokens == matching?.displayTokens,
+                           "Usage and Ensemble must show the same estimate for \(quota.minutes) minutes")
+                guard case let .projection(forecast) = measured.forecast(quota, for: .codex, at: now),
+                      forecast.depletion != nil else { throw AppCheckFailure("Expected a multi-line depletion forecast") }
+            }
+            for width in widths {
+                let result = measure(measured, width: width)
+                try expect(result == baseline[width],
+                           "Token estimates moved the usage cards for \(minutes) at \(width) pt: \(result) vs \(baseline[width] ?? 0)")
+            }
         }
         @MainActor func chartHeight(_ intervals: [CombinedUsage.Interval]) -> CGFloat {
             let chart = SevenDayBarChart(intervals: intervals, tint: .blue, barWidth: nil,

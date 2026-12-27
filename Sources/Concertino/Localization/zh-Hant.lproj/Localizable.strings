@@ -1358,6 +1358,7 @@
 "Quota recovering" = "額度回升中";
 "Checking quota…" = "正在取得額度…";
 "Measured quota changes · %@" = "實測額度變化 %@ 次";
+"Based on matching five-hour and weekly usage. For reference only." = "根據 5 小時和每週額度的同步變化換算，僅供參考。";
 "Based on local usage since reset. For reference only." = "依重置後的本機用量估算，僅供參考。";
 "Automatic assignments use the median after three consistent readings per active window in seven days." = "各週期近 7 天都有至少 3 次相近的實測值後，才用中位數自動分工。";
 "Choose project" = "選擇專案";
