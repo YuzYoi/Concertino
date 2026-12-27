@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://yuzyoi.github.io/Concertino/?lang=zh">官网</a> ·
   <a href="https://yuzyoi.github.io/Concertino/?lang=zh#product">在线体验</a> ·
-  <a href="https://github.com/YuzYoi/Concertino/releases/download/0.2.1/Concertino-0.2.1-arm64.dmg"><strong>下载 Mac 版</strong></a>
+  <a href="https://github.com/YuzYoi/Concertino/releases/download/0.2.2/Concertino-0.2.2-arm64.dmg"><strong>下载 Mac 版</strong></a>
 </p>
 
 [![总览中的两端额度、项目与用量曲线](docs/assets/zh/overview.webp)](https://yuzyoi.github.io/Concertino/?lang=zh#product)
@@ -24,7 +24,7 @@
 
 ## 快速上手
 
-1. [下载 DMG](https://github.com/YuzYoi/Concertino/releases/download/0.2.1/Concertino-0.2.1-arm64.dmg)，将 **Concertino** 拖入「应用程序」后打开。支持搭载 Apple 芯片、运行 macOS 14 或更高版本的 Mac。公开版采用临时签名（ad hoc），未经 Apple 公证。
+1. [下载 DMG](https://github.com/YuzYoi/Concertino/releases/download/0.2.2/Concertino-0.2.2-arm64.dmg)，将 **Concertino** 拖入「应用程序」后打开。支持搭载 Apple 芯片、运行 macOS 14 或更高版本的 Mac。公开版采用临时签名（ad hoc），未经 Apple 公证。
 2. 点击菜单栏里的音符查看剩余额度，点「打开」浏览项目。
 3. 在「**设置 → 数据来源**」选一个或两个客户端。要试用协奏，请在两端打开同一个项目文件夹，按下方说明完成配置。
 
@@ -69,6 +69,10 @@ Concertino 读取当前 macOS 用户保存在本机的会话记录。
 可以在五线谱和热力图之间切换，查看每日、每周和累计 token 用量。小时图按 Mac 本地时区统计今天的数据。展开「项目」可查看完整列表。
 
 点按美元金额，可以按助手和模型查看最近 30 个自然日（含今天）的 API 等值估算。没有对应价格的记录不计入估算。实际订阅费用以账单为准。
+
+本机记录足够时，「用量」会分别估算各时段剩余的 token 数。估算会参考近期额度变化、所用模型和缓存读取量。在「按额度」模式下，协奏会参考这些估算，为设为自动的角色分配客户端。
+
+移走或删除会话后，这台 Mac 仍会保留用量和估算费用。用量记录不含对话正文，恢复会话时同一请求只计一次。开启自动检查更新后，Concertino 会独立检查签名价格表。验证失败时继续使用本机价格。
 
 </details>
 
@@ -185,6 +189,8 @@ Concertino 不内置 Mihomo，首次启动时也不会自动下载。需要时�
 网络问题和已核实的线路变化会出现在时间线上。如果确认多次检查来自同一出口，重复出现的同一问题会合并为一条事件。在 **设置 → 数据来源** 中开启 **保留 7 天网络记录**，最多可以保存 48 条事件，重启应用后仍能查看。本地记录只保存时间、类别和次数，不包含地址、站点名、线路名或应用名。关闭该选项会清空这些记录。VPS 测试历史单独保存。
 
 **代理** 页的 **网络诊断** 会显示哪些应用正在使用某条线路。打开 **连接**，可以按应用、主机、IP、出站策略或规则搜索当前的代理连接和直连连接。每行显示目标地址、可识别的应用、线路、传输协议、命中规则和持续时间。暂停刷新即可仔细查看列表，不会中断流量。只有打开列表时，Concertino 才会在内存中保留这些详情。它们不会写入网络历史。
+
+订阅卡片只统计经过代理的上传与下载。流量图可切换全部、代理和直连。缺少线路信息的旧记录只计入全部流量。
 
 在 **设置 → 数据来源** 中选择应用流量的来源。自动检测只使用 Concertino 自己运行的内核。你也可以指定本机 Mihomo 的 Unix 套接字。选择 **仅系统** 会跳过应用流量查询。
 

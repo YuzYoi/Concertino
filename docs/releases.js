@@ -6,7 +6,7 @@
   const releases = [
     {
       version: '0.2.2',
-      date: null,
+      date: '2026-12-27',
       changes: [
         [
           tr('Estimate remaining tokens', '估算剩余 token', '残りのトークン数を推定'),
