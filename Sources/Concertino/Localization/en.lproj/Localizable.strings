@@ -1359,6 +1359,7 @@
 "Checking quota…" = "Checking quota…";
 "Measured quota changes · %@" = "Measured quota changes · %@";
 "Based on matching five-hour and weekly usage. For reference only." = "Based on matching five-hour and weekly usage. For reference only.";
+"Based on the recent request mix. For reference only." = "Based on the recent request mix. For reference only.";
 "Based on local usage since reset. For reference only." = "Based on local usage since reset. For reference only.";
 "Automatic assignments use the median after three consistent readings per active window in seven days." = "Automatic assignments use the median after three consistent readings per active window in seven days.";
 "Choose project" = "Choose project";

@@ -330,7 +330,10 @@ struct EnsembleEstimateDetails: View {
                             Spacer(minLength: 2)
                             Text(lang.estimateLabel(value)).multilineTextAlignment(.trailing)
                         }
-                        if value.basedOnRatio {
+                        if value.basedOnWorkload {
+                            Text(lang.text("Based on the recent request mix. For reference only."))
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else if value.basedOnRatio {
                             Text(lang.text("Based on matching five-hour and weekly usage. For reference only."))
                                 .font(.caption).foregroundStyle(.secondary)
                         } else if value.basedOnPeriod {

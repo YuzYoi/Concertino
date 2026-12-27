@@ -22,6 +22,7 @@ import AppKit
         try periodEstimate()
         try pairedWindows()
         try representativeUsage()
+        try workloadCalibration()
         try allocationModes()
         try display()
         try planning()

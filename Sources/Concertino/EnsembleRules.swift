@@ -154,6 +154,7 @@ struct EnsembleBudget: Equatable, Codable, Sendable {
     var referenceTokens: Int?
     var basedOnPeriod = false
     var basedOnRatio = false
+    var basedOnWorkload = false
     var displayTokens: Int? { tokens ?? referenceTokens }
     var pendingWindow: Int?
     private enum CodingKeys: CodingKey { case percent, tokens, samples, windowMinutes, minutesToEstimate }
@@ -174,6 +175,8 @@ struct EnsembleCalibration {
         // nil identifies rate-only samples (including Codex log replay).
         // Zero excludes a weekly interval after a reset or clipped counter.
         var shortShare: Double?
+
+        var start: Date { end.addingTimeInterval(-seconds) }
 
         func valid(at now: Date) -> Bool {
             (0...EnsembleCalibration.lifetime).contains(now.timeIntervalSince(end)) &&
@@ -209,28 +212,106 @@ struct EnsembleCalibration {
         }
     }
 
-    // Token Activity includes cache hits. A few cache-cold requests can cost
-    // as much quota as a much larger volume of ordinary, cached work. Compare
-    // like-for-like raw token counts, but never treat past usage as a limit.
+    // Predict the volume of work possible at the recent request mix. The
+    // provider's observed percentage drops are the ONLY measure of capacity.
+    // Relative weights cancel between a sample and the target mix.
+    private struct WorkloadFit {
+        let rate: Double
+        let count: Int
+        let oldest: Date
+
+        init?(_ samples: [Sample], snapshots: [Date: TokenWorkload], target: Double) {
+            func median(_ values: [Double]) -> Double {
+                let sorted = values.sorted()
+                return (sorted[sorted.count / 2] + sorted[(sorted.count - 1) / 2]) / 2
+            }
+            var raw = [Double](), weighted = [Double](), drops = [Double]()
+            var rawErrors = [Double](), weightedErrors = [Double]()
+            var through = Date.distantPast
+            for sample in samples {
+                guard sample.start.timeIntervalSince(through) >= -0.0001,
+                      let before = snapshots[sample.start], let after = snapshots[sample.end],
+                      let units = after.unitsPerToken(since: before) else { continue }
+                let drop = (after.tokens - before.tokens) / sample.rate
+                guard (0.9999...100.0001).contains(drop) else { continue }
+                through = sample.end
+                drops.append(drop)
+                // Replay in time order. The next interval's composition and
+                // quota drop must both be unknown at prediction time.
+                if raw.count >= 2, let prefix = before.unitsPerToken() {
+                    rawErrors.append(abs(median(raw) / sample.rate - 1))
+                    weightedErrors.append(abs(median(weighted) / prefix / sample.rate - 1))
+                }
+                raw.append(sample.rate)
+                weighted.append(sample.rate * units)
+            }
+            guard let first = samples.first, weighted.count >= 2, weighted.count * 4 >= samples.count * 3 else { return nil }
+            // With enough holdouts, reject a correction that fails to beat
+            // the flat model. Sparse fits only fill a missing display value.
+            if rawErrors.count >= 3, median(weightedErrors) >= median(rawErrors) { return nil }
+            let center = median(weighted)
+            // Tiny counter movements have the greatest relative rounding
+            // error. Require agreement on most of the observed spend as
+            // well as a majority of independent intervals.
+            let inliers = weighted.indices.filter { weighted[$0] >= center / 2 && weighted[$0] <= center * 2 }
+            guard center.isFinite, center > 0, inliers.count * 2 > weighted.count,
+                  inliers.map({ drops[$0] }).reduce(0, +) >= 0.75 * drops.reduce(0, +) else { return nil }
+            rate = median(inliers.map { weighted[$0] }) / target
+            count = inliers.count
+            oldest = first.end
+        }
+    }
+
     private struct RecentUsage {
         let refreshed: Date
+        let series: [String: [Sample]]
+        var fits = [String: WorkloadFit]()
         var weekly = 0.0
         var peakFiveHours = 0.0
 
-        init(profile: Profile, agent: Agent, group: String, refreshed: Date) {
+        init(profile: Profile, agent: Agent, group: String, refreshed: Date, series: [String: [Sample]]) {
             self.refreshed = refreshed
+            self.series = series
             let start = refreshed.addingTimeInterval(-EnsembleCalibration.lifetime)
             let shortDuration: TimeInterval = 5 * 3600
             var buckets = [Double](repeating: 0, count: Int(ceil(EnsembleCalibration.lifetime / shortDuration)))
+            // Prefix totals at the interval boundaries give exact (start, end]
+            // matches in one pass. Keep no event or request IDs in this cache.
+            let boundaries = Set(series.values.flatMap { $0.flatMap { [$0.start, $0.end] } })
+                .filter { $0 >= start && $0 <= refreshed }.sorted()
+            var snapshots = [Date: TokenWorkload]()
+            var index = 0, workload = TokenWorkload()
+            func snapshot(before date: Date) {
+                while index < boundaries.count && boundaries[index] < date {
+                    snapshots[boundaries[index]] = workload
+                    index += 1
+                }
+            }
             for events in [profile.quotaLeadIn, profile.events] {
                 for event in events where event.date > start && event.date <= refreshed && event.tokens > 0 {
-                    if agent == .antigravity && !Self.matches(event.model, group: group) { continue }
+                    if agent == .antigravity && !Self.matches(event.model, group: group) {
+                        if event.model?.isEmpty != false && !boundaries.isEmpty {
+                            snapshot(before: event.date)
+                            workload.add(event) // unknown pool, never a matched interval
+                        }
+                        continue
+                    }
+                    if !boundaries.isEmpty {
+                        snapshot(before: event.date)
+                        workload.add(event)
+                    }
                     let slot = Int(refreshed.timeIntervalSince(event.date) / shortDuration)
                     buckets[slot] += Double(event.tokens)
                     weekly += Double(event.tokens)
                 }
             }
             peakFiveHours = buckets.max() ?? 0
+            guard !profile.hasIncompleteUsage(since: start, through: refreshed),
+                  let target = workload.unitsPerToken() else { return }
+            snapshot(before: .distantFuture)
+            for (id, samples) in series {
+                fits[id] = WorkloadFit(samples, snapshots: snapshots, target: target)
+            }
         }
 
         static func matches(_ model: String?, group: String) -> Bool {
@@ -511,19 +592,6 @@ struct EnsembleCalibration {
         let queued = pending.filter { $0.key.agent == agent && $0.value.observed <= library.refreshed }
         for key in queued.keys { pending[key] = nil }
         let candidates = Array(queued.values) + readings
-        // Refresh once per indexed snapshot and pool, including for a
-        // pending full counter. Rendering and polling do not rescan events.
-        if let profile = library.profiles[agent], profile.available {
-            for q in candidates where valid(q, for: agent, at: now) {
-                let group = q.displayGroup
-                if recent[agent]?[group]?.refreshed != library.refreshed {
-                    recent[agent, default: [:]][group] = RecentUsage(profile: profile, agent: agent, group: group,
-                                                                   refreshed: library.refreshed)
-                }
-            }
-        } else {
-            recent[agent] = nil
-        }
         for q in candidates.sorted(by: { $0.observed < $1.observed })
             where valid(q, for: agent, at: now) && q.resets != nil {
             let key = Key(agent, q)
@@ -553,6 +621,27 @@ struct EnsembleCalibration {
             windows[key] = window
             history[id] = window.samples.isEmpty ? nil : window.samples
         }
+        // The two windows share one pass over the indexed pool. Include
+        // pending full readings so a newly reset window can use its history.
+        if let profile = library.profiles[agent], profile.available {
+            // Some clients deliver each counter in a separate callback.
+            let active = (windows.filter { $0.key.agent == agent }.map { $0.value.latest }
+                + pending.filter { $0.key.agent == agent }.map { $0.value })
+                .filter { valid($0, for: agent, at: now) }
+            for (group, quotas) in Dictionary(grouping: active, by: \.displayGroup) {
+                var series = [String: [Sample]]()
+                for q in quotas {
+                    let id = Key(agent, q).historyID(for: q)
+                    if let saved = history[id], saved.count >= 2 { series[id] = saved }
+                }
+                if let last = recent[agent]?[group], last.refreshed == library.refreshed,
+                   last.series == series { continue }
+                recent[agent, default: [:]][group] = RecentUsage(profile: profile, agent: agent, group: group,
+                                                                 refreshed: library.refreshed, series: series)
+            }
+        } else {
+            recent[agent] = nil
+        }
         if history != previous { persist() }
     }
 
@@ -575,6 +664,16 @@ struct EnsembleCalibration {
                 return .init(percent: q.remainingPercent, samples: value.samples, windowMinutes: q.minutes,
                              referenceTokens: tokens, basedOnPeriod: true)
             }
+        }
+        // Never replace a healthy measurement or feed a mix-based reference
+        // into routing. Require the same source, plan and quota window.
+        let key = Key(agent, q)
+        if (contradicted || value.reason == .variable), windows[key]?.periodInterrupted != true,
+           let fit = usage.fits[key.historyID(for: q)], now.timeIntervalSince(fit.oldest) <= Self.lifetime,
+           let tokens = Int(exactly: (fit.rate * q.remainingPercent).rounded()), tokens > 0,
+           !usage.contradicts(tokens, quota: q) {
+            return .init(percent: q.remainingPercent, samples: fit.count, windowMinutes: q.minutes,
+                         referenceTokens: tokens, basedOnWorkload: true)
         }
         if contradicted {
             return .init(percent: q.remainingPercent, samples: value.samples, windowMinutes: q.minutes, reason: .variable)
@@ -642,7 +741,8 @@ struct EnsembleCalibration {
               windows[Key(agent, q)]?.periodInterrupted != true,
               let other = Self.companion(of: q, in: peers), valid(other, for: agent, at: now),
               other.remainingPercent > 0, windows[Key(agent, other)]?.periodInterrupted != true,
-              let anchor = direct(other, for: agent, at: now).displayTokens, anchor > 0,
+              case let otherBudget = direct(other, for: agent, at: now),
+              !otherBudget.basedOnWorkload, let anchor = otherBudget.displayTokens, anchor > 0,
               let share = shortShare(short: q.minutes == 300 ? q : other, week: q.minutes == 300 ? other : q,
                                      agent: agent, at: now) else { return value }
         // Scale *capacity*, then apply this window's own remaining percentage.
@@ -688,6 +788,7 @@ struct EnsembleCalibration {
         result.referenceTokens = limiting.displayTokens
         result.basedOnPeriod = limiting.basedOnPeriod
         result.basedOnRatio = limiting.basedOnRatio
+        result.basedOnWorkload = limiting.basedOnWorkload
         if limiting.displayTokens != nil {
             result.reason = nil
             result.pendingWindow = nil

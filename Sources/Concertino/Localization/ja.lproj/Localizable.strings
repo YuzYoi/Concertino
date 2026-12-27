@@ -1359,6 +1359,7 @@
 "Checking quota…" = "残量を取得中…";
 "Measured quota changes · %@" = "利用枠の変化を %@ 回計測";
 "Based on matching five-hour and weekly usage. For reference only." = "5 時間枠と週間枠の同時の消費量から換算した参考値です。";
+"Based on the recent request mix. For reference only." = "最近の利用内訳に基づく参考値です。";
 "Based on local usage since reset. For reference only." = "リセット後のこの Mac の使用量に基づく参考値です。";
 "Automatic assignments use the median after three consistent readings per active window in seven days." = "各期間で直近 7 日間に 3 回以上の近い実測値が得られると、中央値で自動的に割り振ります。";
 "Choose project" = "プロジェクトを選択";

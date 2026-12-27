@@ -1359,6 +1359,7 @@
 "Checking quota…" = "正在获取额度…";
 "Measured quota changes · %@" = "实测额度变化 %@ 次";
 "Based on matching five-hour and weekly usage. For reference only." = "根据 5 小时和每周额度的同步变化换算，仅供参考。";
+"Based on the recent request mix. For reference only." = "按近期用量构成估算，仅供参考。";
 "Based on local usage since reset. For reference only." = "按重置后的本机用量估算，仅供参考。";
 "Automatic assignments use the median after three consistent readings per active window in seven days." = "各周期近 7 天都有至少 3 次相近的实测值后，才用中位数自动分工。";
 "Choose project" = "选择项目";
