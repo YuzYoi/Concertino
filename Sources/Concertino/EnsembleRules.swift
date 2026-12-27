@@ -94,8 +94,17 @@ struct EnsembleRules: Codable, Equatable, Sendable {
 
     func allocation(in budgets: [Agent: EnsembleBudget]) -> Allocation {
         guard useCapacity else { return .roles }
-        guard let a = budgets[.codex]?.tokens, a > 0,
-              let b = budgets[.antigravity]?.tokens, b > 0 else { return .awaitingEstimates }
+        guard let left = budgets[.codex], let right = budgets[.antigravity],
+              !left.depleted, !right.depleted,
+              let a = left.tokens ?? left.projection?.tokens, a > 0,
+              let b = right.tokens ?? right.projection?.tokens, b > 0 else { return .awaitingEstimates }
+        // A missing window can only lower a client's usable capacity. Its
+        // known limit can rule it out, but cannot make it the winner.
+        guard (a >= b ? left : right).projection?.partial != true else { return .awaitingEstimates }
+        // Avoid moving roles on small fluctuations in a projected balance.
+        if left.projection != nil || right.projection != nil {
+            guard Double(max(a, b)) >= Double(min(a, b)) * 1.25 else { return .equal }
+        }
         guard a != b else { return .equal }
         return .moreTokens(a > b ? .codex : .antigravity)
     }
@@ -145,8 +154,12 @@ struct EnsembleBudget: Equatable, Codable, Sendable {
     var samples = 0
     var windowMinutes: Int?
     var minutesToEstimate: Int?
-    // Display diagnostics stay in the app. Only confirmed estimates may
-    // reach the numeric balance consumed by a headless assignment.
+    // Keep measured balances distinct from projections in both clients.
+    struct Projection: Equatable, Codable, Sendable {
+        let tokens: Int
+        let partial: Bool
+    }
+    var projection: Projection?
     enum Reason: Equatable, Sendable {
         case unavailable, stale, expired, noReset, indexing, missingUsage, variable, recovering
     }
@@ -157,7 +170,7 @@ struct EnsembleBudget: Equatable, Codable, Sendable {
     var basedOnWorkload = false
     var displayTokens: Int? { tokens ?? referenceTokens }
     var pendingWindow: Int?
-    private enum CodingKeys: CodingKey { case percent, tokens, samples, windowMinutes, minutesToEstimate }
+    private enum CodingKeys: CodingKey { case percent, tokens, samples, windowMinutes, minutesToEstimate, projection }
     var stillNeeded: Int { max(0, Self.minimumSamples - samples) }
     var depleted: Bool { percent == 0 || tokens == 0 }
 }
@@ -506,6 +519,56 @@ struct EnsembleCalibration {
             }
         }
 
+        // Parallel Codex sessions can report a slightly older integer counter
+        // after a newer one. Keep routing strict, but use two independently
+        // measured stretches of this cycle for a projection.
+        static func codexReference(_ q: Quota, profile: Profile, indexedThrough: Date) -> Double? {
+            guard let plan = q.planName, let reset = q.resets, q.usedPercent >= 10,
+                  q.remainingPercent > 0, !profile.quotaChanges.isEmpty else { return nil }
+            let start = reset.addingTimeInterval(-Double(q.minutes) * 60)
+            let end = min(indexedThrough, q.observed)
+            var points = profile.quotaChanges.filter {
+                $0.minutes == q.minutes && $0.group == q.group &&
+                $0.observed >= start && $0.observed <= end
+            }
+            if q.observed <= end { points.append(q) }
+            points.sort { $0.observed < $1.observed }
+            var anchors = [Quota]()
+            for point in points {
+                let drift = abs((point.resets ?? .distantPast).timeIntervalSince(reset))
+                guard point.source == q.source, point.planName == nil || point.planName == plan,
+                      drift <= 60 else {
+                    anchors.removeAll(keepingCapacity: true)
+                    continue
+                }
+                // Untyped and imprecisely dated readings cannot anchor a rate.
+                guard point.planName == plan, drift <= 5, (0...100).contains(point.usedPercent) else { continue }
+                if let last = anchors.last {
+                    let delayed = point.observed.timeIntervalSince(last.observed) <= 120
+                    if point.usedPercent + 2 < last.usedPercent || (!delayed && point.usedPercent < last.usedPercent) {
+                        anchors.removeAll(keepingCapacity: true)
+                    } else if point.usedPercent <= last.usedPercent || point.observed <= last.observed {
+                        continue
+                    }
+                }
+                anchors.append(point)
+            }
+            guard let first = anchors.first, let last = anchors.last,
+                  abs(last.usedPercent - q.usedPercent) <= 2,
+                  !profile.hasIncompleteUsage(since: first.observed, through: q.observed) else { return nil }
+            // Five points on each side keeps integer rounding noise small.
+            let center = (first.usedPercent + last.usedPercent) / 2
+            guard let middle = anchors.min(by: { abs($0.usedPercent - center) < abs($1.usedPercent - center) }),
+                  middle.usedPercent - first.usedPercent >= 5, last.usedPercent - middle.usedPercent >= 5,
+                  let early = usage(for: .codex, profile: profile, from: first.observed, to: middle, wholePeriod: false),
+                  let late = usage(for: .codex, profile: profile, from: middle.observed, to: last, wholePeriod: false)
+            else { return nil }
+            let a = early / (middle.usedPercent - first.usedPercent)
+            let b = late / (last.usedPercent - middle.usedPercent)
+            guard max(a, b) <= 2 * min(a, b) else { return nil }
+            return (early + late) / (last.usedPercent - first.usedPercent)
+        }
+
         private static func usage(for agent: Agent, profile: Profile, from start: Date, to q: Quota,
                                   wholePeriod: Bool) -> Double? {
             guard !profile.hasIncompleteUsage(since: start, through: q.observed, includingStart: wholePeriod)
@@ -546,6 +609,7 @@ struct EnsembleCalibration {
     private var windows: [Key: Window] = [:]
     private var pending: [Key: Quota] = [:]
     private var recent: [Agent: [String: RecentUsage]] = [:]
+    private var codexReferences: [Key: (reading: Quota, refreshed: Date, rate: Double?)] = [:]
 
     init(defaults: UserDefaults? = nil, now: Date = Date()) {
         self.defaults = defaults
@@ -629,6 +693,16 @@ struct EnsembleCalibration {
                 + pending.filter { $0.key.agent == agent }.map { $0.value })
                 .filter { valid($0, for: agent, at: now) }
             for (group, quotas) in Dictionary(grouping: active, by: \.displayGroup) {
+                if agent == .codex {
+                    for q in quotas {
+                        let key = Key(agent, q)
+                        guard (pending[key] ?? windows[key]?.latest) == q else { continue }
+                        if let previous = codexReferences[key], previous.reading == q,
+                           previous.refreshed == library.refreshed { continue }
+                        let rate = Window.codexReference(q, profile: profile, indexedThrough: library.refreshed)
+                        codexReferences[key] = (q, library.refreshed, rate)
+                    }
+                }
                 var series = [String: [Sample]]()
                 for q in quotas {
                     let id = Key(agent, q).historyID(for: q)
@@ -641,6 +715,7 @@ struct EnsembleCalibration {
             }
         } else {
             recent[agent] = nil
+            if agent == .codex { codexReferences.removeAll() }
         }
         if history != previous { persist() }
     }
@@ -654,6 +729,12 @@ struct EnsembleCalibration {
             return .init(percent: q.remainingPercent, windowMinutes: q.minutes, reason: value.reason ?? .missingUsage)
         }
         let contradicted = value.displayTokens.map { usage.contradicts($0, quota: q) } ?? false
+        if agent == .codex, value.reason != .missingUsage, value.displayTokens == nil || contradicted,
+           let reference = codexReferences[Key(agent, q)], reference.reading == q,
+           let rate = reference.rate, let tokens = Int(exactly: (rate * q.remainingPercent).rounded()), tokens > 0 {
+            return .init(percent: q.remainingPercent, samples: value.samples, windowMinutes: q.minutes,
+                         referenceTokens: tokens, basedOnPeriod: true)
+        }
         // Prefer a covered reset-to-date measurement over a sparse or
         // unrepresentative sample. It must match this exact quota snapshot.
         if let window = windows[Key(agent, q)], window.latest == q, let rate = window.periodRate,
@@ -665,8 +746,8 @@ struct EnsembleCalibration {
                              referenceTokens: tokens, basedOnPeriod: true)
             }
         }
-        // Never replace a healthy measurement or feed a mix-based reference
-        // into routing. Require the same source, plan and quota window.
+        // Never replace a healthy measurement. Require the same source,
+        // plan and quota window.
         let key = Key(agent, q)
         if (contradicted || value.reason == .variable), windows[key]?.periodInterrupted != true,
            let fit = usage.fits[key.historyID(for: q)], now.timeIntervalSince(fit.oldest) <= Self.lifetime,
@@ -783,6 +864,17 @@ struct EnsembleCalibration {
             return ($0.percent ?? 100) < ($1.percent ?? 100)
         } ?? waiting
         var result = waiting
+        // An unverified pending reading must not become a measured balance.
+        // Only compare supported estimates, using the tightest active window.
+        let limits = estimates.compactMap { estimate -> Int? in
+            guard estimate.reason == nil,
+                  estimate.tokens != nil || estimate.basedOnPeriod || estimate.basedOnWorkload ||
+                  estimate.basedOnRatio || estimate.samples >= 2 else { return nil }
+            return estimate.displayTokens
+        }
+        if let limit = limits.min(), limit > 0 {
+            result.projection = .init(tokens: limit, partial: limits.count < estimates.count)
+        }
         result.percent = limiting.percent
         result.windowMinutes = limiting.windowMinutes
         result.referenceTokens = limiting.displayTokens
@@ -831,7 +923,8 @@ struct EnsembleBalance: Equatable, Codable {
         // Compare like for like. Local diagnostics are intentionally absent
         // when the shared balance is decoded, even if its values are unchanged.
         let shared = EnsembleBudget(percent: budget.percent, tokens: budget.tokens, samples: budget.samples,
-                                    windowMinutes: budget.windowMinutes, minutesToEstimate: budget.minutesToEstimate)
+                                    windowMinutes: budget.windowMinutes, minutesToEstimate: budget.minutesToEstimate,
+                                    projection: budget.projection)
         let next = Self(observed: observed, reset: readings.compactMap(\.resets).min(), budget: shared)
         if let bytes = defaults.data(forKey: key), (try? JSONDecoder().decode(Self.self, from: bytes)) == next { return }
         defaults.set(try? JSONEncoder().encode(next), forKey: key)

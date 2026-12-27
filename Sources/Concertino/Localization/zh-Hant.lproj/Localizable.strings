@@ -1337,8 +1337,8 @@
 "%@ is out of quota. %@ takes over." = "%@ 額度已用完，由 %@ 接手。";
 "All roles are assigned manually." = "所有角色均已指定用戶端。";
 "Roles stay assigned unless quota runs out." = "依下方分工執行，額度用完時可由另一端接手。";
-"Using roles until both clients have enough measured quota changes." = "額度實測不足，暫按職責分工。";
-"Equal token estimates. Using roles." = "兩端預估剩餘 token 相同，按職責分工。";
+"Not enough data to compare. Using roles." = "可比較的額度資料不足，暫按職責分工。";
+"Similar estimates. Using roles." = "預估餘量接近，按職責分工。";
 "%@ has more tokens. Fixed roles stay assigned." = "%@ 預估餘量較多，手動指定的角色維持不變。";
 "Use automatic assignment and start a new conversation" = "恢復自動分配，下次從新對話開始";
 "Restore automatic assignment for %@" = "恢復「%@」的自動分配";
@@ -1358,10 +1358,10 @@
 "Quota recovering" = "額度回升中";
 "Checking quota…" = "正在取得額度…";
 "Measured quota changes · %@" = "實測額度變化 %@ 次";
-"Based on matching five-hour and weekly usage. For reference only." = "根據 5 小時和每週額度的同步變化換算，僅供參考。";
-"Based on the recent request mix. For reference only." = "依近期用量組成估算，僅供參考。";
-"Based on local usage since reset. For reference only." = "依重置後的本機用量估算，僅供參考。";
-"Automatic assignments use the median after three consistent readings per active window in seven days." = "各週期近 7 天都有至少 3 次相近的實測值後，才用中位數自動分工。";
+"Based on matched five-hour and weekly usage." = "按 5 小時和每週額度的同步變化換算。";
+"Based on the recent request mix." = "按近期用量構成估算。";
+"Based on local usage in this window." = "按本週期的本機用量估算。";
+"Each client is limited by its tightest window. With projections, a 25% lead is required to reassign automatic roles." = "以各端最吃緊的時段為準。使用推算值時，餘量至少多 25% 才調整自動角色。";
 "Choose project" = "選擇專案";
 "Open project" = "開啟專案";
 "Enable Codex and Antigravity in Settings." = "請在設定中開啟 Codex 和 Antigravity。";
@@ -1609,7 +1609,9 @@
 "WhatsNew.MatchedWindows.title" = "分別估算 5 小時和每週額度";
 "WhatsNew.MatchedWindows.detail" = "只有兩個時段多次記錄到同一批用量，且比例穩定時，才會用一個時段推算另一個。";
 "WhatsNew.UsageMix.title" = "考量模型和快取的影響";
-"WhatsNew.UsageMix.detail" = "當少量樣本不具代表性時，會依近期的模型、快取讀取、輸入和輸出估算。參考值不參與自動分工。";
+"WhatsNew.UsageMix.detail" = "短期樣本波動較大時，依近期模型、快取讀取、輸入和輸出估算。";
+"WhatsNew.QuotaAssignment.title" = "按剩餘 token 分工";
+"WhatsNew.QuotaAssignment.detail" = "協奏可根據用量頁的估算調整自動角色。餘量接近時沿用職責分工，保留手動指定的角色。";
 "WhatsNew.ModelSettingsLayout.title" = "統一模型設定";
 "WhatsNew.ModelSettingsLayout.detail" = "協奏和對話中的模型與推理強度選項現在依相同順序左右對齊。";
 "WhatsNew.IndependentMihomo.title" = "獨立更新 Mihomo 並保持上線";

@@ -1337,8 +1337,8 @@
 "%@ is out of quota. %@ takes over." = "%@ is out of quota. %@ takes over.";
 "All roles are assigned manually." = "All roles are assigned manually.";
 "Roles stay assigned unless quota runs out." = "Roles stay assigned unless quota runs out.";
-"Using roles until both clients have enough measured quota changes." = "Using roles until both clients have enough measured quota changes.";
-"Equal token estimates. Using roles." = "Equal token estimates. Using roles.";
+"Not enough data to compare. Using roles." = "Not enough data to compare. Using roles.";
+"Similar estimates. Using roles." = "Similar estimates. Using roles.";
 "%@ has more tokens. Fixed roles stay assigned." = "%@ has more tokens. Fixed roles stay assigned.";
 "Use automatic assignment and start a new conversation" = "Use automatic assignment and start a new conversation";
 "Restore automatic assignment for %@" = "Restore automatic assignment for %@";
@@ -1358,10 +1358,10 @@
 "Quota recovering" = "Quota recovering";
 "Checking quota…" = "Checking quota…";
 "Measured quota changes · %@" = "Measured quota changes · %@";
-"Based on matching five-hour and weekly usage. For reference only." = "Based on matching five-hour and weekly usage. For reference only.";
-"Based on the recent request mix. For reference only." = "Based on the recent request mix. For reference only.";
-"Based on local usage since reset. For reference only." = "Based on local usage since reset. For reference only.";
-"Automatic assignments use the median after three consistent readings per active window in seven days." = "Automatic assignments use the median after three consistent readings per active window in seven days.";
+"Based on matched five-hour and weekly usage." = "Based on matched five-hour and weekly usage.";
+"Based on the recent request mix." = "Based on the recent request mix.";
+"Based on local usage in this window." = "Based on local usage in this window.";
+"Each client is limited by its tightest window. With projections, a 25% lead is required to reassign automatic roles." = "Each client is limited by its tightest window. With projections, a 25% lead is required to reassign automatic roles.";
 "Choose project" = "Choose project";
 "Open project" = "Open project";
 "Enable Codex and Antigravity in Settings." = "Enable Codex and Antigravity in Settings.";
@@ -1609,7 +1609,9 @@
 "WhatsNew.MatchedWindows.title" = "Five-hour and weekly estimates";
 "WhatsNew.MatchedWindows.detail" = "Concertino uses one window to estimate the other only when repeated measurements of the same activity show a stable ratio.";
 "WhatsNew.UsageMix.title" = "Estimates that reflect how you work";
-"WhatsNew.UsageMix.detail" = "When samples are unrepresentative, estimates can account for recent models, cache reads, input and output. These estimates do not affect automatic assignments.";
+"WhatsNew.UsageMix.detail" = "Estimates account for recent models, cache reads, input and output when short samples vary.";
+"WhatsNew.QuotaAssignment.title" = "Assign work using remaining tokens";
+"WhatsNew.QuotaAssignment.detail" = "Ensemble can use estimates from Usage when the difference is clear. Fixed roles stay assigned.";
 "WhatsNew.ModelSettingsLayout.title" = "Consistent model settings";
 "WhatsNew.ModelSettingsLayout.detail" = "Ensemble and session popovers now align model and reasoning effort labels on the left and choices on the right.";
 "WhatsNew.IndependentMihomo.title" = "Update Mihomo independently";

@@ -55,7 +55,8 @@ extension EnsembleChecks {
                         try expect(value.basedOnWorkload && value.referenceTokens == expected && value.tokens == nil,
                                    "Apply relative mix and scale, including immediately after reset")
                         let wire = try JSONDecoder().decode(EnsembleBudget.self, from: JSONEncoder().encode(value))
-                        try expect(wire.displayTokens == nil, "A mix projection must never become dispatch capacity")
+                        try expect(wire.displayTokens == nil && wire.projection?.tokens == expected,
+                                   "Share the projection for comparison without marking it as measured")
                     }
                 }
                 try expect(replay([], requests: cold, agent: agent).tokens == 100_000 * scale,

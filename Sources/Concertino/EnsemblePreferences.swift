@@ -152,8 +152,8 @@ struct EnsemblePreferences: View {
         }
         switch rules.allocation(in: budgets) {
         case .roles: return lang.text("Roles stay assigned unless quota runs out.")
-        case .awaitingEstimates: return lang.text("Using roles until both clients have enough measured quota changes.")
-        case .equal: return lang.text("Equal token estimates. Using roles.")
+        case .awaitingEstimates: return lang.text("Not enough data to compare. Using roles.")
+        case .equal: return lang.text("Similar estimates. Using roles.")
         case .moreTokens(let agent): return lang.text("%@ has more tokens. Fixed roles stay assigned.", agent.name)
         }
     }
@@ -331,13 +331,13 @@ struct EnsembleEstimateDetails: View {
                             Text(lang.estimateLabel(value)).multilineTextAlignment(.trailing)
                         }
                         if value.basedOnWorkload {
-                            Text(lang.text("Based on the recent request mix. For reference only."))
+                            Text(lang.text("Based on the recent request mix."))
                                 .font(.caption).foregroundStyle(.secondary)
                         } else if value.basedOnRatio {
-                            Text(lang.text("Based on matching five-hour and weekly usage. For reference only."))
+                            Text(lang.text("Based on matched five-hour and weekly usage."))
                                 .font(.caption).foregroundStyle(.secondary)
                         } else if value.basedOnPeriod {
-                            Text(lang.text("Based on local usage since reset. For reference only."))
+                            Text(lang.text("Based on local usage in this window."))
                                 .font(.caption).foregroundStyle(.secondary)
                         } else if value.displayTokens != nil && value.samples > 0 {
                             Text(lang.text("Measured quota changes · %@", lang.number(value.samples)))
@@ -348,7 +348,7 @@ struct EnsembleEstimateDetails: View {
                 .font(.subheadline).monospacedDigit()
             }
             Hairline()
-            Text(lang.text("Automatic assignments use the median after three consistent readings per active window in seven days."))
+            Text(lang.text("Each client is limited by its tightest window. With projections, a 25% lead is required to reassign automatic roles."))
                 .font(.caption).foregroundStyle(.secondary)
         }
         .fixedSize(horizontal: false, vertical: true)
