@@ -1058,6 +1058,19 @@ import Darwin
     }
 
     private static func delayedQuit() async throws {
+        var seconds = 0
+        try await RelaunchConcertino.waitForQuit(relayActive: true, elapsed: { .seconds(seconds) },
+            pause: { seconds += 1 }, exited: { seconds == 44 })
+        try expect(seconds == 44, "A delayed exit can complete while the verified relay is serving")
+        for relay in [true, false] {
+            seconds = 0
+            do {
+                try await RelaunchConcertino.waitForQuit(relayActive: relay, elapsed: { .seconds(seconds) },
+                    pause: { seconds += 1 }, exited: { false })
+                throw AppCheckFailure("A missing exit event cannot authorize replacement")
+            } catch ProxyFailure.changed {}
+            try expect(seconds == (relay ? 90 : 18), "Only a verified relay extends the shutdown deadline")
+        }
         let handback = UpdateRelay.Handback()
         for pid in [pid_t(41), pid_t(42)] {
             var requested = 0, ticks = 0, restored = 0
