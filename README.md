@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://yuzyoi.github.io/Concertino/?lang=en">Website</a> ·
   <a href="https://yuzyoi.github.io/Concertino/?lang=en#product">Try Concertino</a> ·
-  <a href="https://github.com/YuzYoi/Concertino/releases/download/0.2.1/Concertino-0.2.1-arm64.dmg"><strong>Download for Mac</strong></a>
+  <a href="https://github.com/YuzYoi/Concertino/releases/download/0.2.2/Concertino-0.2.2-arm64.dmg"><strong>Download for Mac</strong></a>
 </p>
 
 [![Overview with both clients’ quotas, projects and token activity](docs/assets/overview.webp)](https://yuzyoi.github.io/Concertino/?lang=en#product)
@@ -24,7 +24,7 @@ Open a project to start a run, or pick a session to continue where you left off.
 
 ## Quick start
 
-1. [Download the DMG](https://github.com/YuzYoi/Concertino/releases/download/0.2.1/Concertino-0.2.1-arm64.dmg) for Apple silicon and macOS 14 or later. Drag **Concertino** into **Applications** and open it. The public app uses an ad hoc signature and has not been notarized by Apple.
+1. [Download the DMG](https://github.com/YuzYoi/Concertino/releases/download/0.2.2/Concertino-0.2.2-arm64.dmg) for Apple silicon and macOS 14 or later. Drag **Concertino** into **Applications** and open it. The public app uses an ad hoc signature and has not been notarized by Apple.
 2. Click the music notes in the menu bar to see your limits. Choose **Open** to browse projects.
 3. Choose either or both clients in **Settings → Data sources**. To try Ensemble, open the same folder in both desktop clients and follow the setup below.
 
@@ -69,6 +69,10 @@ In **Settings → Layout**, each section appears once. Use the menu to the right
 Use sheet music or a heatmap to explore daily, weekly and cumulative token usage. The hourly chart groups today’s tokens by your Mac’s local time. Expand Projects to see the full list.
 
 Select the dollar amount to see the last 30 calendar days at API rates, including today, broken down by agent and model. Unpriced records are excluded. This estimate is separate from your subscription bill.
+
+When enough readings are available, Usage estimates how many tokens remain in each quota window. In quota mode, Ensemble uses these estimates to assign roles left on automatic. The estimates depend on recent quota changes, model mix and cache reads on this Mac.
+
+Moving or deleting a session keeps its usage and estimated cost on this Mac. The usage record contains no conversation text. Restoring a session counts each request only once. When automatic updates are enabled, Concertino checks a signed price list separately. If verification fails, it keeps using local prices.
 
 </details>
 
@@ -181,6 +185,8 @@ Two checks within 15 minutes on the same verified exit can show a trend. Concert
 Network issues and verified route changes appear on the Timeline. Repeated checks of the same problem on the same verified exit appear as one incident. Turn on **Settings → Data sources → Keep network events for 7 days** to retain up to 48 events across app launches. This local history stores times, categories and counts without addresses, site names, route names or app names. Turning it off clears these records. VPS test history is separate.
 
 **Network diagnostics** on the **Proxy** page shows which apps are using a route. Open **Connections** to search active proxy and direct connections by app, host, IP, outbound or rule. Each row shows the destination, app when known, route, transport, matched rule and duration. Pause updates to inspect the list without interrupting traffic. Concertino keeps these details in memory while the list is open and excludes them from network history.
+
+The subscription card counts uploads and downloads routed through the proxy. The chart can show all traffic, proxy traffic or direct traffic. Older measurements with no route information appear only in the total.
 
 Choose the source in **Settings → Data sources**. Automatic detection uses only Concertino’s own running core. You can also select a local Mihomo Unix socket. **System only** skips app traffic queries.
 
