@@ -10,9 +10,12 @@ extension ProxyProfile {
 /// A trace belongs to the selected controller. Daily totals span the traffic
 /// observed by Concertino across profiles, never the provider's billing cycle.
 struct ProxyTrafficHistory: Sendable {
+    enum Route: CaseIterable { case all, proxy, direct }
+
     struct Sample: Codable, Sendable {
         let start, date: Date
         let download, upload: Double
+        var split: TrafficSplit?
 
         var rate: VPSByteRate {
             var value = VPSByteRate()
@@ -29,7 +32,28 @@ struct ProxyTrafficHistory: Sendable {
         // Older archives only contain totals per profile. A missing download
         // count is an unknown split, never an implicit zero.
         private(set) var profileDownloads: [String: UInt64]?
+        // Keep legacy profile totals separate. Old days have no route
+        // attribution and must never seed a subscription's proxy meter.
+        private(set) var split: TrafficSplit?
+        private(set) var byProfile: [String: TrafficSplit]?
         var bytes: UInt64 { download + min(.max - download, upload) }
+
+        func proxyTraffic(for profile: String) -> ProfileTraffic? {
+            guard let counts = byProfile?[profile], let split,
+                  counts.proxyDown <= split.proxyDown, counts.proxyUp <= split.proxyUp,
+                  split.fits(download: download, upload: upload) else { return nil }
+            return ProfileTraffic(bytes: counts.proxyDown + min(.max - counts.proxyDown, counts.proxyUp),
+                                  download: counts.proxyDown)
+        }
+
+        mutating func attribute(_ counts: TrafficSplit, profile: String?) {
+            if split == nil { split = TrafficSplit() }
+            split?.add(counts)
+            if let profile {
+                if byProfile == nil { byProfile = [:] }
+                byProfile?[profile, default: TrafficSplit()].add(counts)
+            }
+        }
 
         func traffic(for profile: String) -> ProfileTraffic? {
             guard let total = profiles?[profile] else { return nil }
@@ -156,7 +180,8 @@ struct ProxyTrafficHistory: Sendable {
 
     /// A new controller, reset or reconnect establishes a baseline. In
     /// particular, never charge a pre-existing lifetime counter to today.
-    private mutating func count(_ next: VPSApplicationSnapshot.Totals, calendar: Calendar) -> Bool {
+    private mutating func count(_ next: VPSApplicationSnapshot.Totals, calendar: Calendar,
+                                split: TrafficSplit? = nil) -> Bool {
         defer { totals = next }
         guard let previous = totals, next.date > previous.date, next.uptime > previous.uptime,
               next.upload >= previous.upload, next.download >= previous.download else { return false }
@@ -165,6 +190,9 @@ struct ProxyTrafficHistory: Sendable {
         if archive.days[day] == nil { prune(at: next.date, calendar: calendar) }
         let delta = Volume(download: next.download - previous.download, upload: next.upload - previous.upload)
         archive.days[day, default: Volume()].add(delta, profile: profile)
+        if let split, split.fits(download: delta.download, upload: delta.upload) {
+            archive.days[day]?.attribute(split, profile: profile)
+        }
         return true
     }
 
@@ -173,8 +201,9 @@ struct ProxyTrafficHistory: Sendable {
         let time = reading.totals?.date ?? now
         let tick = reading.totals?.uptime ?? uptime
         if let next = reading.totals, let totals, next.uptime <= totals.uptime { return }
-        let continuous = reading.totals.map { count($0, calendar: calendar) } ?? true
-        append(reading.rate, at: time, uptime: tick, continuous: continuous, interval: 1)
+        let continuous = reading.totals.map { count($0, calendar: calendar, split: reading.routes) } ?? true
+        append(reading.rate, at: time, uptime: tick, continuous: continuous, interval: 1,
+               split: continuous ? reading.routes : nil)
     }
 
     /// Older controllers may only expose counters on /connections. Reuse
@@ -203,7 +232,7 @@ struct ProxyTrafficHistory: Sendable {
     }
 
     private mutating func append(_ rate: VPSByteRate, at now: Date, uptime: TimeInterval,
-                                 continuous: Bool, interval: TimeInterval) {
+                                 continuous: Bool, interval: TimeInterval, split: TrafficSplit? = nil) {
         trimSamples(at: now)
         let previous = archive.samples.last?.date
         let elapsed = lastUptime.map { uptime - $0 }
@@ -220,8 +249,37 @@ struct ProxyTrafficHistory: Sendable {
             }
         }
         lastUptime = uptime
-        archive.samples.append(Sample(start: start, date: now, download: rate.download, upload: rate.upload))
+        archive.samples.append(Sample(start: start, date: now, download: rate.download, upload: rate.upload, split: split))
     }
+
+    /// Derive the displayed series without mutating the recorded samples.
+    /// Missing attribution leaves a gap, whereas a measured idle tick is zero.
+    func filtered(_ route: Route) -> Self {
+        guard route != .all else { return self }
+        func volume(_ counts: TrafficSplit) -> Volume {
+            route == .proxy ? Volume(download: counts.proxyDown, upload: counts.proxyUp)
+                            : Volume(download: counts.directDown, upload: counts.directUp)
+        }
+        var result = Self()
+        result.archive.days = days.compactMapValues { day in
+            guard let split = day.split, split.fits(download: day.download, upload: day.upload) else { return nil }
+            return volume(split)
+        }
+        var sum = Volume()
+        result.archive.samples = samples.compactMap { point in
+            guard let split = point.split else { return nil }
+            let value = volume(split)
+            sum.add(value)
+            let seconds = max(0.001, point.date.timeIntervalSince(point.start))
+            return Sample(start: point.start, date: point.date,
+                          download: Double(value.download) / seconds, upload: Double(value.upload) / seconds)
+        }
+        if live != nil, samples.last?.split != nil { result.live = result.samples.last?.rate }
+        if !result.samples.isEmpty { result.recentVolume = sum }
+        return result
+    }
+
+    private(set) var recentVolume: Volume?
 
     var ceiling: Double {
         let peak = samples.reduce(0.0) { max($0, $1.download, $1.upload) }

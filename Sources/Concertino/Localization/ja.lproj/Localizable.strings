@@ -438,14 +438,14 @@
 "Detected" = "検出済み";
 "5 min" = "5分";
 "No readings" = "記録なし";
-"Days start at local midnight. A server may count traffic again when forwarding it. 1 GiB ≈ 1.074 GB." = "このMacの時刻で午前0時に日付が変わります。サーバー側では転送時の受信と送信を両方数える場合があります。1 GiB ≈ 1.074 GB。";
+"Days start at local midnight. Only confirmed proxy traffic is counted here." = "日付は現地の午前 0 時に切り替わります。プロキシ経由と確認できた通信のみを集計します。";
 "Some earlier records contain only the total." = "以前の記録には合計のみのものがあります。";
 "Total transferred" = "合計";
-"Profile traffic on this Mac" = "このMacのプロファイル別通信量";
+"Proxied traffic on this Mac" = "この Mac のプロキシ通信量";
 "Active chats and downloads may disconnect briefly. To keep them running, cancel and update when they finish." = "進行中の会話やダウンロードが一時的に切断される場合があります。中断したくない場合はキャンセルし、終了後に更新してください。";
 "Update and reconnect" = "更新して再接続";
 "Update while the proxy is in use?" = "プロキシの使用中に更新しますか？";
-"Uploads and downloads recorded on this Mac for this profile. Your provider reports the balance separately." = "この Mac で現在のプロファイルを使ったときの送受信量です。残量はプロバイダの報告に基づきます。";
+"Only uploads and downloads observed through this profile’s proxy nodes. Your provider reports the balance separately." = "このプロファイルのプロキシ経由の送受信のみを集計します。残量はプロバイダの報告値です。";
 "Traffic recorded across profiles on this Mac, including today. A dash means no readings." = "今日を含む7日間に、この Mac で記録した全プロファイルの通信量です。横線は記録がない日を示します。";
 "Mihomo traffic" = "Mihomo の通信量";
 "Since Mihomo started" = "起動後の合計";
@@ -1616,3 +1616,7 @@
 "WhatsNew.ModelSettingsLayout.detail" = "アンサンブルと会話のどちらでも、モデルと推論の強度の項目名を左、選択値を右に揃えました。";
 "WhatsNew.IndependentMihomo.title" = "Mihomo を独立更新して接続を維持";
 "WhatsNew.IndependentMihomo.detail" = "「設定 → ネットワーク」で署名付きリストからコアを個別に更新できます。切り替え時は検証済みの一時プロキシへ新しい接続を引き継ぎ、通信が残る場合は「更新して再接続」を選べます。検証に失敗すると元のコアに戻します。";
+"All includes traffic whose route could not be identified." = "「すべて」には経路を特定できない通信も含みます。";
+"Last 5 minutes" = "過去 5 分間";
+"WhatsNew.ProxyTraffic.title" = "プロキシと直接接続を別々に表示";
+"WhatsNew.ProxyTraffic.detail" = "サブスクリプションにはプロキシ経由の通信だけを集計します。グラフはすべて・プロキシ・直接接続で切り替えられ、未分類の履歴は「すべて」に残ります。";

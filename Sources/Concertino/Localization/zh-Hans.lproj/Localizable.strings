@@ -438,14 +438,14 @@
 "Detected" = "已检测到";
 "5 min" = "5 分钟";
 "No readings" = "暂无记录";
-"Days start at local midnight. A server may count traffic again when forwarding it. 1 GiB ≈ 1.074 GB." = "按本机时区从零点起统计。服务器转发时可能同时统计流入和流出。1 GiB ≈ 1.074 GB。";
+"Days start at local midnight. Only confirmed proxy traffic is counted here." = "按本地零点划分每日用量。这里只统计确认经过代理的流量。";
 "Some earlier records contain only the total." = "部分早期记录只保存了合计。";
 "Total transferred" = "合计";
-"Profile traffic on this Mac" = "本机当前配置流量";
+"Proxied traffic on this Mac" = "本机代理流量";
 "Active chats and downloads may disconnect briefly. To keep them running, cancel and update when they finish." = "正在进行的对话和下载可能短暂中断。你可以先取消，等它们结束再更新。";
 "Update and reconnect" = "更新并重新连接";
 "Update while the proxy is in use?" = "要在使用代理时更新吗？";
-"Uploads and downloads recorded on this Mac for this profile. Your provider reports the balance separately." = "此处统计这台 Mac 使用当前配置时的上传和下载量。剩余流量由服务商提供。";
+"Only uploads and downloads observed through this profile’s proxy nodes. Your provider reports the balance separately." = "只统计本配置代理节点的上传和下载。剩余额度由服务商提供。";
 "Traffic recorded across profiles on this Mac, including today. A dash means no readings." = "汇总这台 Mac 上各配置今天和前 6 天的流量。横线表示当天没有记录。";
 "Mihomo traffic" = "Mihomo 流量";
 "Since Mihomo started" = "启动后累计";
@@ -1616,3 +1616,7 @@
 "WhatsNew.ModelSettingsLayout.detail" = "协奏和会话中的模型与推理强度选项现在按相同顺序左右对齐。";
 "WhatsNew.IndependentMihomo.title" = "独立更新 Mihomo 并保持在线";
 "WhatsNew.IndependentMihomo.detail" = "在「设置 → 网络」通过签名清单独立更新内核。切换时用临时代理接管新连接，存在活跃流时支持确认「更新并重新连接」，校验失败自动回滚。";
+"All includes traffic whose route could not be identified." = "「全部」包含无法判断路由的流量。";
+"Last 5 minutes" = "最近 5 分钟";
+"WhatsNew.ProxyTraffic.title" = "分开查看代理和直连流量";
+"WhatsNew.ProxyTraffic.detail" = "订阅卡片只统计代理流量。网络流量图可切换全部、代理和直连，未分类的历史用量保留在全部中。";

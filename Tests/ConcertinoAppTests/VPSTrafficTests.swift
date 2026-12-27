@@ -34,7 +34,86 @@ enum VPSTrafficChecks {
                    trafficBytes(.max, in: .english).hasSuffix(" EiB"), "Binary thresholds need binary units")
     }
 
+    @MainActor private static func routedTraffic() throws {
+        let catalog = Data(#"""
+        {"proxies":{"node":{"type":"Shadowsocks"},"alias":{"type":"Direct"},
+          "group":{"type":"Selector","all":["node","DIRECT"]},"blocked":{"type":"Reject"},
+          "foreign":{"type":"Socks5"}}}
+        """#.utf8)
+        let nodes: Set<String> = ["node", "alias", "blocked", "group"]
+        var meter = try RouteMeter(catalog: catalog, nodes: nodes)
+        let start = Calendar.current.startOfDay(for: Date()).addingTimeInterval(3_600)
+        let day = Calendar.current.startOfDay(for: start)
+        let sampleDate = Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(start.addingTimeInterval(0.4))
+        func frame(_ t: Int, _ down: Int, _ up: Int, _ items: String) -> RouteMeter.Frame {
+            let json = #"{"downloadTotal":\#(down),"uploadTotal":\#(up),"connections":[\#(items)]}"#
+            return .init(data: Data(json.utf8), date: start.addingTimeInterval(Double(t)), uptime: Double(500 + t))
+        }
+        let old = #"{"id":"old","chains":["node","group"],"download":500,"upload":80,"metadata":{"host":"private.test"}}"#
+        let first = frame(0, 1_000, 200, old)
+        let second = frame(1, 1_200, 300, #"""
+        {"id":"old","chains":["node","group"],"download":531,"upload":100},
+        {"id":"new","start":"\#(sampleDate)","chains":["node"],"download":9,"upload":1},
+        {"id":"local","start":"\#(sampleDate)","chains":["DIRECT","group"],"download":80,"upload":2},
+        {"id":"named","start":"\#(sampleDate)","chains":["alias"],"download":5,"upload":3},
+        {"id":"foreign","start":"\#(sampleDate)","chains":["foreign"],"download":6,"upload":3},
+        {"id":"blocked","start":"\#(sampleDate)","chains":["blocked"],"download":7,"upload":3},
+        {"id":"group","start":"\#(sampleDate)","chains":["group"],"download":1,"upload":2},
+        {"id":"unknown","start":"\#(sampleDate)","chains":[],"download":1,"upload":2}
+        """#)
+        // A legacy unclassified record on the very same day must stay in All only.
+        var oldDay = ProxyTrafficHistory.Volume()
+        oldDay.add(.init(download: 750, upload: 250), profile: "A")
+        var history = ProxyTrafficHistory(restoring: .init(source: "managed", days: [day: oldDay]), now: start)
+        history.select("managed", profile: "A")
+        try expect(oldDay.proxyTraffic(for: "A") == nil && history.filtered(.proxy).days.isEmpty,
+                   "Do not label pre-upgrade usage as proxied")
+        guard let initial = meter.read(first), let tick = meter.read(second) else { throw AppCheckFailure("Missing route samples") }
+        history.record(initial)
+        history.record(tick)
+        history.record(tick)
+        let routed = history.filtered(.proxy), direct = history.filtered(.direct)
+        try expect(history.days[day]?.bytes == 1300 && routed.days[day]?.bytes == 61 &&
+                   direct.days[day]?.bytes == 90 && history.days[day]?.proxyTraffic(for: "A")?.download == 40 &&
+                   history.days[day]?.proxyTraffic(for: "A")?.upload == 21,
+                   "Count real leaf byte deltas once. Do not assign unobserved short connections to a subscription")
+        try expect(routed.live?.download == 40 && routed.live?.upload == 21 && routed.recentVolume?.bytes == 61 &&
+                   direct.live?.download == 85 && direct.live?.upload == 5 && direct.samples.count == 1,
+                   "Filter both directions and the live trace without changing global history")
+        let saved = try PropertyListEncoder().encode(history.archive)
+        let loaded = try PropertyListDecoder().decode(ProxyTrafficHistory.Archive.self, from: saved)
+        let restored = ProxyTrafficHistory(restoring: loaded, now: start.addingTimeInterval(2))
+        try expect(restored.days == history.days && restored.filtered(.direct).recentVolume?.bytes == 90 &&
+                   !String(decoding: saved, as: UTF8.self).contains("private.test"),
+                   "Persist only route aggregates, never connection metadata")
+        var switched = try RouteMeter(catalog: catalog, nodes: nodes, since: start)
+        _ = switched.read(first)
+        try expect(switched.read(second)?.routes?.proxyDown == 9, "Do not charge an old stream to the next profile")
+        guard let reset = meter.read(frame(2, 3, 1, old)), let tail = meter.read(frame(3, 4, 1, "")) else {
+            throw AppCheckFailure("Counter reset")
+        }
+        history.record(reset)
+        history.record(tail)
+        try expect(reset.routes == nil && tail.routes?.proxyDown == 0 && history.days[day]?.bytes == 1301 &&
+                   history.days[day]?.proxyTraffic(for: "A")?.bytes == 61,
+                   "A reset establishes a baseline, and a closed connection has no inferred route")
+        var invalid = try RouteMeter(catalog: catalog, nodes: nodes)
+        _ = invalid.read(first)
+        try expect(invalid.read(frame(1, 1001, 201, #"{"id":"old","chains":["node"],"download":560,"upload":86}"#))?.routes == nil,
+                   "An inconsistent snapshot cannot inflate the subscription meter")
+        for (bytes, count) in [([UInt8](arrayLiteral: 129, 2, 123, 125), 2),
+                               ([129, 126, 0, 126] + Array(repeating: 0, count: 126), 126),
+                               ([129, 127, 0, 0, 0, 0, 1, 0, 0, 0], 0), ([129, 3, 1], 0)] {
+            let pipe = Pipe()
+            try pipe.fileHandleForWriting.write(contentsOf: Data(bytes))
+            try pipe.fileHandleForWriting.close()
+            let decoded = try RouteMeter.nextFrame(pipe.fileHandleForReading)
+            try expect((decoded?.count ?? 0) == count, "Bounded local traffic frame decoding")
+        }
+    }
+
     @MainActor static func proxyTrafficHistory() throws {
+        try routedTraffic()
         var history = ProxyTrafficHistory()
         history.select("managed", profile: "first")
         for suffix in [#""upTotal":"?", "downTotal":20"#, #""upTotal":-1, "downTotal":20"#, #""downTotal":0"#] {

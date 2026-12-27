@@ -245,7 +245,7 @@ import ConcertinoCore
 
     private func publish() async {
         api = await engine.controller
-        trafficMonitor.updateController(api, profile: current?.trafficScope)
+        trafficMonitor.updateController(api, profile: current?.trafficScope, nodes: current?.nodes)
         managedPort = await engine.managedPort
         running = api != nil
         liveGroups = (try? await api?.groups()) ?? []
@@ -319,7 +319,7 @@ import ConcertinoCore
             try files.save(value)
             if changedNodes { interruptDiagnostics() }
             library = value
-            if changedFeed { trafficMonitor.updateController(api, profile: current?.trafficScope) }
+            if changedFeed { trafficMonitor.updateController(api, profile: current?.trafficScope, nodes: current?.nodes) }
         }
         // Keep measured delays when merely starting, stopping or selecting
         // a route. Never attach a previous subscription's delays to new nodes.

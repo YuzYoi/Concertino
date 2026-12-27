@@ -39,7 +39,7 @@ final class ProxyTrafficFile: Sendable {
 /// Only the traffic displays observe the per-second changes.
 @MainActor @Observable final class ProxyTrafficMonitor {
     private enum Source: Equatable, Sendable {
-        case managed(MihomoController, profile: String?)
+        case managed(MihomoController, profile: String?, nodes: [String]?)
         case custom(String)
 
         var key: String {
@@ -54,6 +54,9 @@ final class ProxyTrafficFile: Sendable {
     private(set) var history = ProxyTrafficHistory()
     private(set) var saving = false
     var weekly = false
+    var route = ProxyTrafficHistory.Route.all
+    @ObservationIgnored private var lastScope: String?
+    @ObservationIgnored private var scopeStart: Date?
     private(set) var controller: MihomoController?
     private var source: Source?
     @ObservationIgnored private var reader: Task<Void, Never>?
@@ -69,11 +72,11 @@ final class ProxyTrafficFile: Sendable {
     /// The menu must also use the shared sample while the stream is starting,
     /// reconnecting or falling back to controller-wide counter differences.
     func suppliesMenu(for api: MihomoController) -> Bool {
-        if case .managed(let managed, _) = source { return managed == api }
+        if case .managed(let managed, _, _) = source { return managed == api }
         return controller == api
     }
 
-    func configure(workspace: WorkspacePreferences, managed: MihomoController?, profile: String? = nil) {
+    func configure(workspace: WorkspacePreferences, managed: MihomoController?, profile: String? = nil, nodes: [String]? = nil) {
         let visible = workspace.showNetworkMenu || workspace.choice(.network, on: .sidebar) != false ||
             workspace.choice(.network, on: .overview) != false
         preferences = visible ? workspace.vpn : nil
@@ -92,13 +95,13 @@ final class ProxyTrafficFile: Sendable {
             lastSave = .distantPast
             initialized = true
         }
-        updateController(managed, profile: profile)
+        updateController(managed, profile: profile, nodes: nodes)
     }
 
-    func updateController(_ managed: MihomoController?, profile: String?) {
+    func updateController(_ managed: MihomoController?, profile: String?, nodes: [String]? = nil) {
         let next: Source?
         switch preferences?.source {
-        case .automatic: next = managed.map { .managed($0, profile: profile) }
+        case .automatic: next = managed.map { .managed($0, profile: profile, nodes: nodes) }
         case .mihomo: next = preferences?.customPath.map(Source.custom)
         case .system, nil: next = nil
         }
@@ -113,8 +116,13 @@ final class ProxyTrafficFile: Sendable {
         guard let next else { return }
         // A profile switch can reuse the same Unix socket. Restart just the
         // meter's baseline. An external controller never bills a local profile.
-        if case .managed(_, let scope) = next { history.select(next.key, profile: scope) }
+        if case .managed(_, let scope, _) = next { history.select(next.key, profile: scope) }
         else { history.select(next.key) }
+        if case .managed(_, let scope?, _) = next {
+            if let lastScope, lastScope != scope { scopeStart = Date() }
+            lastScope = scope
+        }
+        let cutoff = scopeStart
         reader = Task.detached(priority: .utility) { [weak self] in
             if case .custom = next {
                 // Do not connect while a custom socket path is being typed.
@@ -123,15 +131,37 @@ final class ProxyTrafficFile: Sendable {
             while !Task.isCancelled {
                 let api: MihomoController?
                 switch next {
-                case .managed(let controller, _):
+                case .managed(let controller, _, _):
                     guard controller.isCurrent else { return }
                     api = controller
                 case .custom(let path): api = MihomoController.local(configured: path)
                 }
                 if let api {
                     await self?.connected(api)
-                    await api.observeTrafficReadings { [weak self] reading in
+                    let receive: @Sendable (MihomoController.TrafficReading) async -> Void = { [weak self] reading in
                         await self?.receive(reading)
+                    }
+                    let streamed: Bool
+                    switch next {
+                    case .managed(_, _, let nodes?):
+                        streamed = await api.observeRoutes(nodes: Set(nodes), since: cutoff, receive)
+                    case .custom:
+                        streamed = await api.observeRoutes(nodes: nil, receive)
+                    default: streamed = false
+                    }
+                    // Compatible controllers may only expose global counters.
+                    // They remain useful in All, never in a subscription total.
+                    if !streamed && !Task.isCancelled {
+                        if case .managed(_, _, .some) = next {
+                            // A managed core can accept /traffic before its catalog is ready.
+                            // Retry route discovery without running two readers at once.
+                            await withTaskGroup(of: Void.self) { group in
+                                group.addTask { await api.observeTrafficReadings(receive) }
+                                group.addTask { try? await Task.sleep(for: .seconds(30)) }
+                                _ = await group.next()
+                                group.cancelAll()
+                            }
+                        } else { await api.observeTrafficReadings(receive) }
                     }
                     await self?.disconnected()
                 }
