@@ -55,7 +55,6 @@ enum DesignTokens {
         min(contentMaxWidth, max(standardDashboardWidth, (windowWidth * 5 / 8).rounded(.down)))
     }
 
-    static let cardRadius: CGFloat = 14
     static let cardPadding: CGFloat = 15
     static let cardTitleSpacing: CGFloat = 8
     static let controlRadius: CGFloat = 8
@@ -64,14 +63,12 @@ enum DesignTokens {
     static let sessionMetadataHeight: CGFloat = 24
     static let headerIconSize: CGFloat = 13.5
     static let railSymbolSize: CGFloat = 14.5
-    static let pageTitleSymbolSize: CGFloat = 20
     static let chevronSize: CGFloat = 10
 }
 
 enum AppTypography {
-    static let pageTitle = Font.system(size: 25, weight: .medium)
-    static let sectionTitle = Font.body.weight(.medium)
-    static let dialogTitle = Font.title2.weight(.medium)
+    static let sectionTitle = Font.body
+    static let dialogTitle = Font.title2
     static func total(_ size: CGFloat) -> Font { .system(size: size, weight: .regular, design: .rounded) }
 }
 
@@ -125,6 +122,21 @@ struct OpticalIcon: View {
     }
 }
 
+/// Resolve at render time so an appearance update never replaces the live view tree.
+struct PagePaint: ShapeStyle {
+    let role: PagePalette
+    let original: Color
+
+    init(_ role: PagePalette, over original: Color) {
+        self.role = role
+        self.original = original
+    }
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        environment.pageIvory ? PagePalette.color(role, dark: environment.colorScheme == .dark) : original
+    }
+}
+
 extension Surface {
     static let windowColor = NSColor(name: nil) {
         $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -132,10 +144,18 @@ extension Surface {
             : .white
     }
     static let canvas = Color(nsColor: windowColor)
-    static func cardColor(for appearance: NSAppearance) -> NSColor {
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.125, green: 0.130, blue: 0.148, alpha: 1)
-            : .white
+    static let page = PagePaint(.canvas, over: canvas)
+    static let sheet = PagePaint(.panel, over: paper)
+    static let rail = PagePaint(.rail, over: canvas)
+
+    static func row(_ selected: Bool, _ hovered: Bool, opacity: Double = 0.04) -> some ShapeStyle {
+        let base = selected ? selection : Color.primary.opacity(opacity)
+        return PagePaint(selected ? .selected : .hover, over: base).opacity(selected || hovered ? 1 : 0)
+    }
+    static func cardColor(for appearance: NSAppearance, ivory: Bool = false) -> NSColor {
+        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        if ivory { return NSColor(PagePalette.color(.panel, dark: dark)) }
+        return dark ? NSColor(srgbRed: 0.125, green: 0.130, blue: 0.148, alpha: 1) : .white
     }
     static let card = Color(nsColor: NSColor(name: nil) { cardColor(for: $0) })
     static let cardBorder = Color.primary.opacity(0.08)
@@ -160,7 +180,7 @@ struct FieldSurface: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        Capsule().fill(Color.primary.opacity(0.05))
+        Capsule().fill(PagePaint(.field, over: Color.primary.opacity(0.05)))
             .overlay {
                 if contrast == .increased {
                     Capsule().strokeBorder(Color.secondary, lineWidth: 1)
@@ -175,13 +195,18 @@ struct SelectionThumb: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.controlSize) private var size
+    @Environment(\.pageIvory) private var ivory
 
     var body: some View {
         // The menu's translucent background can be as light as the normal dark thumb.
         let dark = size == .mini ? Color.white.opacity(0.19) : Color(white: 0.31)
-        Capsule().fill(scheme == .dark ? dark : .white)
+        let thumb = scheme == .dark ? dark : .white
+        let selected: Color = scheme == .dark ? Color(red: 0.375, green: 0.37, blue: 0.35)
+                                             : PagePalette.color(.field, dark: false)
+        Capsule().fill(ivory ? selected : thumb)
             .overlay {
-                Capsule().strokeBorder(contrast == .increased ? Color.secondary : Surface.cardBorder,
+                let edge = ivory ? Color.primary.opacity(0.14) : Surface.cardBorder
+                Capsule().strokeBorder(contrast == .increased ? Color.secondary : edge,
                                        lineWidth: contrast == .increased ? 1 : 0.5)
             }
             .allowsHitTesting(false)
@@ -218,7 +243,7 @@ struct Hairline: View {
 
     var body: some View {
         Rectangle()
-            .fill(Surface.rule.opacity(opacity))
+            .fill(PagePaint(.rule, over: Surface.rule).opacity(opacity))
             .frame(
                 width: axis == .vertical ? pixel : nil,
                 height: axis == .horizontal ? pixel : nil
@@ -226,32 +251,16 @@ struct Hairline: View {
     }
 }
 
-/// Keep color on the data and state indicators. A single inset line
-/// separates the cards even when both the page and the card are white.
-struct CardSurface: View {
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.pixelLength) private var pixel
-    var nested = false
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: nested ? 10 : DesignTokens.cardRadius, style: .continuous)
-        let ink: Color = scheme == .dark ? .white : .black
-        let opacity = contrast == .increased ? 0.35 : (nested ? 0.09 : 0.14)
-        shape.fill(Surface.card)
-            .overlay { shape.strokeBorder(ink.opacity(opacity), lineWidth: pixel) }
-    }
-}
-
+/// Layout only. Related content shares the page canvas in both appearances.
 struct SectionCard<Content: View>: View {
     var padding: CGFloat = DesignTokens.cardPadding
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content() }
-            .padding(padding)
+            .padding(.horizontal, padding)
+            .padding(.vertical, min(padding, 9))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background { CardSurface() }
     }
 }
 
@@ -382,16 +391,9 @@ struct ChartModeButton: View {
 
     var body: some View {
         Button(action: action) {
-            // Reserve both widths so changing weight can't move the other
-            // labels or cause the chart header to wrap at a breakpoint.
-            ZStack(alignment: .leading) {
-                Text(verbatim: title).font(.callout).foregroundStyle(.secondary)
-                    .opacity(selected ? 0 : 1)
-                Text(verbatim: title).font(.callout.weight(.medium))
-                    .opacity(selected ? 1 : 0)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(title)
+            Text(verbatim: title)
+                .font(.callout)
+                .foregroundStyle(selected ? .primary : .secondary)
         }
         .buttonStyle(InlineActionStyle(inset: 6))
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -487,13 +489,15 @@ struct TextActionHighlight: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        let opacity = pressed ? 0.115 : hovered ? 0.065 : 0
+        let opacity = pressed ? 0.115 : 0.065
+        let base = Color.primary.opacity(contrast == .increased ? opacity * 1.6 : opacity)
         RoundedRectangle(cornerRadius: DesignTokens.controlRadius, style: .continuous)
-            .fill(Color.primary.opacity(contrast == .increased ? opacity * 1.6 : opacity))
+            .fill(PagePaint(pressed ? .selected : .hover, over: base))
+            .opacity(pressed || hovered ? 1 : 0)
             .frame(height: 24)
             .padding(.horizontal, labelInset - 6)
             .allowsHitTesting(false)
-            .animation(reduceMotion ? nil : AppMotion.hover, value: opacity)
+            .animation(reduceMotion ? nil : AppMotion.hover, value: pressed || hovered)
     }
 }
 
@@ -625,18 +629,19 @@ struct DetailIconStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var hovered = false
     var presented = false
+    var size: CGFloat = DesignTokens.iconButtonSize
 
     func makeBody(configuration: Configuration) -> some View {
         let active = enabled && (hovered || presented || configuration.isPressed)
         return configuration.label
-            .frame(minWidth: DesignTokens.iconButtonSize, minHeight: DesignTokens.iconButtonSize)
+            .frame(minWidth: size, minHeight: size)
             .contentShape(Rectangle())
             .foregroundStyle(active ? Color.primary : Color.secondary)
             .background(alignment: .trailing) {
                 Circle()
                     .fill(Color.primary.opacity(active ? (configuration.isPressed ? 0.16 : 0.075) : 0))
                     .padding(1)
-                    .frame(width: DesignTokens.iconButtonSize, height: DesignTokens.iconButtonSize)
+                    .frame(width: size, height: size)
                     .allowsHitTesting(false)
             }
             .opacity(enabled ? 1 : 0.45)
@@ -683,54 +688,43 @@ struct ExpandListButton: View {
     }
 }
 
-/// Shared project Bento tile used in both Overview and Usage pages.
+/// Keep the name and the session count aligned. The source marks participate
+/// in layout so a long translation never places them on top of the count.
 struct ProjectBentoTile: View {
     @Environment(\.appLanguage) private var lang
     let project: Project
     let title: String
     let connected: Bool
     let sessionSummary: String
-    var showAgents = true
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
-                    ScoreMotif(ScoreTheme.index(for: project.id), size: 19).accessibilityHidden(true)
+                    Text(verbatim: title)
+                        .font(.body).lineLimit(1).truncationMode(.middle)
                     if connected {
-                        Circle().fill(AppPalette.emerald).frame(width: 7, height: 7)
+                        Circle().fill(AppPalette.emerald).frame(width: 6, height: 6)
                             .accessibilityLabel(lang.text("Connected"))
                     }
-                    Spacer(minLength: 4)
-                    if showAgents {
-                        HStack(spacing: 4) {
-                            ForEach(Agent.allCases.filter { project.agents.contains($0) }, id: \.self) { agent in
-                                AgentIcon(agent: agent, size: .inline)
-                            }
-                        }
-                    } else {
-                        Image(systemName: "chevron.forward")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                    }
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: title)
-                        .font(.callout).foregroundStyle(.primary).lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 8) {
                     Text(sessionSummary)
-                        .font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                        .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.85)
+                    HStack(spacing: 3) {
+                        ForEach(Agent.allCases.filter { project.agents.contains($0) }, id: \.self) { agent in
+                            AgentIcon(agent: agent, size: .inline)
+                        }
+                    }.fixedSize()
                 }
             }
-            .padding(.horizontal, 11)
-            // Bound the surface itself to the collapsed grid row. The top
-            // pictogram can be taller than a single client mark.
-            .frame(maxWidth: .infinity, minHeight: OverviewDisclosure.previewHeight,
-                   maxHeight: OverviewDisclosure.previewHeight, alignment: .leading)
-            .background { CardSurface(nested: true) }
-            .contentShape(Rectangle())
+            .padding(.horizontal, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: OverviewDisclosure.previewHeight)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DetailRowStyle())
         .help(displayPath(project.path))
     }
 }
@@ -755,7 +749,7 @@ struct UsageTrack: View {
 
     var body: some View {
         Fill(animatableData: fraction).fill(tint)
-            .background { Capsule().fill(Color.primary.opacity(trackOpacity)) }
+            .background { Capsule().fill(PagePaint(.track, over: Color.primary.opacity(trackOpacity))) }
             .frame(height: 5)
             .accessibilityHidden(true)
     }
@@ -785,7 +779,7 @@ struct QuotaRing: View {
             Text(verbatim: percent.map(lang.quotaPercent) ?? "–")
                 .contentTransition(reduceMotion || percent == nil ? .identity : .numericText(value: percent ?? 0))
                 .animation(reduceMotion ? nil : AppMotion.gauge, value: percent)
-                .font(.system(size: diameter * 0.25, weight: .medium, design: .rounded)).monospacedDigit()
+                .font(.system(size: diameter * 0.25, design: .rounded)).monospacedDigit()
                 .foregroundStyle(percent == nil || muted ? Color.secondary : .primary)
                 .lineLimit(1).minimumScaleFactor(0.75)
         }
@@ -905,7 +899,7 @@ struct SevenDayBarChart: View {
                             width: CGFloat, spacing: CGFloat) -> [String]? {
         guard !intervals.isEmpty else { return nil }
         let cell = (width - spacing * CGFloat(intervals.count - 1)) / CGFloat(intervals.count)
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
         let labels = intervals.map { $0.usage.overviewCount(in: lang) }
         return cell >= 28 && labels.allSatisfy {
             ceil(($0 as NSString).size(withAttributes: [.font: font]).width * minimumLabelScale) <= cell - 1
@@ -927,7 +921,7 @@ struct SevenDayBarChart: View {
                             Text(verbatim: dayLabel(interval)).foregroundStyle(.secondary)
                             Text(verbatim: "·").foregroundStyle(.tertiary)
                             Text(verbatim: usage.unavailable ? lang.text("Unavailable") : usage.compact(in: lang))
-                                .fontWeight(.medium).foregroundStyle(.primary).monospacedDigit()
+                                .foregroundStyle(.primary).monospacedDigit()
                             if usage.count > 0, !total.lowerBound {
                                 Text(verbatim: "(\(lang.usageShare(usage.count, total: total.count)))")
                                     .foregroundStyle(.secondary).monospacedDigit()
@@ -984,7 +978,7 @@ struct SevenDayBarChart: View {
 
         return VStack(spacing: 4) {
             if let value {
-                Text(verbatim: value).font(.system(size: 10, weight: .medium)).monospacedDigit()
+                Text(verbatim: value).font(.system(size: 10)).monospacedDigit()
                     .foregroundStyle(isActive || isToday ? .primary : .secondary)
                     .lineLimit(1).minimumScaleFactor(Self.minimumLabelScale).frame(height: 12)
             }
@@ -993,7 +987,7 @@ struct SevenDayBarChart: View {
                 .frame(maxWidth: showDayLabels ? 48 : nil)
             if showDayLabels {
                 Text(interval.day.formatted(.dateTime.weekday(.narrow).locale(lang.locale)))
-                    .font(.subheadline.weight(isActive || isToday ? .medium : .regular))
+                    .font(.subheadline)
                     .foregroundStyle(labelColor)
                     .lineLimit(1)
             }

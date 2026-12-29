@@ -1,6 +1,49 @@
 import ConcertinoCore
 import SwiftUI
 
+/// Hiding this section never closes a folder or changes the conversation.
+struct ProjectSectionHeader: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Binding var folded: Bool
+    @ViewState private var hovering = false
+    private enum Focus { case section, filter }
+    @FocusState private var focused: Focus?
+
+    var body: some View {
+        let title = lang.text("Projects")
+        let reveal = hovering || focused != nil || voiceOver
+        HStack(spacing: 0) {
+            Button { folded.toggle() } label: {
+                HStack(spacing: 5) {
+                    Text(verbatim: title).font(.system(size: 11)).lineLimit(1)
+                    Image(systemName: folded ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 8, weight: .medium))
+                        .opacity(folded || reveal ? 1 : 0)
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(.secondary)
+                .padding(.leading, 10)
+                .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focused($focused, equals: .section)
+            .accessibilityValue(lang.text(folded ? "Collapsed" : "Expanded"))
+            .help(lang.text(folded ? "Expand %@" : "Collapse %@", title))
+            TreeFilterMenu(scope: .folders($store.expandedFolders))
+                .focused($focused, equals: .filter)
+                .fixedSize()
+                .opacity(reveal ? 1 : 0)
+                .allowsHitTesting(reveal)
+        }
+        .padding(.trailing, 2)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+    }
+}
+
 struct TreeFilterMenu: View {
     enum Scope {
         case folders(Binding<Set<String>>)
@@ -146,17 +189,42 @@ struct TreeRowID: Hashable {
     var session: String
 }
 
+/// Each rail action keeps the full 28-point slot, including the area outside the circle.
+struct RailActionStyle: ButtonStyle {
+    let diameter: CGFloat
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let active = enabled && (hovered || configuration.isPressed)
+        return configuration.label
+            .foregroundStyle(Color.primary)
+            .frame(width: 28, height: diameter)
+            .contentShape(Rectangle())
+            .background {
+                Circle()
+                    .fill(Color.primary.opacity(active ? (configuration.isPressed ? 0.16 : 0.095) : 0))
+                    .frame(width: diameter, height: diameter)
+                    .animation(reduceMotion ? nil : AppMotion.hover, value: active)
+                    .allowsHitTesting(false)
+            }
+            .opacity(enabled ? 1 : 0.5)
+            .onHover { hovered = $0 }
+    }
+}
+
 private struct TreeFolderRow: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     let path: String
     let expanded: Bool
     let selected: Bool
     let popoverFolders: Binding<Set<String>>?
     let didSelect: () -> Void
     @ViewState private var hovering = false
-    @ViewState private var composing = false
-    private enum Action { case compose, ensemble, more }
+    private enum Action { case disclosure, ensemble, more }
     @FocusState private var focusedAction: Action?
 
     private var title: String { store.treeLabel(path) }
@@ -166,11 +234,8 @@ private struct TreeFolderRow: View {
         didSelect()
     }
 
-    @ViewBuilder private func options(canCompose: Bool) -> some View {
+    @ViewBuilder private var options: some View {
         if !path.isEmpty {
-            if canCompose {
-                Button(lang.text("New conversation…")) { composing = true }
-            }
             Button(lang.text("Open Ensemble"), action: openEnsemble)
             Button(lang.text("Manage project…")) { didSelect(); store.libraryEditor = .project(path) }
         }
@@ -182,62 +247,45 @@ private struct TreeFolderRow: View {
     }
 
     var body: some View {
-        let showActions = hovering || focusedAction != nil || composing
-        let composeShortcut = ProjectConversation.supported(in: path, store: store)
-        let ensembleShortcut = !path.isEmpty
-        Button {
-            if let popoverFolders {
-                popoverFolders.wrappedValue.formSymmetricDifference([path])
-            } else {
-                store.toggleFolder(path)
-            }
-        } label: {
-            RailEntryLabel(title: title, truncation: .middle) {
-                RailGlyph(icon: .symbol(path.isEmpty ? "bubble.left.and.bubble.right" : "folder"), open: expanded)
-                    .foregroundStyle(hovering ? .primary : .secondary)
-            }
-            .frame(height: ProjectTreeLayout.folder)
-            // Reserve action slots so hovering never reflows the title.
-            .padding(.trailing, composeShortcut ? 88 : ensembleShortcut ? 60 : 32)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityValue(lang.text(expanded ? "Expanded" : "Collapsed"))
-        .help(([lang.text(expanded ? "Collapse %@" : "Expand %@", title)] +
-              (store.tree.sources[path] ?? []).map(displayPath)).joined(separator: "\n"))
-        .overlay(alignment: .trailing) {
-            HStack(spacing: 0) {
-                if composeShortcut {
-                    Button { composing = true } label: {
-                        Image(systemName: "square.and.pencil").font(.system(size: 13, weight: .medium))
-                    }
-                    .buttonStyle(InlineActionStyle(inset: 4, minimumHeight: 26, presented: composing))
-                    .focused($focusedAction, equals: .compose)
-                    .accessibilityLabel(lang.text("New conversation…"))
-                    .help(lang.text("New conversation…"))
-                    .popover(isPresented: $composing, arrowEdge: .trailing) {
-                        ProjectConversationPanel(group: path, outbox: store.conversationOutbox) {
-                            composing = false
-                            didSelect()
-                        }
-                        .id(store.sourceGeneration)
-                    }
+        let showActions = hovering || focusedAction != nil || voiceOver
+        // Sibling buttons reserve the same slots even when hidden. A shortcut
+        // never shares its click target with the folder disclosure.
+        HStack(spacing: 0) {
+            Button {
+                if let popoverFolders {
+                    popoverFolders.wrappedValue.formSymmetricDifference([path])
+                } else {
+                    store.toggleFolder(path)
                 }
-                if ensembleShortcut {
+            } label: {
+                RailEntryLabel(title: title, truncation: .middle) {
+                    RailGlyph(icon: .symbol(path.isEmpty ? "bubble.left.and.bubble.right" : "folder"), open: expanded)
+                        .foregroundStyle(hovering ? .primary : .secondary)
+                }
+                .frame(height: ProjectTreeLayout.folder)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focused($focusedAction, equals: .disclosure)
+            .accessibilityLabel(title)
+            .accessibilityValue(lang.text(expanded ? "Expanded" : "Collapsed"))
+            .help(([lang.text(expanded ? "Collapse %@" : "Expand %@", title)] +
+                  (store.tree.sources[path] ?? []).map(displayPath)).joined(separator: "\n"))
+            HStack(spacing: 0) {
+                if !path.isEmpty {
                     Button(action: openEnsemble) {
                         Image(nsImage: ScoreMark.ensembleImage).renderingMode(.template).resizable()
                             .frame(width: 20, height: 20)
                             .foregroundStyle(Color.primary)
                     }
-                    .buttonStyle(InlineActionStyle(inset: 4, minimumHeight: 26))
+                    .buttonStyle(RailActionStyle(diameter: 26))
                     .focused($focusedAction, equals: .ensemble)
                     .accessibilityLabel(lang.text("Open Ensemble"))
                     .help(lang.text("Open Ensemble"))
                 }
-                HeaderIconMenu(style: InlineActionStyle(inset: 4, minimumHeight: 26)) {
-                    options(canCompose: composeShortcut)
+                HeaderIconMenu(style: RailActionStyle(diameter: 26)) {
+                    options
                 } label: {
                     Image(systemName: "ellipsis").font(.system(size: 12, weight: .medium)).frame(width: 16)
                 }
@@ -249,9 +297,10 @@ private struct TreeFolderRow: View {
             .opacity(showActions ? 1 : 0)
             .allowsHitTesting(showActions)
         }
-        .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Surface.selection : Color.primary.opacity(hovering ? 0.045 : 0)))
+        .contentShape(Rectangle())
+        .background(RoundedRectangle(cornerRadius: 8).fill(Surface.row(selected, hovering, opacity: 0.045)))
         .onHover { hovering = $0 }
-        .contextMenu { options(canCompose: composeShortcut) }
+        .contextMenu { options }
     }
 }
 
@@ -301,7 +350,7 @@ struct TreeSessionRow: View {
                 HStack(spacing: 8) {
                     AgentIcon(agent: session.agent, size: session.agent == .antigravity ? .standard : .inline)
                         .frame(width: 16).accessibilityHidden(true)
-                    Text(verbatim: title).font(.system(size: 12.5, weight: selected ? .medium : .regular)).lineLimit(1)
+                    Text(verbatim: title).font(.system(size: 12.5)).lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.leading, route == nil || (inPopover && route == .chats) ? 10 : 30)
@@ -317,7 +366,7 @@ struct TreeSessionRow: View {
                         .accessibilityLabel(lang.text("Linked sessions"))
                 }
                 if hovering {
-                    HeaderIconMenu(style: InlineActionStyle(inset: 4, minimumHeight: 24)) {
+                    HeaderIconMenu(style: RailActionStyle(diameter: 24)) {
                         options
                     } label: {
                         Image(systemName: "ellipsis").font(.system(size: 12, weight: .medium)).frame(width: 16)
@@ -327,7 +376,7 @@ struct TreeSessionRow: View {
             }.frame(width: 28).padding(.trailing, 4)
         }
         .modifier(SessionGroupDrag(session: session))
-        .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Surface.selection : Color.primary.opacity(hovering ? 0.045 : 0)))
+        .background(RoundedRectangle(cornerRadius: 8).fill(Surface.row(selected, hovering, opacity: 0.045)))
         .onHover { hovering = $0 }
         .contextMenu { options }
     }

@@ -184,7 +184,7 @@ struct EnsembleDiagram: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     EnsembleGlyph(role: step.role)
-                    Text(lang.text(step.role.rawValue)).fontWeight(.medium).lineLimit(1).layoutPriority(1)
+                    Text(lang.text(step.role.rawValue)).lineLimit(1).layoutPriority(1)
                     Spacer(minLength: 2)
                     AgentIcon(agent: agent, size: .inline)
                     if width >= 244 { Text(verbatim: agent.name).font(.callout).foregroundStyle(.secondary).lineLimit(1) }

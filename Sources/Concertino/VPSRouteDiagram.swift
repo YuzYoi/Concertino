@@ -204,7 +204,7 @@ struct VPSRouteDiagram: View {
                     if testing {
                         Group {
                             RouteControl(title: "HTTPS", detail: lang.text("Transfers pass through the VPS to %@.", VPSTestTarget.host)) {
-                                Text(verbatim: "HTTPS").font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
+                                Text(verbatim: "HTTPS").font(.system(size: 9)).foregroundStyle(.secondary)
                                     .frame(minWidth: 32, minHeight: 18)
                             }
                             .position(x: (graph.vps.x + graph.target.x) / 2, y: graph.vps.y - 10)

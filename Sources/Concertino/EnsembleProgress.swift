@@ -183,7 +183,7 @@ private struct EnsembleRecordBody: View {
 
     private func detail(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(lang.text(title)).fontWeight(.medium)
+            Text(lang.text(title))
             Text(verbatim: value).textSelection(.enabled)
         }
     }
@@ -214,7 +214,7 @@ struct EnsembleTaskDetail: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 EnsembleGlyph(role: step.role)
-                Text(lang.text(step.role.rawValue)).fontWeight(.medium)
+                Text(lang.text(step.role.rawValue))
                 if record.flow.stage != .confirming {
                     Text(lang.text(step.state.title)).font(.callout).foregroundStyle(.secondary)
                 }
@@ -229,7 +229,7 @@ struct EnsembleTaskDetail: View {
             }
             if let text = record.steps[step.role] { Text(verbatim: text).textSelection(.enabled) }
             if let output = record.results[step.role] {
-                Text(lang.text("Result")).fontWeight(.medium)
+                Text(lang.text("Result"))
                 EnsembleOutput(text: output)
             }
         }

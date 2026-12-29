@@ -148,7 +148,7 @@ private struct AttachmentPreview: View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
                 Text(verbatim: file.name ?? lang.text("Image %@", lang.number(index + 1)))
-                    .font(.headline).lineLimit(1).truncationMode(.middle)
+                    .font(.headline.weight(.regular)).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 if pictures.count > 1 {
                     Button { if index > 0 { index -= 1 } } label: { Image(systemName: "chevron.left") }

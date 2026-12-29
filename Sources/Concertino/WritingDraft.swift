@@ -407,7 +407,7 @@ struct WritingDraft: View {
                         Text(lang.text("Insert full draft")).hidden()
                         Text(title)
                     }
-                    .font(.body.weight(.medium))
+                    .font(.body)
                 }
                 .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 13))
                 .accessibilityLabel(title)

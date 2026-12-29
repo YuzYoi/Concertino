@@ -133,11 +133,7 @@ struct StudioConversations: View {
                 let title = session.displayTitle(in: lang)
                 Button { store.openInLibrary(session.id, rememberRoute: true) } label: {
                     HStack(spacing: 10) {
-                        if compact {
-                            AgentIcon(agent: session.agent, size: .inline)
-                        } else {
-                            SessionFace(session: session, size: 28)
-                        }
+                        AgentIcon(agent: session.agent, size: .inline)
                         Text(verbatim: title).lineLimit(1)
                         Spacer(minLength: 2)
                         if !compact {
@@ -182,18 +178,15 @@ private struct StudioSessionList: View {
                         ForEach(matches) { session in
                             let title = session.displayTitle(in: lang)
                             Button { open(session.id) } label: {
-                                HStack(spacing: 10) {
-                                    SessionFace(session: session, size: 32)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(verbatim: title).lineLimit(1)
-                                        HStack(spacing: 5) {
-                                            AgentIcon(agent: session.agent, size: .inline)
-                                            Text(verbatim: session.clientName)
-                                            Spacer(minLength: 2)
-                                            Text(verbatim: lang.timestamp(session.updated)).monospacedDigit()
-                                        }
-                                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(verbatim: title).lineLimit(1)
+                                    HStack(spacing: 5) {
+                                        AgentIcon(agent: session.agent, size: .inline)
+                                        Text(verbatim: session.clientName)
+                                        Spacer(minLength: 2)
+                                        Text(verbatim: lang.timestamp(session.updated)).monospacedDigit()
                                     }
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 .padding(.horizontal, 9).frame(height: 48)
                             }

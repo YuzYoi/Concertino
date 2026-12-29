@@ -34,7 +34,7 @@ struct GroupStream: View {
         let messages = timeline
         let proposed = messages.last.flatMap { $0.proposal == nil ? nil : $0 }
         let key = proposed.map {
-            PlanKey(proposal: $0.id, revision: room.revision, library: store.libraryRevision, language: lang)
+            PlanKey(proposal: $0.id, revision: room.workRevision, library: store.libraryRevision, language: lang)
         }
         if messages.isEmpty {
             rest.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -93,7 +93,7 @@ struct GroupStream: View {
                         Button { proxy.scrollTo("group-end", anchor: .bottom) } label: {
                             Label(lang.text("New messages"), systemImage: "arrow.down")
                         }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
-                            .background(Surface.canvas, in: Capsule())
+                            .background(Surface.page, in: Capsule())
                             .padding(.bottom, 10)
                     }
                 }
@@ -160,10 +160,13 @@ struct GroupStream: View {
         let hasRoster = !room.profile.members.isEmpty
         return ViewThatFits(in: .vertical) {
             VStack(spacing: 16) {
-                let motif = room.profile.motif
-                GroupOverture(icons: hasRoster ? room.profile.members.prefix(3).map(\.motif) : [motif + 3, motif, motif + 7])
+                if hasRoster {
+                    GroupOverture(icons: room.profile.members.prefix(3).map(\.motif), role: .member)
+                } else {
+                    GroupOverture(profile: room.profile)
+                }
                 Text(lang.text(hasRoster ? "What shall we work on?" : "Who’s joining you?"))
-                    .font(.system(size: 21, weight: .semibold))
+                    .font(.system(size: 21))
                 if !hasRoster { addMember }
             }.padding(.vertical, 18)
             if !hasRoster { addMember }
@@ -216,10 +219,10 @@ private struct GroupLine: View {
 
     private func response(_ member: GroupMember) -> some View {
         HStack(alignment: .top, spacing: 9) {
-            PlayerFace(member.motif, size: 36).help(member.agent.name)
+            PlayerFace(profile.member(member.id)?.motif ?? member.motif, size: 36).help(member.agent.name)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
-                    Text(verbatim: member.alias).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Text(verbatim: member.alias).font(.system(size: 13)).lineLimit(1)
                         .accessibilityLabel(Text(verbatim: member.alias + " · " + member.agent.name))
                     AgentIcon(agent: member.agent, size: .inline)
                         .opacity(0.62)
@@ -234,11 +237,11 @@ private struct GroupLine: View {
                                         DeliveryDetails(target: target, shelf: store.groups) {
                                             HStack(spacing: 5) {
                                                 AgentIcon(agent: target.member.agent, size: .inline)
-                                                Text(verbatim: part.alias).fontWeight(.medium)
+                                                Text(verbatim: part.alias)
                                             }.lineLimit(1).truncationMode(.middle)
                                         }.padding(.horizontal, -6)
                                     } else {
-                                        Text(verbatim: "@" + part.alias).fontWeight(.medium).lineLimit(1)
+                                        Text(verbatim: "@" + part.alias).lineLimit(1)
                                     }
                                     Text(verbatim: part.task).lineSpacing(3)
                                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
@@ -247,7 +250,7 @@ private struct GroupLine: View {
                         }
                         if let plan {
                             Button(lang.text("Start work")) { start(plan) }
-                                .font(.system(size: 13, weight: .medium))
+                                .font(.system(size: 13))
                                 .buttonStyle(InlineActionStyle(appearance: .primary, inset: 14, minimumHeight: 30))
                                 .disabled(starting || store.groups.running.contains(plan.groupID))
                         }
@@ -283,7 +286,7 @@ private struct GroupLine: View {
                 }
                 if message.isNote {
                     Label(lang.text("Local note"), systemImage: "note.text")
-                        .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
+                        .font(.system(size: 11.5)).foregroundStyle(.secondary)
                 }
                 Text(verbatim: message.text).font(layout.readerTypography.body)
                     .lineSpacing(3).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)

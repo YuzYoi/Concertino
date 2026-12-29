@@ -18,13 +18,20 @@ struct SessionToolbar: View {
     private var canLink: Bool { store.canCollaborate && session.canPairForReading }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SessionMetadata(session: session)
-            Text(session.displayTitle(in: lang))
-                .font(.system(size: 21, weight: .medium)).lineLimit(2)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: session.displayTitle(in: lang))
+                .font(.system(size: 21)).lineLimit(2)
                 .textSelection(.enabled).help(session.displayTitle(in: lang))
+            SessionMetadata(session: session)
             HStack(spacing: 4) {
-                folder
+                if !children.isEmpty || (parent?.agent == session.agent && parent?.id != session.id) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 16) { folder.fixedSize(); relationships }
+                        VStack(alignment: .leading, spacing: 5) { folder; relationships }
+                    }.font(.callout)
+                } else {
+                    folder
+                }
                 Spacer(minLength: 0)
                 HeaderIconButton { store.libraryEditor = .move(session.id) } label: {
                     Image(systemName: "arrow.forward.folder")
@@ -42,9 +49,6 @@ struct SessionToolbar: View {
                 }
                 .help(lang.text("Copy session link")).accessibilityLabel(lang.text("Copy session link"))
                 if canLink || !pairs.isEmpty { linkButton }
-            }
-            if !children.isEmpty || (parent?.agent == session.agent && parent?.id != session.id) {
-                relationships.font(.callout)
             }
         }
     }
@@ -125,7 +129,7 @@ struct SessionToolbar: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
                                     Text(child.agent == .antigravity ? child.displayTitle(in: lang) : child.childRole(in: lang))
-                                        .font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                                        .font(.callout).lineLimit(1).truncationMode(.middle)
                                     Spacer()
                                     Text(lang.timestamp(child.updated)).foregroundStyle(.secondary).font(.caption)
                                 }

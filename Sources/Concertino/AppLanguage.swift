@@ -181,6 +181,8 @@ struct AppEnvironment: ViewModifier {
     func body(content: Content) -> some View {
         content.environmentObject(store).environmentObject(store.appActivity)
             .environment(\.colorAgentIcons, store.colorAgentIcons)
+            .environment(\.colorGroupAvatars, store.colorGroupAvatars)
+            .environment(\.pageIvory, store.pageIvory)
             .environment(\.appLanguage, store.language).environment(\.locale, store.language.locale)
     }
 }

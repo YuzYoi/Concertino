@@ -11,7 +11,7 @@
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
-    <key>ConcertinoPrerelease</key><string>alpha.1</string>
+    <key>ConcertinoPrerelease</key><string>alpha.2</string>
     <key>ConcertinoReleaseDate</key><date>2026-12-29T00:00:00Z</date>
     <key>LSRequiresIPhoneOS</key><true/>
     <key>NSCameraUsageDescription</key>

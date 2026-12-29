@@ -111,7 +111,7 @@ struct GitHistorySheet: View {
                         HStack(spacing: 6) {
                             GitLanes(row: row, columns: page.columns, selected: item.id == current)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(verbatim: item.title).font(.body.weight(row.id == current ? .medium : .regular))
+                                Text(verbatim: item.title).font(.body)
                                     .lineLimit(1)
                                 HStack(spacing: 7) {
                                     if !item.refs.isEmpty {
@@ -236,7 +236,7 @@ private struct GitCommitView: View {
                 Spacer()
                 Text(verbatim: lang.timestamp(commit.date)).font(.caption).foregroundStyle(.secondary)
             }
-            Text(verbatim: commit.title).font(.system(size: 15, weight: .semibold)).lineLimit(3).help(commit.title).textSelection(.enabled)
+            Text(verbatim: commit.title).font(.system(size: 15)).lineLimit(3).help(commit.title).textSelection(.enabled)
             if !commit.author.isEmpty {
                 Text(verbatim: commit.author).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -392,7 +392,7 @@ private struct GitPatchLine: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(verbatim: style.marker).fontWeight(.semibold).frame(width: 11)
+            Text(verbatim: style.marker).frame(width: 11)
             Text(verbatim: line.text.isEmpty ? " " : line.text).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)

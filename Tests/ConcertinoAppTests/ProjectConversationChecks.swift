@@ -57,7 +57,8 @@ import Foundation
         let elsewhere = session(.codex, in: home.appendingPathComponent("other"))
         try expect(choices([cli, terminal, orphan, nested, child, archived, elsewhere], agents, .connected(projectID)).isEmpty,
                    "Only eligible native roots may supply a project identity")
-        let draft = options[0], turn = try draft.turn("  New message  ")
+        let raw = "  New message  "
+        let draft = options[0], turn = try draft.turn(raw)
         let agy = try options[1].turn("New message")
         for request in [turn, agy] {
             let preview = try request.preview
@@ -87,9 +88,8 @@ import Foundation
             store.library = library
         }
         index([source, other])
-        try expect(!ProjectConversation.supported(in: "", store: store) && ProjectConversation.supported(in: home.path, store: store) &&
-                   ProjectConversation.choices(in: "", store: store).isEmpty &&
-                   ProjectConversation.choices(in: home.path, store: store).map(\.agent) == [.codex],
+        try expect(!ProjectConversation(path: "", reference: source).current(in: store) &&
+                   draft.current(in: store) && choices([source], agents).map(\.agent) == [.codex],
                    "Standalone is excluded and one native desktop is sufficient")
         let counter = Counter()
         let outbox = ConversationOutbox(observeProject: { request in
@@ -100,45 +100,42 @@ import Foundation
         })
         outbox.edit("Old draft", for: source.id)
         outbox.select(ReplySelection(mode: .plan, speed: .fast), for: source.id)
-        let editor = ProjectConversationDraft(draft, store: store)
-        let peer = ProjectConversationDraft(options[1], store: store)
-        let raw = "  New message  "
-        editor.edit(raw, store: store, outbox: outbox)
-        try expect(outbox.draft(peer.key).isEmpty, "Switching clients never carries a first message across")
-        peer.edit("別の相談", store: store, outbox: outbox)
-        let reopened = ProjectConversationDraft(ProjectConversation(path: home.path, reference: other), store: store)
-        let folder = ProjectConversationDraft(ProjectConversation(path: elsewhere.roots[0], reference: elsewhere), store: store)
-        let replacement = ProjectConversation(path: home.path, reference: session(.codex, in: home, project: "different"))
-        try expect(outbox.draft(reopened.key) == raw && outbox.draft(peer.key) == "別の相談" &&
-                   outbox.draft(folder.key).isEmpty && outbox.draft(replacement.draftKey(in: store)).isEmpty,
-                   "Reopening keeps the draft across references, never across projects or native folders")
-        try expect(!editor.submit(raw, in: "", store: store, outbox: outbox) &&
-                   !editor.submit("Stale", in: home.path, store: store, outbox: outbox) &&
-                   outbox.draft(editor.key) == raw && outbox.deliveries.isEmpty,
-                   "A stale field or changed sidebar group cannot submit or clear a draft")
+        let key = draft.draftKey(in: store), peer = options[1].draftKey(in: store)
+        outbox.edit(raw, for: key)
+        try expect(outbox.draft(peer).isEmpty, "Switching clients never carries a first message across")
+        outbox.edit("別の相談", for: peer)
+        let reopened = ProjectConversation(path: home.path, reference: other)
+        let folder = ProjectConversation(path: elsewhere.roots[0], reference: elsewhere)
+        var changed = source
+        changed.codexProjectID = "different"
+        let replacement = ProjectConversation(path: home.path, reference: changed)
+        try expect(outbox.draft(reopened.draftKey(in: store)) == raw && outbox.draft(peer) == "別の相談" &&
+                   outbox.draft(folder.draftKey(in: store)).isEmpty && outbox.draft(replacement.draftKey(in: store)).isEmpty,
+                   "A draft follows the native project across references, never across projects or folders")
+        let wrongProject = try replacement.turn(raw)
+        try expect(!outbox.send(wrongProject, store: store) && outbox.draft(key) == raw && outbox.deliveries.isEmpty,
+                   "A stale project ID cannot submit or clear a draft at the same path")
+        outbox.edit("", for: key)
         let duplicate = try draft.turn(turn.prompt)
-        try expect(editor.submit(raw, in: home.path, store: store, outbox: outbox) && !outbox.send(duplicate, store: store) &&
-                   outbox.busy(draft.key) && !outbox.busy(source.id) && outbox.draft(editor.key).isEmpty &&
-                   outbox.deliveries[draft.key]?.turn.prompt == turn.prompt && outbox.draft(peer.key) == "別の相談",
-                   "One accepted send clears only its own untrimmed draft")
-        func initial() -> Agent? {
-            ProjectConversationDraft.initial(in: home.path, choices: options, store: store, outbox: outbox)?.agent
-        }
-        try expect(initial() == .antigravity, "A waiting receipt does not hide an editable draft on reopening")
+        try expect(outbox.send(turn, store: store) && !outbox.send(duplicate, store: store) &&
+                   outbox.busy(key) && !outbox.busy(source.id) && outbox.draft(key).isEmpty &&
+                   outbox.deliveries[key]?.turn.prompt == turn.prompt && outbox.draft(peer) == "別の相談",
+                   "A first message reserves only its own project and leaves the other client's draft intact")
         store.select(.insights)
-        for _ in 0..<250 where outbox.busy(draft.key) || store.loading { try await Task.sleep(for: .milliseconds(10)) }
-        guard let sent = outbox.deliveries[draft.key] else { throw AppCheckFailure("Lost project delivery") }
+        for _ in 0..<250 where outbox.busy(key) || store.loading { try await Task.sleep(for: .milliseconds(10)) }
+        guard let sent = outbox.deliveries[key] else { throw AppCheckFailure("Lost project delivery") }
         try expect(counter.value == 1 && sent.phase == .received && sent.targetID == target.id &&
                    outbox.deliveries[source.id] == nil && outbox.draft(source.id) == "Old draft" &&
                    outbox.selection(source.id) == ReplySelection(mode: .plan, speed: .fast),
                    "Only one submission, with passive completion and no reference UI changes")
         index([source, other])
-        try expect(initial() == .antigravity, "The other client's draft remains accessible after completion")
-        peer.edit("", store: store, outbox: outbox)
-        try expect(initial() == .codex, "Reopen the receipt when there is no unfinished draft")
-        editor.edit("Next message", store: store, outbox: outbox)
-        try expect(!editor.submit("Next message", in: home.path, store: store, outbox: outbox) &&
-                   outbox.draft(editor.key) == "Next message" && counter.value == 1,
+        try expect(outbox.draft(peer) == "別の相談", "The other client's draft remains accessible after completion")
+        outbox.edit("", for: peer)
+        try expect(outbox.deliveries[reopened.draftKey(in: store)]?.turn.id == turn.id,
+                   "The same native project retains its receipt across reference changes")
+        outbox.edit("Next message", for: key)
+        let next = try reopened.turn("Next message")
+        try expect(!outbox.send(next, store: store) && outbox.draft(key) == "Next message" && counter.value == 1,
                    "A receipt blocking the next send leaves the new text untouched")
         try expect(sent.projectSession(in: store) == nil, "Wait for the exact target to appear")
         var invalid = target
@@ -152,19 +149,19 @@ import Foundation
         try expect(store.activeReaderID == target.id, "The confirmed conversation opens inside Concertino")
         let stale = ConversationOutbox { request in receipt(request, target: other) }
         // Canonically equivalent strings can have different source bytes.
-        editor.edit("é", store: store, outbox: stale)
+        let composed = try draft.turn("é")
+        stale.edit("é", for: key)
         let change = stale.$deliveries.dropFirst().prefix(1).sink { _ in
-            editor.edit("e\u{301}", store: store, outbox: stale)
+            stale.edit("e\u{301}", for: key)
         }
-        try expect(editor.submit("é", in: home.path, store: store, outbox: stale) &&
-                   stale.draft(editor.key).utf8.elementsEqual("e\u{301}".utf8),
+        try expect(stale.send(composed, store: store) && stale.draft(key).utf8.elementsEqual("e\u{301}".utf8),
                    "Publishing the first receipt must not erase a concurrent edit")
         change.cancel()
-        for _ in 0..<100 where stale.busy(draft.key) || store.loading { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<100 where stale.busy(key) || store.loading { try await Task.sleep(for: .milliseconds(10)) }
         index([source, other])
-        try expect(stale.deliveries[draft.key]?.targetID == nil && stale.deliveries[draft.key]?.phase.retryable == true &&
+        try expect(stale.deliveries[key]?.targetID == nil && stale.deliveries[key]?.phase.retryable == true &&
                    !stale.send(duplicate, store: store), "A pre-existing conversation cannot be the new target or trigger a resend")
-        stale.dismiss(draft.key)
+        stale.dismiss(key)
         var moved = source
         moved.sourceFile = home.appendingPathComponent("moved")
         index([moved])
@@ -173,31 +170,40 @@ import Foundation
         legacy.codexProjectID = nil
         index([legacy])
         let untagged = ProjectConversation(path: home.path, reference: legacy)
-        let known = ProjectConversationDraft(untagged, store: store)
-        try expect(known.key == editor.key, "A unique registry ID binds a legacy reference to its native project")
+        let known = untagged.draftKey(in: store)
+        try expect(known == key && untagged.current(in: store),
+                   "A unique registry ID binds a legacy reference to its native project")
         let legacyOutbox = ConversationOutbox { request in receipt(request, target: target) }
-        known.edit("One", store: store, outbox: legacyOutbox)
-        try expect(known.submit("One", in: home.path, store: store, outbox: legacyOutbox) &&
-                   legacyOutbox.deliveries[editor.key]?.turn.source.id == legacy.id &&
-                   legacyOutbox.draft(known.key).isEmpty,
+        let legacyTurn = try untagged.turn("One")
+        try expect(legacyOutbox.send(legacyTurn, store: store) && legacyOutbox.deliveries[key]?.turn.source.id == legacy.id &&
+                   legacyOutbox.draft(known).isEmpty,
                    "The receipt uses the same registered destination even if the reference has no project ID")
+        legacyOutbox.edit("Unsent", for: known)
         store.library.codexProjectIDs = [home.path: ["different"]]
         let reassigned = untagged.draftKey(in: store)
-        try expect(!known.current(in: home.path, store: store) && outbox.draft(reassigned).isEmpty &&
-                   legacyOutbox.deliveries[reassigned] == nil,
+        try expect(known != reassigned && legacyOutbox.draft(reassigned).isEmpty && legacyOutbox.deliveries[reassigned] == nil &&
+                   legacyOutbox.draft(known) == "Unsent" && legacyOutbox.deliveries[known]?.turn.id == legacyTurn.id,
                    "Reassigning the registry entry cannot inherit the previous project's text or receipt")
+        store.library.codexProjectIDs = [home.path: ["fixture", "different"]]
+        var otherLegacy = other
+        otherLegacy.codexProjectID = nil
+        let unbound = untagged.draftKey(in: store)
+        try expect(!untagged.current(in: store) && legacyOutbox.draft(unbound).isEmpty &&
+                   unbound != ProjectConversation(path: home.path, reference: otherLegacy).draftKey(in: store),
+                   "Ambiguous legacy references cannot send or share project drafts")
         legacyOutbox.reset()
         outbox.reset()
-        try expect(outbox.deliveries.isEmpty && outbox.draft(source.id).isEmpty && outbox.draft(editor.key).isEmpty,
+        try expect(outbox.deliveries.isEmpty && outbox.draft(source.id).isEmpty && outbox.draft(key).isEmpty &&
+                   outbox.selection(source.id) == ReplySelection() && legacyOutbox.deliveries.isEmpty && legacyOutbox.draft(known).isEmpty,
                    "Reset clears both conversation and project state")
-        editor.edit("Temporary", store: store, outbox: store.conversationOutbox)
+        let generation = store.sourceGeneration
+        store.conversationOutbox.edit("Temporary", for: key)
         store.workspace.disabledAgents.insert(.antigravity)
-        editor.edit("Delayed edit", store: store, outbox: store.conversationOutbox)
         for _ in 0..<250 where store.loading { try await Task.sleep(for: .milliseconds(10)) }
         index([source])
-        try expect(store.conversationOutbox.draft(editor.key).isEmpty && !editor.current(in: home.path, store: store) &&
-                   ProjectConversationDraft(draft, store: store).current(in: home.path, store: store),
-                   "A stale text field cannot restore drafts after a source reset even if the project still exists")
+        try expect(store.sourceGeneration != generation && store.conversationOutbox.draft(key).isEmpty &&
+                   draft.current(in: store) && draft.draftKey(in: store) == key,
+                   "A source reset invalidates old drafts even if the same project is indexed again")
         try codexJournal(turn, target: target, in: home)
     }
 

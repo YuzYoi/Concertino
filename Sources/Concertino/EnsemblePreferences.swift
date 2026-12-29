@@ -263,7 +263,7 @@ struct EnsembleCapacity: View {
                                     style: StrokeStyle(lineWidth: 3, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                     }
-                    Text(verbatim: percent).font(.system(size: 10, weight: .medium)).monospacedDigit()
+                    Text(verbatim: percent).font(.system(size: 10)).monospacedDigit()
                 }
                 .frame(width: 38, height: 38)
                 VStack(alignment: .leading, spacing: 3) {
@@ -324,7 +324,7 @@ struct EnsembleEstimateDetails: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         AgentIcon(agent: agent, size: .inline)
-                        Text(verbatim: agent.name).font(.callout.weight(.medium))
+                        Text(verbatim: agent.name).font(.callout)
                         if agent == .antigravity {
                             Text(verbatim: usesClaude ? "Claude" : "Gemini").foregroundStyle(.secondary)
                         }

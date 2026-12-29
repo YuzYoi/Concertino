@@ -1,28 +1,6 @@
 import ConcertinoCore
 import SwiftUI
 
-/// A native conversation has one source. Keep its portrait with the fixed
-/// title and leave the client's own mark intact in SessionMetadata.
-struct ReadingHeader: View {
-    static let portraitSize: CGFloat = 38
-    static let spacing: CGFloat = 12
-    @AppStorage(ScoreTheme.preferenceKey) private var theme = ScoreTheme.music
-    let session: Session
-    let project: String?
-    let link: () -> Void
-
-    var body: some View {
-        HStack(alignment: .top, spacing: Self.spacing) {
-            if theme != .classic {
-                SessionFace(session: session, size: Self.portraitSize)
-                    .padding(.top, 5)
-                    .accessibilityHidden(true)
-            }
-            SessionToolbar(session: session, project: project, link: link)
-        }
-    }
-}
-
 // Only offsets live alongside the transcript. Build snippets on demand so
 // opening a large conversation doesn't parse its history or copy the text.
 enum ReadingOutline {
@@ -204,13 +182,13 @@ struct ReadingOutlinePanel: View {
             HStack(alignment: .firstTextBaseline, spacing: 9) {
                 if terms.isEmpty {
                     Text(verbatim: lang.number(number))
-                        .font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(.secondary)
+                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
                         .frame(minWidth: 18, alignment: .trailing)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     if !terms.isEmpty || message.isDelegatedTask {
                         Text(ReadingOutline.author(message, agent: navigation.agentName, in: lang))
-                            .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     Text(MessageHighlight.string(title.isEmpty ? lang.text("Attachment") : title, terms: terms))
                         .lineLimit(2).lineSpacing(2).frame(maxWidth: .infinity, alignment: .leading)

@@ -218,7 +218,6 @@ struct TimeDetails: View {
     private var totals: some View {
         HStack(spacing: 18) {
             metric("Today", today.seconds)
-            Hairline(axis: .vertical).frame(height: 42)
             // Choose the same header layout even when the month has a three-digit hour count.
             ZStack(alignment: .leading) {
                 metric(AppTimeRange.month.title, TimeInterval(AppTimeRange.retentionDays * 86_400 - 60))
@@ -460,7 +459,7 @@ private struct TimePlot: View {
                 .frame(width: stride, height: height, alignment: .bottom)
                 if isWeek {
                     Text(date.formatted(.dateTime.weekday(.abbreviated).locale(lang.locale)))
-                        .fontWeight(active ? .medium : .regular).padding(.top, 9)
+                        .padding(.top, 9)
                 }
             }
             .frame(width: stride, height: height + 24, alignment: .top)

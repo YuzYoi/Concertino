@@ -61,7 +61,8 @@ private func remoteMotif(_ value: Int) -> Int? { (0..<12).contains(value) ? valu
         let revision = UUID()
 
         func matches(_ other: Self) -> Bool {
-            smart == other.smart && members == other.members && sources == other.sources
+            smart == other.smart && sources == other.sources &&
+                members.elementsEqual(other.members) { $0.sameAssignment(as: $1) }
         }
     }
 
@@ -178,10 +179,49 @@ private func remoteMotif(_ value: Int) -> Int? { (0..<12).contains(value) ? valu
         return (shelf, room, address.topic)
     }
 
+    private func avatarKey(_ member: GroupMember, in group: UUID) -> String {
+        handle("avatar/\(group)/\(member.id)")
+    }
+
+    // A member handle is accepted only within its original, still visible group.
+    // Changing an avatar never starts a turn or consumes an approval ticket.
+    func changeMotif(room id: String, member: String?, from: Int, to: Int, store: AppStore,
+                     authorized: @MainActor () -> Bool) async -> RemoteReply {
+        guard authorized() else { return .error(.readOnly) }
+        guard id.utf8.count <= 128, (member?.utf8.count ?? 0) <= 128,
+              remoteMotif(from) != nil, remoteMotif(to) != nil else { return .error(.invalid) }
+        do {
+            let (shelf, room, _) = try resolve(id, store: store)
+            let audience = Audience(room, shelf: shelf, store: store)
+            guard let roster = seen[id], roster.matches(audience.roster) else { throw RemoteProblem.stale }
+            let target = try member.map { key in
+                guard let person = audience.members.first(where: { avatarKey($0, in: room.id) == key })
+                else { throw RemoteProblem.stale }
+                return person.id
+            }
+            let start = epoch
+            try await shelf.setMotif(to, in: room.id, member: target, replacing: from) {
+                guard authorized(), !Task.isCancelled, start == self.epoch, store.installation == nil,
+                      let (_, current, _) = try? self.resolve(id, store: store) else { return false }
+                return roster.matches(Audience(current, shelf: shelf, store: store).roster)
+            }
+            guard authorized(), start == epoch else { throw RemoteProblem.readOnly }
+            return try await page(id, before: nil, known: nil, store: store)
+        } catch {
+            return .error(authorized() ? Self.problem(error) : .readOnly)
+        }
+    }
+
     func page(_ id: String, before: String?, known: String?, store: AppStore) async throws -> RemoteReply {
         let (shelf, room, topic) = try resolve(id, store: store)
         let audience = Audience(room, shelf: shelf, store: store)
         let proposal = audience.proposal(in: topic)?.id
+        let members = audience.members
+        guard members.count <= 24, members.allSatisfy({ GroupMember.valid($0.alias) }) else { throw RemoteProblem.invalid }
+        let participants = members.map {
+            RemotePage.Participant(name: $0.alias, motif: remoteMotif($0.motif), agent: $0.agent.name,
+                                   avatarKey: avatarKey($0, in: room.id))
+        }
         let running = shelf.activePlans[room.id].flatMap(room.message).map { $0.topic == topic } ?? false
         var index = room.messages.count - 1
         var offset: Int?
@@ -217,10 +257,14 @@ private func remoteMotif(_ value: Int) -> Int? { (0..<12).contains(value) ? valu
             if start < end {
                 let upper = bytes.index(bytes.startIndex, offsetBy: end)
                 let text = String(decoding: bytes[lower..<upper], as: UTF8.self)
+                let person = entry.author.flatMap { author in
+                    members.firstIndex { $0.id == author.id && $0.sessionID == author.sessionID }.map { participants[$0] }
+                }
                 lines.append(.init(id: handle("line/\(id)/\(entry.id)/\(start)"),
                                    name: entry.author?.alias ?? store.language.text("You"), fromMe: entry.author == nil,
                                    text: text, date: entry.date, proposal: proposal == entry.id && start == 0,
-                                   motif: entry.author.flatMap { remoteMotif($0.motif) }))
+                                   motif: person?.motif ?? entry.author.flatMap { remoteMotif($0.motif) },
+                                   avatarKey: person?.avatarKey))
                 remaining -= end - start
             }
             if start > 0 {
@@ -232,14 +276,14 @@ private func remoteMotif(_ value: Int) -> Int? { (0..<12).contains(value) ? valu
         }
         let roster = seen[id].flatMap { $0.matches(audience.roster) ? $0 : nil } ?? audience.roster
         let visible = lines.map { $0.id + ($0.proposal ? "+" : "-") }.joined()
-        let version = handle("page/\(id)/\(roster.revision)/\(running)/\(store.language.rawValue)/\(older ?? "")/\(visible)")
+        let contentVersion = handle("page/\(id)/\(roster.revision)/\(running)/\(store.language.rawValue)/\(older ?? "")/\(visible)")
+        let icons = ([room.profile.motif] + members.map(\.motif)).map(String.init).joined(separator: ",")
+        let version = handle("art/\(contentVersion)/\(icons)")
         seen[id] = roster
         if known == version { return .unchanged }
-        let members = audience.members
-        guard members.count <= 24, members.allSatisfy({ GroupMember.valid($0.alias) }) else { throw RemoteProblem.invalid }
-        let participants = members.map { RemotePage.Participant(name: $0.alias, motif: remoteMotif($0.motif), agent: $0.agent.name) }
         let reply = RemoteReply.page(.init(version: version, messages: lines.reversed(), older: older,
-                                          members: participants.map(\.name), active: running, participants: participants))
+                                          members: participants.map(\.name), active: running, participants: participants,
+                                          groupMotif: remoteMotif(room.profile.motif), contentVersion: contentVersion))
         _ = try RemoteWire.encode(reply)
         return reply
     }
@@ -263,7 +307,7 @@ private func remoteMotif(_ value: Int) -> Int? { (0..<12).contains(value) ? valu
 
     func prepare(room id: String, text: String?, proposal: String?, store: AppStore) async throws -> (RemoteReview, GroupPlan) {
         let (shelf, room, topic) = try resolve(id, store: store)
-        guard !shelf.running.contains(room.id), !shelf.locked.contains(room.id),
+        guard !shelf.running.contains(room.id), !shelf.workLocked(room.id),
               !store.ensemble.quitting, store.installation == nil else { throw RemoteProblem.busy }
         let audience = Audience(room, shelf: shelf, store: store)
         guard seen[id]?.matches(audience.roster) == true else { throw RemoteProblem.stale }
@@ -316,7 +360,8 @@ private func remoteMotif(_ value: Int) -> Int? { (0..<12).contains(value) ? valu
                 .compactMap { $0 }.joined(separator: " · ")
             let summary = plan.sequence?.parts.first { $0.memberID == member.id }?.task ?? plan.message.text
             return .init(recipient: member.alias, agent: agent, task: target.prompt,
-                         summary: summary == target.prompt ? nil : summary, motif: remoteMotif(member.motif))
+                         summary: summary == target.prompt ? nil : summary, motif: remoteMotif(member.motif),
+                         avatarKey: avatarKey(member, in: room.id))
         }
         let review = RemoteReview(ticket: UUID(), tasks: tasks)
         _ = try RemoteWire.encode(RemoteReply.review(review))
@@ -327,7 +372,7 @@ private func remoteMotif(_ value: Int) -> Int? { (0..<12).contains(value) ? valu
              authorized: @escaping @MainActor () -> Bool) async throws -> RemoteTurn {
         let (shelf, room, topic) = try resolve(id, store: store)
         guard room.id == plan.groupID, topic == plan.message.topic, !plan.targets.isEmpty,
-              plan.generation == generation, room.revision == plan.revision,
+              plan.generation == generation, room.workRevision == plan.revision,
               seen[id]?.matches(Audience(room, shelf: shelf, store: store).roster) == true else { throw RemoteProblem.stale }
         guard active[requestID] == nil, store.installation == nil, !store.ensemble.quitting else { throw RemoteProblem.busy }
         guard authorized(), !Task.isCancelled else { throw RemoteProblem.locked }

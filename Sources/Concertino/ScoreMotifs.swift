@@ -1,52 +1,67 @@
 import SwiftUI
 
-/// Optical drawings use a 32-unit square with round terminals. The small set
-/// omits hairlines and opens narrow spaces instead of shrinking a large icon.
+/// Only rooms and members have motif slots. Theme and color are display choices.
+enum ScoreTheme: String, CaseIterable, Sendable {
+    case music, mystery
+
+    static let preferenceKey = "concertino.scoreTheme"
+    static let count = ScoreDrawing.count
+
+    var rooms: ScoreDrawing.Collection { self == .music ? .instruments : .clues }
+
+    static func slot(_ index: Int) -> Int {
+        let remainder = index % count
+        return remainder < 0 ? remainder + count : remainder
+    }
+
+    // Use each slot once before reusing it. Never renumber existing objects.
+    static func nextSlot<S: Sequence>(in occupied: S) -> Int where S.Element == Int {
+        var frequency = [Int](repeating: 0, count: count)
+        for index in occupied { frequency[slot(index)] += 1 }
+        return frequency.indices.min { frequency[$0] < frequency[$1] } ?? 0
+    }
+}
+
+#if os(iOS)
+private struct DisplayTheme: EnvironmentKey {
+    static let defaultValue = ScoreTheme.music
+}
+
+extension EnvironmentValues {
+    var scoreTheme: ScoreTheme {
+        get { self[DisplayTheme.self] }
+        set { self[DisplayTheme.self] = newValue }
+    }
+}
+#endif
+
+struct RoomMark: View {
+    #if os(macOS)
+    @AppStorage(ScoreTheme.preferenceKey) private var theme = ScoreTheme.music
+    #else
+    @Environment(\.scoreTheme) private var theme
+    #endif
+    let index: Int
+    let size: CGFloat
+
+    var body: some View {
+        ScoreGlyph(index: ScoreTheme.slot(index), size: size, collection: theme.rooms)
+    }
+}
+
+/// The two small theme-picker marks retain their original 32-unit paths.
+/// Group and member avatars are rendered from the vector catalogue below.
 struct ScoreDrawing {
     static let count = 12
-    private enum Size: Int, CaseIterable { case small, compact, regular, large }
-    private let size: Size
-    var small: Bool { size == .small }
-    var compact: Bool { small || size == .compact }
-    var large: Bool { size == .large }
+    enum Collection: CaseIterable { case instruments, players, clues, detectives }
     var ink = Stroke()
     var trim = Stroke()
-    var detail = Stroke()
     var angle: Double = 0
 
-    private init(_ index: Int, _ size: Size, mystery: Bool) {
-        self.size = size
-        if mystery { clue(index) } else { instrument(index) }
-    }
-
-    // Every row reuses the same immutable geometry, including its miniature.
-    private static let musicSet = library(mystery: false)
-    private static let mysterySet = library(mystery: true)
-
-    private static func library(mystery: Bool) -> [[Self]] {
-        Size.allCases.map { size in
-            (0..<count).map { Self($0, size, mystery: mystery) }
-        }
-    }
-
-    static func artwork(_ index: Int, size: CGFloat, mystery: Bool) -> Self {
-        let level: Size
-        switch size {
-        case ..<20: level = .small
-        case ..<26: level = .compact
-        case ..<36: level = .regular
-        default: level = .large
-        }
-        return (mystery ? mysterySet : musicSet)[level.rawValue][index]
-    }
-
-    /// Cubic and quadratic controls precede the endpoint. Ovals use their
-    /// center and radii, so concentric rings share exactly the same center.
     struct Stroke {
         private(set) var path = Path()
         mutating func move(_ x: CGFloat, _ y: CGFloat) { path.move(to: CGPoint(x: x, y: y)) }
         mutating func to(_ x: CGFloat, _ y: CGFloat) { path.addLine(to: CGPoint(x: x, y: y)) }
-        mutating func close() { path.closeSubpath() }
         mutating func line(_ x: CGFloat, _ y: CGFloat, _ x2: CGFloat, _ y2: CGFloat) {
             move(x, y)
             to(x2, y2)
@@ -57,40 +72,33 @@ struct ScoreDrawing {
         mutating func curve(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat, _ x: CGFloat, _ y: CGFloat) {
             path.addCurve(to: CGPoint(x: x, y: y), control1: CGPoint(x: a, y: b), control2: CGPoint(x: c, y: d))
         }
-        mutating func oval(_ x: CGFloat, _ y: CGFloat, _ rx: CGFloat, _ ry: CGFloat) {
-            path.addEllipse(in: CGRect(x: x - rx, y: y - ry, width: rx * 2, height: ry * 2))
-        }
-        mutating func ring(_ x: CGFloat, _ y: CGFloat, _ radius: CGFloat) { oval(x, y, radius, radius) }
-        mutating func box(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ corner: CGFloat) {
-            path.addRoundedRect(in: CGRect(x: x, y: y, width: w, height: h),
-                                cornerSize: CGSize(width: corner, height: corner))
+        mutating func ring(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) {
+            path.addEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
         }
     }
 }
 
 struct ScoreGlyph: View {
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorGroupAvatars) private var colored
     let index: Int
     let size: CGFloat
-    var mystery = false
+    let collection: ScoreDrawing.Collection
 
     var body: some View {
-        let drawing = ScoreDrawing.artwork((0..<ScoreDrawing.count).contains(index) ? index : 0, size: size, mystery: mystery)
-        let weight: CGFloat = contrast == .increased ? 1.18 : 1
-        // Keep the three strokes as vector shapes. An offscreen Canvas per
-        // tiny header motif adds a large transient surface during navigation.
-        let side = max(1, (size * displayScale).rounded()) / displayScale
-        let width = (0.68 + side * 0.019) / (side / 32) * weight
-        ZStack(alignment: .topLeading) {
-            drawing.detail.path.stroke(Color.primary, style: StrokeStyle(lineWidth: width * 0.70, lineCap: .round, lineJoin: .round))
-            drawing.ink.path.stroke(Color.primary, style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
-            drawing.trim.path.stroke(Color.primary, style: StrokeStyle(lineWidth: width * 0.87, lineCap: .round, lineJoin: .round))
+        let slot = ScoreTheme.slot(index)
+        switch collection {
+        case .instruments:
+            GroupVector(section: colored ? .instrumentsColor : .instruments, slot: slot, size: size)
+        case .players:
+            GroupVector(section: colored ? .playersColor : .players, slot: slot, size: size)
+        case .detectives:
+            if colored {
+                GroupVector(section: .detectivesColor, slot: slot, size: size)
+            } else {
+                DetectiveInk(index: slot, size: size)
+            }
+        case .clues:
+            GroupVector(section: colored ? .cluesColor : .clues, slot: slot, size: size)
         }
-        .frame(width: 32, height: 32)
-        .scaleEffect(side / 32)
-        .rotationEffect(.degrees(drawing.angle))
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
     }
 }

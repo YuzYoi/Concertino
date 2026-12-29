@@ -44,24 +44,82 @@ enum GroupEditor: Identifiable {
     }
 }
 
-private struct MotifChoice: View {
+struct MotifChoice: View {
+    @AppStorage(ScoreTheme.preferenceKey) private var theme = ScoreTheme.music
     @Environment(\.appLanguage) private var lang
-    @Binding var index: Int
+    @EnvironmentObject private var store: AppStore
+    private let role: GroupIconRole
+    private let size: CGFloat
+    private let source: Source
     @ViewState private var open = false
+    @ViewState private var expected = 0
+
+    private enum Source {
+        case draft(Binding<Int>)
+        case saved(group: UUID, member: UUID?, index: Int)
+    }
+
+    init(index: Binding<Int>, role: GroupIconRole) {
+        source = .draft(index)
+        self.role = role
+        size = 34
+    }
+
+    init(profile: GroupProfile, member: GroupMember? = nil, size: CGFloat) {
+        source = .saved(group: profile.id, member: member?.id, index: member?.motif ?? profile.motif)
+        role = member == nil ? .room : .member
+        self.size = size
+    }
+
+    private var index: Int {
+        switch source {
+        case .draft(let value): value.wrappedValue
+        case .saved(_, _, let index): index
+        }
+    }
+
+    private func choose(_ slot: Int) {
+        switch source {
+        case .draft(let value):
+            value.wrappedValue = slot
+        case .saved(let group, let member, _):
+            let original = expected
+            guard slot != ScoreTheme.slot(original) else { return }
+            Task {
+                do { try await store.groups.setMotif(slot, in: group, member: member, replacing: original) }
+                catch { store.alert = error.localizedDescription }
+            }
+        }
+    }
 
     var body: some View {
-        Button { open.toggle() } label: {
-            HStack(spacing: 4) {
-                PlayerFace(index, size: 34)
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }.contentShape(Rectangle())
+        if role == .member && theme == .mystery && PortraitSheet.bundled == nil {
+            role.mark(index, size: size)
+        } else {
+            picker
         }
-        .buttonStyle(DetailRowStyle()).help(lang.text("Change icon"))
-        .accessibilityLabel(lang.text("Change icon"))
+    }
+
+    private var picker: some View {
+        Button {
+            expected = index
+            open.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                role.mark(index, size: size)
+                if case .draft = source {
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(minWidth: 28, minHeight: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(DetailRowStyle()).help(lang.text(role == .room ? "Change group icon" : "Change member icon"))
+        .accessibilityLabel(lang.text(role == .room ? "Change group icon" : "Change member icon"))
         .accessibilityValue(lang.text("Icon %@", String(ScoreTheme.slot(index) + 1)))
         .popover(isPresented: $open, arrowEdge: .bottom) {
-            MotifGrid(index: $index) { open = false }
+            MotifGrid(index: Binding(get: { index }, set: choose), role: role) { open = false }
         }
     }
 }
@@ -70,6 +128,7 @@ private struct MotifChoice: View {
 struct MotifGrid: View {
     @Environment(\.appLanguage) private var lang
     @Binding var index: Int
+    let role: GroupIconRole
     let close: () -> Void
 
     var body: some View {
@@ -80,7 +139,7 @@ struct MotifGrid: View {
                     index = slot
                     close()
                 } label: {
-                    PlayerFace(slot, size: 36)
+                    role.mark(slot, size: 36)
                         .frame(width: 48, height: 48)
                         .background(selected ? Surface.selection : .clear, in: RoundedRectangle(cornerRadius: 9))
                         .contentShape(Rectangle())
@@ -132,6 +191,7 @@ struct GroupField: View {
     let editor: GroupEditor
     @ViewState private var revision: Int
     @ViewState private var joinedAfter: Int
+    @ViewState private var original: GroupProfile?
     @ViewState private var profile: GroupProfile
     @ViewState private var member: GroupMember?
     @ViewState private var previousChoice: GroupMember?
@@ -148,9 +208,10 @@ struct GroupField: View {
         let count = room?.messages.count ?? 0
         _revision = ViewState(initialValue: room?.revision ?? 0)
         _joinedAfter = ViewState(initialValue: count)
+        _original = ViewState(initialValue: room?.profile)
         // Resolve a dropped session before the first measurement. Otherwise
         // the sheet opens at the full picker height and shrinks immediately.
-        var initial = room?.profile ?? GroupProfile(title: "", motif: shelf.rooms.count % ScoreTheme.count)
+        var initial = room?.profile ?? GroupProfile(title: "", motif: ScoreTheme.nextSlot(in: shelf.rooms.lazy.map(\.profile.motif)))
         if case .edit(_, let id) = editor {
             _member = ViewState(initialValue: room?.profile.member(id))
         } else if let seed = editor.seed {
@@ -191,7 +252,21 @@ struct GroupField: View {
         return nil
     }
 
+    private var motifChange: (member: UUID?, expected: Int, value: Int)? {
+        guard let original else { return nil }
+        switch editor {
+        case .settings where profile.motif != original.motif && profile.sameWork(as: original):
+            return (nil, original.motif, profile.motif)
+        case .edit(_, let id):
+            guard let member, member.id == id, let before = original.member(id),
+                  member.motif != before.motif, member.sameAssignment(as: before) else { return nil }
+            return (id, before.motif, member.motif)
+        default: return nil
+        }
+    }
+
     private var problem: String? {
+        if motifChange != nil { return shelf.issue?.rawValue }
         if let blocked { return blocked }
         if profile.title.count > 80 || topicName.count > 80 { return "Use up to 80 characters." }
         if case .topic = editor, profile.topics.contains(where: { GroupMember.key($0.title) == GroupMember.key(topicTitle) }) {
@@ -251,10 +326,7 @@ struct GroupField: View {
 
     private static func suggestion(_ session: Session, _ directory: String, _ profile: GroupProfile,
                                    _ joinedAfter: Int, _ lang: AppLanguage) -> GroupMember {
-        let occupied = Set(profile.members.map(\.motif) + [profile.motif])
-        let preferred = ScoreTheme.index(for: session.id)
-        let motif = (0..<ScoreTheme.count).map { (preferred + $0) % ScoreTheme.count }
-            .first(where: { !occupied.contains($0) }) ?? preferred
+        let motif = ScoreTheme.nextSlot(in: profile.members.lazy.map(\.motif))
         let name = GroupMember.suggested(session.displayTitle(in: lang), agent: session.agent,
                                          excluding: profile.members.map(\.alias))
         var next = GroupMember(session: session, directory: directory, alias: name, role: "", motif: motif,
@@ -265,11 +337,17 @@ struct GroupField: View {
 
     private func apply(deleting: Bool = false) {
         guard !saving, shelf.ready, deleting ? (removalTitle != nil && blocked == nil) : canSave else { return }
+        let icon = deleting ? nil : motifChange
         saving = true
         errorKey = nil
         Task {
             defer { saving = false }
             do {
+                if let icon {
+                    try await shelf.setMotif(icon.value, in: profile.id, member: icon.member, replacing: icon.expected)
+                    dismiss()
+                    return
+                }
                 if deleting, case .settings = editor {
                     try await shelf.delete(profile.id, revision: revision)
                     dismiss()
@@ -364,7 +442,7 @@ struct GroupField: View {
 
     @ViewBuilder private var groupOptions: some View {
         HStack(spacing: 12) {
-            MotifChoice(index: $profile.motif)
+            MotifChoice(index: $profile.motif, role: .room)
             GroupField(prompt: "Group name", value: $profile.title)
         }
         Toggle(lang.text("Suggest a member from the message"), isOn: $profile.smart)
@@ -381,7 +459,7 @@ struct GroupField: View {
             let cross = profile.usesAnotherProject(current)
             source(current, cross: cross)
             HStack(alignment: .top, spacing: 12) {
-                MotifChoice(index: binding.motif)
+                MotifChoice(index: binding.motif, role: .member)
                 VStack(spacing: 10) {
                     GroupField(prompt: "Member name", value: binding.alias, mention: true)
                     GroupField(prompt: "Role or speciality", value: binding.role)
@@ -419,7 +497,7 @@ struct GroupField: View {
             .help([session?.clientName ?? current.agent.name, title, displayPath(current.directory)]
                 .compactMap { $0 }.joined(separator: "\n"))
             if cross {
-                Text(lang.text("Different project")).font(.callout.weight(.medium)).fixedSize()
+                Text(lang.text("Different project")).font(.callout).fixedSize()
                     .help(lang.text("Different project. Mention this member explicitly. Only this request and your selected quote will be shared."))
             }
             Spacer(minLength: 0)

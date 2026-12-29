@@ -17,8 +17,7 @@ struct WeeklyReview: View {
         } else {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(projects) { group in
-                    if group.id != projects.first?.id { Hairline().padding(.top, 16) }
-                    header(group.project)
+                    header(group.project).padding(.top, group.id == projects.first?.id ? 0 : 10)
                     let showAll = expanded.contains(group.project)
                     ForEach(group.results.prefix(showAll ? group.results.count : 3)) { result in
                         outcome(result)
@@ -49,7 +48,7 @@ struct WeeklyReview: View {
             RailGlyph(icon: .symbol(project == .chats ? "bubble.left.and.bubble.right" : "folder"))
                 .foregroundStyle(.secondary)
             Text(verbatim: store.insightTitle(project, in: lang))
-                .font(.system(size: 15, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                .font(.system(size: 15)).lineLimit(1).truncationMode(.middle)
         }.accessibilityAddTraits(.isHeader).padding(.top, 19).padding(.bottom, 6)
     }
 

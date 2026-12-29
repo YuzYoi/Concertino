@@ -61,6 +61,9 @@ func checkUpdates() async throws {
           let keys = releases[bundled.version] as? [String], keys == bundled.notes.map(\.id) else {
         throw AppCheckFailure("Include ordered, distinct What’s New entries for this version in Info.plist")
     }
+    let services = package["NSBonjourServices"] as? [String] ?? []
+    try expect(!services.contains("_concertino._tcp"),
+               "The paused phone service must not be advertised by the Mac app")
     for language in AppLanguage.allCases {
         for note in bundled.notes {
             for key in [note.titleKey, note.detailKey] {

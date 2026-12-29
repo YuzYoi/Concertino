@@ -3,12 +3,13 @@ import Foundation
 import Network
 
 /// One selected Mac, one TLS stream, and no replay across connections.
-@MainActor final class RemoteClient: ObservableObject {
+@MainActor final class RemoteClient: ObservableObject, RemoteDesignNotifications {
     @Published private(set) var peers: [RemotePeer] = []
     @Published private(set) var activeID: UUID?
     @Published private(set) var online = false
     @Published private(set) var code: String?
     @Published private(set) var issue: String?
+    var onDesignChange: (@MainActor () -> Void)?
 
     private let store: RemoteStore
     private let loopback: Bool
@@ -110,6 +111,7 @@ import Network
         incoming?.cancel()
         incoming = nil
         expectingReply = false
+        onDesignChange = nil
         channel?.onClose = nil
         channel?.close()
         channel = nil
@@ -423,15 +425,23 @@ import Network
         timer?.cancel()
         timer = nil
         // Watch for a revocation or FIN while idle, before the next heartbeat.
-        // Never carry an unsolicited frame forward as a response to a future call.
+        // A one-shot design notice is never a response to the pending call.
+        // Reject all other unsolicited frames, including duplicate notices.
         if incoming == nil {
             incoming = Task { [weak self] in
-                let bytes = try await channel.read(timeout: 65)
-                guard self?.channel === channel, self?.expectingReply == true else {
-                    channel.close()
-                    throw RemoteError.connection
+                while self?.channel === channel {
+                    let bytes = try await channel.read(timeout: 65)
+                    guard let self, self.channel === channel else { break }
+                    if bytes == RemoteWire.designChanged, let notify = self.onDesignChange {
+                        self.onDesignChange = nil
+                        notify()
+                        continue
+                    }
+                    guard self.expectingReply else { break }
+                    return bytes
                 }
-                return bytes
+                channel.close()
+                throw RemoteError.connection
             }
         }
         guard let incoming else { return }

@@ -30,7 +30,6 @@ enum SessionCommand: String, CaseIterable {
 struct DetailLayout: EnvironmentKey, Equatable {
     static let defaultValue = DetailLayout(viewport: .zero)
     static let pageInset: CGFloat = 24
-    static let pageTitleHeight: CGFloat = 34
     // Use both dimensions. A short, wide display should keep the compact
     // spacing. Only publish changes at whole-point steps during live resizing.
     let extra: CGFloat
@@ -83,52 +82,6 @@ extension EnvironmentValues {
     var detailLayout: DetailLayout {
         get { self[DetailLayout.self] }
         set { self[DetailLayout.self] = newValue }
-    }
-}
-
-struct DetailPageTitle: View {
-    let title: String
-    let icon: AppIconSource
-    var iconStyle: HierarchicalShapeStyle = .secondary
-
-    init(title: String, symbol: String, iconStyle: HierarchicalShapeStyle = .secondary) {
-        self.title = title
-        self.icon = .symbol(symbol)
-        self.iconStyle = iconStyle
-    }
-
-    init(title: String, agent: Agent, iconStyle: HierarchicalShapeStyle = .primary) {
-        self.title = title
-        self.icon = .agent(agent)
-        self.iconStyle = iconStyle
-    }
-
-    var body: some View {
-        DetailTitleLabel(title: title) {
-            OpticalIcon(
-                source: icon,
-                symbolSize: DesignTokens.pageTitleSymbolSize,
-                agentSize: .title,
-                weight: .medium,
-                boxSize: 24
-            )
-            .foregroundStyle(iconStyle)
-        }
-    }
-}
-
-struct DetailTitleLabel<Icon: View>: View {
-    let title: String
-    @ViewBuilder let icon: () -> Icon
-
-    var body: some View {
-        HStack(spacing: 10) {
-            icon().frame(width: 24, height: 24)
-            Text(verbatim: title)
-                .font(AppTypography.pageTitle)
-                .lineLimit(1)
-                .accessibilityAddTraits(.isHeader)
-        }
     }
 }
 
@@ -196,6 +149,7 @@ struct HeaderIconMenu<Content: View, Label: View, Style: ButtonStyle>: View {
         guard anchor.window != nil else { return }
         let menu = NSHostingMenu(rootView: content()
             .environment(\.colorAgentIcons, store.colorAgentIcons)
+            .environment(\.colorGroupAvatars, store.colorGroupAvatars)
             .environment(\.locale, locale).environment(\.appLanguage, language).environmentObject(store))
         let below = anchor.isFlipped ? anchor.bounds.maxY + 3 : anchor.bounds.minY - 3
         menu.popUp(positioning: nil, at: NSPoint(x: anchor.bounds.minX, y: below), in: anchor)
@@ -349,8 +303,8 @@ struct RailIconButton: View {
                     }
                 }
                 .background {
-                    RoundedRectangle(cornerRadius: DesignTokens.controlRadius, style: .continuous)
-                        .fill(selected ? Surface.selection : hovered && !presented ? Color.primary.opacity(0.05) : .clear)
+                    Circle()
+                        .fill(Surface.row(selected, hovered && !presented, opacity: 0.05))
                         .frame(width: 32, height: 32)
                         .animation(reduceMotion ? nil : AppMotion.hover, value: selected)
                         .animation(reduceMotion ? nil : AppMotion.hover, value: hovered)
@@ -382,7 +336,7 @@ struct RailButton<Content: View>: View {
                     .overlay(alignment: .bottomTrailing) {
                         if connected {
                             Circle().fill(.green).frame(width: 6, height: 6)
-                                .background(Circle().stroke(Surface.canvas, lineWidth: 2))
+                                .background(Circle().stroke(Surface.rail, lineWidth: 2))
                                 .offset(x: 1, y: 1)
                         }
                     }
@@ -392,7 +346,7 @@ struct RailButton<Content: View>: View {
             .font(.system(size: 13)).padding(.horizontal, 10).frame(minHeight: 33)
             .background {
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(selected ? Surface.selection : hovered ? Color.primary.opacity(0.04) : .clear)
+                    .fill(Surface.row(selected, hovered))
                     .animation(reduceMotion ? nil : AppMotion.hover, value: selected)
                     .animation(reduceMotion ? nil : AppMotion.hover, value: hovered)
             }
@@ -561,6 +515,10 @@ struct LibraryPanes<Sidebar: View, Header: View, Detail: View>: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar().frame(width: railWidth, alignment: .topLeading).clipped()
+                .background {
+                    Rectangle().fill(Surface.rail)
+                        .padding(.top, railWidth <= DesignTokens.railCompactWidth ? headerHeight + pixel : 0)
+                }
             Hairline(axis: .vertical).padding(.top, headerHeight + pixel)
             VStack(spacing: 0) {
                 header().frame(height: headerHeight).padding(.bottom, pixel)
@@ -571,7 +529,7 @@ struct LibraryPanes<Sidebar: View, Header: View, Detail: View>: View {
         .overlay(alignment: .top) {
             Hairline().padding(.top, headerHeight).allowsHitTesting(false)
         }
-        .background(Surface.canvas)
+        .background(Surface.page)
     }
 }
 
@@ -610,6 +568,11 @@ struct LibraryView: View {
             }
         }
 
+        func projectTitle(_ project: String, in language: AppLanguage) -> String {
+            if case .root(.ensemble) = self { return language.text("Ensemble") + " · " + project }
+            return project
+        }
+
         var quotaAgents: Set<Agent> {
             switch self {
             case .root(.overview), .root(.ensemble), .root(.groups): Set(Agent.allCases)
@@ -624,6 +587,8 @@ struct LibraryView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var searching = ""
+    @ViewState private var projectsFolded = false
+    @ViewState private var matchingProjectsFolded = false
     @ViewState private var enteringLink = false
     @ViewState private var enteredLink = ""
     @ViewState private var sidebarChoice: Bool?
@@ -783,6 +748,7 @@ struct LibraryView: View {
                                    text: $searching, focused: $searchFocus, searchConversations: searchMessages,
                                    showsGlobalShortcut: true)
                     .padding(.horizontal, 11).padding(.bottom, 10)
+                    .onChange(of: query) { matchingProjectsFolded = false }
                     .onSubmit(searchMessages)
                 if !query.isEmpty {
                     Button(action: searchMessages) {
@@ -838,12 +804,12 @@ struct LibraryView: View {
                         GroupRail(shelf: store.groups)
                     }
                     if !matchingProjects.isEmpty || showsChats {
-                        HStack {
-                            Text(lang.text("Projects")).font(.system(size: 11)).foregroundStyle(.secondary)
-                            Spacer()
-                            TreeFilterMenu(scope: .folders($store.expandedFolders))
-                        }.padding(.leading, 10).padding(.trailing, 2).padding(.top, 9)
-                        ProjectTree(paths: matchingProjects.map(\.path) + (showsChats ? [""] : []))
+                        let folded = query.isEmpty ? $projectsFolded : $matchingProjectsFolded
+                        ProjectSectionHeader(folded: folded)
+                            .padding(.top, 9)
+                        if !folded.wrappedValue {
+                            ProjectTree(paths: matchingProjects.map(\.path) + (showsChats ? [""] : []))
+                        }
                     }
                     if !search.rows.isEmpty {
                         section("Sessions")
@@ -972,8 +938,15 @@ struct LibraryView: View {
                 let height = ProjectTreeLayout.popoverHeight(paths: paths, expanded: popoverFolders) { path in
                     store.sessionList(for: .folder(path), treeFilter: store.treeFilter).rows.count
                 }
-                railList(height: height) {
-                    ProjectTree(paths: paths, popoverFolders: $popoverFolders) { showProjectsPopover = false }
+                ScrollViewReader { proxy in
+                    railList(height: height) {
+                        ProjectTree(paths: paths, popoverFolders: $popoverFolders) { showProjectsPopover = false }
+                    }
+                    .onAppear {
+                        guard case .project(let path) = store.route, popoverFolders.contains(path),
+                              let id = store.activeReaderID else { return }
+                        proxy.scrollTo(TreeRowID(path: path, session: id))
+                    }
                 }
             }
         }
@@ -987,7 +960,7 @@ struct LibraryView: View {
     }
 
     private func section(_ title: String) -> some View {
-        Text(lang.text(title)).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+        Text(lang.text(title)).font(.system(size: 11)).foregroundStyle(.secondary)
             .padding(.horizontal, 10).padding(.top, 16).padding(.bottom, 4)
     }
     private var crumb: String {
@@ -1007,7 +980,7 @@ struct LibraryView: View {
             if store.backLeadsToOverview {
                 Button(action: store.back) {
                     Text(lang.text("Overview"))
-                        .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                        .font(.system(size: 13)).foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
                 Image(systemName: "chevron.forward")
@@ -1015,13 +988,25 @@ struct LibraryView: View {
                     .padding(.horizontal, 6)
                     .accessibilityHidden(true)
             }
-            if let folder = store.route?.folderPath ?? store.route?.ensemblePath, !folder.isEmpty,
-               let path = store.tree.group[folder] {
-                let title = store.treeLabel(path)
+            if let folder = store.route?.folderPath ?? store.route?.ensemblePath, !folder.isEmpty {
+                let title = page.projectTitle(store.treeLabel(folder), in: lang)
                 Text(verbatim: title)
                     .font(.body).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
-                    .help(title)
+                    .help(title + "\n" + displayPath(folder))
+                    .accessibilityHint(lang.text("Working folder") + " · " + displayPath(folder))
+            } else if case .root(.profile(let agent)) = page {
+                Text(verbatim: lang.text("Usage") + " · " + agent.name)
+                    .font(.body).foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
+                if let profile = store.library.profiles[agent] {
+                    let count = store.projectsByAgent[agent]?.count ?? 0
+                    ViewThatFits(in: .horizontal) {
+                        Text(verbatim: lang.sessionCount(profile.sessions) + " · " + lang.currentProjectCount(count))
+                            .font(.callout).foregroundStyle(.secondary)
+                            .fixedSize().padding(.leading, 12)
+                        Color.clear.frame(width: 0, height: 0)
+                    }
+                }
             } else {
                 Text(lang.text(crumb)).font(.body).foregroundStyle(.secondary)
             }
@@ -1150,7 +1135,7 @@ struct LibraryView: View {
         }
         .sheet(item: $store.libraryEditor) { editor in
             LibraryEditorView(editor: editor).environmentObject(store).environment(\.appLanguage, lang)
-                .background(Surface.canvas)
+                .background(Surface.page)
         }
         .sheet(item: $store.messageSearch) { request in
             MessageSearchPanel(request).environmentObject(store).environment(\.appLanguage, lang)
@@ -1177,7 +1162,7 @@ struct LibraryView: View {
                         .font(.callout)
                         .padding(.horizontal, 15).padding(.vertical, 9)
                         .background {
-                            Capsule().fill(Surface.paper)
+                            Capsule().fill(Surface.sheet)
                                 .overlay { Capsule().strokeBorder(Surface.cardBorder, lineWidth: 1) }
                                 .shadow(color: .black.opacity(0.10), radius: 7, y: 2)
                         }

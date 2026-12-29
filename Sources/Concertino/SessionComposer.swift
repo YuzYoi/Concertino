@@ -285,19 +285,17 @@ extension View {
     }
 }
 
-struct ConversationField<Controls: View>: View {
+private struct ConversationField<Controls: View>: View {
     @Environment(\.detailLayout) private var layout
     @Environment(\.appLanguage) private var lang
     @Binding var message: String
     let agent: Agent
     let prompt: String
     let sendLabel: String
-    var sendHelp: String?
-    var focusOnOpen = false
+    let sendHelp: String
     let canSend: Bool
     let submit: () -> Void
     @ViewBuilder let controls: () -> Controls
-    @FocusState private var focused: Bool
 
     var body: some View {
         if message.utf8.count > 64_000 || message.utf8.contains(0) {
@@ -307,8 +305,6 @@ struct ConversationField<Controls: View>: View {
             TextField("", text: $message, prompt: Text(prompt).foregroundColor(.secondary), axis: .vertical)
                 .font(layout.readerTypography.body)
                 .textFieldStyle(.plain).lineLimit(1...4)
-                .focused($focused)
-                .onAppear { if focusOnOpen { focused = true } }
                 .composerReturn(enabled: canSend, action: submit)
                 .help(lang.text("Return to send, Shift-Return for a new line"))
                 .accessibilityLabel(prompt)
@@ -320,7 +316,7 @@ struct ConversationField<Controls: View>: View {
                     .buttonStyle(.plain)
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(!canSend)
-                    .help(sendHelp ?? sendLabel)
+                    .help(sendHelp)
                     .accessibilityLabel(sendLabel)
             }
         }

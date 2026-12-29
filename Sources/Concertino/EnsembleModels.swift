@@ -75,7 +75,7 @@ private struct EnsembleModels: View {
         ModelSettingsPanel {
             HStack(spacing: 6) {
                 AgentIcon(agent: agent, size: .inline)
-                Text(verbatim: agent.name).font(.body.weight(.medium))
+                Text(verbatim: agent.name).font(.body)
                 Spacer(minLength: 4)
                 if failed {
                     Button(lang.text("Retry")) { retry += 1 }.buttonStyle(.plain)

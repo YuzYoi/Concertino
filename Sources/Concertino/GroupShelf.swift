@@ -31,16 +31,17 @@ private enum RoomArchive {
                 room.revision = try await archive.commit(id: book.id, expectedRevision: book.revision,
                                                          header: book.header, entries: changes)
             }
+            room.workRevision = room.revision
             rooms.append(room)
         }
         return rooms
     }
 
-    static func store(_ archive: GroupArchive, profile: GroupProfile, revision: Int, changes: [GroupMessage]) async throws -> Int {
+    static func encode(_ profile: GroupProfile, changes: [GroupMessage]) async throws
+        -> (header: Data, entries: [GroupArchive.Entry]) {
         let encoder = JSONEncoder()
         let entries = try changes.map { GroupArchive.Entry(id: $0.id, data: try encoder.encode($0)) }
-        return try await archive.commit(id: profile.id, expectedRevision: revision,
-                                        header: encoder.encode(profile), entries: entries)
+        return (try encoder.encode(profile), entries)
     }
 }
 
@@ -58,6 +59,8 @@ private enum RoomArchive {
     @Published private(set) var stopping = Set<UUID>()
     private var loading = false
     private var editingRoster = false
+    private var writeWaiters: [UUID: [CheckedContinuation<Void, Never>]] = [:]
+    private var motifWrites = Set<UUID>()
     private var activeDirectories = Set<String>()
     private var drafts: [GroupDraftKey: GroupDraft] = [:]
     @Published var lastTopic: [UUID: UUID] = [:]
@@ -121,31 +124,79 @@ private enum RoomArchive {
     }
     func edit(_ value: GroupDraft, at key: GroupDraftKey) { drafts[key] = value.isVacant ? nil : value }
 
+    // A pending avatar change leaves the reviewed assignments intact.
+    func workLocked(_ id: UUID) -> Bool { locked.contains(id) && !motifWrites.contains(id) }
+
+    // Wait only for the current journal transaction, never for a reply. After
+    // waking, take a fresh room snapshot so neither writer loses the other's work.
+    private func waitForWrite(_ id: UUID) async {
+        while locked.contains(id) {
+            await withCheckedContinuation { writeWaiters[id, default: []].append($0) }
+        }
+    }
+
+    private func unlock(_ id: UUID) {
+        locked.remove(id)
+        motifWrites.remove(id)
+        writeWaiters.removeValue(forKey: id)?.forEach { $0.resume() }
+    }
+
     /// Revisions protect against an old editor, a moved member, and simultaneous
     /// windows. Never publish an optimistic change that failed to reach disk.
-    private func persist(_ updated: GroupRoom, changes: [GroupMessage]) async throws {
+    private func persist(_ updated: GroupRoom, changes: [GroupMessage], motifsOnly: Bool = false,
+                         authorized: @MainActor () -> Bool = { true }) async throws {
         let id = updated.id
         guard ready, issue == nil, (room(id)?.revision ?? 0) == updated.revision else { throw GroupIssue.stale }
         guard locked.insert(id).inserted else { throw GroupIssue.busy }
-        defer { locked.remove(id) }
+        if motifsOnly { motifWrites.insert(id) }
+        defer { unlock(id) }
         do {
             var saved = updated
-            saved.revision = try await RoomArchive.store(archive, profile: updated.profile,
-                                                         revision: updated.revision, changes: changes)
+            let payload = try await RoomArchive.encode(updated.profile, changes: changes)
+            guard authorized() else { throw CancellationError() }
+            saved.revision = try await archive.commit(id: id, expectedRevision: updated.revision,
+                                                      header: payload.header, entries: payload.entries)
+            if !motifsOnly { saved.workRevision = saved.revision }
             if let i = rooms.firstIndex(where: { $0.id == id }) { rooms[i] = saved }
             else { rooms.append(saved) }
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             issue = .storage
             throw GroupIssue.storage
         }
     }
 
+    func setMotif(_ motif: Int, in group: UUID, member: UUID?, replacing expected: Int,
+                  authorized: @MainActor () -> Bool = { true }) async throws {
+        guard authorized(), !Task.isCancelled else { throw CancellationError() }
+        guard (0..<ScoreTheme.count).contains(motif), (0..<ScoreTheme.count).contains(expected)
+        else { throw GroupIssue.invalid }
+        await waitForWrite(group)
+        guard authorized(), !Task.isCancelled else { throw CancellationError() }
+        guard ready, !loading, issue == nil, var next = room(group) else { throw GroupIssue.stale }
+        let current: Int
+        if let member {
+            guard let index = next.profile.members.firstIndex(where: { $0.id == member }) else { throw GroupIssue.stale }
+            current = next.profile.members[index].motif
+            next.profile.members[index].motif = motif
+        } else {
+            current = next.profile.motif
+            next.profile.motif = motif
+        }
+        if current == motif { return }
+        guard current == expected else { throw GroupIssue.stale }
+        try await persist(next, changes: [], motifsOnly: true) { authorized() && !Task.isCancelled }
+    }
+
     func save(_ profile: GroupProfile, revision: Int) async throws {
         guard ready, !loading else { throw GroupIssue.stale }
-        guard !editingRoster, !running.contains(profile.id) else { throw GroupIssue.busy }
+        let current = room(profile.id)
+        let motifsOnly = current?.profile.sameWork(as: profile) == true
+        guard !editingRoster, motifsOnly || !running.contains(profile.id) else { throw GroupIssue.busy }
         editingRoster = true
         defer { editingRoster = false }
-        var next = room(profile.id) ?? GroupRoom(profile)
+        var next = current ?? GroupRoom(profile)
         guard next.revision == revision else { throw GroupIssue.stale }
         if next.profile.directory != nil && next.profile.directory != profile.directory { throw GroupIssue.stale }
         for (agent, binding) in next.profile.projectKeys where profile.projectKeys[agent] != binding { throw GroupIssue.stale }
@@ -154,14 +205,14 @@ private enum RoomArchive {
         }
         next.profile = profile
         guard next.valid(in: rooms) else { throw GroupIssue.invalid }
-        try await persist(next, changes: [])
+        try await persist(next, changes: [], motifsOnly: motifsOnly)
     }
 
     func delete(_ id: UUID, revision: Int) async throws {
         guard ready, issue == nil, room(id)?.revision == revision else { throw GroupIssue.stale }
         guard !editingRoster, !running.contains(id), locked.insert(id).inserted else { throw GroupIssue.busy }
         editingRoster = true
-        defer { locked.remove(id); editingRoster = false }
+        defer { unlock(id); editingRoster = false }
         do {
             try await archive.remove(id: id, expectedRevision: revision)
             rooms.removeAll { $0.id == id }
@@ -222,12 +273,12 @@ private enum RoomArchive {
     /// after any suspension instead of relying on a previous UI snapshot.
     func validate(_ plan: GroupPlan, store: AppStore) throws {
         let id = plan.groupID
-        guard ready, !loading, issue == nil, let room = room(id), room.revision == plan.revision,
+        guard ready, !loading, issue == nil, let room = room(id), room.workRevision == plan.revision,
               room.message(plan.id) == nil, store.sourceGeneration == plan.generation else { throw GroupIssue.stale }
-        guard !locked.contains(id), !running.contains(id),
+        guard !workLocked(id), !running.contains(id),
               !conflicts(with: Set(plan.targets.map { $0.member.directory })) else { throw GroupIssue.busy }
         for target in plan.targets {
-            guard room.profile.member(target.member.id) == target.member else { throw GroupIssue.stale }
+            guard room.profile.member(target.member.id)?.sameAssignment(as: target.member) == true else { throw GroupIssue.stale }
             _ = try destination(target, store: store)
         }
     }
@@ -242,6 +293,7 @@ private enum RoomArchive {
     func submit(_ plan: GroupPlan, store: AppStore,
                 authorized: @escaping @MainActor () -> Bool = { true }) async throws {
         let id = plan.groupID
+        await waitForWrite(id)
         guard authorized() else { throw CancellationError() }
         try validate(plan, store: store)
         for target in plan.targets {
@@ -249,6 +301,7 @@ private enum RoomArchive {
             try await checkQuota(target, store: store)
             guard authorized() else { throw CancellationError() }
         }
+        await waitForWrite(id)
         try validate(plan, store: store)
         guard authorized() else { throw CancellationError() }
         guard var room = room(id) else { throw GroupIssue.stale }
@@ -287,11 +340,12 @@ private enum RoomArchive {
         }
         var previous: String?
         for (index, target) in plan.targets.enumerated() {
+            await waitForWrite(id)
             guard var current = room(id), issue == nil else { return }
             let member = target.member
             var result: GroupReceipt.Phase = .skipped
             var answer: GroupMessage?
-            if permitted(), current.profile.member(member.id) == member {
+            if permitted(), current.profile.member(member.id)?.sameAssignment(as: member) == true {
                 guard let pending = current.setPhase(.sending, request: target.id, messageID: plan.id) else { return }
                 do { try await persist(current, changes: [pending]) } catch { return }
                 if permitted() {
@@ -307,7 +361,7 @@ private enum RoomArchive {
                         } else { prompt = target.prompt }
                         let text = try await deliver(initial, member.directory, prompt, target.id, target.options, store)
                         if generation == store.sourceGeneration, session(member, store: store)?.sourceFile == target.source,
-                           room(id)?.profile.member(member.id) == member, !text.isEmpty {
+                           room(id)?.profile.member(member.id)?.sameAssignment(as: member) == true, !text.isEmpty {
                             result = .replied
                             answer = plan.response(text, from: member)
                         } else { result = .uncertain }
@@ -328,6 +382,7 @@ private enum RoomArchive {
                     catch { result = .uncertain }
                 }
             }
+            await waitForWrite(id)
             guard var latest = room(id),
                   let entry = latest.setPhase(result, request: target.id, messageID: plan.id) else { return }
             var changes = [entry]

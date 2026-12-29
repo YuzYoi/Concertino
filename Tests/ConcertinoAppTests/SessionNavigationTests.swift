@@ -181,21 +181,21 @@ import SwiftUI
             for loading in [false, true] {
                 func header(_ width: CGFloat) -> CGFloat {
                     let tabs: [InsightTab] = [.statistics, .timeline, .weekly]
-                    let sample = DetailPageHeader {
-                        HStack(spacing: 8) {
-                            DetailPageTitle(title: language.text("Insights"), symbol: InsightsView.symbol)
-                            DetailLoadingIndicator(active: loading)
-                        }
-                        DetailPageTabs(selection: .constant(.statistics), modes: tabs, label: language.text("Insights")) {
-                            language.text($0.rawValue)
-                        }
+                    let sample = DetailPageTabs(selection: .constant(.statistics), modes: tabs,
+                                                label: language.text("Insights"), loading: loading) {
+                        language.text($0.rawValue)
                     }.frame(width: width).environment(\.appLanguage, language)
                     return NSHostingView(rootView: sample).fittingSize.height
                 }
                 let compact = header(compactWidth)
-                try expect(header(700) == DetailLayout.pageTitleHeight &&
-                           (language != .english || compact >= 2 * DetailLayout.pageTitleHeight),
-                           "A long tab picker should wrap without clipping the title or reserving another row on wide screens")
+                try expect(header(700) == compact && compact == 26,
+                           "Only one stable tab row should be present, even on compact or loading pages")
+                let project = "Example"
+                try expect(LibraryView.Page.root(.ensemble("/sample")).projectTitle(project, in: language)
+                           == language.text("Ensemble") + " · " + project &&
+                           LibraryView.Page.session("sample", depth: 1).projectTitle(project, in: language) == project &&
+                           LibraryView.Page.root(.project("/sample")).projectTitle(project, in: language) == project,
+                           "Only Ensemble prefixes the project name. Sessions keep their project breadcrumb.")
             }
         }
     }

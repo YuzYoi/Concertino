@@ -142,7 +142,6 @@ struct CombinedUsage: Codable, Sendable {
 struct CombinedActivityCard: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
-    @Environment(\.pixelLength) private var pixel
     @EnvironmentObject private var store: AppStore
     @ViewState private var showEstimate = false
     let availableWidth: CGFloat
@@ -153,7 +152,7 @@ struct CombinedActivityCard: View {
         // Put the totals beside the calendar only when all 52 weeks still fit.
         let totalsWidth: CGFloat = 224
         let gap: CGFloat = 20
-        let remaining = width - totalsWidth - gap * 2 - pixel
+        let remaining = width - totalsWidth - gap
         let wide = remaining >= ActivityGridLayout.minimumYearWidth
         let layout = wide ? AnyLayout(HStackLayout(spacing: gap))
                           : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
@@ -179,7 +178,6 @@ struct CombinedActivityCard: View {
                         }
                     }
                 }
-                if wide { Hairline(axis: .vertical) }
                 TokenActivityGrid(activity: store.combinedActivity ?? TokenActivity(asOf: store.library.refreshed),
                                   tint: store.profileMark(for: .combinedActivity, in: scheme),
                                   style: store.activityChartStyle,
@@ -218,7 +216,7 @@ struct CombinedActivityCard: View {
                 Text(lang.text("30 Days equivalent")).font(stacked ? .subheadline : .callout).foregroundStyle(.secondary)
                 HStack(spacing: 4) {
                     Text(verbatim: amount)
-                        .font((stacked ? Font.body : .callout).weight(.medium)).monospacedDigit()
+                        .font(stacked ? .body : .callout).monospacedDigit()
                     if stacked {
                         Image(systemName: "chevron.forward").font(.system(size: 9, weight: .medium))
                             .foregroundStyle(.secondary)
@@ -297,7 +295,7 @@ struct APIEstimateDetails: View {
                         Spacer()
                         Text(verbatim: CombinedUsage.usd(entry.dollars)).monospacedDigit()
                             .help(entry.priceHint(in: lang))
-                    }.font(.callout.weight(.medium))
+                    }.font(.callout)
                     ForEach(entry.estimate?.lines ?? []) { line in
                         HStack(spacing: 8) {
                             Text(verbatim: line.id).lineLimit(1).truncationMode(.middle)

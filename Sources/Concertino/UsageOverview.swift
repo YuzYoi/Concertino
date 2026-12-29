@@ -21,7 +21,6 @@ struct UsageOverview: View {
     var body: some View {
         DetailScrollView {
             VStack(alignment: .leading, spacing: pageLayout.gap) {
-                headerBar
                 let agents = twoColumns ? AnyLayout(HStackLayout(alignment: .top, spacing: pageLayout.gap))
                                         : AnyLayout(VStackLayout(spacing: pageLayout.gap))
                 let heroes = layout.agents(on: .overview)
@@ -55,6 +54,9 @@ struct UsageOverview: View {
                     if shows(.projects) { projectsTileGrid }
                     if shows(.network) { networkSummary }
                     if shows(.activity) {
+                        if !heroes.isEmpty || shows(.network) || shows(.projects) || shows(.insights) {
+                            Hairline(opacity: 0.75).padding(.horizontal, DesignTokens.cardPadding)
+                        }
                         let request = ActivityRequest(refreshed: store.library.refreshed, agents: layout.agents)
                         CombinedActivityCard(availableWidth: availableWidth)
                             .task(id: store.isShowing(.overview) ? request : nil) {
@@ -84,12 +86,7 @@ struct UsageOverview: View {
         }
     }
 
-    private var headerBar: some View {
-        DetailPageTitle(title: lang.text("Overview"), symbol: Self.symbol)
-            .frame(height: DetailLayout.pageTitleHeight)
-    }
-
-    // MARK: - Row 1: Hero Agent Bento Cards
+    // MARK: - Clients
 
     private func agentHeroCard(_ agent: Agent, now: Date, expanded: Bool) -> some View {
         let quotas = store.readings(for: agent, at: now)
@@ -136,8 +133,6 @@ struct UsageOverview: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(width: expanded ? quotaWidth : nil)
-
-                    if expanded { Hairline(axis: .vertical).frame(height: 66) }
 
                     VStack(alignment: .leading, spacing: expanded ? 8 : 6) {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
@@ -268,12 +263,10 @@ struct UsageOverview: View {
                     reading(.proxy, title: lang.text("System proxy"),
                             value: proxyStatus?.proxyLabel(in: lang) ?? "—")
                     if lookup {
-                        Divider()
                         reading(.ip, title: address?.location(in: lang, quality: nil)?.name ?? "IPv4",
                                 value: address?.ip ?? lang.text(overviewIP.failed ? "Exit IP unavailable" : "Checking network"))
                     }
                     if let server {
-                        Divider()
                         reading(.vps, title: server.name,
                                 value: vps.testing != nil ? lang.text("Testing…") : sample?.measuredPingLoss.map {
                                     lang.text("Ping loss") + " " + lang.percent($0)
@@ -317,7 +310,7 @@ struct UsageOverview: View {
 
 struct OverviewDisclosure: View {
     static let headerHeight: CGFloat = 28
-    static let previewHeight: CGFloat = 80
+    static let previewHeight: CGFloat = 56
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var expanded: Bool

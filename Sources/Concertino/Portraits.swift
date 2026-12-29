@@ -1,31 +1,16 @@
-import ConcertinoCore
 import SwiftUI
 
-/// Local vector paths, neutral ink and an optional backing for dark mode.
-/// Neither the format nor the renderer supports scripts, fonts, text or links.
-struct PortraitSheet {
-    enum Ink: String, Decodable {
-        case paper, carbon
-
-        func color(dark: Bool) -> Color {
-            switch self {
-            case .carbon: Color(profileRGB: dark ? 0xEBEBED : 0x17171B)
-            case .paper: Color(profileRGB: 0xF2F2F3)
-            }
-        }
-    }
-
-    struct Layer {
-        let path: Path
-        let ink: Ink
-    }
+/// Only the ink paths are retained. The surface beneath a portrait shows
+/// through its cutouts in either appearance, even over a selected row.
+struct PortraitSheet: Sendable {
+    private enum Ink: String, Decodable { case paper, carbon }
 
     private struct Pack: Decodable {
         struct Command: Decodable { let path: String; let ink: Ink }
         let version: Int
         let faces: [[Command]]
     }
-    let faces: [[Layer]]
+    let faces: [Path]
     static let maxSize = 512 * 1024
     enum Failure: Error { case invalid }
 
@@ -39,11 +24,13 @@ struct PortraitSheet {
             guard face.map(\.ink) == [.carbon] || face.map(\.ink) == [.paper, .carbon] else {
                 throw Failure.invalid
             }
-            let layers = try face.map { Layer(path: try Self.decode($0.path, precision: precision), ink: $0.ink) }
-            guard let bounds = layers.last?.path.boundingRect, min(bounds.width, bounds.height) >= 384 else {
-                throw Failure.invalid
-            }
-            return layers
+            // Older drawings include a backing. Validate it, but never draw it.
+            if face.count == 2 { _ = try Self.decode(face[0].path, precision: precision) }
+            guard let ink = face.last else { throw Failure.invalid }
+            let path = try Self.decode(ink.path, precision: precision)
+            let bounds = path.boundingRect
+            guard min(bounds.width, bounds.height) >= 384 else { throw Failure.invalid }
+            return path
         }
     }
 
@@ -92,122 +79,88 @@ struct PortraitSheet {
         return path
     }
 
-    static func read(_ url: URL) throws -> Data {
+    // Both clients render the same numbered drawings. Preferences and
+    // group history never contain paths to artwork or a copy of the drawings.
+    static let bundled: PortraitSheet? = {
+        #if os(iOS)
+        let url = Bundle.main.url(forResource: "GroupMembers", withExtension: "json")
+        #else
+        let url = AppResources.bundle.url(forResource: "GroupMembers", withExtension: "json", subdirectory: "Marks")
+        #endif
+        guard let url else { return nil }
+        return try? load(url)
+    }()
+
+    static func load(_ url: URL) throws -> PortraitSheet {
         let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
         guard info.isRegularFile == true, info.isSymbolicLink != true,
               let size = info.fileSize, size > 0, size <= maxSize else { throw Failure.invalid }
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         guard let data = try file.read(upToCount: maxSize + 1), data.count == size else { throw Failure.invalid }
-        return data
+        return try PortraitSheet(data)
     }
 }
 
-/// User artwork is never part of the group database, outgoing prompts or
-/// iPhone snapshots. Only its slot number belongs to the room.
-@MainActor final class PortraitLibrary: ObservableObject {
-    static let shared = PortraitLibrary()
-    private let file: URL?
-    @Published private(set) var local: PortraitSheet?
+/// A group badge is always an object. Only a member can have a portrait.
+enum GroupIconRole {
+    case room, member
 
-    init(file: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
-        .first?.appendingPathComponent("io.github.idealstarry.concertino/Portraits/Local.json")) {
-        self.file = file
-        if let file, let data = try? PortraitSheet.read(file) { local = try? PortraitSheet(data) }
-    }
-
-    func replace(with url: URL) throws {
-        guard let file else { throw PortraitSheet.Failure.invalid }
-        let granted = url.startAccessingSecurityScopedResource()
-        defer { if granted { url.stopAccessingSecurityScopedResource() } }
-        let data = try PortraitSheet.read(url)
-        let next = try PortraitSheet(data)
-        let parent = file.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        try data.write(to: file, options: .atomic)
-        local = next
-    }
-
-    func remove() throws {
-        if let file, FileManager.default.fileExists(atPath: file.path) {
-            try FileManager.default.removeItem(at: file)
+    @MainActor @ViewBuilder func mark(_ index: Int, size: CGFloat) -> some View {
+        switch self {
+        case .room: RoomMark(index: index, size: size)
+        case .member: PlayerFace(index, size: size)
         }
-        local = nil
     }
 }
 
 struct PlayerFace: View {
+    #if os(macOS)
     @AppStorage(ScoreTheme.preferenceKey) private var selected = ScoreTheme.music
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
-    @ObservedObject private var library = PortraitLibrary.shared
+    #else
+    @Environment(\.scoreTheme) private var selected
+    #endif
     let index: Int
     let size: CGFloat
-    let override: ScoreTheme?
 
-    init(_ index: Int, size: CGFloat, theme: ScoreTheme? = nil) {
+    init(_ index: Int, size: CGFloat) {
         self.index = ScoreTheme.slot(index)
         self.size = size
-        override = theme
-    }
-
-    private var sheet: PortraitSheet? {
-        (override ?? selected) == .mystery ? library.local : nil
     }
 
     var body: some View {
-        if let sheet {
-            let face = sheet.faces[index]
-            let paper = scheme == .dark && face.first?.ink == .paper
-            let line = PortraitSheet.Ink.carbon.color(dark: scheme == .dark && !paper)
+        ScoreGlyph(index: index, size: size, collection: selected == .mystery ? .detectives : .players)
+    }
+}
+
+struct DetectiveInk: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    let index: Int
+    let size: CGFloat
+
+    var body: some View {
+        if let sheet = PortraitSheet.bundled {
+            let ink = sheet.faces[index]
+            let line = scheme == .dark
+                ? Color(.sRGB, red: 235 / 255, green: 235 / 255, blue: 237 / 255)
+                : Color(.sRGB, red: 23 / 255, green: 23 / 255, blue: 27 / 255)
             let highContrast = contrast == .increased
             Canvas { context, bounds in
-                guard bounds.width > 0, let ink = face.last else { return }
+                guard bounds.width > 0 else { return }
                 let scale = bounds.width / 1024
                 context.scaleBy(x: scale, y: scale)
-                let fill = FillStyle(eoFill: true)
-                if paper {
-                    let backing = GraphicsContext.Shading.color(PortraitSheet.Ink.paper.color(dark: true))
-                    context.stroke(ink.path, with: backing,
-                                   style: StrokeStyle(lineWidth: max(14, 1.45 / scale), lineJoin: .round))
-                    context.fill(face[0].path, with: backing, style: fill)
-                }
-                // Keep the same eyes, hair and negative space at every size.
-                context.fill(ink.path, with: .color(line), style: fill)
+                context.fill(ink, with: .color(line), style: FillStyle(eoFill: true))
                 if highContrast {
-                    context.stroke(ink.path, with: .color(line),
+                    context.stroke(ink, with: .color(line),
                                    style: StrokeStyle(lineWidth: 0.08 / scale, lineJoin: .round))
                 }
             }.frame(width: size, height: size).accessibilityHidden(true)
         } else {
-            ScoreMotif(index, size: size * 0.87, theme: override ?? selected)
-                .frame(width: size, height: size)
-        }
-    }
-}
-
-
-/// A member's chosen portrait follows the conversation into the reader
-/// and project studio. No title or message is needed to derive the fallback.
-struct SessionFace: View {
-    @EnvironmentObject private var store: AppStore
-    let session: Session
-    let size: CGFloat
-
-    var body: some View {
-        BoundFace(shelf: store.groups, id: session.id, size: size)
-    }
-
-    private struct BoundFace: View {
-        @ObservedObject var shelf: GroupShelf
-        let id: String
-        let size: CGFloat
-
-        var body: some View {
-            let owner = shelf.owner(of: id)
-            let chosen = owner?.profile.members.first { $0.sessionID == id }
-            PlayerFace(chosen?.motif ?? ScoreTheme.index(for: id), size: size)
+            // Keep navigation usable even if the app bundle is incomplete.
+            Image(systemName: "person")
+                .font(.system(size: size * 0.69))
+                .frame(width: size, height: size).accessibilityHidden(true)
         }
     }
 }

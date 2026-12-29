@@ -46,10 +46,16 @@ struct InsightsView: View {
         let tab = store.insightTab
         VStack(spacing: 0) {
             // Keep the picker and keyboard focus alive when resetting the page scroll position.
-            header(loading: current == nil || readingReplies)
+            let tabs = store.insightTabs
+            let loading = (current == nil || readingReplies) && tab == .timeline
+            if tabs.count > 1 {
+                DetailPageTabs(selection: $store.insightTab, modes: tabs, label: lang.text("Insights"), loading: loading) {
+                    lang.text($0.rawValue)
+                }
                 .frame(maxWidth: pageLayout.dashboardWidth)
                 .padding(.horizontal, DetailLayout.pageInset)
-                .padding(.top, pageLayout.topInset)
+                .padding(.top, 12)
+            }
             ZStack(alignment: .top) {
                 DetailScrollView {
                     VStack(alignment: .leading, spacing: pageLayout.gap) {
@@ -103,21 +109,6 @@ struct InsightsView: View {
             report = result
         }
     }
-
-    private func header(loading: Bool) -> some View {
-        let tabs = store.insightTabs
-        return DetailPageHeader {
-            HStack(spacing: 8) {
-                DetailPageTitle(title: lang.text("Insights"), symbol: Self.symbol)
-                DetailLoadingIndicator(active: loading && store.insightTab == .timeline)
-            }
-            if tabs.count > 1 {
-                DetailPageTabs(selection: $store.insightTab, modes: tabs, label: lang.text("Insights")) {
-                    lang.text($0.rawValue)
-                }
-            }
-        }
-    }
 }
 
 private struct WorkHistory: View {
@@ -130,9 +121,9 @@ private struct WorkHistory: View {
     let readingReplies: Bool
 
     var body: some View {
-        SectionCard(padding: 20) {
+        SectionCard {
             filters.padding(.bottom, 12)
-            Hairline()
+            Hairline(opacity: 0.75)
             if tab == .timeline {
                 InsightTimeline(data: data, network: network, hasServers: hasServers, readingReplies: readingReplies)
             } else if readingReplies {
@@ -173,7 +164,7 @@ private struct WorkHistory: View {
                 }.fixedSize()
             } else {
                 HStack(spacing: 10) {
-                    Text(lang.text("Completed work")).font(.body.weight(.medium)).foregroundStyle(.primary)
+                    Text(lang.text("Completed work")).font(.body).foregroundStyle(.primary)
                     Text(verbatim: period).foregroundStyle(.secondary)
                 }.fixedSize()
             }
@@ -305,7 +296,7 @@ private struct InsightTimeline: View {
                     } label: {
                         HStack(spacing: 7) {
                             Text(verbatim: day.id == data.dates.last ? lang.text("Today") : lang.usageDates(day.id...day.id))
-                                .font(.body.weight(.medium))
+                                .font(.body)
                             Image(systemName: hidden ? "chevron.right" : "chevron.down")
                                 .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
                         }.padding(.top, 18).padding(.bottom, hidden ? 0 : 17).contentShape(Rectangle())
@@ -434,7 +425,7 @@ private struct InsightEventRow: View {
                     Circle().fill(Color.secondary.opacity(0.72)).frame(width: 6, height: 6).padding(.top, 6)
                 }.accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
-                Text(verbatim: title).font(.body.weight(.medium)).lineLimit(summary == nil ? 3 : 2).help(title)
+                Text(verbatim: title).font(.body).lineLimit(summary == nil ? 3 : 2).help(title)
                     .frame(minHeight: 18, alignment: .leading)
                 if let summary {
                     Text(verbatim: summary).font(.body).foregroundStyle(.secondary)

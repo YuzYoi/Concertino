@@ -125,10 +125,10 @@ private struct RemoteDeviceRow: View {
             .accessibilityElement(children: .combine)
             Spacer(minLength: 0)
             let title = language.text("Access for %@", name)
-            InlineValueMenu(title: title, value: language.text(canSend ? "Can send tasks" : "Read only")) {
+            InlineValueMenu(title: title, value: language.text(canSend ? "Tasks & appearance" : "Read only")) {
                 Picker(title, selection: permission) {
                     Text(language.text("Read only")).tag(false)
-                    Text(language.text("Can send tasks")).tag(true)
+                    Text(language.text("Tasks & appearance")).tag(true)
                 }
                 .pickerStyle(.inline).labelsHidden()
                 if relayPeer != nil {
@@ -138,8 +138,8 @@ private struct RemoteDeviceRow: View {
                 }
             }
             .fixedSize()
-            .confirmationDialog(language.text("Allow %@ to send tasks?", name), isPresented: $granting, titleVisibility: .visible) {
-                Button(language.text("Allow sending tasks")) { host.allow(id, canSend: true) }
+            .confirmationDialog(language.text("Allow %@ to send tasks and change appearance?", name), isPresented: $granting, titleVisibility: .visible) {
+                Button(language.text("Allow tasks and appearance changes")) { host.allow(id, canSend: true) }
                 Button(language.text("Cancel"), role: .cancel) {}
             } message: {
                 Text(language.text("Tasks sent from an iPhone can run commands and change files on this Mac."))
@@ -296,16 +296,16 @@ private struct RemoteVerification: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(spacing: 8) {
                 Text(verbatim: name).lineLimit(2).truncationMode(.middle).help(name)
-                Text(verbatim: code).font(.system(size: 32, weight: .semibold, design: .rounded))
+                Text(verbatim: code).font(.system(size: 32, design: .rounded))
                     .monospacedDigit().tracking(3).accessibilityLabel(code.map(String.init).joined(separator: " "))
                 Text(language.text("Check the code on your iPhone. Cancel if it differs."))
             }
             .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity)
             Hairline()
-            Toggle(language.text("Allow sending tasks"), isOn: $canSend)
+            Toggle(language.text("Allow tasks and appearance changes"), isOn: $canSend)
                 .toggleStyle(AppSwitchStyle(labeled: true))
-            Text(language.text("This iPhone can read group chats and sessions on this Mac until removed and, if allowed, send tasks that may run commands or change files."))
+            Text(language.text("This iPhone can read chats until unpaired. If enabled, it can also change Concertino’s appearance and send tasks that may run commands or change files."))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Button(language.text("Codes match — pair")) { approve(canSend) }
                 .buttonStyle(InlineActionStyle(appearance: .primary, inset: 14, minimumHeight: 32))

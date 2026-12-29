@@ -6,6 +6,7 @@ import ConcertinoCore
 /// A pull-down anchored to the control. AppKit handles keyboard navigation,
 /// the checkmark, dismissal and scrolling without resizing the status menu.
 private struct NetworkPullDown<Label: View>: View {
+    let ink: MenuInk
     var trailing = false
     var labelInset: CGFloat = 0
     let menu: () -> NSMenu
@@ -18,7 +19,7 @@ private struct NetworkPullDown<Label: View>: View {
         Button(action: present) {
             label().padding(.horizontal, labelInset)
         }
-        .buttonStyle(TextActionStyle(labelInset: labelInset, presented: presenting))
+        .buttonStyle(TextActionStyle(color: ink.primary, labelInset: labelInset, presented: presenting))
         .background { Anchor(view: anchor).allowsHitTesting(false).accessibilityHidden(true) }
         .accessibilityAction(.showMenu, present)
     }
@@ -153,6 +154,7 @@ struct MenuProxyAccess: Equatable {
 struct ProxyAccessControl: View {
     let proxy: NetworkProxy
     let lang: AppLanguage
+    var ink = MenuInk()
     var command: ((NetworkCommand) -> Void)?
     let confirm: (NetworkAccess) -> Void
 
@@ -160,7 +162,7 @@ struct ProxyAccessControl: View {
         let status = MenuProxyAccess.current(proxy)
         let profileID = proxy.library.currentID
         let label = status.summary
-        NetworkPullDown(trailing: true, labelInset: 8, menu: {
+        NetworkPullDown(ink: ink, trailing: true, labelInset: 8, menu: {
             status.menu(in: lang) { action in
                 guard !proxy.locked, status == .current(proxy), profileID == proxy.library.currentID else { return }
                 choose(action)
@@ -169,12 +171,12 @@ struct ProxyAccessControl: View {
             HStack(spacing: 5) {
                 Image(systemName: label.symbol)
                     .font(.system(size: 11, weight: .medium)).frame(width: 13)
-                    .foregroundStyle(status.system == .restore ? Color.orange : .secondary)
+                    .foregroundStyle(status.system == .restore ? Color.orange : ink.secondary)
                     .accessibilityHidden(true)
                 Text(lang.text(label.title))
                     .lineLimit(1).minimumScaleFactor(0.92)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
+                    .font(.system(size: 9, weight: .medium)).foregroundStyle(ink.secondary)
                     .accessibilityHidden(true)
             }
             .frame(minHeight: 22)
@@ -254,6 +256,8 @@ private struct MenuTrafficRow: View {
 
 struct MenuNetworkCard: View {
     private static let rowFont = Font.system(size: 12, weight: .regular)
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.pageIvory) private var pageIvory
     let proxy: NetworkProxy
     let lang: AppLanguage
     var presentation: MenuPresentation? = nil
@@ -272,6 +276,8 @@ struct MenuNetworkCard: View {
     }
 
     private var labelWidth: CGFloat { lang == .japanese ? 78 : 54 }
+    private var ivory: Bool { presentation?.ivory ?? pageIvory }
+    private var ink: MenuInk { MenuInk(ivory: ivory, scheme: scheme) }
 
     var height: CGFloat {
         var rows: CGFloat = proxy.current == nil ? 1 : 3
@@ -294,7 +300,7 @@ struct MenuNetworkCard: View {
                     command(.open(proxy.failure == nil ? .profiles : .proxy))
                 } label: {
                     HStack {
-                        Text(lang.text(proxy.failure?.message ?? "Add profile")).foregroundStyle(.secondary)
+                        Text(lang.text(proxy.failure?.message ?? "Add profile")).foregroundStyle(ink.secondary)
                         chevron
                     }.frame(height: MenuQuotaGroup.rowHeight)
                 }
@@ -302,7 +308,9 @@ struct MenuNetworkCard: View {
             }
         }
         .font(Self.rowFont).lineLimit(1)
-        .buttonStyle(TextActionStyle())
+        .foregroundStyle(ink.primary)
+        .buttonStyle(TextActionStyle(color: ink.primary))
+        .environment(\.pageIvory, ivory)
         .environment(\.appLanguage, lang)
         .padding(.horizontal, MenuQuotaGroup.inset)
         .padding(.vertical, MenuQuotaGroup.padding)
@@ -316,14 +324,14 @@ struct MenuNetworkCard: View {
     private func show(_ next: Screen) { screen = next }
 
     private var chevron: some View {
-        Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+        Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium)).foregroundStyle(ink.secondary)
     }
 
     private var title: some View {
         Button { command(.open(.proxy)) } label: {
             HStack(spacing: 7) {
                 Image(systemName: NetworkTab.symbol).font(.system(size: 15)).frame(width: 16)
-                Text(lang.text("Network")).font(.system(size: 13.5, weight: .medium))
+                Text(lang.text("Network")).font(.system(size: 13.5))
             }.frame(height: MenuQuotaGroup.headerHeight)
         }.fixedSize()
     }
@@ -332,7 +340,7 @@ struct MenuNetworkCard: View {
         HStack(spacing: 0) {
             title
             Spacer(minLength: 6)
-            ProxyAccessControl(proxy: proxy, lang: lang, command: command) { show(.confirm($0)) }
+            ProxyAccessControl(proxy: proxy, lang: lang, ink: ink, command: command) { show(.confirm($0)) }
         }.frame(height: MenuQuotaGroup.headerHeight)
 
         VStack(spacing: 0) {
@@ -348,7 +356,7 @@ struct MenuNetworkCard: View {
                     nodeField(group)
                 } else {
                     Text(lang.text(profile.mode == .direct ? "Direct" : "Automatic"))
-                        .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                        .foregroundStyle(ink.secondary).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }.frame(height: MenuQuotaGroup.rowHeight)
             if profile.subscription != nil {
@@ -359,14 +367,14 @@ struct MenuNetworkCard: View {
                         SubscriptionUsage(quota: quota, previous: profile.quotaUpdated, compact: true,
                                           valueFont: Self.rowFont)
                     } else {
-                        Text(lang.text("No usage data")).foregroundStyle(.secondary)
+                        Text(lang.text("No usage data")).foregroundStyle(ink.secondary)
                     }
                     Spacer(minLength: 0)
                     if phase == .loading {
                         ProgressView().controlSize(.mini)
                             .accessibilityLabel(lang.text(phase.label))
                     } else if phase == .failed || phase == .unavailable {
-                        Image(systemName: "info.circle").foregroundStyle(.secondary)
+                        Image(systemName: "info.circle").foregroundStyle(ink.secondary)
                             .accessibilityLabel(lang.text(phase.label)).help(lang.text(phase.label))
                     }
                 }
@@ -387,7 +395,7 @@ struct MenuNetworkCard: View {
         HStack(spacing: 4) {
             Text(verbatim: name).lineLimit(1).truncationMode(.middle)
             Image(systemName: "chevron.down")
-                .font(.system(size: 8.5, weight: .semibold)).foregroundStyle(.secondary)
+                .font(.system(size: 8.5, weight: .semibold)).foregroundStyle(ink.secondary)
                 .fixedSize()
         }
         .frame(minHeight: MenuQuotaGroup.rowHeight)
@@ -397,7 +405,7 @@ struct MenuNetworkCard: View {
         HStack(spacing: 0) {
             label("Profile")
             if proxy.library.profiles.count > 1 {
-                NetworkPullDown(menu: { profileMenu(profile) }) { selectionLabel(profile.name) }
+                NetworkPullDown(ink: ink, menu: { profileMenu(profile) }) { selectionLabel(profile.name) }
                     .disabled(proxy.locked)
                     .accessibilityLabel(lang.text("Profiles")).accessibilityValue(profile.name)
                     .help(lang.text("Profiles") + " · " + profile.name)
@@ -426,13 +434,13 @@ struct MenuNetworkCard: View {
     }
 
     private func label(_ key: String) -> some View {
-        Text(lang.text(key)).foregroundStyle(.secondary)
+        Text(lang.text(key)).foregroundStyle(ink.secondary)
             .frame(width: labelWidth, alignment: .leading)
     }
 
     private func icon(_ symbol: String, _ key: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol).frame(width: 24, height: 24) }
-            .buttonStyle(TextActionStyle(labelInset: 6))
+            .buttonStyle(TextActionStyle(color: ink.primary, labelInset: 6))
             .accessibilityLabel(lang.text(key)).help(lang.text(key))
     }
 
@@ -444,7 +452,7 @@ struct MenuNetworkCard: View {
         }
         // The label already has space on both sides. Keep the highlight inside
         // the same trailing edge as the mode picker and proxy control.
-        .buttonStyle(TextActionStyle(labelInset: 6))
+        .buttonStyle(TextActionStyle(color: ink.primary, labelInset: 6))
         .fixedSize()
     }
 
@@ -452,7 +460,7 @@ struct MenuNetworkCard: View {
         let choice = proxy.choice(group)
         let name = lang.proxyLabel(choice)
         return HStack(spacing: 0) {
-            NetworkPullDown(menu: { nodeMenu(group) }) { selectionLabel(name) }
+            NetworkPullDown(ink: ink, menu: { nodeMenu(group) }) { selectionLabel(name) }
                 .disabled(proxy.locked)
                 .help(group.name + " · " + name)
                 .accessibilityLabel(lang.text("Node"))
@@ -465,7 +473,7 @@ struct MenuNetworkCard: View {
                         Text(verbatim: "\(proxy.testCount - proxy.pendingTests.count)/\(proxy.testCount)").monospacedDigit()
                         Image(systemName: "xmark.circle")
                     }
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ink.secondary)
                 }
                 .help(lang.text("Cancel")).accessibilityHint(lang.text("Cancel"))
             } else if let node = proxy.measuredNode(for: choice) {
@@ -476,7 +484,7 @@ struct MenuNetworkCard: View {
                         if let result = proxy.delays[node] {
                             NodeLatency(result: result, lang: lang, compactFont: Self.rowFont)
                         } else if !pending {
-                            Image(systemName: "waveform.path.ecg").foregroundStyle(.secondary)
+                            Image(systemName: "waveform.path.ecg").foregroundStyle(ink.secondary)
                         }
                     }
                 }
@@ -578,8 +586,8 @@ struct MenuNetworkCard: View {
     }
 
     @ViewBuilder private func confirmation(_ operation: NetworkAccess) -> some View {
-        Text(lang.text(operation.title)).font(.system(size: 13, weight: .medium)).lineLimit(2)
-        Text(lang.text(operation.detail)).font(.system(size: 11.5)).lineLimit(5).foregroundStyle(.secondary)
+        Text(lang.text(operation.title)).font(.system(size: 13)).lineLimit(2)
+        Text(lang.text(operation.detail)).font(.system(size: 11.5)).lineLimit(5).foregroundStyle(ink.secondary)
             .fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: 0)
         HStack {
@@ -587,7 +595,9 @@ struct MenuNetworkCard: View {
             Button(lang.text("Cancel")) { show(.controls) }.buttonStyle(.bordered)
             Button(lang.text(operation.buttonTitle)) {
                 command(.access(operation))
-            }.buttonStyle(.borderedProminent).disabled(proxy.locked)
+            }.buttonStyle(.borderedProminent)
+                .tint(ivory ? PagePalette.color(.accent, dark: scheme == .dark) : nil)
+                .disabled(proxy.locked)
         }.controlSize(.small)
     }
 }

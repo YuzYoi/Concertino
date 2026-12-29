@@ -84,7 +84,7 @@ import SwiftUI
                        "The outline and accessible message labels must distinguish the parent from the user")
             for source in [session, child] {
                 let metadata = SessionMetadata(session: source).environment(\.appLanguage, language)
-                for width in [narrow - ReadingHeader.portraitSize - ReadingHeader.spacing, narrow, 450, 720] {
+                for width in [narrow - 50, narrow, 450, 720] {
                     let header = metadata.frame(width: width)
                     let loading = NSHostingView(rootView: header).fittingSize
                     let ready = NSHostingView(rootView: header.environment(\.readingNavigation, navigation)).fittingSize

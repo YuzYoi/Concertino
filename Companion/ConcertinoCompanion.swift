@@ -7,20 +7,38 @@ import VisionKit
     var body: some Scene { WindowGroup { CompanionView() } }
 }
 
-private struct ConcertinoSymbol: View {
+struct ConcertinoSymbol: View {
     var body: some View {
         Image("Score").renderingMode(.template).resizable().scaledToFit().accessibilityHidden(true)
     }
 }
 
-private struct PrivateContent: ViewModifier {
+/// Resolve only the surfaces, leaving native controls and semantic colors intact.
+struct PhonePage: DynamicProperty {
+    @Environment(\.pageIvory) var ivory
+    @Environment(\.colorScheme) private var scheme
+
+    var canvas: Color { ivory ? PagePalette.color(.canvas, dark: scheme == .dark) : Color(uiColor: .systemBackground) }
+    var panel: Color { ivory ? PagePalette.color(.panel, dark: scheme == .dark) : Color(uiColor: .systemBackground) }
+    var row: Color? { ivory ? .clear : nil }
+}
+
+extension View {
+    func phonePanel(_ page: PhonePage) -> some View {
+        scrollContentBackground(page.ivory ? .hidden : .automatic)
+            .background { if page.ivory { page.panel.ignoresSafeArea() } }
+    }
+}
+
+struct PrivateContent: ViewModifier {
     @Environment(\.scenePhase) private var scene
+    var page = PhonePage()
 
     func body(content: Content) -> some View {
         content.privacySensitive().accessibilityHidden(scene != .active)
             .overlay {
                 if scene != .active {
-                    Color(uiColor: .systemBackground).ignoresSafeArea()
+                    page.canvas.ignoresSafeArea()
                         .overlay { ConcertinoSymbol().frame(width: 46).foregroundStyle(.secondary) }
                 }
             }
@@ -31,7 +49,7 @@ private struct PrimaryAction: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.headline)
+        configuration.label.font(.headline.weight(.regular))
             .frame(maxWidth: .infinity, minHeight: 36)
             .padding(.horizontal, 18).padding(.vertical, 9)
             .foregroundStyle(Color(uiColor: .systemBackground))
@@ -60,7 +78,6 @@ private struct PairingMark: View {
 }
 
 private struct CompanionView: View {
-    @AppStorage(WorkspaceSymbol.colorKey) private var iconOverride: Bool?
     @StateObject private var client = RemoteClient()
     @StateObject private var desk = PhoneWorkspace()
     @Environment(\.scenePhase) private var scene
@@ -82,7 +99,7 @@ private struct CompanionView: View {
         Group {
             if !pairing, let id = client.activeID, desk.peer == id,
                let peer = client.peers.first(where: { $0.id == id }) {
-                PhoneLibrary(mac: peer, manage: { managing = true }, iconOverride: $iconOverride).id(id)
+                PhoneLibrary(mac: peer, manage: { managing = true }).id(id)
             } else {
                 welcome
             }
@@ -108,7 +125,12 @@ private struct CompanionView: View {
             Text("Allow camera access in Settings and use an iPhone that supports live QR scanning.")
         }
         .environmentObject(client).environmentObject(desk)
-        .environment(\.colorAgentIcons, iconOverride ?? desk.library?.colorAgentIcons ?? false)
+        .environment(\.colorAgentIcons, desk.design?.colored ?? desk.library?.colorAgentIcons ?? false)
+        .environment(\.colorGroupAvatars, desk.design?.coloredAvatars ?? desk.design?.colored ?? desk.library?.colorAgentIcons ?? false)
+        .environment(\.pageIvory, desk.design?.ivory == true)
+        .environment(\.scoreTheme, desk.design.map { $0.theme == .mystery ? .mystery : .music }
+            ?? (desk.library?.theme == .mystery ? .mystery : .music))
+        .preferredColorScheme(desk.design?.appearance.scheme)
         .environment(\.openURL, OpenURLAction { _ in .discarded })
         .tint(Color(uiColor: .label))
         .onChange(of: scene, initial: true) { _, phase in
@@ -139,16 +161,16 @@ private struct CompanionView: View {
                 VStack(spacing: 16) {
                     Spacer(minLength: 10)
                     if pairing, let code = client.code {
-                        Text("Check both screens").font(.title2.weight(.semibold))
+                        Text("Check both screens").font(.title2)
                         Text(verbatim: code)
-                            .font(.system(size: 46, weight: .medium, design: .rounded).monospacedDigit())
+                            .font(.system(size: 46, design: .rounded).monospacedDigit())
                             .tracking(4).lineLimit(1).minimumScaleFactor(0.55)
                             .accessibilityLabel(Text(verbatim: code.map(String.init).joined(separator: " ")))
                         Text("Approve on your Mac only if both codes match.")
                             .foregroundStyle(.secondary)
                     } else {
                         PairingMark()
-                        Text("Connect your Mac").font(.largeTitle.weight(.semibold)).padding(.top, 8)
+                        Text("Connect your Mac").font(.largeTitle).padding(.top, 8)
                         if let issue = client.issue {
                             Text(LocalizedStringKey(issue)).foregroundStyle(.secondary)
                         } else if pairing {
@@ -215,7 +237,7 @@ private struct CompanionView: View {
             HStack {
                 Text("Point the camera at your Mac’s code.")
                 Spacer()
-                Button("Cancel") { scanning = false }.buttonStyle(.plain).fontWeight(.semibold)
+                Button("Cancel") { scanning = false }.buttonStyle(.plain)
                     .frame(minHeight: 44)
             }
             .foregroundStyle(.white).padding(.horizontal, 20).padding(.vertical, 8)
@@ -225,6 +247,7 @@ private struct CompanionView: View {
 }
 
 private struct MacList: View {
+    var page = PhonePage()
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var client: RemoteClient
     @EnvironmentObject private var desk: PhoneWorkspace
@@ -257,11 +280,13 @@ private struct MacList: View {
                         }
                         .accessibilityLabel("Mac options")
                     }
+                    .listRowBackground(page.row)
                 }
                 Button(action: scan) { Label("Pair another Mac", systemImage: "qrcode.viewfinder") }
-                    .frame(minHeight: 40)
-                if desk.storageIssue { StorageWarning() }
+                    .frame(minHeight: 40).listRowBackground(page.row)
+                if desk.storageIssue { StorageWarning().listRowBackground(page.row) }
             }
+            .phonePanel(page)
             .navigationTitle("Paired Macs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly) } }
@@ -290,7 +315,7 @@ private struct StorageWarning: View {
 }
 
 
-private extension RemoteProblem {
+extension RemoteProblem {
     var message: String {
         switch self {
         case .locked: String(localized: "Unlock your Mac to continue.")
@@ -316,9 +341,9 @@ private extension RemoteRoom {
         return isMain == true ? area : area + " · " + title
     }
 
-    @ViewBuilder func mark(side: CGFloat, mystery: Bool = false) -> some View {
-        if kind == .group, let motif, (0..<ScoreDrawing.count).contains(motif) {
-            ScoreGlyph(index: motif, size: side, mystery: mystery)
+    @ViewBuilder func mark(side: CGFloat, groupMotif: Int? = nil) -> some View {
+        if kind == .group, let motif = groupMotif ?? motif, (0..<ScoreDrawing.count).contains(motif) {
+            RoomMark(index: motif, size: side)
         } else if kind == .group {
             Image(systemName: "person.2").font(.system(size: side * 0.69, weight: .medium))
                 .frame(width: side, height: side)
@@ -336,7 +361,7 @@ private extension RemoteRoom {
     }
 }
 
-private struct AgentMark: View {
+struct AgentMark: View {
     @Environment(\.colorAgentIcons) private var colored
     let agent: String
     let side: CGFloat
@@ -389,9 +414,8 @@ private extension View {
         }
     }
 
-    func readingEdge() -> some View {
-        let paper = Color(uiColor: .systemBackground)
-        return background {
+    func readingEdge(_ paper: Color) -> some View {
+        background {
             paper.overlay(alignment: .top) {
                 LinearGradient(colors: [paper.opacity(0), paper], startPoint: .top, endPoint: .bottom)
                     .frame(height: 18).offset(y: -18)
@@ -430,13 +454,12 @@ private enum InboxLayout {
     static let inset: CGFloat = 20
     static let mark: CGFloat = 28
     static let gap: CGFloat = 12
-    static let reviewLabel = Text("Review plan").font(.subheadline.weight(.medium))
+    static let reviewLabel = Text("Review plan").font(.subheadline)
 }
 
 private struct InboxRow: View {
     @Environment(\.dynamicTypeSize) private var size
     let item: InboxEntry
-    let mystery: Bool
 
     private var room: RemoteRoom { item.room }
     private var compact: Bool { size.isAccessibilitySize }
@@ -444,12 +467,12 @@ private struct InboxRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: InboxLayout.gap) {
             if !compact {
-                room.mark(side: room.kind == .group ? 27 : 26, mystery: mystery)
+                room.mark(side: room.kind == .group ? 27 : 26)
                     .frame(width: InboxLayout.mark, height: 42)
                     .accessibilityLabel(Text(verbatim: room.clientName))
             }
             VStack(alignment: .leading, spacing: 4) {
-                let title = Text(verbatim: room.displayName(in: item.space)).font(.body.weight(.semibold))
+                let title = Text(verbatim: room.displayName(in: item.space)).font(.body)
                 if compact {
                     title
                     ViewThatFits(in: .horizontal) {
@@ -476,7 +499,7 @@ private struct InboxRow: View {
 
     private var clientLabel: some View {
         HStack(spacing: 6) {
-            room.mark(side: 22, mystery: mystery)
+            room.mark(side: 22)
             Text(verbatim: room.clientName).font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -484,7 +507,7 @@ private struct InboxRow: View {
     @ViewBuilder private var detail: some View {
         Group {
             if item.check {
-                Text("Check delivery").fontWeight(.medium).foregroundStyle(.blue)
+                Text("Check delivery").foregroundStyle(.blue)
             } else if item.review {
                 // Reserve space on the title line only. The button has its own hit target.
                 if !compact { InboxLayout.reviewLabel.frame(minWidth: 44).hidden().accessibilityHidden(true) }
@@ -509,6 +532,7 @@ private struct InboxRow: View {
 }
 
 private struct PhoneLibrary: View {
+    var page = PhonePage()
     @Environment(\.dynamicTypeSize) private var size
     @EnvironmentObject private var client: RemoteClient
     @EnvironmentObject private var desk: PhoneWorkspace
@@ -521,10 +545,9 @@ private struct PhoneLibrary: View {
     @FocusState private var searching: Bool
     let mac: RemotePeer
     let manage: () -> Void
-    @Binding var iconOverride: Bool?
 
     private enum PickerMode: Identifiable {
-        case spaces, compose
+        case spaces, compose, design
         var id: Self { self }
     }
 
@@ -552,6 +575,7 @@ private struct PhoneLibrary: View {
             .navigationTitle("Chats")
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) { masthead }
+            .background { if page.ivory { page.canvas.ignoresSafeArea() } }
             .navigationDestination(isPresented: Binding(
                 get: { client.online && desk.peer == mac.id && desk.room != nil },
                 set: { if !$0 { openPlan = nil; desk.select(nil, on: mac.id) } }
@@ -560,16 +584,23 @@ private struct PhoneLibrary: View {
             }
             .sheet(item: $picker) { mode in
                 if client.online, desk.peer == mac.id, let library = desk.library {
-                    RoomPicker(library: library, compose: mode == .compose, scope: scope) { selected, room in
-                        picker = nil
-                        if let room { open(room) }
-                        else { scope = selected; filter = .all; query = "" }
+                    if mode == .design {
+                        PairedDesign(mac: mac.id).modifier(PrivateContent())
+                    } else {
+                        RoomPicker(library: library, compose: mode == .compose, scope: scope) { selected, room in
+                            picker = nil
+                            if let room { open(room) }
+                            else { scope = selected; filter = .all; query = "" }
+                        }
+                        .modifier(PrivateContent())
                     }
-                    .modifier(PrivateContent())
                 }
             }
             .onChange(of: client.online) { _, online in
                 if !online { picker = nil; searching = false; query = ""; inbox = []; openPlan = nil }
+            }
+            .onChange(of: desk.design != nil) { _, available in
+                if !available && picker == .design { picker = nil }
             }
         }
     }
@@ -579,7 +610,7 @@ private struct PhoneLibrary: View {
             if client.online { ProgressView() }
             else {
                 Image(systemName: "wifi.slash").font(.largeTitle).foregroundStyle(.secondary)
-                Text(verbatim: mac.name).font(.title3.weight(.semibold))
+                Text(verbatim: mac.name).font(.title3)
                 Text(LocalizedStringKey(client.issue ?? "Connecting to Mac…"))
                     .foregroundStyle(.secondary).multilineTextAlignment(.center)
                 Button("Reconnect") { client.connect(mac.id) }
@@ -616,16 +647,15 @@ private struct PhoneLibrary: View {
                     .pickerStyle(.inline)
                     Divider()
                 }
-                Menu {
-                    Picker("Client icons", selection: $iconOverride) {
-                        Text("Match Mac").tag(nil as Bool?)
-                        Text("Monochrome").tag(false as Bool?)
-                        Text("Color").tag(true as Bool?)
-                    }.pickerStyle(.inline)
-                } label: {
-                    Label("Client icons", systemImage: "paintpalette")
+                if client.online, desk.design != nil {
+                    Button {
+                        searching = false
+                        picker = .design
+                    } label: {
+                        Label("Design", systemImage: "paintpalette")
+                    }
+                    .accessibilityIdentifier("inbox.design")
                 }
-                .accessibilityIdentifier("inbox.icons")
                 Button {
                     searching = false
                     manage()
@@ -642,7 +672,7 @@ private struct PhoneLibrary: View {
         }
         .buttonStyle(.plain).foregroundStyle(.primary)
         .padding(.leading, InboxLayout.inset).padding(.trailing, 8).padding(.vertical, 4)
-        .background(Color(uiColor: .systemBackground))
+        .background(page.canvas)
     }
 
     private func open(_ room: RemoteRoom, review: Bool = false) {
@@ -684,7 +714,7 @@ private struct PhoneLibrary: View {
                         Spacer(minLength: 0)
                         if !library.canSend { Label("Read only", systemImage: "lock") }
                     }.buttonStyle(.borderless).font(.subheadline).foregroundStyle(.secondary)
-                }.listRowSeparator(.hidden)
+                }.listRowSeparator(.hidden).listRowBackground(page.row)
             }
             let split = items.firstIndex { !$0.needsAttention } ?? items.endIndex
             if split > 0 {
@@ -700,7 +730,7 @@ private struct PhoneLibrary: View {
                     } else {
                         ContentUnavailableView.search(text: term)
                     }
-                }.listRowSeparator(.hidden)
+                }.listRowSeparator(.hidden).listRowBackground(page.row)
             }
         }
         .listStyle(.plain)
@@ -716,10 +746,11 @@ private struct PhoneLibrary: View {
     private func rows(_ entries: ArraySlice<InboxEntry>, title: LocalizedStringKey?) -> some View {
         Group {
             if let title {
-                Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                Text(title).font(.subheadline).foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
                     .listRowInsets(EdgeInsets(top: 10, leading: InboxLayout.inset, bottom: 2, trailing: InboxLayout.inset))
                     .listRowSeparator(.hidden)
+                    .listRowBackground(page.row)
             }
             let layout = size.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
@@ -727,7 +758,7 @@ private struct PhoneLibrary: View {
             ForEach(entries) { entry in
                 layout {
                     Button { open(entry.room) } label: {
-                        InboxRow(item: entry, mystery: desk.library?.theme == .mystery)
+                        InboxRow(item: entry)
                     }
                     .accessibilityIdentifier(entry.needsAttention ? "inbox.attention" : "inbox.chat")
                     if entry.review {
@@ -742,6 +773,7 @@ private struct PhoneLibrary: View {
                 .buttonStyle(.plain)
                 .listRowInsets(EdgeInsets(top: 0, leading: InboxLayout.inset, bottom: 0, trailing: InboxLayout.inset))
                 .listRowSeparator(.hidden)
+                .listRowBackground(page.row)
             }
         }
     }
@@ -779,11 +811,12 @@ private struct PhoneLibrary: View {
             }
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 18).padding(.vertical, 7).readingEdge()
+        .padding(.horizontal, 18).padding(.vertical, 7).readingEdge(page.canvas)
     }
 }
 
 private struct RoomPicker: View {
+    var page = PhonePage()
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     let library: RemoteLibrary
@@ -798,6 +831,7 @@ private struct RoomPicker: View {
                     Button { pick(nil, nil) } label: {
                         Label("All chats", systemImage: "bubble.left.and.bubble.right")
                     }
+                    .listRowBackground(page.row)
                 }
                 ForEach(areas) { area in
                     if compose {
@@ -805,21 +839,22 @@ private struct RoomPicker: View {
                             ForEach(area.rooms.filter { $0.writable && $0.newChat }) { room in
                                 Button { pick(nil, room) } label: {
                                     HStack(spacing: 12) {
-                                        room.mark(side: 23, mystery: library.theme == .mystery)
+                                        room.mark(side: 23)
                                         Text(verbatim: room.title)
                                     }.frame(minHeight: 40)
                                 }
                                 .disabled(!library.canSend)
+                                .listRowBackground(page.row)
                             }
                         } header: {
-                            Text(verbatim: area.title).font(.subheadline.weight(.medium))
+                            Text(verbatim: area.title).font(.subheadline)
                                 .textCase(nil)
                         }
                     } else {
                         Button { pick(area.id, nil) } label: {
                             HStack(spacing: 12) {
                                 if area.group, let group = area.rooms.first {
-                                    group.mark(side: 25, mystery: library.theme == .mystery)
+                                    group.mark(side: 25)
                                 } else {
                                     ProjectFolderGlyph(open: area.id == scope, side: 22).frame(width: 25)
                                 }
@@ -828,10 +863,12 @@ private struct RoomPicker: View {
                                 if area.id == scope { Image(systemName: "checkmark") }
                             }.frame(minHeight: 40)
                         }
+                        .listRowBackground(page.row)
                     }
                 }
             }
             .listStyle(.plain)
+            .phonePanel(page)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search projects")
             .overlay { if areas.isEmpty && !query.isEmpty { ContentUnavailableView.search(text: query) } }
             .navigationTitle(compose ? Text("New chat") : Text("Projects"))
@@ -859,13 +896,17 @@ private struct RoomPicker: View {
 }
 
 private struct PhoneChat: View {
+    var page = PhonePage()
     @EnvironmentObject private var client: RemoteClient
     @EnvironmentObject private var desk: PhoneWorkspace
     @FocusState private var editing: Bool
     @Environment(\.verticalSizeClass) private var vertical
+    @Environment(\.scoreTheme) private var theme
     @State private var atBottom = true
     @State private var roster = false
     @State private var selectedMember: String?
+    @State private var groupIcon: AvatarTarget?
+    @State private var memberAvatar: AvatarTarget?
     @State private var acknowledging: UUID?
     let key: RoomKey
     @Binding var openPlan: String?
@@ -873,7 +914,6 @@ private struct PhoneChat: View {
     private var condensed: Bool { vertical == .compact && editing }
     private var note: LocalNote { desk.notes[key] ?? LocalNote() }
     private var turn: RemoteTurn? { desk.turns[key] }
-    private var mystery: Bool { desk.library?.theme == .mystery }
     private var members: [String] { desk.page?.members ?? [] }
     private var editable: Bool { desk.library?.canSend == true && desk.room?.writable == true }
     private var invalid: Bool { note.editableText.utf8.count > RemoteWire.inputLimit || note.editableText.utf8.contains(0) }
@@ -890,19 +930,21 @@ private struct PhoneChat: View {
                 VStack(spacing: 8) {
                     if desk.storageIssue { StorageWarning() }
                     status
-                    if !editable {
+                    if !editable && !desk.canEditMotifs {
                         Label("Read only", systemImage: "lock").font(.footnote).foregroundStyle(.secondary)
                     }
                     if desk.canEditDraft && (editable || !note.editableText.isEmpty) { composer }
                 }
                 .padding(.horizontal, 15).padding(.vertical, condensed ? 3 : 8)
-                .readingEdge()
+                .readingEdge(page.canvas)
             }
+                .background { if page.ivory { page.canvas.ignoresSafeArea() } }
                 .navigationTitle(room.title).navigationBarTitleDisplayMode(.inline)
                 .toolbar(condensed ? .hidden : .visible, for: .navigationBar)
-                .toolbarBackground(Color(uiColor: .systemBackground), for: .navigationBar)
+                .toolbarBackground(page.canvas, for: .navigationBar)
                 .toolbarBackground(.visible, for: .navigationBar)
                 .toolbar { ToolbarItem(placement: .principal) { heading(room) } }
+                .sheet(item: $groupIcon) { AvatarPicker(target: $0) }
                 .sheet(isPresented: $roster, onDismiss: {
                     defer { selectedMember = nil }
                     if let name = selectedMember, client.online, desk.current == key, editable, members.contains(name) {
@@ -934,10 +976,11 @@ private struct PhoneChat: View {
     @ViewBuilder private func heading(_ room: RemoteRoom) -> some View {
         let group = room.kind == .group
         let title = group && room.isMain == true ? desk.spaceTitle ?? room.title : room.title
+        let icon = group && desk.canEditMotifs ? validSlot(desk.page?.groupMotif) : nil
         let label = VStack(spacing: 1) {
             HStack(spacing: 6) {
-                if group { room.mark(side: 22, mystery: mystery) }
-                Text(verbatim: title).font(.headline)
+                if group && icon == nil { room.mark(side: 22, groupMotif: desk.page?.groupMotif) }
+                Text(verbatim: title).font(.headline.weight(.regular))
                 if group && !members.isEmpty {
                     Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
                 }
@@ -955,36 +998,74 @@ private struct PhoneChat: View {
             }
         }
         .lineLimit(1).accessibilityElement(children: .combine)
-        if group && !members.isEmpty {
-            Button { editing = false; roster = true } label: {
-                label.frame(minHeight: 44).contentShape(Rectangle())
+        HStack(spacing: 0) {
+            if let icon {
+                avatarButton(AvatarTarget(key: key, member: nil, name: desk.spaceTitle ?? title, original: icon))
             }
-            .buttonStyle(.plain).accessibilityIdentifier("chat.members").accessibilityHint("Members")
-        } else { label }
+            if group && !members.isEmpty {
+                Button { editing = false; roster = true } label: {
+                    label.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityIdentifier("chat.members").accessibilityHint("Members")
+            } else { label }
+        }
+    }
+
+    private func validSlot(_ value: Int?) -> Int? {
+        guard let value, (0..<ScoreTheme.count).contains(value) else { return nil }
+        return value
+    }
+
+    private func avatarButton(_ target: AvatarTarget) -> some View {
+        Button {
+            if target.member == nil {
+                editing = false
+                groupIcon = target
+            } else {
+                memberAvatar = target
+            }
+        } label: {
+            target.role.mark(target.original, size: target.member == nil ? 26 : 30)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(target.title)
+        .accessibilityValue(Text(verbatim: target.name))
+        .accessibilityIdentifier(target.member == nil ? "chat.groupIcon" : "chat.memberAvatar")
     }
 
     private var rosterSheet: some View {
         NavigationStack {
             List(members, id: \.self) { name in
                 let player = participant(name)
-                Button {
-                    selectedMember = name
-                    roster = false
-                } label: {
-                    HStack(spacing: 14) {
-                        MemberMark(motif: player?.motif, size: 30, mystery: mystery)
-                        Text(verbatim: name).font(.body.weight(.medium))
-                        Spacer(minLength: 6)
-                        if let player { Text(verbatim: player.agent).font(.subheadline).foregroundStyle(.secondary) }
-                        if editable { Image(systemName: WorkspaceSymbol.mention).accessibilityHidden(true) }
-                    }.frame(minHeight: 44).contentShape(Rectangle())
+                HStack(spacing: 7) {
+                    if desk.canEditMotifs, theme != .mystery || PortraitSheet.bundled != nil,
+                       let member = player?.avatarKey, !member.isEmpty, let slot = validSlot(player?.motif) {
+                        avatarButton(AvatarTarget(key: key, member: member, name: name, original: slot))
+                    } else {
+                        MemberMark(motif: player?.motif, size: 30).frame(width: 44, height: 44)
+                    }
+                    Button {
+                        selectedMember = name
+                        roster = false
+                    } label: {
+                        HStack(spacing: 14) {
+                            Text(verbatim: name).font(.body)
+                            Spacer(minLength: 6)
+                            if let player { Text(verbatim: player.agent).font(.subheadline).foregroundStyle(.secondary) }
+                            if editable { Image(systemName: WorkspaceSymbol.mention).accessibilityHidden(true) }
+                        }.frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).disabled(!editable)
+                    .accessibilityHint(editable ? Text("Mention a member") : Text("Read only"))
                 }
-                .buttonStyle(.plain).disabled(!editable)
-                .accessibilityHint(editable ? Text("Mention a member") : Text("Read only"))
                 .listRowSeparator(.hidden)
+                .listRowBackground(page.row)
             }
             .listStyle(.plain)
+            .phonePanel(page)
             .navigationTitle("Members").navigationBarTitleDisplayMode(.inline)
+            .sheet(item: $memberAvatar) { AvatarPicker(target: $0) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", systemImage: "xmark") { roster = false }.labelStyle(.iconOnly)
@@ -1023,7 +1104,7 @@ private struct PhoneChat: View {
                             Group {
                                 if desk.loadingEarlier { ProgressView() }
                                 else {
-                                    Text("Earlier messages").font(.subheadline.weight(.medium))
+                                    Text("Earlier messages").font(.subheadline)
                                         .foregroundStyle(.secondary)
                                 }
                             }.frame(minHeight: 44).contentShape(Rectangle())
@@ -1034,10 +1115,11 @@ private struct PhoneChat: View {
                         let previous = index > 0 ? lines[index - 1] : nil
                         let interval = line.date.flatMap { date in previous?.date.map(date.timeIntervalSince) }
                         let separated = interval.map { $0 >= 1_200 } ?? (previous == nil)
-                        let joined = !separated && previous?.fromMe == line.fromMe && previous?.name == line.name
+                        let joined = !separated && previous?.fromMe == line.fromMe && previous?.name == line.name &&
+                            previous?.avatarKey == line.avatarKey
                         VStack(alignment: .leading, spacing: 0) {
                             ChatBubble(line: line, group: room.kind == .group, joined: joined, stamp: separated,
-                                       mystery: desk.library?.theme == .mystery)
+                                       motif: desk.motif(for: line.avatarKey, fallback: line.motif))
                                 .equatable()
                             if line.proposal && editable {
                                 Button {
@@ -1049,7 +1131,7 @@ private struct PhoneChat: View {
                                         Text("Review plan")
                                         Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
                                     }
-                                    .font(.subheadline.weight(.medium))
+                                    .font(.subheadline)
                                     .frame(minHeight: 44).contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain).disabled(!desk.writable(key)).accessibilityIdentifier("chat.review")
@@ -1093,7 +1175,7 @@ private struct PhoneChat: View {
                 if lines.isEmpty && turn?.reply == nil && submitted == nil {
                     if room.newChat || desk.page != nil {
                         if !editing {
-                            room.mark(side: 48, mystery: desk.library?.theme == .mystery)
+                            room.mark(side: 48, groupMotif: desk.page?.groupMotif)
                                 .foregroundStyle(.primary)
                                 .accessibilityLabel(Text(verbatim: room.clientName))
                                 .allowsHitTesting(false)
@@ -1131,7 +1213,7 @@ private struct PhoneChat: View {
                         Button { acknowledging = pending.id } label: {
                             Text("I checked on the Mac").frame(minHeight: 44).contentShape(Rectangle())
                         }
-                    }.font(.footnote.weight(.medium)).frame(minHeight: 44)
+                    }.font(.footnote).frame(minHeight: 44)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
         } else if let pending = note.pending {
@@ -1168,22 +1250,23 @@ private struct PhoneChat: View {
             if invalid {
                 Text("Use plain text up to 32 KB.").font(.footnote).foregroundStyle(.red)
             }
-            if !condensed, !members.isEmpty, let token = mentionToken {
-                let matches = members.filter { token.isEmpty || $0.localizedStandardContains(token) }
+            if !condensed, !members.isEmpty, let token = GroupMentions.completion(in: note.editableText) {
+                let matches = members.filter { token.isEmpty || $0.localizedCaseInsensitiveContains(token) }
                 if !matches.isEmpty {
                     ScrollView(.horizontal) {
                         HStack(spacing: 8) {
                             ForEach(matches, id: \.self) { name in
                                 Button { mention(name) } label: {
                                     HStack(spacing: 6) {
-                                        MemberMark(motif: participant(name)?.motif, size: 21, mystery: mystery)
+                                        MemberMark(motif: participant(name)?.motif, size: 21)
                                         Text(verbatim: "@" + name)
                                     }
                                     .padding(.horizontal, 14).frame(minHeight: 44)
                                     .background(.primary.opacity(0.05), in: Capsule())
                                 }
+                                .buttonStyle(.plain)
                             }
-                        }.font(.subheadline.weight(.medium))
+                        }.font(.subheadline.weight(.regular))
                     }.scrollIndicators(.hidden)
                 }
             }
@@ -1200,6 +1283,7 @@ private struct PhoneChat: View {
                 }
                 HStack(alignment: .bottom, spacing: 0) {
                     let field = TextField("Message", text: text, axis: .vertical)
+                        .font(.body.weight(.regular))
                         .lineLimit(1...(vertical == .compact ? 2 : 5)).textFieldStyle(.plain).focused($editing).accessibilityIdentifier("chat.message")
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
                         .padding(.vertical, 10).frame(minHeight: 44)
@@ -1233,31 +1317,136 @@ private struct PhoneChat: View {
         }
     }
 
-    private var mentionToken: String? {
-        let text = note.editableText
-        guard let at = text.lastIndex(of: "@"),
-              at == text.startIndex || text[text.index(before: at)].isWhitespace else { return nil }
-        let tail = text[text.index(after: at)...]
-        return tail.contains(where: \.isWhitespace) ? nil : String(tail)
+    private func mention(_ name: String) {
+        let updated = GroupMentions.inserting(name, in: note.editableText, aliases: members, completing: true)
+        desk.edit(updated, in: key)
+        editing = true
+    }
+}
+
+private struct AvatarTarget: Identifiable {
+    let key: RoomKey
+    let member: String?
+    let name: String
+    let original: Int
+
+    var id: String { member ?? "" }
+    var role: GroupIconRole { member == nil ? .room : .member }
+    var title: Text { member == nil ? Text("Change group icon") : Text("Change member avatar") }
+}
+
+private struct AvatarPicker: View {
+    var page = PhonePage()
+    @EnvironmentObject private var client: RemoteClient
+    @EnvironmentObject private var desk: PhoneWorkspace
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.scoreTheme) private var theme
+    @State private var saving: Int?
+    @State private var problem: RemoteProblem?
+    let target: AvatarTarget
+
+    private var available: Bool {
+        client.online && client.activeID == target.key.peer && desk.current == target.key && desk.canEditMotifs &&
+            (target.member == nil || theme != .mystery || PortraitSheet.bundled != nil)
     }
 
-    private func mention(_ name: String) {
-        let text = note.editableText
-        let prefix = mentionToken.map { String(text.dropLast($0.count + 1)) }
-            ?? (text.isEmpty || text.last?.isWhitespace == true ? text : text + " ")
-        desk.edit(prefix + "@" + name + " ", in: key)
-        editing = true
+    private var current: Int? {
+        if let member = target.member { return desk.motif(for: member, fallback: nil) }
+        return desk.page?.groupMotif
+    }
+
+    private var warning: String? {
+        guard available, saving == nil else { return nil }
+        if current != target.original || problem == .stale {
+            return String(localized: "Changed on Mac. Choose again.")
+        }
+        return problem?.message
+    }
+
+    private var canChoose: Bool {
+        available && saving == nil && current == target.original && problem != .stale
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    Text(verbatim: target.name).font(.subheadline).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 52, maximum: 74), spacing: 9),
+                                             count: 4), spacing: 10) {
+                        ForEach(0..<ScoreTheme.count, id: \.self) { slot in
+                            let selected = current == slot
+                            Button { choose(slot) } label: {
+                                target.role.mark(slot, size: 42)
+                                    .frame(maxWidth: .infinity, minHeight: 60)
+                                    .background {
+                                        if selected {
+                                            Circle().strokeBorder(Color.primary, lineWidth: 1.5)
+                                                .frame(width: 56, height: 56)
+                                        }
+                                    }
+                                    .overlay(alignment: .bottomTrailing) {
+                                        if saving == slot { ProgressView().controlSize(.small) }
+                                    }
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(Text("Icon \(String(slot + 1))"))
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                            .accessibilityIdentifier("chat.avatar.\(slot)")
+                        }
+                    }
+                    .disabled(!canChoose)
+                    if let warning {
+                        Text(verbatim: warning).font(.footnote).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                }
+                .padding(.horizontal, 18).padding(.vertical, 12)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .phonePanel(page)
+            .navigationTitle(target.title).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
+                }
+            }
+        }
+        .presentationDetents(type.isAccessibilitySize ? [.large] : [.height(362), .large])
+        .presentationDragIndicator(.visible)
+        .modifier(PrivateContent())
+        .onChange(of: available, initial: true) { _, allowed in
+            if !allowed && saving == nil { dismiss() }
+        }
+        .onChange(of: warning) { _, message in
+            if let message { AccessibilityNotification.Announcement(message).post() }
+        }
+    }
+
+    private func choose(_ slot: Int) {
+        guard canChoose else { return }
+        guard slot != target.original else { dismiss(); return }
+        saving = slot
+        problem = nil
+        Task {
+            await desk.changeMotif(member: target.member, from: target.original, to: slot, in: target.key)
+            guard available, let issue = desk.motifIssue else { dismiss(); return }
+            problem = issue
+            saving = nil
+        }
     }
 }
 
 private struct MemberMark: View {
     let motif: Int?
     let size: CGFloat
-    let mystery: Bool
 
     var body: some View {
         if let motif, (0..<ScoreDrawing.count).contains(motif) {
-            ScoreGlyph(index: motif, size: size, mystery: mystery)
+            PlayerFace(motif, size: size)
         } else {
             Image(systemName: "person").font(.system(size: size * 0.72))
                 .frame(width: size, height: size).accessibilityHidden(true)
@@ -1270,7 +1459,7 @@ private struct ChatBubble: View, Equatable {
     var group = false
     var joined = false
     var stamp = false
-    var mystery = false
+    var motif: Int?
 
     var body: some View {
         VStack(spacing: 14) {
@@ -1279,16 +1468,16 @@ private struct ChatBubble: View, Equatable {
                     if Calendar.current.isDateInToday(date) { Text(date, style: .time) }
                     else { Text(date, format: .dateTime.month(.abbreviated).day().hour().minute()) }
                 }
-                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(.secondary)
             }
             HStack(alignment: .bottom, spacing: 8) {
                 if line.fromMe { Spacer(minLength: 30) }
                 else if group {
-                    MemberMark(motif: line.motif, size: 27, mystery: mystery).padding(.bottom, 4)
+                    MemberMark(motif: motif ?? line.motif, size: 27).padding(.bottom, 4)
                 }
                 VStack(alignment: .leading, spacing: 5) {
                     if group && !line.fromMe && !joined {
-                        Text(verbatim: line.name).font(.footnote.weight(.medium))
+                        Text(verbatim: line.name).font(.footnote)
                             .foregroundStyle(.secondary).padding(.leading, 8)
                     }
                     message
@@ -1454,27 +1643,29 @@ private struct ApprovalSheet: View {
     let item: Approval
 
     var body: some View {
-        ReviewContent(review: item.review, space: desk.spaceTitle, mystery: desk.library?.theme == .mystery,
+        ReviewContent(review: item.review, space: desk.spaceTitle,
                       enabled: client.online && desk.writable(item.key) && desk.approval?.id == item.id,
-                      cancel: { desk.approval = nil }, confirm: { desk.confirm(item) })
+                      cancel: { desk.approval = nil }, confirm: { desk.confirm(item) },
+                      motif: { desk.motif(for: $0.avatarKey, fallback: $0.motif) })
     }
 }
 
 private struct ReviewContent: View {
+    var page = PhonePage()
     @Environment(\.dynamicTypeSize) private var type
     let review: RemoteReview
     let space: String?
-    var mystery = false
     let enabled: Bool
     let cancel: () -> Void
     let confirm: () -> Void
+    var motif: (RemoteReview.Item) -> Int? = { $0.motif }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     ForEach(review.tasks.indices, id: \.self) { index in
-                        ReviewTask(item: review.tasks[index], mystery: mystery)
+                        ReviewTask(item: review.tasks[index], motif: motif(review.tasks[index]))
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1485,7 +1676,7 @@ private struct ReviewContent: View {
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 1) {
-                        Text("Review tasks").font(.headline)
+                        Text("Review tasks").font(.headline.weight(.regular))
                         if let space, !type.isAccessibilitySize {
                             Text(verbatim: space).font(.caption).foregroundStyle(.secondary)
                         }
@@ -1498,8 +1689,9 @@ private struct ReviewContent: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 Button("Confirm and run", action: confirm)
                     .buttonStyle(PrimaryAction()).disabled(!enabled || review.tasks.isEmpty).accessibilityIdentifier("review.confirm")
-                    .padding(.horizontal, 22).padding(.vertical, 14).readingEdge()
+                    .padding(.horizontal, 22).padding(.vertical, 14).readingEdge(page.panel)
             }
+            .phonePanel(page)
         }
         .presentationDetents(type > .xLarge || review.tasks.count > 2
             ? [.large] : [.height(review.tasks.count == 1 ? 286 : 370), .large])
@@ -1511,14 +1703,14 @@ private struct ReviewTask: View {
     @Environment(\.dynamicTypeSize) private var type
     @State private var expanded = false
     let item: RemoteReview.Item
-    let mystery: Bool
+    let motif: Int?
 
     private var title: some View {
         let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
         return HStack(spacing: 9) {
             layout {
-                Text(verbatim: item.recipient).font(.headline)
+                Text(verbatim: item.recipient).font(.headline.weight(.regular))
                 Text(verbatim: item.agent).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
@@ -1534,7 +1726,7 @@ private struct ReviewTask: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             if !type.isAccessibilitySize {
-                MemberMark(motif: item.motif, size: 27, mystery: mystery).frame(height: 44)
+                MemberMark(motif: motif, size: 27).frame(height: 44)
             }
             VStack(alignment: .leading, spacing: 0) {
                 if item.summary != nil {

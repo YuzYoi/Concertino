@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import ConcertinoCore
 
@@ -11,6 +12,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
     private let store: AppStore
     private let network: NetworkProxy?
     private var presentation = MenuPresentation()
+    private var paletteObserver: AnyCancellable?
     private let canNavigate: () -> Bool
     private let showWindow: () -> Void
     private let quit: @MainActor () -> Void
@@ -86,6 +88,11 @@ final class UsageMenu: NSObject, NSWindowDelegate {
     func preparePanel(_ menu: NSMenu, button: NSRect, screen: NSRect) -> UsageControlsPanel? {
         guard panel == nil else { return nil }
         let panel = UsageControlsPanel(menu: menu, button: button, screen: screen)
+        // The hosting views and AppKit's resolved layer share this panel's lifetime.
+        paletteObserver = store.$pageIvory.removeDuplicates().sink { [weak panel, presentation] ivory in
+            presentation.ivory = ivory
+            panel?.applyPalette(ivory: ivory)
+        }
         panel.delegate = self
         self.panel = panel
         presentation.isOpen = true
@@ -109,6 +116,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         if let outsideClick { NSEvent.removeMonitor(outsideClick) }
         localClick = nil
         outsideClick = nil
+        paletteObserver = nil
         presentation.isOpen = false
         presentation = MenuPresentation()
         self.panel = nil
@@ -153,6 +161,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
     func makeMenu() -> NSMenu {
         let menu = NSMenu(title: "Concertino")
         menu.autoenablesItems = false
+        presentation.ivory = store.pageIvory
         let lang = store.language
         let agents = store.menuAgents
         for agent in agents {
@@ -251,6 +260,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
 /// tracking. End live readings immediately, even if that view is still alive.
 @MainActor @Observable final class MenuPresentation {
     var isOpen = false
+    var ivory = false
 }
 
 /// A status item should not activate Concertino or move the user's main
@@ -291,6 +301,10 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         invalidateShadow()
     }
 
+    func applyPalette(ivory: Bool) {
+        rows.ivory = ivory
+    }
+
     override func cancelOperation(_ sender: Any?) { close() }
 }
 
@@ -299,6 +313,9 @@ final class UsageMenuContent: NSView {
     private static let cornerRadius: CGFloat = 13
     private let commands: NSMenu
     private(set) var rows: [NSView] = []
+    var ivory = false {
+        didSet { if oldValue != ivory { updateBackground() } }
+    }
     override var isFlipped: Bool { true }
 
     init(menu: NSMenu) {
@@ -338,7 +355,17 @@ final class UsageMenuContent: NSView {
     }
 
     private func updateBackground() {
-        layer?.backgroundColor = Surface.cardColor(for: effectiveAppearance).cgColor
+        layer?.backgroundColor = Surface.cardColor(for: effectiveAppearance, ivory: ivory).cgColor
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        for case let rule as NSBox in rows {
+            if ivory {
+                rule.boxType = .custom
+                rule.borderWidth = 0
+                rule.fillColor = NSColor(PagePalette.color(.rule, dark: dark))
+            } else {
+                rule.boxType = .separator
+            }
+        }
     }
 
     func arrange() -> NSSize {
@@ -405,7 +432,18 @@ final class UsageMenuContent: NSView {
     }
 }
 
+struct MenuInk {
+    let primary: Color
+    let secondary: Color
+
+    init(ivory: Bool = false, scheme: ColorScheme = .light) {
+        primary = ivory ? PagePalette.color(.ink, dark: scheme == .dark) : .primary
+        secondary = ivory ? PagePalette.color(.muted, dark: scheme == .dark) : .secondary
+    }
+}
+
 struct MenuFooter: View {
+    @Environment(\.colorScheme) private var scheme
     @ObservedObject var store: AppStore
     let refresh: MenuRefresh
     weak var refreshShortcut: NSMenuItem?
@@ -413,6 +451,13 @@ struct MenuFooter: View {
     let quit: () -> Void
 
     let height: CGFloat = 30
+    private var ink: MenuInk { MenuInk(ivory: store.pageIvory, scheme: scheme) }
+
+    private var divider: some View {
+        Divider().frame(height: 13).overlay {
+            if store.pageIvory { PagePalette.color(.rule, dark: scheme == .dark) }
+        }
+    }
 
     private func command<Icon: View>(_ key: String, shortcut: String, action: @escaping () -> Void,
                                      @ViewBuilder icon: () -> Icon) -> some View {
@@ -420,7 +465,7 @@ struct MenuFooter: View {
         return Button(action: action) {
             HStack(spacing: 7) {
                 icon().frame(width: 16, height: 18, alignment: .trailing)
-                    .foregroundStyle(.secondary).accessibilityHidden(true)
+                    .foregroundStyle(ink.secondary).accessibilityHidden(true)
                 Text(title).lineLimit(1).minimumScaleFactor(0.9)
             }
             .frame(maxWidth: .infinity, minHeight: height)
@@ -432,12 +477,13 @@ struct MenuFooter: View {
     var body: some View {
         HStack(spacing: 0) {
             command("Open", shortcut: "⌘1", action: openWindow) { Image(systemName: "macwindow") }
-            Divider().frame(height: 13)
+            divider
             refreshButton
-            Divider().frame(height: 13)
+            divider
             command("Quit", shortcut: "⌘Q", action: quit) { Image(systemName: "power") }
         }
-        .buttonStyle(TextActionStyle(labelInset: 9))
+        .buttonStyle(TextActionStyle(color: ink.primary, labelInset: 9))
+        .environment(\.pageIvory, store.pageIvory)
         .font(.system(size: MenuRefreshSymbol.pointSize))
         .padding(.horizontal, 4)
         .frame(height: height)
@@ -578,6 +624,8 @@ private struct LiveMenuGroup: View {
             MenuQuotaCard(data: data, tint: store.profileMark(for: .agent(agent), in: scheme),
                           modelColumn: modelColumn, action: action)
                 .environment(\.colorAgentIcons, store.colorAgentIcons)
+                .environment(\.colorGroupAvatars, store.colorGroupAvatars)
+                .environment(\.pageIvory, store.pageIvory)
                 .onChange(of: data, initial: true) { _, value in update(value) }
         }
     }
@@ -588,23 +636,29 @@ struct MenuQuotaCard: View {
     let tint: Color
     var modelColumn = true
     let action: () -> Void
+    @Environment(\.pageIvory) private var ivory
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var hovering = false
+    private var ink: MenuInk { MenuInk(ivory: ivory, scheme: scheme) }
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: MenuQuotaGroup.spacing) {
                 HStack(spacing: RailGlyph.labelSpacing) {
                     RailGlyph(icon: .agent(data.agent))
-                    Text(verbatim: data.agent.name).font(.system(size: 13.5, weight: .medium)).fixedSize()
-                    if let plan = data.plan {
-                        Text(verbatim: plan).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: RailGlyph.labelSpacing) {
+                        Text(verbatim: data.agent.name).font(.system(size: 13.5)).fixedSize()
+                        if let plan = data.plan {
+                            Text(verbatim: plan).font(.system(size: 11.5)).foregroundStyle(ink.secondary)
+                                .help(plan)
+                        }
                     }
                 }
                 .frame(height: MenuQuotaGroup.headerHeight)
                 .background { TextActionHighlight(hovered: hovering) }
                 if data.rows.isEmpty {
-                    Text(data.language.text("Usage unavailable")).foregroundStyle(.secondary)
+                    Text(data.language.text("Usage unavailable")).foregroundStyle(ink.secondary)
                         .frame(maxWidth: .infinity, minHeight: MenuQuotaGroup.rowHeight, alignment: .leading)
                 } else {
                     ForEach(data.models, id: \.self) { model in
@@ -617,6 +671,7 @@ struct MenuQuotaCard: View {
                     }
                 }
             }
+            .foregroundStyle(ink.primary)
             .font(.system(size: 12.5))
             .lineLimit(1)
             .padding(.horizontal, MenuQuotaGroup.inset - 6)
@@ -631,24 +686,24 @@ struct MenuQuotaCard: View {
 
     private func quotaRow(_ row: MenuQuotaGroup.Row, showModel: Bool) -> some View {
         let low = row.fraction <= 0.1
-        let ink = row.lastKnown ? Color.secondary : low ? .red : tint
+        let bar = row.lastKnown ? ink.secondary : low ? .red : tint
         return HStack(spacing: 0) {
             if modelColumn {
                 Text(verbatim: showModel ? row.id.model : "")
                     .frame(width: MenuQuotaGroup.modelWidth, alignment: .leading)
             }
-            Text(verbatim: row.period).foregroundStyle(modelColumn ? Color.secondary : .primary)
+            Text(verbatim: row.period).foregroundStyle(modelColumn ? ink.secondary : ink.primary)
                 .minimumScaleFactor(0.85)
                 .frame(width: modelColumn ? MenuQuotaGroup.labelWidth - MenuQuotaGroup.modelWidth : MenuQuotaGroup.labelWidth, alignment: .leading)
-            UsageTrack(fraction: row.fraction, tint: ink)
+            UsageTrack(fraction: row.fraction, tint: bar)
                 .animation(reduceMotion ? nil : AppMotion.gauge, value: row.fraction)
             Text(verbatim: row.percentage)
                 .font(.system(size: 12, weight: .regular))
-                .foregroundStyle(row.lastKnown ? Color.secondary : low ? .red : .primary)
+                .foregroundStyle(row.lastKnown ? ink.secondary : low ? .red : ink.primary)
                 .frame(width: 44, alignment: .trailing)
             TimeGlyph(side: 12)
                 .frame(width: 18).opacity(row.lastKnown ? 1 : 0)
-            Text(verbatim: row.countdown).font(.system(size: 11.5)).foregroundStyle(.secondary)
+            Text(verbatim: row.countdown).font(.system(size: 11.5)).foregroundStyle(ink.secondary)
                 .minimumScaleFactor(0.85).frame(width: 52, alignment: .leading)
         }
         .monospacedDigit().frame(height: MenuQuotaGroup.rowHeight)

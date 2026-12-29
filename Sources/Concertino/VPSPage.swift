@@ -287,9 +287,8 @@ private struct VPSTestHistory: View {
     }
 
     private var readings: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 20) {
             ForEach(runs) { run in
-                if run.id != runs.first?.id { Hairline() }
                 VPSResults(plan: run.routePlan, run: run, ping: run.ping, loss: run.measuredPingLoss, historical: true)
             }
         }
@@ -380,7 +379,6 @@ struct VPSResults: View {
                                     historyAction
                                 }
                                 .frame(minHeight: 24)
-                                Hairline()
                                 Text(lang.timestamp(run.id)).font(.callout).foregroundStyle(.secondary).monospacedDigit()
                                 ViewThatFits(in: .horizontal) {
                                     pingResult().fixedSize()
@@ -388,7 +386,6 @@ struct VPSResults: View {
                                 }
                             }
                             .frame(minWidth: 178, maxWidth: 204, alignment: .leading)
-                            Hairline(axis: .vertical).padding(.vertical, 2)
                             transferTable(summary).frame(minWidth: 344, maxWidth: 408)
                         }
                         .fixedSize(horizontal: false, vertical: true)
@@ -495,7 +492,7 @@ struct VPSResults: View {
                 column(.download, summary: summary)
                 column(.upload, summary: summary)
             }.font(historical ? .subheadline : .callout).foregroundStyle(.secondary).lineLimit(1)
-            Hairline().gridCellUnsizedAxes(.horizontal)
+            if historical { Hairline().gridCellUnsizedAxes(.horizontal) }
             if case .proxy(let paths, _) = plan {
                 ForEach(paths) { route in
                     GridRow {
@@ -527,7 +524,7 @@ struct VPSResults: View {
         let empty = measured && values?.isEmpty == true
         let title = empty ? lang.text(timeouts == attempts ? "Timed out" : "Failed") : vpsRate(values, lang: lang)
         return VStack(alignment: .trailing, spacing: 2) {
-            Text(verbatim: title).fontWeight(empty ? .regular : .medium).foregroundStyle(empty ? Color.secondary : .primary)
+            Text(verbatim: title).foregroundStyle(empty ? Color.secondary : .primary)
             if let values, let attempts, values.count < attempts {
                 let count = "\(values.count)/\(attempts)"
                 let detail = timeouts.flatMap { $0 > 0 && $0 < attempts ? lang.text("%@ timed out", String($0)) : nil }

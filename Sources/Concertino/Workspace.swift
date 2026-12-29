@@ -2,15 +2,14 @@ import Foundation
 import ConcertinoCore
 
 enum SettingsTab: String, CaseIterable {
-    case general = "General", layout = "Layout", sources = "Data sources", network = "Network", remote = "Remote access"
+    case general = "General", layout = "Layout", sources = "Data sources", network = "Network"
 
     var symbol: String {
         switch self {
         case .general: "gearshape"
-        case .layout: "sidebar.left"
+        case .layout: "rectangle.3.group"
         case .sources: "externaldrive"
         case .network: NetworkTab.symbol
-        case .remote: "iphone"
         }
     }
 }

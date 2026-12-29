@@ -252,6 +252,11 @@ import XCTest
         try expect(afterRejoin.participants?.map(\.name) == ["Editor", "Guest", "Writer"] &&
                    afterRejoin.participants?.map(\.motif) == [nil, 0, nil],
                    "Rejoining with the same name cannot restore an old or out-of-range instrument")
+        guard let former = empty.participants?.first?.avatarKey, let replacement = afterRejoin.participants?.last?.avatarKey,
+              former != replacement else { throw AppCheckFailure("Rejoining must create a new avatar handle") }
+        let replay = await remote.changeMotif(room: main, member: former, from: 0, to: 1, store: store, authorized: { true })
+        try expect(replay == .error(.stale) && shelf.room(profile.id)?.profile == changed,
+                   "Refreshing the roster cannot redirect an old avatar edit to a reused name")
         try expect(afterRejoin.messages.last?.motif == 11, "Historical replies use their recorded author, not the current roster")
         try expect(!afterRejoin.messages.contains(where: { $0.name == "Writer" }) && worker.calls.count == 8,
                    "A reused alias cannot adopt history or an old ticket")
@@ -292,7 +297,131 @@ import XCTest
         let encoded = try RemoteWire.encode(RemoteReply.library(.init(canSend: true, spaces: listing)))
         try expect(listing.count == 2 && listing[1].rooms.count > 1 && encoded.count < 177 * 1024,
                    "Group listings leave room for native sessions in the same frame")
+        try await checkMotifs(store)
         try checkWire()
+    }
+
+    private static func checkMotifs(_ store: AppStore) async throws {
+        // Both groups have a Writer with the very same picture. Only the
+        // membership handle can identify which picture the phone may change.
+        let worker = Worker()
+        let shelf = GroupShelf(file: nil) { session, _, prompt, id, _, _ in
+            worker.calls.append((session.id, prompt, id))
+            return "Reviewed answer"
+        }
+        let remote = RemoteGroups(shelf: shelf)
+        defer { remote.reset() }
+        await shelf.load()
+        let library = store.library
+        func group(_ name: String, session: Session) -> GroupProfile {
+            var profile = GroupProfile(title: name, motif: 1)
+            profile.set(GroupMember(session: session, directory: session.roots[0], alias: "Writer", role: "Draft",
+                                    motif: 0, participation: .named, joinedAfter: 0))
+            return profile
+        }
+        var first = group("First", session: library.sessions[0])
+        first.topics = [GroupTopic("Notes")]
+        let second = group("Second", session: library.sessions[1])
+        try await shelf.save(first, revision: 0)
+        try await shelf.save(second, revision: 0)
+        let spaces = remote.spaces(in: store)
+        guard let rooms = spaces.first(where: { $0.title == first.title })?.rooms, rooms.count == 2,
+              let foreign = spaces.first(where: { $0.title == second.title })?.rooms.first?.id
+        else { throw AppCheckFailure("Missing avatar test rooms") }
+        let main = rooms[0].id, topic = rooms[1].id
+        func page(_ room: String, known: String? = nil) async throws -> RemotePage {
+            guard case .page(let page) = try await remote.page(room, before: nil, known: known, store: store)
+            else { throw AppCheckFailure("Artwork changes must refresh the visible page") }
+            return page
+        }
+        func edit(_ room: String, _ member: String?, _ from: Int, _ to: Int, allowed: Bool = true) async throws -> RemoteReply {
+            let query = RemoteQuery.setMotif(room: room, member: member, from: from, to: to)
+            try expect(try RemoteWire.decode(RemoteQuery.self, from: RemoteWire.encode(query)) == query,
+                       "The wire preserves group and member edits and their expected value")
+            return await remote.changeMotif(room: room, member: member, from: from, to: to,
+                                            store: store, authorized: { allowed })
+        }
+        let before = try await page(main), notes = try await page(topic), outside = try await page(foreign)
+        guard let key = before.participants?.first?.avatarKey, !key.isEmpty,
+              let otherKey = outside.participants?.first?.avatarKey, otherKey != key,
+              let content = before.contentVersion, !content.isEmpty else {
+            throw AppCheckFailure("Each membership needs a distinct opaque handle and the page needs a content version")
+        }
+        try expect(before.groupMotif == 1 && notes.participants?.first?.avatarKey == key && key != "Writer" &&
+                   !key.contains(first.members[0].sessionID) && !key.contains(first.members[0].id.uuidString),
+                   "Topics share the same opaque avatar key without revealing a name or native identity")
+        let original = shelf.rooms
+        for member in [nil, key] {
+            let from = member == nil ? 1 : 0
+            try expect(try await edit(main, member, from, 3, allowed: false) == .error(.readOnly),
+                       "A reader cannot change group or member artwork")
+            for invalid in [-1, 12] {
+                try expect(try await edit(main, member, from, invalid) == .error(.invalid), "Reject invalid artwork")
+                try expect(try await edit(main, member, invalid, 3) == .error(.invalid), "Reject invalid base values")
+            }
+        }
+        for wrong in [otherKey, "Writer", first.members[0].id.uuidString] {
+            try expect(try await edit(main, wrong, 0, 3) == .error(.stale),
+                       "Reject foreign handles, aliases and raw membership IDs")
+        }
+        store.library.sessions[0].sourceFile = library.sessions[0].sourceFile.appendingPathExtension("replaced")
+        let replaced = try await edit(main, key, 0, 3)
+        store.library = library
+        try expect(replaced == .error(.stale) && shelf.rooms == original,
+                   "A replaced account source and rejected edits cannot alter either journal")
+
+        let (review, plan) = try await remote.prepare(room: main, text: "@Writer draft", proposal: nil, store: store)
+        try expect(review.tasks.first?.avatarKey == key, "The review identifies the same member as the roster")
+        guard case .page(let groupPage) = try await edit(topic, nil, 1, 11) else {
+            throw AppCheckFailure("A topic may change the shared group picture")
+        }
+        let changed = try await page(main, known: before.version)
+        try expect(groupPage.groupMotif == 11 && groupPage.version != notes.version &&
+                   groupPage.contentVersion == notes.contentVersion &&
+                   changed.groupMotif == 11 && changed.version != before.version && changed.contentVersion == content &&
+                   remote.spaces(in: store).first(where: { $0.title == first.title })?.rooms.map(\.motif) == [11, 11],
+                   "A group edit refreshes both room icons without invalidating the shared conversation")
+        guard case .page(let member) = try await edit(main, key, 0, 11) else {
+            throw AppCheckFailure("Both endpoints of the motif range must be valid")
+        }
+        try expect(member.version != changed.version && member.contentVersion == content && member.groupMotif == 11 &&
+                   member.participants?.first?.motif == 11 && member.participants?.first?.avatarKey == key &&
+                   worker.calls.isEmpty, "A member edit does not send or change the pending request")
+        let saved = shelf.rooms
+        try expect(try await edit(main, key, 0, 11) == .page(member), "An identical retry is already satisfied")
+        try expect(try await edit(main, key, 0, 4) == .error(.stale), "A stale phone cannot overwrite a newer member edit")
+        try expect(try await edit(main, nil, 1, 4) == .error(.stale), "A stale phone cannot overwrite a newer group edit")
+        try expect(shelf.rooms == saved && shelf.room(second.id)?.profile == second, "Conflicts leave both journals alone")
+        let turn = try await remote.run(plan, room: main, id: UUID(), store: store, authorized: { true })
+        let delivered = try await page(main, known: member.version)
+        try expect(turn.state == .completed && worker.calls.count == 1 && worker.calls.first?.id == plan.targets.first?.id &&
+                   worker.calls.first?.session == first.members[0].sessionID &&
+                   worker.calls.first?.prompt == review.tasks.first?.task &&
+                   delivered.messages.map(\.avatarKey) == [nil, key] && delivered.messages.last?.motif == 11 &&
+                   delivered.contentVersion != content,
+                   "Only the original approved task runs, and new content keeps a distinct member handle on the reply")
+        guard case .page(let restored) = try await edit(main, key, 11, 0) else {
+            throw AppCheckFailure("The member can return to the first motif")
+        }
+        try expect(restored.version != delivered.version && restored.contentVersion == delivered.contentVersion &&
+                   restored.messages.map(\.id) == delivered.messages.map(\.id) && restored.participants?.first?.motif == 0 &&
+                   restored.messages.last?.motif == 0 && restored.messages.last?.avatarKey == key,
+                   "Changing artwork preserves the already delivered transcript and content version")
+        guard let current = shelf.room(first.id) else { throw AppCheckFailure("Missing edited room") }
+        var paused = current.profile
+        paused.members[0].participation = .paused
+        try await shelf.save(paused, revision: current.revision)
+        try expect(try await edit(main, nil, 11, 1) == .error(.stale), "Even group edits require the current roster")
+        let refreshed = try await page(main, known: restored.version)
+        try expect(refreshed.participants?.isEmpty == true && refreshed.messages.last?.id == restored.messages.last?.id &&
+                   refreshed.messages.last?.avatarKey == nil &&
+                   refreshed.contentVersion != restored.contentVersion, "A paused author loses the editable handle")
+        try expect(try await edit(main, key, 0, 1) == .error(.stale), "Refreshing cannot make a paused member editable")
+        remote.reset()
+        try expect(try await edit(foreign, otherKey, 0, 2) == .error(.stale),
+                   "A cleared account cannot reuse even a valid avatar handle before loading its library")
+        try expect(shelf.room(first.id)?.profile == paused && shelf.room(second.id)?.profile == second,
+                   "Neither an obsolete roster nor a cleared account changes the journal")
     }
 
     private static func checkWire() throws {
@@ -300,16 +429,21 @@ import XCTest
         let oldTask = Data(#"{"recipient":"Writer","agent":"Codex","task":"Draft"}"#.utf8)
         let page = try JSONDecoder().decode(RemotePage.self, from: oldPage)
         let task = try JSONDecoder().decode(RemoteReview.Item.self, from: oldTask)
-        try expect(page.members == ["Writer"] && page.participants == nil && task.motif == nil,
+        try expect(page.members == ["Writer"] && page.participants == nil && task.motif == nil &&
+                   page.groupMotif == nil && page.contentVersion == nil && task.avatarKey == nil,
                    "Older servers can still supply plain member names and task previews")
 
         let names = (10..<34).map { String($0) + String(repeating: "\u{0301}", count: 99) }
-        let people = names.map { RemotePage.Participant(name: $0, motif: 11, agent: "Antigravity") }
-        let text = String(repeating: "\u{1}", count: 72 * 1024 / 64)
         let token = String(repeating: "g", count: 25)
+        let people = names.indices.map {
+            RemotePage.Participant(name: names[$0], motif: 11, agent: "Antigravity", avatarKey: token + String($0))
+        }
+        let text = String(repeating: "\u{1}", count: 72 * 1024 / 64)
         let lines = (0..<64).map { RemotePage.Line(id: token + String($0), name: names[$0 % 24], fromMe: false,
-                                                   text: text, date: .now, proposal: false, motif: 11) }
-        let full = RemotePage(version: token, messages: lines, older: token, members: names, active: false, participants: people)
+                                                   text: text, date: .now, proposal: false, motif: 11,
+                                                   avatarKey: people[$0 % 24].avatarKey) }
+        let full = RemotePage(version: token, messages: lines, older: token, members: names, active: false,
+                              participants: people, groupMotif: 11, contentVersion: token)
         let data = try RemoteWire.encode(RemoteReply.page(full))
         try expect(data.count < RemoteWire.maximumBytes,
                    "A full roster and 64 lines of escape-heavy text fit in a single frame")

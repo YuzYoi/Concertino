@@ -160,7 +160,7 @@ private struct MessageCode: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Text(verbatim: preview ? "HTML" : languageName)
-                    .font(.caption.weight(.medium).monospaced()).lineLimit(1)
+                    .font(.caption.monospaced()).lineLimit(1)
                 Spacer(minLength: 0)
                 if preview {
                     if !showSource, source.range(of: #"<script\b|\bon[a-z]+\s*="#,

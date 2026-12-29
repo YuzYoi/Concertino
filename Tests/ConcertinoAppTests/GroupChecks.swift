@@ -64,14 +64,19 @@ import Foundation
         try portraits(in: home, profile: group)
         try routing(group, store: store)
         try await longDraft(group)
+        try await motifs(group, store: store, file: home.appendingPathComponent("Motifs/archive.sqlite3"))
         try await send(group, store: store, home: home)
         try await recovery(group, store: store, file: home.appendingPathComponent("Interrupted/archive.sqlite3"))
     }
 
     private static func portraits(in home: URL, profile: GroupProfile) throws {
-        let source = home.appendingPathComponent("Vector.json")
-        let file = home.appendingPathComponent("Art/Local.json")
-        let library = PortraitLibrary(file: file)
+        guard let artwork = PortraitSheet.bundled else { throw AppCheckFailure("Missing built-in member portraits") }
+        try expect(artwork.faces.count == ScoreTheme.count &&
+                   Set(artwork.faces.map(\.description)).count == ScoreTheme.count,
+                   "Every character must have a distinct built-in drawing on a clean install")
+        let file = home.appendingPathComponent("Local.json")
+        try expect((try? PortraitSheet.load(file)) == nil && !FileManager.default.fileExists(atPath: file.path),
+                   "A missing portrait set needs no setup or new files")
         let diamond = "512 32 m 992 512 l 512 992 l 32 512 l h"
         let dot = "512 300 m 730 300 730 700 512 700 c 300 700 300 300 512 300 c h"
         let layers = [["ink": "paper", "path": diamond], ["ink": "carbon", "path": diamond + " " + dot]]
@@ -79,10 +84,14 @@ import Foundation
             try JSONSerialization.data(withJSONObject: ["version": 1, "faces": Array(repeating: commands, count: count)])
         }
         let original = try data(layers)
-        try original.write(to: source)
-        try library.replace(with: source)
-        try expect(library.local?.faces.count == 12 && library.local?.faces.first?.count == 2, "Native portrait import")
-        try expect(PortraitLibrary(file: file).local != nil, "Local set survives a restart")
+        try original.write(to: file)
+        let sheet = try PortraitSheet.load(file)
+        let inkOnly = try PortraitSheet(data([layers[1]]))
+        try expect(sheet.faces.count == 12 && sheet.faces == inkOnly.faces &&
+                   sheet.faces.allSatisfy { !$0.contains(CGPoint(x: 512, y: 512), eoFill: true)
+                       && $0.contains(CGPoint(x: 512, y: 200), eoFill: true) },
+                   "A paper layer must never fill the open interior of a portrait")
+        try expect(try Data(contentsOf: file) == original, "Reading artwork must never rewrite it")
         let stored = String(decoding: try JSONEncoder().encode(profile), as: UTF8.self)
         try expect(!stored.contains(dot) && !stored.contains("Local.json"),
                    "Only slot numbers belong to the group")
@@ -94,18 +103,20 @@ import Foundation
                         try data([["ink":"carbon", "path":"0 0 m 1024 1024 l"]]),
                         try data([["ink":"carbon", "path":"0 0 m 1 2 l h"]]),
                         Data(repeating: 32, count: PortraitSheet.maxSize + 1)] {
-            try invalid.write(to: source)
-            try expect((try? library.replace(with: source)) == nil, "Reject malformed portrait data")
-            try expect(try Data(contentsOf: file) == original && library.local?.faces.last?.count == 2,
-                       "A failed import must preserve the old set")
+            try invalid.write(to: file)
+            try expect((try? PortraitSheet.load(file)) == nil, "Reject malformed portrait data")
+            try expect(try Data(contentsOf: file) == invalid, "Leave invalid files untouched")
         }
+        try original.write(to: file)
         let alias = home.appendingPathComponent("Linked.json")
         try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: file)
-        try expect((try? PortraitSheet.read(alias)) == nil, "Reject linked portrait data")
-        try library.remove()
-        try expect(library.local == nil && !FileManager.default.fileExists(atPath: file.path),
-                   "Deleting the imported copy restores fallback icons")
-        try expect(FileManager.default.fileExists(atPath: source.path), "Keep the user's original file")
+        try expect((try? PortraitSheet.load(alias)) == nil, "Reject linked portrait data")
+        try expect(ScoreTheme.allCases == [.music, .mystery] &&
+                   ScoreTheme.music.rooms == .instruments && ScoreTheme.mystery.rooms == .clues,
+                   "Group themes must use instruments and clues, independently of players")
+        try expect(ScoreTheme.nextSlot(in: [Int]()) == 0 && ScoreTheme.nextSlot(in: [0, 2]) == 1 &&
+                   ScoreTheme.nextSlot(in: [12, 1]) == 2 && ScoreTheme.nextSlot(in: Array(0..<12) + [0, 1]) == 2,
+                   "Fill gaps before reusing slots. Do not bind member icons to the group or conversation.")
         for slot in [Int.min, -1, 12, Int.max] {
             try expect((0..<ScoreTheme.count).contains(ScoreTheme.slot(slot)), "Bound appearance indices")
         }
@@ -124,7 +135,12 @@ import Foundation
         var changed = draft
         changed.text += " !"
         try expect(GroupLongRequest(changed, in: room, available: ids) != request, "An edit invalidates the preview")
+        room.profile.members[1].motif = 11
         room.revision += 1
+        let retargeted = await request.resolve(in: room)
+        try expect(GroupLongRequest(draft, in: room, available: ids) == request && retargeted?.ids == result?.ids,
+                   "An avatar change keeps the long draft and its recipient")
+        room.workRevision += 1
         let stale = await request.resolve(in: room)
         try expect(stale == nil, "A new roster cannot inherit the old nomination")
     }
@@ -170,6 +186,35 @@ import Foundation
         try expect(typed.text.hasPrefix("@Ann please review ") &&
                    GroupChoice.choose(typed, in: room, available: active).ids == [first.id,second.id],
                    "Header action preserves existing prose and adds the selected member")
+        let addressed = typed
+        typed.mention(second, in: group, completing: false)
+        try expect(typed == addressed, "Repeated member clicks must not append another multi-word mention")
+        let body = "👋 请（＠aNN　 LEe），看看这段。\n保留格式  "
+        typed.replaceText(body, members: group.members)
+        typed.quoting = UUID()
+        typed.declinedQuote = UUID()
+        let forwarded = typed
+        typed.mention(second, in: group, completing: false)
+        try expect(typed == forwarded, "A forward preserves the existing mention, quote and original whitespace")
+        typed.replaceText(body + "@Ann L", members: group.members)
+        typed.mention(second, in: group, completing: true)
+        try expect(typed == forwarded, "Completing an existing member removes only the active query")
+        typed.mention(first, in: group, completing: false)
+        try expect(typed.text == body + "@Ann, ", "A longer name must not suppress a distinct shorter member")
+        let names = group.members.map(\.alias)
+        let tokens = GroupMentions.matches(in: typed.text, aliases: names)
+        try expect(tokens.map(\.alias) == [second.alias, first.alias] &&
+                   tokens.map { String(typed.text[$0.range]) } == ["＠aNN　 LEe", "@Ann"],
+                   "Mention ranges retain the original Unicode spelling and exclude punctuation")
+        let literal = "`@Ann Lee` @Ann Leeway user@Ann"
+        try expect(GroupMentions.inserting(second.alias, in: literal, aliases: names, completing: false)
+                   == literal + " @Ann Lee ", "Code, similar names and email addresses are not explicit mentions")
+        typed.replaceText("> @Ann Lee said hello", members: group.members)
+        typed.mention(second, in: group, completing: false)
+        typed.mention(second, in: group, completing: false)
+        try expect(typed.text == "@Ann Lee,\n> @Ann Lee said hello",
+                   "Keep a selected recipient outside quoted text and never insert it twice")
+        typed = addressed
         typed.address = .member(first.id)
         typed.replaceText("No reply needed @Sam", members: group.members)
         try expect(GroupChoice.choose(typed, in: room, available: active).kind == .note, "Explicit local intent wins")
@@ -204,6 +249,111 @@ import Foundation
         try expect(plan.targets.allSatisfy { $0.receipt.context == [decision.id] && $0.prompt.contains(decision.text) &&
             !$0.prompt.contains("Before") && !$0.prompt.contains("Visitor reply") },
             "A visitor sees only the explicitly quoted text. Shared items are not duplicated")
+    }
+
+    private static func motifs(_ group: GroupProfile, store: AppStore, file: URL) async throws {
+        let id = group.id, first = group.members[0], second = group.members[1], topic = group.topics[0].id
+        let (replies, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        var calls: [UUID] = []
+        let shelf = GroupShelf(file: file) { _, _, _, request, _, _ in
+            calls.append(request)
+            switch calls.count {
+            case 1: return #"[{"member":1,"task":"Write"},{"member":2,"task":"Review"}]"#
+            case 2:
+                for await _ in replies { break }
+                return "Draft"
+            case 3: return "Reviewed"
+            default: throw AppCheckFailure("Changing an avatar started another request")
+            }
+        }
+        func room(_ key: UUID) throws -> GroupRoom {
+            guard let room = shelf.room(key) else { throw AppCheckFailure("Missing group after an avatar edit") }
+            return room
+        }
+        await shelf.load()
+        var empty = GroupProfile(title: "Empty", motif: 0)
+        try await shelf.save(empty, revision: 0)
+        let original = try room(empty.id)
+        try await shelf.setMotif(11, in: empty.id, member: nil, replacing: 0)
+        empty.motif = 11
+        let changed = try room(empty.id)
+        try expect(changed.profile == empty && changed.revision == original.revision + 1 &&
+                   changed.workRevision == original.workRevision, "An empty group can change its own avatar")
+
+        try await shelf.save(group, revision: 0)
+        let request = try GroupPlan(room: room(id), draft: GroupDraft(text: "Prepare a report"), topic: topic,
+                                    recipientIDs: [first.id], language: "en", store: store, planning: [first, second])
+        try await shelf.submit(request, store: store)
+        try await settle(shelf)
+        let proposed = try room(id)
+        guard let reply = proposed.lastReply(topic: topic) else { throw AppCheckFailure("Missing proposed work") }
+        let work = try GroupPlan.execution(for: reply, in: proposed, language: "en", store: store)
+        try await shelf.setMotif(0, in: id, member: first.id, replacing: first.motif)
+        var expected = group
+        expected.members[0].motif = 0
+        let updated = try room(id)
+        try expect(updated.profile == expected && updated.messages == proposed.messages &&
+                   updated.revision == proposed.revision + 1 && updated.workRevision == proposed.workRevision,
+                   "Changing one member preserves the other members, group, history and proposal")
+        try await rejects(.stale) { try await shelf.setMotif(8, in: id, member: first.id, replacing: first.motif) }
+        try await rejects(.stale) { try await shelf.setMotif(3, in: empty.id, member: nil, replacing: 0) }
+        try await rejects(.stale) { try await shelf.setMotif(4, in: empty.id, member: first.id, replacing: 0) }
+        try await rejects(.invalid) { try await shelf.setMotif(-1, in: id, member: nil, replacing: group.motif) }
+        try await rejects(.invalid) { try await shelf.setMotif(12, in: id, member: first.id, replacing: 0) }
+        try await rejects(.invalid) { try await shelf.setMotif(5, in: id, member: first.id, replacing: -1) }
+        do {
+            try await shelf.setMotif(5, in: id, member: first.id, replacing: 0, authorized: { false })
+            throw AppCheckFailure("Read-only access changed a member avatar")
+        } catch is CancellationError {}
+        do {
+            try await shelf.setMotif(2, in: empty.id, member: nil, replacing: 11) { !shelf.locked.contains(empty.id) }
+            throw AppCheckFailure("An avatar write outlived permission to edit the group")
+        } catch is CancellationError {}
+        try expect(try room(id) == updated && room(empty.id) == changed, "Rejected edits must not advance either revision")
+
+        expected.members[1].motif = 11
+        try await shelf.save(expected, revision: updated.revision)
+        try shelf.validate(work, store: store)
+        try await shelf.submit(work, store: store)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(6))
+        while calls.count < 2 && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(4)) }
+        let sending = try room(id)
+        try expect(calls.count == 2 && sending.message(work.id)?.receipts.map(\.phase) == [.sending, .queued],
+                   "The reviewed plan must reach its first recipient")
+        try await shelf.setMotif(4, in: id, member: first.id, replacing: 0)
+        try await shelf.setMotif(7, in: id, member: second.id, replacing: 11)
+        expected.members[0].motif = 4
+        expected.members[1].motif = 7
+        try expect(try room(id).workRevision == sending.workRevision, "Artwork cannot interrupt an active handoff")
+        // Let the first reply and the group avatar write reach the same journal together.
+        release.finish()
+        try await shelf.setMotif(3, in: id, member: nil, replacing: group.motif)
+        expected.motif = 3
+        try await settle(shelf)
+        let finished = try room(id)
+        let answers = finished.messages.filter { $0.replyTo == work.id }
+        try expect(finished.profile == expected && finished.message(work.id)?.receipts.map(\.phase) == [.replied, .replied] &&
+                   answers.map(\.author?.id) == [first.id, second.id] && answers.map(\.text) == ["Draft", "Reviewed"] &&
+                   calls == request.targets.map(\.id) + work.targets.map(\.id),
+                   "Avatar writes must not lose a reply, skip a queued assignment or start a duplicate turn")
+
+        let pending = try GroupPlan(room: finished, draft: GroupDraft(text: "Next"), topic: topic,
+                                    recipientIDs: [first.id], language: "en", store: store)
+        expected.members[1].role = "Accessibility review"
+        try await shelf.save(expected, revision: finished.revision)
+        let edited = try room(id)
+        try expect(edited.workRevision != finished.workRevision, "A real roster edit must invalidate prepared work")
+        try await rejects(.stale) { try await shelf.submit(pending, store: store) }
+        // The last write before reopening must stand on its own, without a later roster save.
+        try await shelf.setMotif(9, in: id, member: second.id, replacing: 7)
+        expected.members[1].motif = 9
+        await shelf.load(retry: true)
+        let restored = try room(id)
+        try expect(try shelf.ready && shelf.issue == nil && room(empty.id).profile == empty &&
+                   room(empty.id).revision == changed.revision && restored.profile == expected &&
+                   restored.revision == edited.revision + 1 && restored.messages == finished.messages && calls.count == 3,
+                   "Reopening SQLite preserves both avatars, completed turns and the durable revisions without replay")
     }
 
     private static func send(_ group: GroupProfile, store: AppStore, home: URL) async throws {

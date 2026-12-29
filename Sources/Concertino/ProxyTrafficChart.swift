@@ -59,11 +59,10 @@ struct ProxyTrafficPanel: View {
             }
             .help(lang.text("All includes traffic whose route could not be identified."))
             if periods {
-                Divider().frame(height: 13)
                 ChartModePicker(selection: $monitor.weekly, modes: [false, true],
                                 label: lang.text("Mihomo traffic")) { weekly in
                     lang.text(weekly ? "7 days" : "5 min")
-                }
+                }.padding(.leading, 9)
             }
         }
     }
@@ -94,7 +93,7 @@ struct ProfileTrafficDetails: View {
                 row(lang.text("Download"), today?.download, week?.download)
                 row(lang.text("Upload"), today?.upload, week?.upload)
                 Divider().gridCellUnsizedAxes(.horizontal)
-                row(lang.text("Total transferred"), today?.bytes, week?.bytes).fontWeight(.medium)
+                row(lang.text("Total transferred"), today?.bytes, week?.bytes)
             }
             .font(.callout).monospacedDigit()
             .frame(minWidth: 306).fixedSize()
@@ -227,7 +226,7 @@ struct ProxyTrafficWeek: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 10) {
                 Text(verbatim: title).foregroundStyle(.secondary)
-                Text(verbatim: volume.map { trafficBytes($0.bytes, in: lang) } ?? "—").fontWeight(.medium)
+                Text(verbatim: volume.map { trafficBytes($0.bytes, in: lang) } ?? "—")
                 Spacer(minLength: 0)
                 TransferReading(direction: .download, value: volume.map { trafficBytes($0.download, in: lang) })
                 TransferReading(direction: .upload, value: volume.map { trafficBytes($0.upload, in: lang) })

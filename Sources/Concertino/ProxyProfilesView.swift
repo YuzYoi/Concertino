@@ -219,13 +219,16 @@ struct SubscriptionUsage: View {
             if !compact { SubscriptionRing(quota: quota, previous: previous, diameter: 42) }
             VStack(alignment: .leading, spacing: 4) {
                 if let left {
-                    Text(verbatim: left).font(valueFont ?? .body.weight(.medium))
+                    Text(verbatim: left).font(valueFont ?? .body)
                 }
                 if !compact || left == nil {
                     if let detail { Text(verbatim: detail).foregroundStyle(.secondary) }
                     if let expiry, !compact || detail == nil { Text(verbatim: expiry).foregroundStyle(.secondary) }
                 }
-                if let reported, !compact { Text(verbatim: reported).foregroundStyle(.secondary) }
+                if let reported, !compact {
+                    Text(verbatim: reported).foregroundStyle(.secondary)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }
             }
             .lineLimit(1).minimumScaleFactor(0.86)
         }
@@ -381,9 +384,9 @@ struct ProxyRulesView: View {
                                 Text(verbatim: "\(index + 1)").frame(width: query.count >= 100_000 ? 48 : 38, alignment: .trailing)
                                     .foregroundStyle(index < profile.overrides.count ? Color.accentColor : .secondary)
                                 if index < profile.overrides.count {
-                                    Text(lang.text("Priority")).font(.caption.weight(.medium)).foregroundStyle(Color.accentColor)
+                                    Text(lang.text("Priority")).font(.caption).foregroundStyle(Color.accentColor)
                                 } else if index < query.localCount {
-                                    Text(lang.text("Local")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                                    Text(lang.text("Local")).font(.caption).foregroundStyle(.secondary)
                                 }
                                 Text(verbatim: query[index]).textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -401,7 +404,6 @@ struct ProxyRulesView: View {
                                     deleting = PendingRemoval(profile: profile, index: index)
                                 }.disabled(query.count < 2 || proxy.locked)
                             }
-                            .overlay(alignment: .bottom) { if index != visible.last { Hairline() } }
                         }
                     }
                     if let total, total > count {

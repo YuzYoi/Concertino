@@ -48,13 +48,23 @@ import AppKit
         try expect(store.expandedFolders == [""] && store.activeReaderID == first.id && store.route == .project(a),
                    "Closing a project or toggling Standalone must keep the current reader")
         store.toggleFolder(b)
-        try expect(store.expandedFolders == [b, ""] && store.route == .ensemble(b) && store.ensemble.draft.isEmpty,
-                   "Opening a project from the sidebar shows only its own Ensemble workspace")
+        try expect(store.expandedFolders == [b, ""] && store.activeReaderID == first.id &&
+                   store.route == .project(a) && store.ensemble.path == a && store.ensemble.draft == "A only",
+                   "Expanding another project keeps the current reader and Designer draft")
         let reopened = AppStore(defaults: defaults)
         reopened.library = library
         try expect(reopened.expandedFolders == [b, ""], "Remember each folder independently, including Standalone")
         store.toggleFolder("")
         store.toggleFolder(b)
+        try expect(store.expandedFolders.isEmpty && store.activeReaderID == first.id && store.route == .project(a),
+                   "Collapsing another project also keeps the current reader")
+        store.openProject(b)
+        try expect(store.expandedFolders.isEmpty && store.route == .ensemble(b) && store.ensemble.draft.isEmpty,
+                   "The music note opens a collapsed project's own workspace without expanding it")
+        store.toggleFolder(a)
+        try expect(store.expandedFolders == [a] && store.route == .ensemble(b) && store.ensemble.path == b,
+                   "Expanding a different project keeps the visible Ensemble workspace")
+        store.toggleFolder(a)
         try expect(store.expandedFolders.isEmpty && store.route == .ensemble(b),
                    "Closing an expanded project must leave Ensemble visible")
         try expect(store.initialProjectPopoverFolders() == [b] && store.expandedFolders.isEmpty,
@@ -73,7 +83,7 @@ import AppKit
                    "The compact Ensemble shortcut must not expand a collapsed folder or lose its draft")
         store.toggleFolder(a)
         try expect(store.expandedFolders == [a] && store.route == .ensemble(a) && store.ensemble.draft == "A only",
-                   "Expanding a project must restore its own workspace and draft")
+                   "Expanding a project leaves its current workspace and draft intact")
         store.readFromTree(first, in: .project(a))
         store.openProject(a)
         try expect(store.route == .ensemble(a) && store.expandedFolders == [a] &&

@@ -332,6 +332,8 @@ struct RemoteLink: Sendable, Equatable {
     private var listeners = [Route: RemoteListener]()
     private var relays = [UUID: RemoteRelay]()
     private var connections = [UUID: RemoteChannel]()
+    private var watching = [ObjectIdentifier: RemoteDesign]()
+    private var outgoing = [ObjectIdentifier: Task<Void, Error>]()
     private var handshakes = [ObjectIdentifier: (UUID, RemoteChannel)]()
     private var sessions = [ObjectIdentifier: Task<Void, Never>]()
 
@@ -709,12 +711,42 @@ struct RemoteLink: Sendable, Equatable {
         connections[id]?.close()
     }
 
+    func noteDesign(_ design: RemoteDesign, for id: UUID, subscribe: Bool = false) {
+        guard let channel = connections[id] else { return }
+        let key = ObjectIdentifier(channel)
+        if subscribe || watching[key] != nil { watching[key] = design }
+    }
+
+    func designChanged(to design: RemoteDesign) {
+        for channel in connections.values {
+            let key = ObjectIdentifier(channel)
+            guard let previous = watching[key], previous != design else { continue }
+            watching[key] = nil
+            write(RemoteWire.designChanged, to: channel)
+        }
+    }
+
+    // A notice can coincide with a response or heartbeat. Keep the channel's
+    // single-writer invariant, including while a previous send is suspended.
+    @discardableResult
+    private func write(_ data: Data, to channel: RemoteChannel) -> Task<Void, Error> {
+        let key = ObjectIdentifier(channel), previous = outgoing[key]
+        let task = Task {
+            try await previous?.value
+            try await channel.send(data)
+        }
+        outgoing[key] = task
+        return task
+    }
+
     private func accept(_ channel: RemoteChannel, id: UUID) {
         let key = ObjectIdentifier(channel)
         handshakes[key] = (id, channel)
         channel.onClose = { [weak self, weak channel] in
             guard let self else { return }
             self.handshakes[key] = nil
+            self.watching[key] = nil
+            self.outgoing[key] = nil
             self.sessions.removeValue(forKey: key)?.cancel()
             if self.connections[id] === channel {
                 self.connections[id] = nil
@@ -735,7 +767,7 @@ struct RemoteLink: Sendable, Equatable {
                 var control = try await channel.read()
                 while !Task.isCancelled, self?.connections[id] === channel {
                     if control.isEmpty {
-                        try await channel.send(Data())
+                        try await self?.write(Data(), to: channel).value
                         control = try await channel.read()
                         continue
                     }
@@ -746,7 +778,7 @@ struct RemoteLink: Sendable, Equatable {
                     async let next = channel.read()
                     let reply = await request(id, payload)
                     guard !Task.isCancelled, self?.connections[id] === channel else { return }
-                    try await channel.send(reply)
+                    try await self?.write(reply, to: channel).value
                     control = try await next
                 }
             } catch { return }

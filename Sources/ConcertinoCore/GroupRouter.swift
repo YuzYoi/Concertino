@@ -34,7 +34,7 @@ public enum GroupRouter {
     private static func visibleProse(_ text: String) -> String? {
         guard text.utf8.count <= 64_000, !text.utf8.contains(0) else { return nil }
         let input = text.lowercased().replacingOccurrences(of: "＠", with: "@", options: .literal)
-        let visible = excludingReferences(in: input)
+        let visible = GroupMentions.excludingReferences(in: input)
         if visible.unicodeScalars.contains("@"), visible.unicodeScalars.contains(where: {
             $0.properties.isBidiControl || $0.value == 0x200B || $0.value == 0xFEFF
         }) { return nil }
@@ -179,40 +179,6 @@ public enum GroupRouter {
         guard matches(possibleExclusion, in: prose) else { return prose }
         return excludedWork.stringByReplacingMatches(in: prose, range: NSRange(prose.startIndex..., in: prose),
                                                       withTemplate: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    // Remove references before looking for mentions, closing phrases or role
-    // words. Keep a separator so text on opposite sides cannot form a name.
-    private static let references = try! NSRegularExpression(pattern: [
-        #"(?s:```.*?(?:```|\z)|~~~.*?(?:~~~|\z)|/\*.*?(?:\*/|\z))"#,
-        #"(?s:<(pre|code|blockquote|div|span|p)(?:\s[^<>]*)?>.*?(?:</\1>|\z))"#,
-        #"(?ms:^[ \t]*(?:example|sample|quote|transcript|original (?:message|text)|forwarded message|示例|范例|範例|原文|引用|引文|转发|轉發|例文|引用文)[ \t]*[:：].*\z)"#,
-        #"(?m:^(?:\t| {4}|[ \t]*(?:>|//|# |\$ |(?:let|var|const|func|def|import|class)\s|[\[{]")).*$)"#,
-        #"(?m:^[ \t]*@[\w.]+(?:\(|\s+(?:func|var|let|def|class|struct)\s).*$)"#,
-        #"(?m:[ \t]//.*$)|=[ \t]*@[\w.-]+"#,
-        #"`[^`\r\n]*`?|"[^"\r\n]*"?|“[^”\r\n]*”?|「[^」\r\n]*」?|『[^』\r\n]*』?|‘[^’\r\n]*’?"#,
-        #"(?<!\w)'[^'\r\n]*'(?!\w)"#,
-        // Stop at the next label on malformed Markdown, avoiding repeated
-        // scans to the end of a long unfinished link.
-        #"\[[^\[\]\r\n]*\]\([^\[\r\n)]*\)?"#
-    ].joined(separator: "|"))
-
-    private static let addressMarker = try! NSRegularExpression(pattern: #"[\w.+%-]@"#)
-    private static let addresses = try! NSRegularExpression(
-        pattern: #"(?<![\w.+%-])[\w.+%-]+@[\w-]+(?:[.。．｡][\w-]+)+|(?<![a-z0-9.+_%-])[a-z0-9.+_%-]+@[\w.-]+"#
-    )
-    private static let links = try! NSRegularExpression(
-        pattern: #"(?:(?<![a-z])[a-z][a-z0-9+.-]{0,24}://|www\.|mailto:)[^\s，。！？、；）]+"#
-    )
-
-    private static func excludingReferences(in text: String) -> String {
-        var prose = references.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ")
-        if ["://", "www.", "mailto:"].contains(where: { prose.range(of: $0, options: .literal) != nil }) {
-            prose = links.stringByReplacingMatches(in: prose, range: NSRange(prose.startIndex..., in: prose), withTemplate: " ")
-        }
-        let range = NSRange(prose.startIndex..., in: prose)
-        guard prose.unicodeScalars.contains("@"), addressMarker.firstMatch(in: prose, range: range) != nil else { return prose }
-        return addresses.stringByReplacingMatches(in: prose, range: range, withTemplate: " ")
     }
 
     private static let note = try! NSRegularExpression(pattern: [
@@ -405,12 +371,12 @@ public enum GroupRouter {
             }
             if index != prose.startIndex {
                 let previous = prose[prose.index(before: index)]
-                guard delimiter(previous) || eastAsian(previous) else { return .invalid }
+                guard GroupMentions.canPrecede(previous) else { return .invalid }
             }
             let rest = prose[prose.index(after: index)...]
             guard let (name, member) = aliases.first(where: { rest.hasPrefix($0.name) }) else { return .invalid }
             let tail = rest.dropFirst(name.count)
-            guard boundary(tail, allowAdjacency: member != nil) else { return .invalid }
+            guard GroupMentions.boundary(tail, allowAdjacency: member != nil) else { return .invalid }
             if let inspect {
                 inspect(prose[previousEnd..<index], tail, member == nil)
                 previousEnd = tail.startIndex
@@ -424,30 +390,6 @@ public enum GroupRouter {
             }
         }
         return ids.isEmpty ? .invalid : .explicit(ids)
-    }
-
-    private static let attachedWords = """
-        请 請 帮 幫 把 看 改 写 寫 来 來 做 也 和 与 與 再 你 您 能 可 麻烦 麻煩 说 說 调 調 检 檢 测 測 给 給
-        先 接 确认 確認 翻 验 驗 负责 負責 回 跟 对 對 有 要 这 這 跑 处理 處理 整理 分析 支援 是否 补 補
-        自己分工 自行分工 分工 を は が と の に へ さん お願い
-        """.split(whereSeparator: \.isWhitespace).map(String.init)
-
-    private static func boundary(_ tail: Substring, allowAdjacency: Bool) -> Bool {
-        guard let first = tail.first else { return true }
-        if first == "." { return tail.drop(while: { $0 == "." }).first.map(delimiter) ?? true }
-        // Attached CJK requests are common. Avoid treating an unknown longer
-        // alias (e.g. @文案组 when only 文案 is present) as the shorter name.
-        return delimiter(first) || (allowAdjacency && eastAsian(first) && attachedWords.contains { tail.hasPrefix($0) })
-    }
-
-    private static func delimiter(_ character: Character) -> Bool {
-        character.isWhitespace || ",，、。・!！?？:：;；()（）[]【】…".contains(character)
-    }
-
-    private static func eastAsian(_ character: Character) -> Bool {
-        guard let value = character.unicodeScalars.first?.value else { return false }
-        return (0x3040...0x30FF).contains(value) || (0x3400...0x9FFF).contains(value) ||
-            (0x20000...0x323AF).contains(value)
     }
 
     // Literal project vocabulary (e.g. SQLite or RouteMeter.swift) works
@@ -614,7 +556,7 @@ public enum GroupRouter {
             .union(.punctuationCharacters).union(.init(charactersIn: "与與及和のと")))
         return phrases.contains { raw in
             let phrase = raw.hasPrefix("负责") || raw.hasPrefix("負責") ? String(raw.dropFirst(2)) : raw
-            return phrase.count >= 2 && phrase.first.map(eastAsian) == true && concepts[phrase] == nil &&
+            return phrase.count >= 2 && phrase.first.map(GroupMentions.eastAsian) == true && concepts[phrase] == nil &&
                 !common.contains(phrase) && text.range(of: phrase, options: .literal) != nil
         }
     }

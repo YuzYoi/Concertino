@@ -68,7 +68,7 @@ struct ProductPanel: View {
                 .overlay(alignment: .topTrailing) {
                     if page == .settings { closeButton.padding(16) }
                 }
-                .background(Surface.paper, in: shape)
+                .background(Surface.sheet, in: shape)
                 .clipShape(shape)
                 .contentShape(shape)
                 .overlay { shape.strokeBorder(Surface.cardBorder, lineWidth: Hairline.thickness).allowsHitTesting(false) }
@@ -86,7 +86,7 @@ struct ProductPanel: View {
     private func panelHeight(limit: CGFloat) -> CGFloat? {
         switch page {
         case .licenses: min(572, limit)
-        case .settings: min(626, limit)
+        case .settings: min(store.detectedAgents.count > 1 ? 688 : 626, limit)
         case .about, .updates, .changes: nil
         }
     }
@@ -180,7 +180,7 @@ private struct UpdateDialog: View {
                 Image(nsImage: NSApp.applicationIconImage).resizable().interpolation(.high)
                     .frame(width: 44, height: 44).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Concertino").font(AppTypography.sectionTitle)
+                    Text("Concertino").font(.body.weight(.medium))
                     if let version { Text(verbatim: lang.text("Version %@", version)).foregroundStyle(.secondary) }
                 }
                 Spacer(minLength: 4)

@@ -32,12 +32,9 @@ struct ProfileView: View {
             if let profile = store.library.profiles[agent] {
                 let now = store.library.refreshed
                 let tint = store.profileMark(for: .agent(agent), in: scheme)
-                let projects = store.projectsByAgent[agent] ?? []
                 let recent = store.recentSessionsByAgent[agent] ?? []
 
                 VStack(alignment: .leading, spacing: pageLayout.gap) {
-                    headerBar(profile: profile, projectCount: projects.count, tint: tint)
-
                     if !profile.available {
                         SectionCard {
                             Label(lang.text("No local session index is available for this agent."), systemImage: "tray")
@@ -56,6 +53,7 @@ struct ProfileView: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
 
+                    Hairline(opacity: 0.75).padding(.horizontal, DesignTokens.cardPadding)
                     SectionCard {
                         let initialGridWidth = availableWidth > 0
                             ? max(200, DetailLayout.cardContentWidth(in: availableWidth))
@@ -100,20 +98,6 @@ struct ProfileView: View {
         }
     }
 
-    private func headerBar(profile: Profile, projectCount: Int, tint: Color) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            DetailPageTitle(title: agent.name, agent: agent)
-            Spacer(minLength: 8)
-            if availableWidth >= 520 {
-                SummaryLabel(
-                    text: "\(lang.sessionCount(profile.sessions))  ·  \(lang.currentProjectCount(projectCount))",
-                    dot: tint
-                )
-            }
-        }
-        .frame(height: DetailLayout.pageTitleHeight)
-    }
-
     // MARK: - Row 1: Today/7d and remaining quota
 
     @ViewState private var showEstimate = false
@@ -124,7 +108,6 @@ struct ProfileView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 18) {
                     metric(entry?.today, label: "Today", since: Calendar.current.startOfDay(for: now), through: now)
-                    Hairline(axis: .vertical).frame(height: 42)
                     metric(entry?.week, label: "Last 7 Days", since: store.combinedUsage.period.lowerBound, through: now)
                 }
 
@@ -401,7 +384,6 @@ struct ProfileView: View {
                         HStack(spacing: 14) {
                             ForEach(items.indices, id: \.self) { index in
                                 let item = items[index]
-                                if index > 0 { Divider().frame(height: 13) }
                                 breakdownLegend(item.0, count: item.1, color: item.2).fixedSize()
                             }
                         }
@@ -465,7 +447,7 @@ struct ProfileView: View {
                             Text(verbatim: hourRange(hour))
                                 .foregroundStyle(.secondary)
                             Text(verbatim: compactNumber(count))
-                                .fontWeight(.medium).foregroundStyle(.primary)
+                                .foregroundStyle(.primary)
                             if count > 0 {
                                 Text(verbatim: "(\(lang.usageShare(count, total: total)))")
                                     .foregroundStyle(.secondary)
@@ -580,7 +562,7 @@ struct ProfileView: View {
                 Circle().fill(color).frame(width: 6, height: 6)
                 Text(lang.text(label)).foregroundStyle(.secondary)
             }
-            Text(verbatim: compactNumber(count)).fontWeight(.medium).monospacedDigit()
+            Text(verbatim: compactNumber(count)).monospacedDigit()
         }
         .font(.callout).lineLimit(1)
         .accessibilityElement(children: .combine)

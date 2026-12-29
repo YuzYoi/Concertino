@@ -1205,12 +1205,16 @@ enum UsageChecks {
                            "The round thumb must preserve the switch hit area in both states")
             }
         }
+        try expect(SettingsTab.allCases == [.general, .layout, .sources, .network],
+                   "The Mac settings sidebar omits the paused iPhone service")
         let navigation = SettingsTab.allCases.map(\.symbol)
-        let symbols = navigation + ["circle.lefthalf.filled", "paintpalette"]
+        let symbols = navigation + ["pencil.tip", "circle.lefthalf.filled", "paintpalette"]
         try expect(Set(navigation).count == navigation.count &&
+                   !SettingsTab.layout.symbol.hasPrefix("sidebar.") &&
+                   SettingsTab.layout.symbol != UsageOverview.symbol &&
                    symbols.allSatisfy { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil },
-                   "Settings navigation and client icon options need native symbols")
-        let paths = ScoreTheme.allCases.map(\.pickerPath)
+                   "Settings need distinct native symbols. Layout must differ from the sidebar toggle and Overview")
+        let paths = ScoreTheme.allCases.map { $0.pickerPath }
         for (i, path) in paths.enumerated() {
             let box = path.boundingRect
             try expect(!path.isEmpty && abs(box.midX - 16) <= 1 && abs(box.midY - 16) <= 1 &&
@@ -1224,13 +1228,17 @@ enum UsageChecks {
                 symbol: { .system($0.symbol) }, title: { language.text($0.rawValue) })
             let expectedSize = NSHostingView(rootView: appearance).fittingSize
             let theme = SettingsModePicker(selection: .constant(ScoreTheme.music), modes: ScoreTheme.allCases,
-                label: language.text("Icon theme"), symbol: SettingsPickerIcon.theme, title: { $0.title(language) })
+                label: language.text("Group theme"), symbol: SettingsPickerIcon.theme, title: { $0.title(language) })
+            let avatars = SettingsModePicker(selection: .constant(true), modes: [false, true],
+                label: language.text("Group avatars"), symbol: { .system($0 ? "paintpalette" : "pencil.tip") },
+                title: { language.text($0 ? "Multicolor" : "Line art") })
             let clients = SettingsModePicker(selection: .constant(false), modes: [false, true],
-                label: language.text("Client icons"), symbol: { .system($0 ? "paintpalette" : "circle.lefthalf.filled") },
-                title: { language.text($0 ? "Color" : "Monochrome") })
+                label: language.text("Agent logo"), symbol: { .system($0 ? "paintpalette" : "circle.lefthalf.filled") },
+                title: { language.text($0 ? "Multicolor" : "Monochrome") })
             try expect(NSHostingView(rootView: theme).fittingSize == expectedSize &&
+                       NSHostingView(rootView: avatars).fittingSize == expectedSize &&
                        NSHostingView(rootView: clients).fittingSize == expectedSize,
-                       "The two icon controls must align with Appearance in every language")
+                       "Group theme, avatar colors and agent logos must align with Appearance in every language")
             for style in ActivityChartStyle.allCases {
                 let chart = SettingsModePicker(selection: .constant(style), modes: ActivityChartStyle.allCases,
                     label: language.text("Activity chart"), symbol: { .activity($0) },

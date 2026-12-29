@@ -1,6 +1,8 @@
 # Concertino Companion for iPhone
 
-Browse your Mac’s Codex and Antigravity conversations and group topics. Each paired iPhone has ongoing read access. Sending is optional.
+**Remote access is paused in Concertino 0.3.0-alpha.2.** The Mac keeps existing pairings but does not accept connections or offer pairing in Settings. The instructions below apply only to builds with remote access enabled.
+
+Browse your Mac’s Codex and Antigravity conversations and group topics. Each paired iPhone has ongoing read access. The Mac can also allow task submission and appearance changes.
 
 ## Install from source
 
@@ -13,14 +15,16 @@ Browse your Mac’s Codex and Antigravity conversations and group topics. Each p
 1. Use a trusted private IPv4 network that allows devices to reach each other. Allow Local Network access on both devices if prompted.
 2. On the Mac, open **Concertino → Settings → Remote access → Add iPhone**. To connect from other networks, [configure a fallback](#connect-from-other-networks) before scanning.
 3. In Companion, tap **Scan Mac’s QR code**, allow camera access and scan within 90 seconds. Keep the code private.
-4. Compare all six digits. Cancel if they differ. If they match, leave **Allow sending tasks** off for read-only access or enable it for this iPhone. Click **Codes match — pair** on the Mac. Sending tasks can use quota, run commands and change files on your Mac.
+4. Compare all six digits. Cancel if they differ. If they match, leave **Allow tasks and appearance changes** off for read-only access or enable it for this iPhone. Click **Codes match — pair** on the Mac. Sending tasks can use quota, run commands and change files on your Mac.
 
 After restarting, log in and launch Concertino. Keep the Mac awake and reachable. The menu bar app is enough. Unlock your iPhone and reopen Companion to reconnect automatically. Use **Paired Macs** to switch or **Reconnect** to retry.
 
 ## Read and send
 
 - Conversations waiting for your decision appear first. Use the folder to browse a project, or **…** to filter conversations or switch paired Macs.
-- **… → Client icons** follows the paired Mac’s **Settings → General → Client icons** by default. Choose **Monochrome** or **Color** to override this on your iPhone. Only the Codex and Antigravity logos change. Both start in monochrome.
+- **… → Design** shares appearance, group theme, icon styles, activity chart and three accent colors with the active Mac. Changes from either device apply automatically. Read-only iPhones follow the Mac. **Follow System** uses each device’s own light or dark appearance.
+- On supported Macs, choose **Original** or **Ivory** for **Page color**, **Line art** or **Multicolor** for **Group avatars** (including members), and **Monochrome** or **Multicolor** for **Agent logo**. The three choices are independent. Navigation controls keep their monochrome outlines.
+- **Group theme** switches between **Bocchi the Rock! + GBC** and **Detective Conan**. On supported Macs with editing enabled, tap a group icon in the chat header or a member’s avatar in the member list to pick a different design. Both devices use built-in artwork.
 - Tap **Earlier messages** for history. Mac data sources, filters and library size can limit the listing.
 - Send up to 32 KiB of plain text in writable chats. For **New chat**, choose an eligible project and client. Companion opens the verified session when ready. Mac client availability, approvals and quota still apply.
 - In groups, use `@name` to choose recipients. Review each task before **Confirm and run**. Use **Review plan** for proposed follow-ups. Only confirmed exchanges with eligible members appear. **Stop next steps** requests a stop after the current group step. Ordinary replies have no stop control.

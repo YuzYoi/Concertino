@@ -17,6 +17,7 @@ import SystemConfiguration
             try? FileManager.default.removeItem(at: home)
         }
         try clientRows(home, defaults)
+        try systemIcons()
         let mono = try overviewIcons(colored: false)
         let color = try overviewIcons(colored: true)
         // A malformed path can lose a lobe without changing its outer bounds.
@@ -26,6 +27,7 @@ import SystemConfiguration
         try usageIcons()
         try layout(defaults)
         try windowSurfaces()
+        try pageColors()
         try expect(NetworkTab.sections == [.proxy, .ip, .vps] &&
                    NetworkTab.profiles.section == .proxy && NetworkTab.rules.section == .proxy &&
                    NetworkTab.sections.allSatisfy { $0 == $0.section } &&
@@ -134,41 +136,129 @@ import SystemConfiguration
     }
 
     private static func brandAndMotifs() throws {
+        try expect(ScoreDrawing.count == 12, "Keep twelve slots per collection")
+        try expect(GroupVector.document?.numberOfPages == GroupVector.Section.allCases.count * ScoreTheme.count,
+                   "Each group and member drawing must have its corresponding vector page")
         for scheme in [ColorScheme.light, .dark] {
-            var mono: [[Bool]] = []
-            for colored in [false, true] {
-                let icons = HStack(spacing: 0) {
-                    EnsembleMark(size: 26)
-                    ScoreGlyph(index: 10, size: 26)
-                    ScoreGlyph(index: 5, size: 26, mystery: true)
-                }
-                .environment(\.colorScheme, scheme).environment(\.colorAgentIcons, colored)
-                .environment(\.displayScale, 2)
-                let renderer = ImageRenderer(content: icons)
-                renderer.scale = 2
-                guard let image = renderer.cgImage, image.height == 52, image.width == 156 else {
-                    throw AppCheckFailure("Expected three 26 pt identity marks")
-                }
-                let pixels = NSBitmapImageRep(cgImage: image)
-                for mark in 0..<3 {
-                    var ink = 0, tint = 0, shape: [Bool] = []
-                    for y in 0..<52 {
-                        for x in 0..<52 {
-                            guard let color = pixels.colorAt(x: mark * 52 + x, y: y)?.usingColorSpace(.sRGB) else {
-                                throw AppCheckFailure("Could not read the identity mark")
-                            }
-                            let visible = color.alphaComponent >= 0.5
-                            shape.append(visible)
-                            guard visible else { continue }
-                            ink += 1
-                            if color.saturationComponent > 0.25 { tint += 1 }
-                        }
-                    }
-                    try expect(ink > 70 && tint == 0, "Client colors must not tint the logo or group motifs")
-                    if !colored { mono.append(shape) }
-                    else { try expect(mono[mark] == shape, "Client colors must preserve the complete artwork") }
+            for size: CGFloat in [16, 26] { try brandAndMotifs(size: size, scheme: scheme) }
+        }
+    }
+
+    private static func brandAndMotifs(size: CGFloat, scheme: ColorScheme) throws {
+        let count = ScoreDrawing.count
+        let collections = ScoreDrawing.Collection.allCases
+        let total = count * collections.count
+        // A transparent point around each mark catches overflow from rotated artwork.
+        let side = Int(size * 2), cell = side + 4
+        var logo: [Bool] = [], lineInk: [Int] = [], lineBounds: [[Int]] = []
+        for colored in [false, true] {
+            let icons = HStack(spacing: 2) {
+                // Use the score itself as the reference, even if both modes lose the same note.
+                Image(nsImage: ScoreMark.ensembleImage).renderingMode(.template).resizable()
+                    .frame(width: size, height: size).foregroundStyle(.primary)
+                EnsembleMark(size: size)
+                ForEach(0..<total, id: \.self) { i in
+                    ScoreGlyph(index: i % count, size: size, collection: collections[i / count])
                 }
             }
+            .padding(1)
+            .environment(\.colorScheme, scheme).environment(\.colorAgentIcons, !colored)
+            .environment(\.colorGroupAvatars, colored).environment(\.displayScale, 2)
+            let renderer = ImageRenderer(content: icons)
+            renderer.scale = 2
+            guard let image = renderer.cgImage, image.height == cell, image.width == cell * (2 + total) else {
+                throw AppCheckFailure("Missing identity marks at \(size) pt")
+            }
+            // Measure coverage, not the count of fully opaque pixels. Fine ink can
+            // span two antialiased pixels even at 2×. Use premultiplied sRGB so
+            // transparent pixels never require an NSColor conversion.
+            guard let bitmap = CGContext(data: nil, width: image.width, height: image.height,
+                                         bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                         space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  let bytes = bitmap.data?.assumingMemoryBound(to: UInt8.self) else {
+                throw AppCheckFailure("Could not read the identity mark")
+            }
+            bitmap.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            defer { withExtendedLifetime(bitmap) {} }
+            var distinct = Set<[Bool]>()
+            for mark in 0..<(2 + total) {
+                var ink = 0, tint = 0, shape: [Bool] = []
+                var left = cell, right = -1, top = cell, bottom = -1
+                for y in 0..<cell {
+                    for x in 0..<cell {
+                        let p = bytes.advanced(by: 4 * (y * image.width + mark * cell + x))
+                        let alpha = Int(p[3])
+                        let visible = alpha >= 40
+                        ink += alpha
+                        shape.append(visible)
+                        guard visible else { continue }
+                        left = min(left, x)
+                        right = max(right, x)
+                        top = min(top, y)
+                        bottom = max(bottom, y)
+                        let spread = max(p[0], p[1], p[2]) - min(p[0], p[1], p[2])
+                        if Int(spread) * 16 > alpha { tint += alpha }
+                    }
+                }
+                ink /= 255
+                tint /= 255
+                if mark < 2 {
+                    try expect(ink > (size == 26 ? 70 : 25) && tint == 0, "Keep both Ensemble notes untinted")
+                    if mark == 0 && !colored { logo = shape }
+                    else { try expect(shape == logo, "Preserve the complete Ensemble artwork in both modes") }
+                    continue
+                }
+                let i = mark - 2
+                let label = "\(collections[i / count]) \(i % count), \(size) pt, \(scheme), colored=\(colored)"
+                try expect(distinct.insert(shape).inserted, "Duplicate motif: \(label)")
+                let w = right - left + 1, h = bottom - top + 1
+                try expect(min(left, top) >= 2 && max(right, bottom) < cell - 2 &&
+                           min(w, h) >= side / 2 && max(w, h) >= side * 3 / 4,
+                           "Undersized or clipped motif: \(label), \(left)...\(right), \(top)...\(bottom)")
+                if colored {
+                    let bounds = [left, right, top, bottom]
+                    try expect(zip(bounds, lineBounds[i]).allSatisfy { abs($0 - $1) <= 2 },
+                               "The two drawings should share their outer bounds: \(label)")
+                    // Pale paper, skin and silver still need identifiable colored
+                    // areas. A filled drawing must cover more than its ink outline.
+                    let coverage = ink * 2 > lineInk[i] * 3 && ink * 5 > side * side
+                    try expect(tint * 6 >= ink && coverage,
+                               "Check color and coverage: \(label), \(tint) tinted, \(ink) vs \(lineInk[i]) outline pixels")
+                } else {
+                    try expect(ink > 70 && ink * 3 < side * side && tint == 0,
+                               "Expected an untinted line drawing: \(label), \(ink) pixels")
+                    lineInk.append(ink)
+                    lineBounds.append([left, right, top, bottom])
+                }
+            }
+        }
+    }
+
+    private static func systemIcons() throws {
+        let names = [WorkspaceSymbol.search, UsageOverview.symbol, "clock.arrow.circlepath",
+                     NetworkTab.symbol, "person.2", "bubble.left.and.bubble.right", SettingsTab.general.symbol]
+        for scheme in [ColorScheme.light, .dark] {
+            func render(_ colored: Bool) throws -> Data {
+                let strip = HStack(spacing: 0) {
+                    ForEach(names, id: \.self) { RailGlyph(icon: .symbol($0)) }
+                    ProjectFolderGlyph()
+                    ProjectFolderGlyph(open: true)
+                    TimeGlyph()
+                    ForEach(CardIcon.Kind.allCases, id: \.self) { CardIcon(kind: $0, color: .primary) }
+                }
+                .environment(\.colorAgentIcons, colored)
+                .environment(\.colorScheme, scheme).environment(\.displayScale, 2)
+                let renderer = ImageRenderer(content: strip)
+                renderer.scale = 2
+                guard let image = renderer.cgImage, let bytes = image.dataProvider?.data else {
+                    throw AppCheckFailure("Missing system icons")
+                }
+                let count = names.count + 3 + CardIcon.Kind.allCases.count
+                try expect(image.width == count * 36 && image.height == 36, "Keep system icons on the 18 pt grid")
+                return bytes as Data
+            }
+            try expect(try render(false) == render(true), "Changing agent colors must not recolor navigation or tools")
         }
     }
 
@@ -233,7 +323,7 @@ import SystemConfiguration
                 if colored, case .client = mark {
                     try expect(tinted > 120, "Missing brand colors on \(mark) (\(tinted) pixels)")
                 } else {
-                    try expect(primary && peak > 0.8 && (175...330).contains(area),
+                    try expect(primary && tinted == 0 && peak > 0.8 && (175...330).contains(area),
                                "Keep a balanced, single-color overview mark: \(mark) (\(area) pixels)")
                 }
             }
@@ -278,14 +368,44 @@ import SystemConfiguration
                 try color($0, 80) == divider && color($0, 79) == canvas &&
                 color($0, 81) == ($0 == x ? divider : canvas)
             }, "The title bar rule must reach both window edges without a gap or double stroke at the junction")
-            let edge = try color(20, 280)
-            let inside = try color(21, 280)
-            try expect(try color(19, 280) == canvas && edge != inside && inside == color(280, 280),
-                       "Keep the card fill flat and its border one pixel wide, without an outside shadow")
-            if scheme == .light {
-                try expect(inside == canvas && abs(edge.redComponent - edge.greenComponent) < 0.01 &&
-                           abs(edge.blueComponent - edge.greenComponent) < 0.01,
-                           "White cards need a neutral outline without an accent wash")
+            try expect(try [19, 20, 21, 280, 579, 580].allSatisfy { try color($0, 280) == canvas } &&
+                       [219, 220, 221, 338, 339, 340].allSatisfy { try color(280, $0) == canvas },
+                       "At rest a section shares the page canvas, including its four edges")
+        }
+    }
+
+    private static func pageColors() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            let dark = scheme == .dark
+            let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
+            for colored in [false, true] {
+                let pane = LibraryPanes(railWidth: 144, headerHeight: 40) {
+                    Color.clear
+                } header: { Color.clear } detail: { Color.clear }
+                let samples = dark ? [0x161614, 0x1C1C1A, 0x262623] : [0xF8F5EC, 0xFFFDF7, 0xFFFBF2]
+                let screen = HStack(spacing: 0) {
+                    pane.frame(width: 300, height: 100)
+                    Rectangle().fill(Surface.sheet).frame(width: 50)
+                    // Reference chips pass through the same display profile as the window.
+                    ForEach(samples, id: \.self) { rgb in
+                        Color(.sRGB, red: Double(rgb >> 16) / 255, green: Double(rgb >> 8 & 255) / 255,
+                              blue: Double(rgb & 255) / 255).frame(width: 10)
+                    }
+                }
+                .frame(height: 100)
+                .environment(\.pageIvory, true).environment(\.colorScheme, scheme)
+                .environment(\.colorAgentIcons, colored)
+                let renderer = ImageRenderer(content: screen)
+                renderer.scale = 1
+                guard let image = renderer.cgImage else { throw AppCheckFailure("Missing page colors") }
+                let pixels = NSBitmapImageRep(cgImage: image)
+                for (index, x) in [70, 230, 320].enumerated() {
+                    let reference = pixels.colorAt(x: 355 + 10 * index, y: 75)
+                    try expect(reference?.alphaComponent == 1 && pixels.colorAt(x: x, y: 75) == reference,
+                               "The page color must stay independent of the agent icons at \(x)")
+                }
+                let menu = Surface.cardColor(for: appearance, ivory: true)
+                try expect(menu == NSColor(PagePalette.color(.panel, dark: dark)), "Keep sheets and menus on the same paper")
             }
         }
     }

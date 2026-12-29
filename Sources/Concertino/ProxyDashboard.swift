@@ -437,7 +437,7 @@ struct ProxyNodes: View {
                         .font(.system(size: 13.5)).frame(width: 18)
                         .foregroundStyle(selected ? Color.accentColor : .secondary)
                         .accessibilityHidden(true)
-                    Text(verbatim: lang.proxyLabel(name)).font(.body.weight(selected ? .medium : .regular))
+                    Text(verbatim: lang.proxyLabel(name)).font(.body)
                         .lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
                 }.frame(minHeight: 32).contentShape(Rectangle())

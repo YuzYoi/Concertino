@@ -165,7 +165,6 @@ struct NetworkVPNView: View {
 
     @ViewBuilder private var diagnostics: some View {
         if showsTraffic {
-            Hairline().padding(.bottom, 8)
             HStack(alignment: .top, spacing: 12) {
                 Group {
                     if let routes, !routes.isEmpty {
@@ -210,8 +209,8 @@ struct NetworkVPNView: View {
             }
         }
         if showsSystemVPN {
-            if showsTraffic { Hairline().padding(.vertical, 12) }
             statusRow("System VPN", status?.vpnLabel(in: lang))
+                .padding(.top, showsTraffic ? 18 : 0)
                 .help(lang.text("macOS may omit app-managed tunnels."))
         }
     }
@@ -251,7 +250,6 @@ private struct ActiveVPNRow: View, Equatable {
                     .frame(maxWidth: 172, alignment: .leading).fixedSize(horizontal: true, vertical: false)
             }
             .layoutPriority(1)
-            Hairline(axis: .vertical).frame(height: 14)
             ViewThatFits(in: .horizontal) {
                 applications(labeled: true).fixedSize()
                 ScrollView(.horizontal, showsIndicators: false) {

@@ -461,7 +461,7 @@ extension AppStore {
         let rows = activity.visible(hours: hours)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(lang.text("Conversation activity")).font(.headline)
+                Text(lang.text("Conversation activity")).font(.headline.weight(.regular))
                 Spacer()
                 Picker(lang.text("Recent activity"), selection: $hours) {
                     Text(lang.text("Last hour")).tag(1)
@@ -490,7 +490,7 @@ extension AppStore {
             ForEach(ConversationActivity.Section.allCases, id: \.rawValue) { section in
                 let items = rows.filter { $0.section == section }
                 if !items.isEmpty {
-                    Text(lang.text(section.title)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    Text(lang.text(section.title)).font(.caption).foregroundStyle(.secondary)
                         .padding(.horizontal, 8).padding(.top, 6)
                     ForEach(items) { item in
                         if let destination = store.activityDestination(item) {
@@ -525,7 +525,7 @@ extension AppStore {
             Image(systemName: item.symbol).frame(width: 18).foregroundStyle(.secondary).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(verbatim: name).font(.body.weight(.medium)).lineLimit(1)
+                    Text(verbatim: name).font(.body).lineLimit(1)
                     Spacer(minLength: 0)
                     if let date = item.date {
                         Text(verbatim: lang.compactDateOrTime(date, relativeTo: Date()))

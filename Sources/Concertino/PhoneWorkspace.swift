@@ -130,6 +130,10 @@ struct PhoneArchive {
     @Published private(set) var turns: [RoomKey: RemoteTurn] = [:]
     @Published private(set) var problems: [RoomKey: RemoteProblem] = [:]
     @Published private(set) var libraryIssue: RemoteProblem?
+    @Published private(set) var designIssue: RemoteProblem?
+    @Published private(set) var motifIssue: RemoteProblem?
+    @Published private var motifWrite: UUID?
+    @Published private var pendingDesign: RemoteDesign?
     @Published private(set) var storageIssue = false
     @Published private(set) var loadingEarlier = false
     @Published private(set) var stopping: [UUID: UUID] = [:]
@@ -146,6 +150,7 @@ struct PhoneArchive {
     private var epoch = UUID()
     private var reading: UUID?
     private var listing: UUID?
+    private var designWrite: UUID?
     private var submitting = Set<UUID>()
     private var checking = Set<UUID>()
     private var failedReads = Set<RoomKey>()
@@ -205,6 +210,7 @@ struct PhoneArchive {
         issued = nil
         creatingHere = nil
         listing = nil
+        clearDesign()
         clearPage()
         lastSync = nil
         directoryChanged = false
@@ -219,6 +225,8 @@ struct PhoneArchive {
 
     private func clearPage() {
         reading = nil
+        if motifWrite != nil { motifWrite = nil }
+        if motifIssue != nil { motifIssue = nil }
         if page != nil { page = nil }
         if pageCurrent { pageCurrent = false }
         if loadingEarlier { loadingEarlier = false }
@@ -303,14 +311,23 @@ struct PhoneArchive {
         return client.activeID == peer && client.online && client.peers.contains { $0.id == peer }
     }
 
-    private func request(_ query: RemoteQuery, _ session: UUID) async throws -> RemoteReply {
+    private func request(_ query: RemoteQuery, _ session: UUID, token: UUID? = nil) async throws -> RemoteReply {
         guard live(session), let client else { throw RemoteProblem.offline }
         let last = previous
         let task = Task { @MainActor () throws -> RemoteReply in
             await last?.value
             guard self.live(session) else { throw RemoteProblem.offline }
             switch query {
-            case .library, .status: break
+            case .status: break
+            case .library:
+                guard let token, self.listing == token else { throw RemoteProblem.stale }
+            case .watchDesign:
+                guard self.library?.design != nil else { throw RemoteProblem.stale }
+            case .updateDesign:
+                guard let token, self.designWrite == token, self.canEditDesign else { return .error(.readOnly) }
+            case .setMotif(let target, let member, let from, _):
+                guard let token, self.motifWrite == token, self.motifsAvailable else { return .error(.readOnly) }
+                guard self.current?.room == target, self.selectedMotif(member) == from else { return .error(.stale) }
             case .open: guard self.library != nil else { throw RemoteProblem.locked }
             case .send(let target, _, _), .confirm(let target, _, _), .review(let target, _), .stop(let target, _):
                 guard let library = self.library, library.canSend else { return .error(.readOnly) }
@@ -321,11 +338,127 @@ struct PhoneArchive {
             let data = try await client.request(RemoteWire.encode(query))
             guard self.live(session) else { throw RemoteProblem.offline }
             let reply = try RemoteWire.decode(RemoteReply.self, from: data)
-            if reply == .error(.locked) { self.clearRemote(keepRoom: true, issue: .locked) }
+            // Publish in wire order, before a queued request can observe older permissions or preferences.
+            switch (query, reply) {
+            case (_, .error(.locked)): self.clearRemote(keepRoom: true, issue: .locked)
+            case (.library, .library(let value)) where self.listing == token:
+                if self.library != value { self.library = value }
+                if !value.canSend || value.design == nil { self.clearDesign() }
+                self.followDesign(session)
+            case (.watchDesign, .design(let value)) where self.library?.design != nil:
+                if self.library?.design != value { self.library?.design = value }
+            case (.updateDesign, .design(let saved)) where self.designWrite == token:
+                if self.library?.design != saved { self.library?.design = saved }
+            default: break
+            }
             return reply
         }
         previous = Task { _ = await task.result }
         return try await task.value
+    }
+
+    var design: RemoteDesign? { pendingDesign ?? library?.design }
+
+    // Re-arm after a single notice. Fetching the current design at registration
+    // also covers edits between the library snapshot and the first subscription.
+    private func followDesign(_ session: UUID) {
+        guard live(session), library?.design != nil,
+              let events = client as? any RemoteDesignNotifications, events.onDesignChange == nil else { return }
+        events.onDesignChange = { [weak self] in self?.followDesign(session) }
+        Task { [weak self, weak events] in
+            guard let self, self.live(session) else { return }
+            if case .design = try? await self.request(.watchDesign, session) { return }
+            if self.live(session) { events?.onDesignChange = nil }
+        }
+    }
+
+    var canEditDesign: Bool {
+        live(epoch) && libraryIssue == nil && library?.canSend == true && library?.design != nil
+    }
+
+    private func clearDesign(_ issue: RemoteProblem? = nil) {
+        designWrite = nil
+        if pendingDesign != nil { pendingDesign = nil }
+        if designIssue != issue { designIssue = issue }
+    }
+
+    func changeDesign(_ next: RemoteDesign) {
+        guard canEditDesign, let original = library?.design, next != design,
+              (original.ivory == nil) == (next.ivory == nil),
+              (original.coloredAvatars == nil) == (next.coloredAvatars == nil) else { return }
+        if designIssue != nil { designIssue = nil }
+        pendingDesign = next
+        guard designWrite == nil else { return }
+        let token = UUID(), session = epoch
+        designWrite = token
+        Task {
+            var base = original
+            do {
+                while designWrite == token, let target = pendingDesign {
+                    try await Task.sleep(for: .milliseconds(140))
+                    guard live(session), designWrite == token else { return }
+                    guard canEditDesign else { throw libraryIssue ?? RemoteProblem.readOnly }
+                    if target != pendingDesign { continue }
+                    if target == base { break }
+                    let reply = try await request(.updateDesign(from: base, to: target), session, token: token)
+                    guard live(session), designWrite == token, let latest = pendingDesign else { return }
+                    if case .error(let issue) = reply { throw issue }
+                    guard case .design = reply, let current = library?.design else { throw RemoteProblem.invalid }
+                    if latest == target { break }
+                    // Replay only edits made while this write was in flight, never an old snapshot.
+                    base = current
+                    pendingDesign = try current.merging(latest, from: target)
+                }
+                if designWrite == token { clearDesign() }
+            } catch {
+                guard live(session), designWrite == token else { return }
+                let issue = error as? RemoteProblem ?? .offline
+                clearDesign(issue)
+                if issue == .stale || issue == .readOnly { await reload() }
+            }
+        }
+    }
+
+    private var motifsAvailable: Bool {
+        live(epoch) && lastSync != nil && libraryIssue == nil && library?.canSend == true &&
+            room?.kind == .group && pageCurrent && page?.groupMotif != nil && spaceTitle != nil
+    }
+
+    var canEditMotifs: Bool { motifsAvailable && motifWrite == nil }
+
+    private func selectedMotif(_ member: String?) -> Int? {
+        guard let member else { return page?.groupMotif }
+        return page?.participants?.first { $0.avatarKey == member }?.motif
+    }
+
+    func motif(for key: String?, fallback: Int?) -> Int? {
+        guard let key else { return fallback }
+        return selectedMotif(key) ?? fallback
+    }
+
+    func changeMotif(member: String?, from: Int, to: Int, in key: RoomKey) async {
+        guard key == current, canEditMotifs, (0..<12).contains(from), (0..<12).contains(to) else { return }
+        guard from == selectedMotif(member) else { motifIssue = .stale; return }
+        motifIssue = nil
+        guard from != to else { return }
+        let session = epoch, token = UUID()
+        motifWrite = token
+        defer { if motifWrite == token { motifWrite = nil } }
+        do {
+            let reply = try await request(.setMotif(room: key.room, member: member, from: from, to: to),
+                                          session, token: token)
+            guard live(session), current == key, motifWrite == token else { return }
+            if case .error(let error) = reply { throw error }
+            guard case .page(let updated) = reply, updated.groupMotif != nil else { throw RemoteProblem.invalid }
+            replaceGroupPage(updated)
+        } catch {
+            guard live(session), current == key, motifWrite == token else { return }
+            let problem = error as? RemoteProblem ?? .offline
+            motifIssue = problem
+            if problem == .readOnly || problem == .notFound { lastSync = nil }
+            // Refresh a conflicting choice without retrying the write.
+            if problem == .stale { await read() }
+        }
     }
 
     func monitor() async {
@@ -356,14 +489,14 @@ struct PhoneArchive {
     func reload() async {
         let session = epoch
         guard live(session), listing == nil else { return }
-        listing = session
-        defer { if listing == session { listing = nil } }
+        let token = UUID()
+        listing = token
+        defer { if listing == token { listing = nil } }
         do {
-            let reply = try await request(.library, session)
-            guard live(session) else { return }
+            let reply = try await request(.library, session, token: token)
+            guard live(session), listing == token else { return }
             if case .error(let issue) = reply { throw issue }
             guard case .library(let value) = reply else { throw RemoteProblem.invalid }
-            if library != value { library = value }
             lastSync = .now
             directoryChanged = false
             if libraryIssue != nil { libraryIssue = nil }
@@ -396,7 +529,7 @@ struct PhoneArchive {
                 if reviewToken != nil { reviewToken = nil }
             }
         } catch {
-            guard live(session) else { return }
+            guard live(session), listing == token else { return }
             let issue = error as? RemoteProblem ?? .offline
             if libraryIssue != issue { libraryIssue = issue }
         }
@@ -464,6 +597,14 @@ struct PhoneArchive {
     }
 
     private func replaceGroupPage(_ latest: RemotePage) {
+        if let icon = latest.groupMotif, room?.motif != icon { updateGroupIcon(icon) }
+        if let old = page, let content = old.contentVersion, content == latest.contentVersion {
+            // A visual change does not shorten paged history or discard a pending approval.
+            page = RemotePage(version: latest.version, messages: old.messages, older: old.older,
+                              members: latest.members, active: latest.active, participants: latest.participants,
+                              groupMotif: latest.groupMotif, contentVersion: content)
+            return
+        }
         if page?.version != latest.version || page?.participants != latest.participants {
             if page != nil || (latest.messages.isEmpty && room?.preview != nil) || room?.updated != latest.messages.last?.date {
                 invalidatePreviews()
@@ -472,6 +613,19 @@ struct PhoneArchive {
             if reviewToken != nil { reviewToken = nil }
         }
         page = latest
+    }
+
+    private func updateGroupIcon(_ icon: Int) {
+        guard let id = room?.id, let library,
+              let index = library.spaces.firstIndex(where: { $0.group && $0.rooms.contains { $0.id == id } }) else { return }
+        let space = library.spaces[index]
+        var rows = space.rooms
+        for i in rows.indices { rows[i].motif = icon }
+        var spaces = library.spaces
+        spaces[index] = .init(id: space.id, title: space.title, group: true, rooms: rows)
+        self.library = RemoteLibrary(canSend: library.canSend, spaces: spaces, theme: library.theme,
+                                     colorAgentIcons: library.colorAgentIcons, design: library.design)
+        room?.motif = icon
     }
 
     private func invalidatePreviews() {
@@ -492,7 +646,7 @@ struct PhoneArchive {
         var spaces = library.spaces
         spaces[index] = .init(id: space.id, title: space.title, group: space.group, rooms: rows)
         self.library = RemoteLibrary(canSend: library.canSend, spaces: spaces, theme: library.theme,
-                                     colorAgentIcons: library.colorAgentIcons)
+                                     colorAgentIcons: library.colorAgentIcons, design: library.design)
         if let row = rows.first(where: { $0.id == room.id }), row != room { self.room = row }
     }
 
@@ -502,12 +656,13 @@ struct PhoneArchive {
             let ids = Set(old.messages.map(\.id))
             return RemotePage(version: old.version, messages: fresh.messages.filter { !ids.contains($0.id) } + old.messages,
                               older: fresh.older == before ? nil : fresh.older, members: old.members, active: old.active,
-                              participants: old.participants)
+                              participants: old.participants, groupMotif: old.groupMotif, contentVersion: old.contentVersion)
         }
         guard fresh.older != nil, let first = fresh.messages.first,
               let index = old.messages.firstIndex(where: { $0.id == first.id }), index > 0 else { return fresh }
         return RemotePage(version: fresh.version, messages: Array(old.messages[..<index]) + fresh.messages,
-                          older: old.older, members: fresh.members, active: fresh.active, participants: fresh.participants)
+                          older: old.older, members: fresh.members, active: fresh.active, participants: fresh.participants,
+                          groupMotif: fresh.groupMotif, contentVersion: fresh.contentVersion)
     }
 
     func writable(_ key: RoomKey) -> Bool {

@@ -314,7 +314,7 @@ struct ReplySettingsPanel: View {
         let modes = catalog?.modes ?? []
         return ModelSettingsPanel {
             HStack {
-                Text(lang.text("Reply settings")).font(.body.weight(.medium))
+                Text(lang.text("Reply settings")).font(.body)
                 Spacer()
                 if selection != ReplySelection() {
                     Button(lang.text("Use session settings")) { selection = ReplySelection() }

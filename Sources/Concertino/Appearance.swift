@@ -54,8 +54,9 @@ struct SettingsMetrics {
 
     init(tab: SettingsTab, availableHeight: CGFloat) {
         if tab == .general {
-            // The six controls, color rows and MCP rows share each extra point of spacing.
-            let step = min(2, max(0, floor((availableHeight - 490) / 14)))
+            // Eight controls, two dividers and five color/MCP rows. At 8 pt
+            // spacing they need 578 pt. Each extra point adds 7 + 4 + 5 pt.
+            let step = min(2, max(-2, floor((availableHeight - 578) / 16)))
             controlSpacing = 8 + step
             rowHeight = 34 + step
         } else {
@@ -106,7 +107,7 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(verbatim: lang.text("Settings"))
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 14))
                 .frame(height: DesignTokens.iconButtonSize)
                 .padding(.leading, 20).padding(.top, 16)
                 .accessibilityAddTraits(.isHeader)
@@ -118,7 +119,6 @@ struct SettingsView: View {
                             store.openSettings(item)
                         }) {
                             Text(verbatim: lang.text(item.rawValue))
-                                .fontWeight(active ? .medium : .regular)
                                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
@@ -150,7 +150,6 @@ struct SettingsView: View {
         case .general: general(metrics)
         case .layout: LayoutSettings(layout: store.layout(hasServers: hasServers), metrics: metrics)
         case .sources: SourceSettings(metrics: metrics)
-        case .remote: RemoteAccessSettings(host: store.remote.host, language: lang)
         case .network:
             if let draft = store.proxySettings { ProxySettingsView(draft: draft, metrics: metrics) }
         }
@@ -168,14 +167,23 @@ struct SettingsView: View {
                         title: { lang.text($0.rawValue) }
                     )
                 }
-                ScoreThemePicker(language: lang)
                 HStack {
-                    Text(lang.text("Client icons"))
-                    Spacer(minLength: 0)
+                    Text(lang.text("Page color"))
+                    Spacer()
+                    SettingsModePicker(
+                        selection: $store.pageIvory, modes: [false, true],
+                        label: lang.text("Page color"), symbol: { .page(ivory: $0, selected: $0 == store.pageIvory) },
+                        title: { $0 ? lang.text("Ivory") : lang.text("Original page color") }
+                    )
+                }
+                ScoreThemePicker(language: lang, colored: $store.colorGroupAvatars)
+                HStack {
+                    Text(lang.text("Agent logo"))
+                    Spacer()
                     SettingsModePicker(
                         selection: $store.colorAgentIcons, modes: [false, true],
-                        label: lang.text("Client icons"), symbol: { .system($0 ? "paintpalette" : "circle.lefthalf.filled") },
-                        title: { $0 ? lang.text("Color") : lang.text("Monochrome") }
+                        label: lang.text("Agent logo"), symbol: { .system($0 ? "paintpalette" : "circle.lefthalf.filled") },
+                        title: { $0 ? lang.text("Multicolor") : lang.text("Monochrome") }
                     )
                 }
                 HStack {
@@ -275,54 +283,47 @@ struct SettingsMenuLabel: View {
     }
 }
 
-/// Keep one live picker, including its keyboard focus, as it moves below
-/// the title. Its ideal width already accounts for the current translation.
-struct DetailPageHeader: Layout {
-    private let gap: CGFloat = 8
-    private let row = DetailLayout.pageTitleHeight
-
-    private func inlineWidth(_ views: Subviews) -> CGFloat {
-        views.reduce(CGFloat.zero) { $0 + $1.sizeThatFits(.unspecified).width }
-            + (views.count > 1 ? gap : 0)
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let single = inlineWidth(subviews)
-        let width = proposal.width ?? single
-        let stacked = subviews.count > 1 && width < single
-        return CGSize(width: width, height: stacked ? 2 * row + gap : row)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard let title = subviews.first else { return }
-        title.place(at: CGPoint(x: bounds.minX, y: bounds.minY + row / 2), anchor: .leading,
-                    proposal: ProposedViewSize(width: bounds.width, height: row))
-        guard subviews.count == 2 else { return }
-        let tabs = subviews[1]
-        let stacked = bounds.height > row
-        let width = stacked ? bounds.width : tabs.sizeThatFits(.unspecified).width
-        tabs.place(at: CGPoint(x: bounds.maxX, y: bounds.maxY - row / 2), anchor: .trailing,
-                   proposal: ProposedViewSize(width: width, height: row))
-    }
-}
-
+/// A single stationary control keeps keyboard focus while the page scrolls.
+/// Reserve the same space on both ends so activity never moves the selection.
 struct DetailPageTabs<Mode: Hashable>: View {
-    @Environment(\.appLanguage) private var lang
     @Binding var selection: Mode
     let modes: [Mode]
     let label: String
+    var loading = false
     let title: (Mode) -> String
 
     var body: some View {
-        let segment: CGFloat = lang == .english ? 105 : lang == .japanese ? 97 : 76
-        let width = segment * CGFloat(modes.count) + 6
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let widest = modes.map { (title($0) as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        let width = max(66, ceil(widest) + 20) * CGFloat(modes.count) + 6
         SettingsModePicker(selection: $selection, modes: modes, label: label, symbol: nil, title: title)
-            .frame(idealWidth: width)
+            .controlSize(.small)
+            .frame(maxWidth: width)
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .trailing) { DetailLoadingIndicator(active: loading) }
+    }
+}
+
+private struct PageColorSwatch: View {
+    let ivory: Bool
+    let selected: Bool
+
+    var body: some View {
+        Circle().fill(PagePalette.swatch(ivory: ivory))
+            .overlay { Circle().strokeBorder(Color.black.opacity(0.24), lineWidth: 0.75) }
+            .overlay {
+                if selected {
+                    Image(systemName: "checkmark").font(.system(size: 10)).foregroundStyle(Color(white: 0.215))
+                }
+            }
+            .frame(width: 19, height: 19)
     }
 }
 
 enum SettingsPickerIcon: View {
     case system(String)
+    case page(ivory: Bool, selected: Bool)
     case activity(ActivityChartStyle)
     case theme(ScoreTheme)
 
@@ -330,63 +331,16 @@ enum SettingsPickerIcon: View {
         switch self {
         case .system(let name):
             Image(systemName: name).font(.system(size: 14))
+        case .page(let ivory, let selected):
+            PageColorSwatch(ivory: ivory, selected: selected)
         case .theme(let choice):
             choice.pickerPath
                 .stroke(style: StrokeStyle(lineWidth: 2.1, lineCap: .round, lineJoin: .round))
                 .frame(width: 32, height: 32)
                 .scaleEffect(18.0 / 32)
                 .frame(width: 18, height: 18)
-        case .activity(.score):
-            StaffPickerIcon()
-        case .activity(.grid):
-            // Solid cells distinguish the heatmap from the outlined Overview icon.
-            Path { path in
-                for y: CGFloat in [0, 7] {
-                    for x: CGFloat in [0, 7] {
-                        path.addRoundedRect(in: CGRect(x: x, y: y, width: 6, height: 6),
-                                            cornerSize: CGSize(width: 1.3, height: 1.3), style: .continuous)
-                    }
-                }
-            }
-            .fill().frame(width: 13, height: 13)
-        }
-    }
-}
-
-private struct StaffPickerIcon: View {
-    private let spacing: CGFloat = 2.6
-    // End the five lines just outside the clef, including its open counters.
-    private static let gaps: [(CGFloat, CGFloat)] = [
-        (8.3, 13.55), (6.7, 13.15), (5.4, 14.25), (4.8, 14.95), (5.3, 13.95)
-    ]
-
-    var body: some View {
-        if let glyph = ScoreMark.shared.trebleClef, glyph.boundingBoxOfPath.height > 0 {
-            // Tilt the vector paths before rasterization at the original mark's angle.
-            let tilt = CGAffineTransform(translationX: 10, y: 10)
-                .rotated(by: -.pi / 15).translatedBy(x: -10, y: -10)
-            let bounds = glyph.boundingBoxOfPath
-            let scale = 7.024 * spacing / bounds.height
-            let placement = tilt.translatedBy(x: 10 - bounds.midX * scale, y: 10 + 0.94 * spacing)
-                .scaledBy(x: scale, y: scale)
-            ZStack {
-                Path { path in
-                    for (index, gap) in Self.gaps.enumerated() {
-                        let y = 10 + CGFloat(index - 2) * spacing
-                        path.move(to: CGPoint(x: 0.6, y: y))
-                        path.addLine(to: CGPoint(x: gap.0, y: y))
-                        path.move(to: CGPoint(x: gap.1, y: y))
-                        path.addLine(to: CGPoint(x: 19.4, y: y))
-                    }
-                }
-                .applying(tilt)
-                .stroke(style: StrokeStyle(lineWidth: 0.85, lineCap: .round))
-                .opacity(0.79)
-                Path(glyph).applying(placement).fill()
-            }
-            .frame(width: 20, height: 20)
-        } else {
-            Image(systemName: "music.note").font(.system(size: 14))
+        case .activity(let style):
+            SharedChartMark(grid: style == .grid)
         }
     }
 }
@@ -414,7 +368,7 @@ struct SettingsModePicker<Mode: Hashable>: View {
             .background { selectionTrack }
             .padding(mini ? 2 : 3)
             .frame(width: symbol == nil ? nil : SettingsMenuLabel.columnWidth, height: height)
-            .background(Color.primary.opacity(mini ? 0.06 : 0.08), in: Capsule())
+            .background(PagePaint(.track, over: Color.primary.opacity(mini ? 0.06 : 0.08)), in: Capsule())
             .accessibilityElement(children: .contain)
             .accessibilityLabel(label)
             .accessibilityValue(title(selection))
@@ -432,7 +386,7 @@ struct SettingsModePicker<Mode: Hashable>: View {
                             symbol(mode).accessibilityHidden(true)
                         } else {
                             Text(name)
-                                .font(mini ? inheritedFont : .body.weight(selection == mode ? .medium : .regular))
+                                .font(mini ? inheritedFont : .body)
                                 .lineLimit(1).minimumScaleFactor(mini ? 0.8 : 1)
                                 .padding(.horizontal, mini ? 3 : 0)
                         }

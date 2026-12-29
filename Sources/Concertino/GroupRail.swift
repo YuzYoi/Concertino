@@ -114,7 +114,7 @@ struct GroupRail: View {
                 Button { folded.toggle() } label: {
                     Image(systemName: folded ? "chevron.right" : "chevron.down").font(.system(size: 9, weight: .semibold))
                 }
-                .buttonStyle(InlineActionStyle(inset: 5, minimumHeight: 23))
+                .buttonStyle(RailActionStyle(diameter: 23))
                 .accessibilityLabel(lang.text(folded ? "Expand %@" : "Collapse %@", lang.text("Groups")))
             }
             Button {
@@ -124,7 +124,8 @@ struct GroupRail: View {
             } label: {
                 Image(systemName: "plus").font(.system(size: 12, weight: .medium))
             }
-            .buttonStyle(InlineActionStyle(inset: 5, minimumHeight: 23))
+            .buttonStyle(DetailIconStyle(size: 26))
+            .frame(width: 28)
             .help(lang.text("New group")).accessibilityLabel(lang.text("New group"))
             .disabled(!shelf.ready || shelf.issue != nil)
         }
@@ -147,18 +148,20 @@ struct GroupRail: View {
             }
             ForEach(shelf.rooms) { room in
                 let selected = store.route == .groups(room.id) && store.trail.isEmpty
-                Button { close(); store.select(.groups(room.id)) } label: {
-                    HStack(spacing: 8) {
-                        RailEntryLabel(title: room.profile.title) {
-                            PlayerFace(room.profile.motif, size: RailGlyph.side)
-                        }
-                        Spacer(minLength: 0)
-                        if shelf.running.contains(room.id) { ProgressView().controlSize(.mini) }
-                    }.padding(.trailing, 10).frame(height: 35).contentShape(Rectangle())
+                HStack(spacing: 0) {
+                    MotifChoice(profile: room.profile, size: RailGlyph.side)
+                        .frame(width: RailGlyph.side + 20)
+                    Button { close(); store.select(.groups(room.id)) } label: {
+                        HStack(spacing: 8) {
+                            Text(verbatim: room.profile.title).font(.system(size: 13)).lineLimit(1)
+                            Spacer(minLength: 0)
+                            if shelf.running.contains(room.id) { ProgressView().controlSize(.mini) }
+                        }.padding(.trailing, 10).frame(height: 35).contentShape(Rectangle())
+                    }
+                    .buttonStyle(DetailRowStyle())
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
-                .buttonStyle(DetailRowStyle())
-                .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Surface.selection : Color.clear))
-                .accessibilityAddTraits(selected ? .isSelected : [])
+                .background(RoundedRectangle(cornerRadius: 8).fill(Surface.row(selected, false)))
                 .modifier(GroupDrop(group: room.id, close: close))
                 .contextMenu {
                     Button(lang.text("Add member…")) { close(); store.groupEditor = .join(room.id, nil) }

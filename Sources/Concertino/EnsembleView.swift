@@ -41,12 +41,6 @@ struct EnsembleView: View {
             let selected = project
             let layout = EnsembleLayout(width: width, gap: pageLayout.gap)
             VStack(alignment: .leading, spacing: pageLayout.gap) {
-                HStack(spacing: 8) {
-                    DetailTitleLabel(title: lang.text("Ensemble")) { EnsembleMark(size: 30) }
-                    Spacer(minLength: 0)
-                    preferencesButton
-                }
-                .frame(height: DetailLayout.pageTitleHeight)
                 TimelineView(.everyMinute) { _ in
                     let budgets = store.ensembleBudgets()
                     let sessions = store.sessionList(for: .project(path), treeFilter: store.treeFilter).rows
@@ -56,12 +50,9 @@ struct EnsembleView: View {
                         : AnyLayout(VStackLayout(alignment: .leading, spacing: pageLayout.gap + 8))
                     columns {
                         VStack(alignment: .leading, spacing: pageLayout.gap) {
-                            if coordinator.path != path, let active = coordinator.path {
-                                Button(lang.text("Return to Ensemble in %@", store.treeLabel(active))) {
-                                    store.select(.ensemble(active))
-                                }
-                                .buttonStyle(InlineActionStyle(appearance: .tinted))
-                            } else if !coordinator.phase.locked {
+                            if coordinator.phase.locked || (coordinator.path != nil && coordinator.path != path) {
+                                projectControls()
+                            } else {
                                 composer(selected, budgets: budgets, layout: layout)
                             }
                             if coordinator.path == path, let run = coordinator.run {
@@ -119,26 +110,37 @@ struct EnsembleView: View {
         .help([lang.text("Role preferences"), lang.text("Models & effort"), lang.text("Remaining quota")].joined(separator: " · "))
     }
 
-    private var projectIdentity: some View {
+    private func projectControls(designer: Agent? = nil) -> some View {
         let tree = store.tree
         let name = tree.label(path)
         let group = tree.group[path] ?? path
         let paths = tree.sources[group] ?? [path]
         let showFolder = paths.count > 1 || tree.duplicateNames.contains(name) || name != (path as NSString).lastPathComponent
-        let title = Text(verbatim: name)
-            .font(.system(size: 16, weight: .medium))
-            .lineLimit(1).truncationMode(.middle).help(showFolder ? name : displayPath(path))
-        return HStack(spacing: 9) {
-            ScoreMotif(ScoreTheme.index(for: group), size: 34)
-            // Keep the destination visible for merged, renamed or same-name projects.
-            if showFolder {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { title; workingFolder(paths) }.fixedSize()
-                    VStack(alignment: .leading, spacing: 1) { title; workingFolder(paths) }
+        return HStack(spacing: 12) {
+            if let active = coordinator.path, active != path {
+                Button(lang.text("Return to Ensemble in %@", store.treeLabel(active))) {
+                    store.select(.ensemble(active))
                 }
+                .buttonStyle(InlineActionStyle(appearance: .tinted))
             } else {
-                title.accessibilityValue(lang.text("Working folder") + " · " + displayPath(path))
+                // The window identifies the project. Show the actual destination
+                // for ambiguous folders and while connecting or running a task.
+                if showFolder || designer == nil { workingFolder(paths) }
+                if let designer {
+                    let hint = lang.text("Review %@’s plan before tasks are sent.", designer.name)
+                    HStack(spacing: 8) {
+                        Text(lang.text("Confirm tasks before sending")).font(.callout).foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        Toggle(lang.text("Confirm tasks before sending"), isOn: $coordinator.confirm)
+                            .toggleStyle(AppSwitchStyle()).controlSize(.mini)
+                            .accessibilityHint(hint)
+                    }
+                    .fixedSize().help(hint)
+                    .disabled(coordinator.phase.locked)
+                }
             }
+            Spacer(minLength: 0)
+            preferencesButton.fixedSize()
         }
     }
 
@@ -219,22 +221,7 @@ struct EnsembleView: View {
         }
         let title = selected?.displayTitle(in: lang) ?? lang.text(mismatch ? "Choose a conversation" : "New conversation")
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                projectIdentity
-                Spacer(minLength: 4)
-                if connected {
-                    let hint = lang.text("Review %@’s plan before tasks are sent.", agent.name)
-                    HStack(spacing: 8) {
-                        Text(lang.text("Confirm tasks before sending")).font(.callout).foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                        Toggle(lang.text("Confirm tasks before sending"), isOn: $coordinator.confirm)
-                            .toggleStyle(AppSwitchStyle()).controlSize(.mini)
-                            .accessibilityHint(hint)
-                    }
-                    .fixedSize().help(hint)
-                    .disabled(coordinator.phase.locked)
-                }
-            }
+            projectControls(designer: connected ? agent : nil)
             VStack(alignment: .leading, spacing: 8) {
                 TextField("", text: $coordinator.draft,
                           prompt: Text(connected ? lang.text("What would you like %@ to coordinate?", agent.name)

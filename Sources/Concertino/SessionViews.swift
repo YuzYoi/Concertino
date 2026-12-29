@@ -51,7 +51,7 @@ struct SessionRow: View {
             if showAgent { AgentIcon(agent: session.agent) }
             VStack(alignment: .leading, spacing: 3) {
                 Text(session.displayTitle(in: lang))
-                    .font(compact ? .callout.weight(selected ? .medium : .regular) : .body)
+                    .font(compact ? .callout : .body)
                     .lineLimit(1)
                 HStack(spacing: 6) {
                     if showAgent {
@@ -594,7 +594,7 @@ struct SessionDetail: View {
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ReadingHeader(session: session, project: projectPath, link: { choosing = true })
+            SessionToolbar(session: session, project: projectPath, link: { choosing = true })
                 .environment(\.readingNavigation, navigation)
             Hairline()
             if let readError = transcript.readError {

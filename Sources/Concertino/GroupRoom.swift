@@ -47,6 +47,12 @@ struct GroupMember: Identifiable, Codable, Equatable, Sendable {
         codexProjectID == session.codexProjectID && session.supportsOriginalDesktop(in: directory)
     }
 
+    func sameAssignment(as other: GroupMember) -> Bool {
+        var copy = self
+        copy.motif = other.motif
+        return copy == other
+    }
+
     var projectKey: String? { agent == .codex ? codexProjectID : projectID }
 
     static func key(_ name: String) -> String {
@@ -106,6 +112,13 @@ struct GroupProfile: Identifiable, Codable, Equatable, Sendable {
     }
     func member(_ id: UUID) -> GroupMember? { members.first { $0.id == id } }
     func contains(topic: UUID?) -> Bool { topic == nil || topics.contains { $0.id == topic } }
+
+    func sameWork(as other: GroupProfile) -> Bool {
+        var copy = self
+        copy.motif = other.motif
+        copy.members = other.members
+        return copy == other && members.elementsEqual(other.members) { $0.sameAssignment(as: $1) }
+    }
 
     mutating func set(_ member: GroupMember) {
         if let index = members.firstIndex(where: { $0.id == member.id }) {
@@ -201,6 +214,8 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
     private var index: [UUID: Int] = [:]
     private var latest: [UUID?: Int] = [:]
     var revision = 0
+    // Editors use the full journal revision. Reviews survive artwork-only writes.
+    var workRevision = 0
     var id: UUID { profile.id }
     init(_ profile: GroupProfile) { self.profile = profile }
     func message(_ id: UUID) -> GroupMessage? { index[id].map { messages[$0] } }
@@ -309,15 +324,10 @@ struct GroupDraft: Equatable, Sendable {
     }
 
     mutating func mention(_ member: GroupMember, in profile: GroupProfile, completing: Bool) {
-        var content = text
-        if completing, let at = content.lastIndex(where: { $0 == "@" || $0 == "＠" }) {
-            content.removeSubrange(at...)
-        }
-        if !content.isEmpty && content.last?.isWhitespace != true { content += " " }
-        // Use a delimiter if a longer member name starts with this name.
-        let prefix = GroupMember.key(member.alias) + " "
-        let ambiguous = profile.members.contains { GroupMember.key($0.alias).hasPrefix(prefix) }
-        replaceText(content + "@" + member.alias + (ambiguous ? ", " : " "), members: profile.members)
+        let updated = GroupMentions.inserting(member.alias, in: text, aliases: profile.members.map(\.alias),
+                                              completing: completing)
+        guard updated != text else { return }
+        replaceText(updated, members: profile.members)
         address = .smart
     }
 }
@@ -375,8 +385,8 @@ struct GroupPlan: Identifiable, Sendable {
             }
         } else if !planning.isEmpty {
             guard recipientIDs == [planning[0].id], planning.count >= 2, Set(planning.map(\.id)).count == planning.count,
-                  planning.allSatisfy({ room.profile.member($0.id) == $0 && !room.profile.usesAnotherProject($0)
-                      && $0.participation == .smart }) else { throw GroupIssue.invalid }
+                  planning.allSatisfy({ room.profile.member($0.id)?.sameAssignment(as: $0) == true &&
+                      !room.profile.usesAnotherProject($0) && $0.participation == .smart }) else { throw GroupIssue.invalid }
         }
         let targets = try recipientIDs.enumerated().map { index, id -> Target in
             guard let member = room.profile.member(id), member.participation != .paused,
@@ -402,7 +412,7 @@ struct GroupPlan: Identifiable, Sendable {
             return Target(options: settings[id]?.options ?? .init(), modelTitle: settings[id]?.modelTitle,
                           member: member, source: session.sourceFile, prompt: prompt, receipt: receipt)
         }
-        self.revision = room.revision
+        self.revision = room.workRevision
         self.generation = store.sourceGeneration
         self.groupID = room.id
         self.targets = targets

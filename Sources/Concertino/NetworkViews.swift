@@ -23,7 +23,7 @@ struct NetworkHeading<Title: View, Actions: View>: View {
     }
 }
 
-/// The same fixed title and selector used in Insights. All three sections
+/// The same fixed selector used in Insights. All three sections
 /// keep one header and keyboard focus while their scroll views change.
 struct NetworkPage<Content: View>: View {
     @Environment(\.detailLayout) private var pageLayout
@@ -37,27 +37,24 @@ struct NetworkPage<Content: View>: View {
         let tab = store.networkTab
         let selection = Binding<NetworkTab>(get: { store.networkTab.section }, set: { store.networkTab = $0 })
         VStack(spacing: 0) {
-            DetailPageHeader {
-                HStack(spacing: 8) {
-                    if tab != tab.section {
+            Group {
+                if tab == tab.section {
+                    DetailPageTabs(selection: selection, modes: NetworkTab.sections, label: lang.text("Network"), loading: loading) {
+                        lang.text($0.rawValue)
+                    }
+                } else {
+                    HStack(spacing: 8) {
                         HeaderIconButton { store.networkTab = .proxy } label: { Image(systemName: "chevron.backward") }
                             .help(lang.text("Back")).accessibilityLabel(lang.text("Back"))
-                        Text(lang.text(tab.rawValue)).font(AppTypography.pageTitle)
-                            .lineLimit(1).accessibilityAddTraits(.isHeader)
-                    } else {
-                        DetailPageTitle(title: lang.text("Network"), symbol: NetworkTab.symbol)
-                    }
-                    DetailLoadingIndicator(active: loading).accessibilityLabel(lang.text("Checking network"))
-                }
-                if tab == tab.section {
-                    DetailPageTabs(selection: selection, modes: NetworkTab.sections, label: lang.text("Network")) {
-                        lang.text($0.rawValue)
+                        Text(lang.text(tab.rawValue)).font(.body).lineLimit(1).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        DetailLoadingIndicator(active: loading).accessibilityLabel(lang.text("Checking network"))
                     }
                 }
             }
             .frame(maxWidth: pageLayout.dashboardWidth)
             .padding(.horizontal, DetailLayout.pageInset)
-            .padding(.top, pageLayout.topInset)
+            .padding(.top, 12)
             ZStack(alignment: .top) {
                 DetailScrollView {
                     VStack(alignment: .leading, spacing: pageLayout.gap) { content() }

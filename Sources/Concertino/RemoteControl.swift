@@ -21,6 +21,7 @@ final class RemoteControl {
     private let receipts: RemoteReceipts
     private var workspaces: [UUID: Workspace] = [:]
     private var roster: AnyCancellable?
+    private var designUpdates: AnyCancellable?
 
     init(file: URL?, host: RemoteHost? = nil) {
         self.host = host ?? RemoteHost()
@@ -61,6 +62,7 @@ final class RemoteControl {
 
     func stop() {
         roster = nil
+        designUpdates = nil
         host.onRequest = nil
         host.onRevoked = nil
         reset()
@@ -102,6 +104,16 @@ final class RemoteControl {
         guard store.ready else { throw RemoteProblem.busy }
         let groups = workspace.groups, sessions = workspace.sessions
         switch query {
+        case .watchDesign:
+            if designUpdates == nil {
+                designUpdates = store.designChanges
+                    .prefix(untilOutputFrom: host.$online.filter(\.isEmpty))
+                    .sink(receiveCompletion: { [weak self] _ in self?.designUpdates = nil },
+                          receiveValue: { [weak host] value in host?.designChanged(to: value) })
+            }
+            let design = store.remoteDesign
+            host.noteDesign(design, for: device, subscribe: true)
+            return .design(design)
         case .library:
             if !store.groups.ready && store.groups.issue == nil { await store.groups.load() }
             guard !Task.isCancelled, workspaces[device] === workspace, generation == store.sourceGeneration else {
@@ -112,8 +124,11 @@ final class RemoteControl {
                   store.ready, !store.ensemble.quitting, let current = host.peers.first(where: { $0.id == peer.id }) else {
                 throw RemoteProblem.stale
             }
+            let design = store.remoteDesign
+            host.noteDesign(design, for: device)
             return .library(RemoteLibrary(canSend: current.canSend, spaces: groups.spaces(in: store) + native,
-                                          theme: store.remoteTheme, colorAgentIcons: store.colorAgentIcons))
+                                          theme: design.theme == .music ? .music : .mystery,
+                                          colorAgentIcons: design.colored, design: design))
         case .open(let id, let before, let known):
             guard id.utf8.count <= 128, (before?.utf8.count ?? 0) <= 256, (known?.utf8.count ?? 0) <= 256 else {
                 throw RemoteProblem.invalid
@@ -131,6 +146,13 @@ final class RemoteControl {
             return .review(preview)
         }
         switch query {
+        case let .setMotif(room, member, from, to):
+            return await groups.changeMotif(room: room, member: member, from: from, to: to,
+                                            store: store, authorized: authorized)
+        case let .updateDesign(base, proposal):
+            let saved = try store.applyDesign(proposal, from: base)
+            host.noteDesign(saved, for: device)
+            return .design(saved)
         case let .send(room, id, text):
             guard room.utf8.count <= 128, !text.isEmpty else { throw RemoteProblem.invalid }
             guard text.utf8.count <= RemoteWire.inputLimit else { throw RemoteProblem.tooLong }

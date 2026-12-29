@@ -58,10 +58,6 @@ final class AppStore: ObservableObject {
     private(set) var sessionsByID: [String: Session] = [:]
     private(set) var childrenBySession: [String: [Session]] = [:]
     let groups: GroupShelf
-    let remote: RemoteControl
-    var remoteTheme: RemoteLibrary.Theme {
-        defaults.string(forKey: ScoreTheme.preferenceKey).flatMap(RemoteLibrary.Theme.init(rawValue:)) ?? .music
-    }
     @Published var groupEditor: GroupEditor?
     let conversationOutbox = ConversationOutbox()
     lazy var conversationActivity = ConversationActivity(store: self)
@@ -170,8 +166,15 @@ final class AppStore: ObservableObject {
     @Published var appearance: AppAppearance {
         didSet { defaults.set(appearance.rawValue, forKey: "interfaceAppearance") }
     }
+    @Published var pageIvory: Bool {
+        didSet { defaults.set(pageIvory, forKey: "pageIvory") }
+    }
     @Published var colorAgentIcons: Bool {
         didSet { defaults.set(colorAgentIcons, forKey: WorkspaceSymbol.colorKey) }
+    }
+    private static let avatarColorKey = "concertino.colorGroupAvatars"
+    @Published var colorGroupAvatars: Bool {
+        didSet { defaults.set(colorGroupAvatars, forKey: Self.avatarColorKey) }
     }
     @Published var activityChartStyle: ActivityChartStyle {
         didSet { defaults.set(activityChartStyle.rawValue, forKey: "activityChartStyle") }
@@ -282,7 +285,6 @@ final class AppStore: ObservableObject {
             .appendingPathComponent("io.github.idealstarry.concertino", isDirectory: true)
         let local = localIndex == nil && defaults === UserDefaults.standard ? support : nil
         groups = groupShelf ?? GroupShelf(file: local?.appendingPathComponent("Groups/archive.sqlite3"))
-        remote = RemoteControl(file: local?.appendingPathComponent("Remote/receipts.sqlite3"))
         let priceFile = support?.appendingPathComponent("pricing/api-prices.json")
         self.priceUpdates = priceUpdates ?? APIPriceUpdates(defaults: defaults,
             store: APIPriceStore(file: localIndex == nil ? priceFile : nil))
@@ -294,7 +296,14 @@ final class AppStore: ObservableObject {
         autoHandoffs = AutoHandoffs(in: defaults)
         reviewDefaults = ProjectReviewDefaults(defaults: defaults)
         appearance = defaults.string(forKey: "interfaceAppearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
-        colorAgentIcons = defaults.bool(forKey: WorkspaceSymbol.colorKey)
+        pageIvory = defaults.bool(forKey: "pageIvory")
+        let iconColor = defaults.bool(forKey: WorkspaceSymbol.colorKey)
+        colorAgentIcons = iconColor
+        // These settings used to share a switch. Copy its value only once.
+        if defaults.object(forKey: Self.avatarColorKey) == nil {
+            defaults.set(iconColor, forKey: Self.avatarColorKey)
+        }
+        colorGroupAvatars = defaults.bool(forKey: Self.avatarColorKey)
         activityChartStyle = defaults.string(forKey: "activityChartStyle").flatMap(ActivityChartStyle.init(rawValue:)) ?? .score
         let width = defaults.double(forKey: "sessionListWidth")
         sessionListWidth = width.isFinite && width > 0 ? CGFloat(width) : nil
@@ -473,7 +482,6 @@ final class AppStore: ObservableObject {
 
     private func changeSources() {
         sourceGeneration += 1
-        remote.reset()
         treeFilter = SessionFilter()
         libraryEditor = nil
         conversationOutbox.reset()
@@ -744,6 +752,67 @@ final class AppStore: ObservableObject {
         guard profileAccents[target] != accent else { return }
         profileAccents[target] = accent
         accent.save(for: target, in: defaults)
+    }
+
+    // AppStorage may write the same domain through another defaults instance.
+    // Always sample our own design values and coalesce continuous color drags.
+    var designChanges: AnyPublisher<RemoteDesign, Never> {
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .compactMap { [weak self] _ in self?.remoteDesign }
+            .prepend(remoteDesign)
+            .removeDuplicates()
+            .dropFirst()
+            .debounce(for: .milliseconds(90), scheduler: DispatchQueue.main)
+            .eraseToAnyPublisher()
+    }
+
+    var remoteDesign: RemoteDesign {
+        let mode: RemoteDesign.Appearance = switch appearance {
+        case .light: .light
+        case .dark: .dark
+        case .system: .system
+        }
+        let theme = defaults.string(forKey: ScoreTheme.preferenceKey)
+        return RemoteDesign(appearance: mode, theme: theme == ScoreTheme.mystery.rawValue ? .mystery : .music,
+                            colored: colorAgentIcons, chart: activityChartStyle == .score ? .score : .grid,
+                            combined: profileAccent(for: .combinedActivity).rgb,
+                            codex: profileAccent(for: .agent(.codex)).rgb,
+                            antigravity: profileAccent(for: .agent(.antigravity)).rgb,
+                            ivory: pageIvory, coloredAvatars: colorGroupAvatars)
+    }
+
+    func applyDesign(_ proposal: RemoteDesign, from base: RemoteDesign) throws -> RemoteDesign {
+        let current = remoteDesign
+        let next = try current.merging(proposal, from: base)
+        if current.appearance != next.appearance {
+            appearance = switch next.appearance {
+            case .light: .light
+            case .dark: .dark
+            case .system: .system
+            }
+        }
+        if current.theme != next.theme {
+            defaults.set(next.theme.rawValue, forKey: ScoreTheme.preferenceKey)
+        }
+        if let ivory = next.ivory, pageIvory != ivory { pageIvory = ivory }
+        if current.colored != next.colored { colorAgentIcons = next.colored }
+        if let avatars = next.coloredAvatars, colorGroupAvatars != avatars { colorGroupAvatars = avatars }
+        if current.chart != next.chart { activityChartStyle = next.chart == .score ? .score : .grid }
+        func update(_ target: ProfileAccent.Target, _ rgb: Int) {
+            var accent = profileAccent(for: target)
+            guard accent.rgb != rgb else { return }
+            if let preset = ProfileAccent.Preset.allCases.first(where: { $0.rgb == rgb }) {
+                accent.select(preset)
+            } else {
+                accent.setCustom(rgb)
+            }
+            setProfileAccent(accent, for: target)
+        }
+        update(.combinedActivity, next.combined)
+        update(.agent(.codex), next.codex)
+        update(.agent(.antigravity), next.antigravity)
+        return remoteDesign
     }
 
     func loadActivity(for agent: Agent) {
@@ -1651,12 +1720,10 @@ extension AppStore {
         if !expandedFolders.contains(id) { expandedFolders.insert(id) }
     }
 
-    /// Only opening a project in the full sidebar also opens its workspace.
-    /// Closing a folder leaves the current reader, draft and navigation intact.
+    /// Folder disclosure is independent of the reader and the Ensemble workspace.
     func toggleFolder(_ path: String) {
         let id = tree.group[path] ?? path
         expandedFolders.formSymmetricDifference([id])
-        if !id.isEmpty && expandedFolders.contains(id) { openProject(id) }
     }
 
     /// Only the Projects popover has folders. Standalone opens directly to its sessions.
