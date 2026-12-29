@@ -1,0 +1,381 @@
+import ConcertinoCore
+import SwiftUI
+
+struct GroupStream: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.appLanguage) private var lang
+    let room: GroupRoom
+    let topic: UUID?
+    @Binding var jump: UUID?
+    @Binding var quote: UUID?
+    @Binding var mention: UUID?
+    @ViewState private var documents = MessageDocuments()
+    @ViewState private var limit = 100
+    @ViewState private var atEnd = true
+    @ViewState private var bottomHeight: CGFloat?
+    @ViewState private var unread = false
+    @ViewState private var highlight: UUID?
+    @ViewState private var writing: GroupMessage?
+    @ViewState private var starting = false
+    @ViewState private var plan: GroupPlan?
+
+    private struct PlanKey: Equatable {
+        let proposal: UUID
+        let revision: Int
+        let library: Int
+        let language: AppLanguage
+    }
+
+    private var timeline: [GroupMessage] {
+        room.profile.topics.isEmpty ? room.messages : room.messages.filter { $0.topic == topic }
+    }
+
+    var body: some View {
+        let messages = timeline
+        let proposed = messages.last.flatMap { $0.proposal == nil ? nil : $0 }
+        let key = proposed.map {
+            PlanKey(proposal: $0.id, revision: room.revision, library: store.libraryRevision, language: lang)
+        }
+        if messages.isEmpty {
+            rest.frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 16) {
+                        if messages.count > limit {
+                            Button(lang.text("Show earlier messages")) {
+                                let first = messages[messages.count - limit].id
+                                bottomHeight = nil
+                                limit += 120
+                                Task { @MainActor in
+                                    await Task.yield()
+                                    proxy.scrollTo(first, anchor: .top)
+                                }
+                            }.buttonStyle(InlineActionStyle(inset: 8))
+                        }
+                        ForEach(messages.suffix(limit)) { message in
+                            GroupLine(message: message, profile: room.profile,
+                                      parent: message.replyTo.flatMap(room.message), documents: documents,
+                                      quote: { quote = message.id }, forward: { quote = message.id; mention = $0 },
+                                      jump: { jump = $0 }, edit: { writing = message },
+                                      plan: plan?.message.replyTo == message.id ? plan : nil,
+                                      starting: starting, start: start)
+                                .id(message.id)
+                                .background {
+                                    if highlight == message.id {
+                                        RoundedRectangle(cornerRadius: 12).fill(Color.accentColor.opacity(0.07))
+                                            .padding(-5)
+                                    }
+                                }
+                        }
+                        Color.clear.frame(height: 1).padding(.bottom, 8).id("group-end")
+                            .onAppear { atEnd = true; unread = false }
+                            .onDisappear { atEnd = false }
+                    }
+                    .padding(.top, 8).padding(.horizontal, 6)
+                    // A lazy row can stay mounted offscreen. Reinforce the bottom
+                    // anchor only while both layouts are following the last line.
+                    .onGeometryChange(for: CGFloat?.self) { frame in
+                        guard let clip = frame.bounds(of: .scrollView(axis: .vertical)),
+                              clip.height > 0, clip.maxY >= frame.size.height - 1 else { return nil }
+                        return clip.height
+                    } action: { height in
+                        let previous = bottomHeight
+                        bottomHeight = height
+                        if let previous, let height, height < previous, jump == nil {
+                            proxy.scrollTo("group-end", anchor: .bottom)
+                        }
+                    }
+                }
+                .defaultScrollAnchor(.bottom)
+                .overlay(alignment: .bottom) {
+                    if unread && !atEnd {
+                        Button { proxy.scrollTo("group-end", anchor: .bottom) } label: {
+                            Label(lang.text("New messages"), systemImage: "arrow.down")
+                        }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
+                            .background(Surface.canvas, in: Capsule())
+                            .padding(.bottom, 10)
+                    }
+                }
+                // A plan allocates delivery IDs. Keep them stable while scrolling
+                // or hovering, and rebuild only when the inputs change.
+                .onChange(of: key, initial: true) { _, _ in
+                    plan = proposed.flatMap {
+                        try? GroupPlan.execution(for: $0, in: room, language: lang.rawValue, store: store)
+                    }
+                }
+                .onChange(of: messages.last?.id) { _, _ in
+                    if atEnd || messages.last?.author == nil {
+                        proxy.scrollTo("group-end", anchor: .bottom)
+                    } else { unread = true }
+                }
+                .sheet(item: $writing) { entry in
+                    WritingDraft(text: entry.text) { text in
+                        let key = GroupDraftKey(group: room.id, topic: entry.topic)
+                        guard store.route == .groups(room.id), store.trail.isEmpty,
+                              store.groups.room(room.id)?.message(entry.id) == entry else { return false }
+                        return store.groups.insert(text, into: key, onlyIfEmpty: false)
+                    }
+                }
+                .task(id: jump) {
+                    guard let target = jump, let index = messages.firstIndex(where: { $0.id == target }) else { return }
+                    if index < messages.count - limit { limit = messages.count - index }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    if target == messages.last?.id, messages.last?.author == nil {
+                        proxy.scrollTo("group-end", anchor: .bottom)
+                    } else {
+                        proxy.scrollTo(target, anchor: .center)
+                        highlight = target
+                        try? await Task.sleep(for: .milliseconds(1100))
+                        if highlight == target { highlight = nil }
+                    }
+                    if jump == target { jump = nil }
+                }
+            }
+        }
+    }
+
+    private func start(_ plan: GroupPlan) {
+        guard !starting else { return }
+        let shelf = store.groups
+        guard plan.sequence != nil, plan.groupID == room.id, plan.message.topic == topic,
+              store.route == .groups(room.id), store.trail.isEmpty,
+              shelf.lastTopic[room.id] == topic, let parent = plan.message.replyTo,
+              shelf.room(room.id)?.latestProposal(in: topic)?.id == parent else {
+            store.alert = GroupIssue.stale.rawValue
+            return
+        }
+        starting = true
+        Task {
+            defer { starting = false }
+            do {
+                try await shelf.submit(plan, store: store)
+                if shelf.lastTopic[room.id] == topic { jump = plan.id }
+            } catch { store.alert = error.localizedDescription }
+        }
+    }
+
+    private var rest: some View {
+        let hasRoster = !room.profile.members.isEmpty
+        return ViewThatFits(in: .vertical) {
+            VStack(spacing: 16) {
+                let motif = room.profile.motif
+                GroupOverture(icons: hasRoster ? room.profile.members.prefix(3).map(\.motif) : [motif + 3, motif, motif + 7])
+                Text(lang.text(hasRoster ? "What shall we work on?" : "Who’s joining you?"))
+                    .font(.system(size: 21, weight: .semibold))
+                if !hasRoster { addMember }
+            }.padding(.vertical, 18)
+            if !hasRoster { addMember }
+            Color.clear.frame(height: 1)
+        }
+    }
+
+    private var addMember: some View {
+        Button { store.groupEditor = .join(room.id, nil) } label: {
+            Label(lang.text("Add member"), systemImage: "person.badge.plus")
+        }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 14, minimumHeight: 31))
+    }
+}
+
+private struct GroupLine: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.detailLayout) private var layout
+    let message: GroupMessage
+    let profile: GroupProfile
+    let parent: GroupMessage?
+    let documents: MessageDocuments
+    let quote: () -> Void
+    let forward: (UUID) -> Void
+    let jump: (UUID) -> Void
+    let edit: () -> Void
+    let plan: GroupPlan?
+    let starting: Bool
+    let start: (GroupPlan) -> Void
+    @ViewState private var hovering = false
+    @ViewState private var details = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private enum Action { case quote, edit, more, receipts }
+    @FocusState private var focused: Action?
+    private var showTools: Bool { hovering || voiceOver || focused != nil }
+    private var isMine: Bool { message.author == nil }
+
+    var body: some View {
+        VStack(alignment: isMine ? .trailing : .leading, spacing: 4) {
+            if let author = message.author { response(author) }
+            else { question }
+            if !message.receipts.isEmpty { receipts }
+        }
+        .frame(maxWidth: .infinity, alignment: isMine ? .trailing : .leading)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .contextMenu { actions }
+    }
+
+    private func response(_ member: GroupMember) -> some View {
+        HStack(alignment: .top, spacing: 9) {
+            PlayerFace(member.motif, size: 36).help(member.agent.name)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Text(verbatim: member.alias).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        .accessibilityLabel(Text(verbatim: member.alias + " · " + member.agent.name))
+                    AgentIcon(agent: member.agent, size: .inline)
+                        .opacity(0.62)
+                    tools
+                }
+                if let proposal = message.proposal {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                            ForEach(proposal.parts, id: \.memberID) { part in
+                                GridRow(alignment: .firstTextBaseline) {
+                                    if let target = plan?.targets.first(where: { $0.member.id == part.memberID }) {
+                                        DeliveryDetails(target: target, shelf: store.groups) {
+                                            HStack(spacing: 5) {
+                                                AgentIcon(agent: target.member.agent, size: .inline)
+                                                Text(verbatim: part.alias).fontWeight(.medium)
+                                            }.lineLimit(1).truncationMode(.middle)
+                                        }.padding(.horizontal, -6)
+                                    } else {
+                                        Text(verbatim: "@" + part.alias).fontWeight(.medium).lineLimit(1)
+                                    }
+                                    Text(verbatim: part.task).lineSpacing(3)
+                                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                                }
+                            }
+                        }
+                        if let plan {
+                            Button(lang.text("Start work")) { start(plan) }
+                                .font(.system(size: 13, weight: .medium))
+                                .buttonStyle(InlineActionStyle(appearance: .primary, inset: 14, minimumHeight: 30))
+                                .disabled(starting || store.groups.running.contains(plan.groupID))
+                        }
+                    }.chatBubble()
+                } else {
+                    MessageBody(text: message.text, terms: [], documents: documents,
+                                typography: layout.readerTypography, assistantSession: member.sessionID,
+                                canPreviewHTML: false)
+                        .bubbleContent()
+                        .chatBubble()
+                }
+            }
+        }
+    }
+
+    private var time: some View {
+        Text(message.date, format: .dateTime.hour().minute().locale(lang.locale))
+            .font(.system(size: 11)).foregroundStyle(.secondary)
+            .help(lang.timestamp(message.date))
+    }
+
+    private var question: some View {
+        HStack(alignment: .top, spacing: 4) {
+            tools.padding(.top, 6)
+            VStack(alignment: .leading, spacing: 6) {
+                if let parent, parent.proposal == nil {
+                    Button { jump(parent.id) } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrowshape.turn.up.left")
+                            Text(verbatim: parent.preview).lineLimit(1)
+                        }.font(.callout).foregroundStyle(.secondary)
+                    }.buttonStyle(.plain)
+                }
+                if message.isNote {
+                    Label(lang.text("Local note"), systemImage: "note.text")
+                        .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
+                }
+                Text(verbatim: message.text).font(layout.readerTypography.body)
+                    .lineSpacing(3).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+            .chatBubble(fill: message.isNote ? nil : MessageBubbleTint(color: store.combinedActivityColor))
+        }
+        .frame(maxWidth: 780, alignment: .trailing)
+    }
+
+    private var receipts: some View {
+        let issues = message.receipts.filter { !$0.phase.inProgress && $0.phase != .replied }
+        let title = message.receipts.map(\.alias).joined(separator: " · ")
+        let visible = details || showTools || message.receipts.contains { $0.phase != .replied }
+        return VStack(alignment: .trailing, spacing: 4) {
+            HStack(spacing: 8) {
+                time.fixedSize().opacity(showTools ? 1 : 0)
+                Button { details.toggle() } label: {
+                    HStack(spacing: 5) {
+                        if !issues.isEmpty { Image(systemName: "exclamationmark.circle") }
+                        Text(verbatim: title).lineLimit(1)
+                        Image(systemName: details ? "chevron.up" : "chevron.down").font(.system(size: 9))
+                    }
+                }.buttonStyle(.plain).help(lang.text("Delivery details"))
+                    .focused($focused, equals: .receipts)
+                    .opacity(visible ? 1 : 0)
+                    .allowsHitTesting(visible)
+            }
+            if details || !issues.isEmpty {
+                ForEach(details ? message.receipts : issues) { receipt in
+                    HStack {
+                        Text(verbatim: receipt.alias + " · " + lang.text(receipt.phase.title))
+                        if !receipt.context.isEmpty { Text(lang.text("%@ included", String(receipt.context.count))) }
+                        if let member = profile.member(receipt.memberID), let actual = store.groups.session(member, store: store) {
+                            Button { store.openInLibrary(actual.id, rememberRoute: true) } label: {
+                                Image(systemName: "arrow.up.right")
+                            }.buttonStyle(.plain).accessibilityLabel(lang.text("Open original session"))
+                        }
+                    }
+                }
+            }
+        }
+        .font(.system(size: 11.5)).foregroundStyle(issues.isEmpty ? Color.secondary : Color.orange)
+        .padding(.trailing, 8)
+    }
+
+    private var actionStyle: InlineActionStyle {
+        InlineActionStyle(inset: 4, minimumHeight: 24, minimumWidth: 24)
+    }
+
+    // Keep the controls mounted for keyboard navigation and reserve their
+    // space so revealing them never changes the message width.
+    private var tools: some View {
+        HStack(spacing: 0) {
+            if message.receipts.isEmpty { time.padding(.horizontal, 4) }
+            if !isMine && message.proposal == nil {
+                Button(action: edit) { Image(systemName: WorkspaceSymbol.compose) }
+                    .buttonStyle(actionStyle).focused($focused, equals: .edit)
+                    .help(lang.text("Open in editor…")).accessibilityLabel(lang.text("Open in editor…"))
+            }
+            Button(action: quote) { Image(systemName: "arrowshape.turn.up.left") }
+                .buttonStyle(actionStyle)
+                .focused($focused, equals: .quote)
+                .help(lang.text("Quote")).accessibilityLabel(lang.text("Quote"))
+            Menu { actions } label: {
+                Image(systemName: "ellipsis")
+            }
+            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(actionStyle)
+            .focused($focused, equals: .more)
+            .help(lang.text("More options")).accessibilityLabel(lang.text("More options"))
+        }
+        .font(.system(size: 12, weight: .medium))
+        .fixedSize()
+        .opacity(showTools ? 1 : 0)
+        .allowsHitTesting(showTools)
+        .animation(reduceMotion ? nil : AppMotion.hover, value: showTools)
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button(lang.text("Quote"), action: quote)
+        Button(lang.text("Open in editor…"), action: edit)
+        if !profile.members.isEmpty {
+            Menu(lang.text("Quote for…")) {
+                ForEach(profile.members) { member in
+                    Button { forward(member.id) } label: {
+                        Text(verbatim: member.alias + " · " + member.agent.name)
+                    }.disabled(member.participation == .paused || store.groups.session(member, store: store) == nil)
+                }
+            }
+        }
+        Button(lang.text("Copy")) { store.copy(message.text, feedback: "Copied") }
+        if let path = profile.directory, store.tree.group[path] != nil, store.canCollaborate {
+            Button(lang.text("Draft in Ensemble…")) { store.openEnsembleDraft(message.text, at: path) }
+        }
+    }
+}

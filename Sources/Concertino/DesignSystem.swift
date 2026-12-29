@@ -93,7 +93,7 @@ enum AppMotion {
     static let sidebar = Animation.easeInOut(duration: 0.23)
     static let interactive = Animation.spring(response: 0.22, dampingFraction: 0.84)
     static let gauge = Animation.smooth(duration: 0.36)
-    static let hover = Animation.easeOut(duration: 0.12)
+    static let hover = WorkspaceSymbol.hover
     static let toast = Animation.spring(response: 0.28, dampingFraction: 0.84)
 }
 
@@ -697,6 +697,7 @@ struct ProjectBentoTile: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 5) {
+                    ScoreMotif(ScoreTheme.index(for: project.id), size: 19).accessibilityHidden(true)
                     if connected {
                         Circle().fill(AppPalette.emerald).frame(width: 7, height: 7)
                             .accessibilityLabel(lang.text("Connected"))
@@ -721,8 +722,11 @@ struct ProjectBentoTile: View {
                         .font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                 }
             }
-            .padding(.horizontal, 11).padding(.vertical, 13.5)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 11)
+            // Bound the surface itself to the collapsed grid row. The top
+            // pictogram can be taller than a single client mark.
+            .frame(maxWidth: .infinity, minHeight: OverviewDisclosure.previewHeight,
+                   maxHeight: OverviewDisclosure.previewHeight, alignment: .leading)
             .background { CardSurface(nested: true) }
             .contentShape(Rectangle())
         }

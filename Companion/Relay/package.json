@@ -1,0 +1,11 @@
+{
+  "name": "concertino-relay",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node relay.cjs",
+    "test": "node --test --test-timeout=5000 relay.test.cjs"
+  },
+  "dependencies": { "ws": "8.23.4" }
+}

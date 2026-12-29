@@ -180,6 +180,7 @@ struct AppEnvironment: ViewModifier {
     @ObservedObject var store: AppStore
     func body(content: Content) -> some View {
         content.environmentObject(store).environmentObject(store.appActivity)
+            .environment(\.colorAgentIcons, store.colorAgentIcons)
             .environment(\.appLanguage, store.language).environment(\.locale, store.language.locale)
     }
 }

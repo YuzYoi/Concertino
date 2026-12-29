@@ -195,6 +195,7 @@ struct HeaderIconMenu<Content: View, Label: View, Style: ButtonStyle>: View {
     private func openMenu() {
         guard anchor.window != nil else { return }
         let menu = NSHostingMenu(rootView: content()
+            .environment(\.colorAgentIcons, store.colorAgentIcons)
             .environment(\.locale, locale).environment(\.appLanguage, language).environmentObject(store))
         let below = anchor.isFlipped ? anchor.bounds.maxY + 3 : anchor.bounds.minY - 3
         menu.popUp(positioning: nil, at: NSPoint(x: anchor.bounds.minX, y: below), in: anchor)
@@ -218,7 +219,7 @@ struct LibrarySearchField: View {
     var showsGlobalShortcut = false
 
     private var magnifier: some View {
-        Image(systemName: "magnifyingglass")
+        Image(systemName: WorkspaceSymbol.search)
             .font(.system(size: showsGlobalShortcut ? DesignTokens.headerIconSize : 12.5, weight: .medium))
     }
 
@@ -260,75 +261,10 @@ struct LibrarySearchField: View {
     }
 }
 
-/// The tab and lower edge stay put as the front of the folder opens.
-struct ProjectFolderOutline: Shape {
-    static let stroke = StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round)
-    var opening: CGFloat
-    var animatableData: CGFloat {
-        get { opening }
-        set { opening = newValue }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        let t = min(1, max(0, opening))
-        let inset = t * 1.8
-        let edge = 8.75 - t * 1.25
-        let hinge = CGPoint(x: 1.5, y: 13)
-        var path = Path()
-        // When closed, the front panel already draws the left edge below the seam.
-        // Start the back at the seam so the two strokes meet without retracing it.
-        path.move(to: t == 0 ? CGPoint(x: hinge.x, y: edge) : hinge)
-        path.addLine(to: CGPoint(x: 1.5, y: 5))
-        path.addQuadCurve(to: CGPoint(x: 3.5, y: 3), control: CGPoint(x: 1.5, y: 3))
-        path.addLine(to: CGPoint(x: 6, y: 3))
-        path.addCurve(to: CGPoint(x: 9.5, y: 4.75), control1: CGPoint(x: 7.8, y: 3),
-                      control2: CGPoint(x: 7.7, y: 4.75))
-        path.addLine(to: CGPoint(x: 14.5 - inset, y: 4.75))
-        path.addQuadCurve(to: CGPoint(x: 16.5 - inset, y: 7), control: CGPoint(x: 16.5 - inset, y: 4.75))
-        path.addLine(to: CGPoint(x: 16.5 - inset, y: edge))
-        path.move(to: hinge)
-        path.addQuadCurve(to: CGPoint(x: 3.5, y: 15), control: CGPoint(x: 1.5, y: 15))
-        path.addLine(to: CGPoint(x: 14.5 - inset, y: 15))
-        path.addQuadCurve(to: CGPoint(x: 16.5 - inset, y: 13.2), control: CGPoint(x: 16.5 - 0.5 * t - inset, y: 15))
-        path.addLine(to: CGPoint(x: 16.5, y: edge + t * 1.5))
-        path.addQuadCurve(to: CGPoint(x: 16.5 - t * 1.3, y: edge), control: CGPoint(x: 16.5, y: edge))
-        // Keep the curve tangent to the sloping left edge at every opening angle.
-        let corner = CGPoint(x: hinge.x + 2.35 * t, y: edge)
-        let join = CGPoint(x: corner.x + (hinge.x - corner.x) * 0.24 * t,
-                           y: edge + (hinge.y - edge) * 0.24 * t)
-        path.addLine(to: CGPoint(x: corner.x + t * 1.35, y: edge))
-        path.addQuadCurve(to: join, control: corner)
-        path.closeSubpath()
-        let scale = min(rect.width, rect.height) / 18
-        return path.applying(CGAffineTransform(translationX: rect.midX - 9 * scale, y: rect.midY - 9 * scale)
-            .scaledBy(x: scale, y: scale))
-    }
-}
-
-struct ProjectFolderGlyph: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var open = false
-    var side: CGFloat = RailGlyph.side
-
-    private var stroke: StrokeStyle {
-        var style = ProjectFolderOutline.stroke
-        style.lineWidth *= side / RailGlyph.side
-        return style
-    }
-
-    var body: some View {
-        ProjectFolderOutline(opening: open ? 1 : 0)
-            .stroke(style: stroke)
-            .frame(width: side, height: side)
-            .animation(reduceMotion ? nil : AppMotion.hover, value: open)
-            .accessibilityHidden(true)
-    }
-}
-
 /// The two sidebar layouts share optical sizes. In particular, the paired
 /// bubbles are much wider than a square symbol at the same SF font size.
 struct RailGlyph: View {
-    static let side: CGFloat = 18
+    static let side = WorkspaceSymbol.side
     static let labelSpacing: CGFloat = 7
     let icon: AppIconSource
     var open = false
@@ -352,6 +288,23 @@ struct RailGlyph: View {
             OpticalIcon(source: icon, symbolSize: symbolSize, agentSize: padded ? .rail : .standard,
                         weight: .medium, boxSize: Self.side)
         }
+    }
+}
+
+/// Group and project names keep the same metrics as the sidebar selection changes.
+struct RailEntryLabel<Icon: View>: View {
+    let title: String
+    var truncation: Text.TruncationMode = .tail
+    @ViewBuilder let icon: () -> Icon
+
+    var body: some View {
+        HStack(spacing: 10) {
+            icon().frame(width: RailGlyph.side)
+            Text(verbatim: title)
+                .font(.system(size: 13, weight: .regular))
+                .lineLimit(1).truncationMode(truncation)
+        }
+        .padding(.leading, 10)
     }
 }
 
@@ -412,7 +365,7 @@ struct RailIconButton: View {
     }
 }
 
-private struct RailButton<Content: View>: View {
+struct RailButton<Content: View>: View {
     let icon: AppIconSource
     var connected = false
     var selected = false
@@ -659,7 +612,7 @@ struct LibraryView: View {
 
         var quotaAgents: Set<Agent> {
             switch self {
-            case .root(.overview), .root(.ensemble): Set(Agent.allCases)
+            case .root(.overview), .root(.ensemble), .root(.groups): Set(Agent.allCases)
             case .root(.profile(let agent)): [agent]
             default: []
             }
@@ -680,6 +633,7 @@ struct LibraryView: View {
     }
     @ViewState private var popoverFolders = Set<String>()
     @ViewState private var showProjectsPopover = false
+    @ViewState private var showGroupsPopover = false
     @ViewState private var showChatsPopover = false
     @ViewState private var refreshSpinStart = -TimeInterval.infinity
     private var layout: WorkspaceLayout { store.layout(hasServers: !vps.servers.isEmpty) }
@@ -726,6 +680,7 @@ struct LibraryView: View {
         if !visible { searchFocus = false }
         showProjectsPopover = false
         showChatsPopover = false
+        showGroupsPopover = false
         withAnimation(reduceMotion ? nil : AppMotion.sidebar) {
             sidebarChoice = visible
         }
@@ -879,9 +834,12 @@ struct LibraryView: View {
                             }
                         }
                     }
+                    if query.isEmpty && layout.shows(.groups, on: .sidebar) {
+                        GroupRail(shelf: store.groups)
+                    }
                     if !matchingProjects.isEmpty || showsChats {
                         HStack {
-                            Text(lang.text("Projects")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                            Text(lang.text("Projects")).font(.system(size: 11)).foregroundStyle(.secondary)
                             Spacer()
                             TreeFilterMenu(scope: .folders($store.expandedFolders))
                         }.padding(.leading, 10).padding(.trailing, 2).padding(.top, 9)
@@ -948,6 +906,15 @@ struct LibraryView: View {
                             store.select(.profile(agent))
                         }
                     }
+                    if layout.shows(.groups, on: .sidebar) {
+                        RailIconButton(icon: .symbol("person.2"), label: lang.text("Groups"),
+                                       selected: store.route?.isGroup == true && store.trail.isEmpty,
+                                       presented: showGroupsPopover) { showGroupsPopover.toggle() }
+                            .popover(isPresented: $showGroupsPopover, arrowEdge: .trailing) {
+                                GroupRail(shelf: store.groups, compact: true, close: { showGroupsPopover = false })
+                                    .frame(width: 256).padding(10)
+                            }
+                    }
                     if layout.shows(.projects, on: .sidebar) {
                         RailIconButton(icon: .symbol("folder"),
                                        label: lang.text("All projects"),
@@ -981,7 +948,8 @@ struct LibraryView: View {
     private func railPopover(standalone: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(lang.text(standalone ? "Standalone" : "Projects")).font(AppTypography.sectionTitle)
+                Text(lang.text(standalone ? "Standalone" : "Projects"))
+                    .font(standalone ? AppTypography.sectionTitle : .system(size: 13))
                 Spacer()
                 if standalone {
                     TreeFilterMenu(scope: .standalone {
@@ -1058,6 +1026,7 @@ struct LibraryView: View {
                 Text(lang.text(crumb)).font(.body).foregroundStyle(.secondary)
             }
             Spacer()
+            ConversationActivityButton(store: store, activity: store.conversationActivity, open: store.openConversationActivity)
             if page == .root(.network), store.networkTab != .ip {
                 switch store.networkTab {
                 case .profiles: AddProfileMenu(proxy: vps.network)
@@ -1126,6 +1095,11 @@ struct LibraryView: View {
             }
         }
         .disabled(store.productPage != nil)
+        .task { await store.groups.load() }
+        .sheet(item: $store.groupEditor) { editor in
+            GroupEditorSheet(shelf: store.groups, editor: editor)
+                .environmentObject(store).environment(\.appLanguage, lang)
+        }
         .allowsHitTesting(store.productPage == nil)
         .accessibilityHidden(store.productPage != nil)
         .overlay {
@@ -1155,7 +1129,7 @@ struct LibraryView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: store.libraryVisible) { _, visible in
-            if !visible { showProjectsPopover = false; showChatsPopover = false }
+            if !visible { showProjectsPopover = false; showChatsPopover = false; showGroupsPopover = false }
         }
         .onChange(of: store.productPage) { previous, current in
             if current != nil {
@@ -1257,6 +1231,8 @@ struct LibraryView: View {
     @ViewBuilder private func rootPage(_ route: Route?, sizes: LibraryColumns) -> some View {
         let layoutWidth = sizes.dashboardPageWidth
         switch route {
+        case .groups(let id):
+            GroupWorkspace(shelf: store.groups, id: id).id(id).frame(width: sizes.detailWidth)
         case .ensemble(let path):
             EnsembleView(coordinator: store.ensemble, path: path, width: layoutWidth).frame(width: sizes.detailWidth)
         case .chats: LibraryReader(route: .chats).frame(width: sizes.detailWidth)

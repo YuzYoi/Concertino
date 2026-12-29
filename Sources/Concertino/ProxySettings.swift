@@ -327,7 +327,7 @@ struct ProxySettingsView: View {
     }
 
     var body: some View {
-        // Settings owns the scroll view and keeps the tab bar visible.
+        // Settings owns the scroll view and keeps the sidebar visible.
         preferences
         .disabled(draft.saving)
         .onAppear { draft.refreshTunnel() }

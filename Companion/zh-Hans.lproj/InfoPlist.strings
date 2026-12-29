@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "扫描 Mac 上的配对码，绑定这台 iPhone。";
+"NSLocalNetworkUsageDescription" = "查找已绑定的 Mac，查看会话并发送任务。";

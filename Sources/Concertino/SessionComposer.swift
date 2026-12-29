@@ -1,3 +1,4 @@
+import Combine
 import ConcertinoCore
 import SwiftUI
 
@@ -32,20 +33,53 @@ import SwiftUI
         let turn: ConversationTurn
         var phase = Phase.sending
         var targetID: String?
+        var projectID: String?
         var keptNewDraft = false
     }
 
     @Published private(set) var deliveries: [String: Delivery] = [:]
     @Published private var selections = [String: ReplySelection]()
+    @Published private var groupRequests = [String: UUID]()
     private var tasks: [String: Task<Void, Never>] = [:]
     private var drafts = [String: String]()
+    let inserted = PassthroughSubject<String, Never>()
     private var finished = [String]()
     typealias Transport = @Sendable (ConversationTurn) throws -> AgentTurnStatus
+    typealias ProjectObserver = @Sendable (ConversationTurn) throws -> ProjectReceipt?
     private let transport: Transport
+    private let observeProject: ProjectObserver
 
-    init(transport: @escaping Transport = { try $0.poll() }) { self.transport = transport }
+    init(observeProject: @escaping ProjectObserver = { _ in nil }, transport: @escaping Transport) {
+        self.observeProject = observeProject
+        self.transport = transport
+    }
+
+    convenience init() {
+        self.init(observeProject: { turn in
+            let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.idealstarry.concertino")
+            return try ProjectReceipt.read(turn, support: support, home: FileManager.default.homeDirectoryForCurrentUser,
+                                           codexHome: LocalIndex.codexDirectory())
+        }, transport: { turn in
+            if let project = turn.projectStart, let id = project.reference.projectID,
+               project.agent == .antigravity, DesktopProjectConnection.status(path: project.path, revision: nil) != .connected(id) {
+                throw EnsembleIssue("Check this project’s desktop connection before sending.")
+            }
+            return try turn.poll()
+        })
+    }
+
+    static func validMessage(_ text: String) -> Bool {
+        text.utf8.count <= 64_000 && !text.utf8.contains(0) && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     func draft(_ id: String) -> String { drafts[id] ?? "" }
+
+    func insert(_ text: String, into id: String) {
+        let original = draft(id)
+        edit(original.isEmpty ? text : original + "\n\n" + text, for: id)
+        inserted.send(id)
+    }
     func edit(_ text: String, for id: String) { drafts[id] = text.isEmpty ? nil : text }
     func selection(_ id: String) -> ReplySelection { selections[id] ?? ReplySelection() }
     func select(_ value: ReplySelection, for id: String) {
@@ -58,10 +92,31 @@ import SwiftUI
         selections.removeAll()
         finished.removeAll()
         deliveries.removeAll()
+        groupRequests.removeAll()
     }
 
     func busy(_ id: String) -> Bool {
-        deliveries.contains { key, value in value.phase.active && (key == id || value.targetID == id) }
+        groupRequests[id] != nil || deliveries.contains { key, value in
+            value.phase.active && (key == id || value.targetID == id)
+        }
+    }
+
+    // SessionComposer, Ensemble and project moves all consult busy(). Keep the
+    // group's prompt and recovery state out of the single-session retry UI.
+    func reserveGroupTurn(_ id: String, request: UUID) -> Bool {
+        guard !busy(id), !deliveries.contains(where: { key, value in
+            value.phase.retryable && (key == id || value.targetID == id)
+        }) else { return false }
+        groupRequests[id] = request
+        return true
+    }
+
+    func ownsGroupTurn(_ id: String, request: UUID) -> Bool {
+        groupRequests[id] == request
+    }
+
+    func releaseGroupTurn(_ id: String, request: UUID) {
+        if ownsGroupTurn(id, request: request) { groupRequests[id] = nil }
     }
 
     func dismiss(_ id: String) {
@@ -76,10 +131,14 @@ import SwiftUI
               turn.target.map({ store.movingCodexID != $0.id }) != false,
               !store.ensemble.owns(turn.source.id),
               turn.target.map({ !store.ensemble.owns($0.id) }) != false else { return false }
-        let source = turn.source.id
+        let project = turn.projectStart
+        let source = project?.draftKey(in: store) ?? turn.source.id
         guard !busy(source), turn.target.map({ !busy($0.id) }) != false,
               store.workspace.enabledAgents.isSuperset(of: [turn.source.agent, turn.agent]),
-              store.sessionsByID[source]?.sourceFile == turn.source.sourceFile else { return false }
+              store.sessionsByID[turn.source.id]?.sourceFile == turn.source.sourceFile else { return false }
+        if let project {
+            guard project.current(in: store), deliveries[source] == nil else { return false }
+        }
         if let previous = deliveries[source], previous.phase.retryable && previous.turn.id != turn.id {
             return false
         }
@@ -91,26 +150,44 @@ import SwiftUI
             select(next, for: source)
         }
         let generation = store.sourceGeneration
-        tasks[source] = Task { [weak self, weak store, transport] in
+        let existing = project == nil ? Set<String>() : Set(store.sessionsByID.keys)
+        tasks[source] = Task { [weak self, weak store, transport, observeProject] in
             let started = ContinuousClock.now
+            var observing = false
             while !Task.isCancelled {
                 var phase: Phase
                 var targetID: String?
+                var projectID: String?
                 do {
-                    let result = try await Task.detached(priority: .userInitiated) { try transport(turn) }.value
-                    targetID = result.uri.flatMap(URL.init(string:)).flatMap(Session.id(from:))
-                    switch result.status {
-                    case "running": phase = .sending
-                    case "syncing": phase = .syncing
-                    case "completed" where result.replyRef != nil: phase = .received
-                    case "ended_without_reply": phase = .unanswered
-                    default: phase = .uncertain
+                    if project != nil {
+                        let receipt = try await Task.detached(priority: .userInitiated) { [observing] in
+                            try observing ? observeProject(turn) : ProjectReceipt(transport(turn))
+                        }.value
+                        observing = true
+                        if let receipt {
+                            (phase, targetID) = try receipt.check(turn)
+                            projectID = receipt.projectID
+                            if let id = targetID, existing.contains(id) { throw EnsembleIssue("Could not verify the destination of this message.") }
+                        } else {
+                            phase = self?.deliveries[source]?.phase ?? .uncertain
+                        }
+                    } else {
+                        let result = try await Task.detached(priority: .userInitiated) { try transport(turn) }.value
+                        targetID = result.uri.flatMap(URL.init(string:)).flatMap(Session.id(from:))
+                        switch result.status {
+                        case "running": phase = .sending
+                        case "syncing": phase = .syncing
+                        case "completed" where result.replyRef != nil: phase = .received
+                        case "ended_without_reply": phase = .unanswered
+                        default: phase = .uncertain
+                        }
                     }
                     if phase.active && started.duration(to: .now) >= .seconds(3600) { phase = .uncertain }
                 } catch let reason as CodexWorkflow.ReplyBlock where turn.isReply && turn.agent == .codex {
                     phase = .notSent(reason)
                 } catch {
                     phase = .error(String(error.localizedDescription.prefix(600)))
+                    targetID = nil
                 }
                 guard !Task.isCancelled, let self, let store, store.sourceGeneration == generation,
                       var current = self.deliveries[source], current.turn.id == turn.id else { return }
@@ -124,11 +201,23 @@ import SwiftUI
                         self.select(restored, for: source)
                     }
                 }
+                if project != nil {
+                    let changedTarget = targetID != nil && current.targetID != nil && current.targetID != targetID
+                    let changedProject = projectID != nil && current.projectID != nil && current.projectID != projectID
+                    if changedTarget || changedProject { phase = .uncertain }
+                    if phase.retryable {
+                        targetID = nil
+                        current.targetID = nil
+                    }
+                }
+                let discovered = project != nil && targetID != nil && current.targetID == nil
                 if phase != current.phase || (targetID != nil && current.targetID != targetID) {
                     current.phase = phase
                     current.targetID = targetID ?? current.targetID
+                    current.projectID = projectID ?? current.projectID
                     self.deliveries[source] = current
                 }
+                if discovered && phase.active { store.refreshLocalRecords() }
                 if !phase.active {
                     self.tasks[source] = nil
                     if !phase.retryable {
@@ -155,22 +244,15 @@ struct SendGlyph: View {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.self) private var environment
     @EnvironmentObject private var store: AppStore
-    let agent: Agent
+    let agent: Agent?
 
     var body: some View {
-        let fill = store.profileMark(for: .agent(agent), in: environment.colorScheme)
+        let fill = store.profileMark(for: agent.map { .agent($0) } ?? .combinedActivity, in: environment.colorScheme)
         Circle().fill(enabled ? fill : Color.secondary.opacity(0.52))
             .frame(width: 28, height: 28)
             .overlay {
-                Path { path in
-                    path.move(to: CGPoint(x: 14, y: 19.3))
-                    path.addLine(to: CGPoint(x: 14, y: 8.9))
-                    path.move(to: CGPoint(x: 9.4, y: 13))
-                    path.addLine(to: CGPoint(x: 14, y: 8.4))
-                    path.addLine(to: CGPoint(x: 18.6, y: 13))
-                }
-                .stroke(enabled ? fill.glyphInk(in: environment) : .white,
-                        style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .miter))
+                SendArrow().stroke(enabled ? fill.glyphInk(in: environment) : .white,
+                                   style: SendArrow.stroke(for: 28))
             }
             .contentShape(Circle())
     }
@@ -203,8 +285,55 @@ extension View {
     }
 }
 
-struct SessionComposer: View {
+struct ConversationField<Controls: View>: View {
     @Environment(\.detailLayout) private var layout
+    @Environment(\.appLanguage) private var lang
+    @Binding var message: String
+    let agent: Agent
+    let prompt: String
+    let sendLabel: String
+    var sendHelp: String?
+    var focusOnOpen = false
+    let canSend: Bool
+    let submit: () -> Void
+    @ViewBuilder let controls: () -> Controls
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        if message.utf8.count > 64_000 || message.utf8.contains(0) {
+            Text(lang.text("Enter a message of up to 64 KB.")).font(.caption).foregroundStyle(.secondary)
+        }
+        VStack(alignment: .leading, spacing: 4) {
+            TextField("", text: $message, prompt: Text(prompt).foregroundColor(.secondary), axis: .vertical)
+                .font(layout.readerTypography.body)
+                .textFieldStyle(.plain).lineLimit(1...4)
+                .focused($focused)
+                .onAppear { if focusOnOpen { focused = true } }
+                .composerReturn(enabled: canSend, action: submit)
+                .help(lang.text("Return to send, Shift-Return for a new line"))
+                .accessibilityLabel(prompt)
+                .padding(.horizontal, 7).padding(.top, 6)
+            HStack(spacing: 4) {
+                Spacer(minLength: 0)
+                controls()
+                Button(action: submit) { SendGlyph(agent: agent) }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(!canSend)
+                    .help(sendHelp ?? sendLabel)
+                    .accessibilityLabel(sendLabel)
+            }
+        }
+        .padding(.horizontal, 6).padding(.vertical, 5)
+        .overlay {
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .strokeBorder(Surface.rule, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+struct SessionComposer: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     @ObservedObject var outbox: ConversationOutbox
@@ -229,8 +358,7 @@ struct SessionComposer: View {
     }
 
     private var canSend: Bool {
-        readable && !busy && delivery?.phase.retryable != true && message.utf8.count <= 64_000 &&
-            !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        readable && !busy && delivery?.phase.retryable != true && ConversationOutbox.validMessage(message)
     }
 
     var body: some View {
@@ -239,47 +367,24 @@ struct SessionComposer: View {
                 if let delivery, !delivery.turn.isReply || delivery.phase != .received {
                     status(delivery)
                 }
-                if message.utf8.count > 64_000 {
-                    Text(lang.text("Enter a message of up to 64 KB.")).font(.caption).foregroundStyle(.secondary)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    TextField("", text: Binding(get: { message }, set: { value in
-                        message = value
-                        outbox.edit(value, for: session.id)
-                    }), prompt: Text(lang.text("Reply in %@", session.clientName)).foregroundColor(.secondary), axis: .vertical)
-                    .font(layout.readerTypography.body)
-                    .textFieldStyle(.plain).lineLimit(1...4)
-                    .composerReturn(enabled: canSend, action: submit)
-                    .help(lang.text("Return to send, Shift-Return for a new line"))
-                    .accessibilityLabel(lang.text("Reply in %@", session.clientName))
-                    .padding(.horizontal, 7).padding(.top, 6)
-                    HStack(spacing: 4) {
-                        Spacer(minLength: 0)
-                        ReplyControls(session: session, recorded: recorded,
-                                      project: project, issue: desktopIssue, showing: $showingReplySettings, selection: Binding(
-                            get: { outbox.selection(session.id) },
-                            set: { outbox.select($0, for: session.id) }
-                        ))
-                        .id(session.id)
-                        .disabled(busy || delivery?.phase.retryable == true)
-                        Button(action: submit) {
-                            SendGlyph(agent: session.agent)
-                        }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .disabled(!canSend)
-                        .help(lang.text(desktopIssue?.errorDescription ?? "Send to this session"))
-                        .accessibilityLabel(lang.text(desktopIssue?.action ?? "Send to this session"))
-                    }
-                }
-                .padding(.horizontal, 6).padding(.vertical, 5)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 15, style: .continuous)
-                        .strokeBorder(Surface.rule, lineWidth: 1)
-                        .allowsHitTesting(false)
+                ConversationField(message: Binding(get: { message }, set: { value in
+                    message = value
+                    outbox.edit(value, for: session.id)
+                }), agent: session.agent, prompt: lang.text("Reply in %@", session.clientName),
+                   sendLabel: lang.text(desktopIssue?.action ?? "Send to this session"),
+                   sendHelp: lang.text(desktopIssue?.errorDescription ?? "Send to this session"),
+                   canSend: canSend, submit: submit) {
+                    ReplyControls(session: session, recorded: recorded,
+                                  project: project, issue: desktopIssue, showing: $showingReplySettings, selection: Binding(
+                        get: { outbox.selection(session.id) },
+                        set: { outbox.select($0, for: session.id) }
+                    ))
+                    .id(session.id)
+                    .disabled(busy || delivery?.phase.retryable == true)
                 }
             }
             .onAppear { message = outbox.draft(session.id) }
+            .onReceive(outbox.inserted) { if $0 == session.id { message = outbox.draft($0) } }
             .onChange(of: delivery?.phase) { _, phase in
                 if case .notSent = phase, message.isEmpty { message = outbox.draft(session.id) }
             }

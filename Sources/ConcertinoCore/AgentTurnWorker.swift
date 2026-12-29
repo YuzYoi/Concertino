@@ -13,6 +13,9 @@ public struct AgentTurnStatus: Codable, Sendable {
     public var replyOffset: Int? = nil
     public var replyLength: Int? = nil
     public var replyRef: String? = nil
+    // Only an explicitly configured, single-submission group reply uses
+    // this local journal field. Existing app and MCP responses omit it.
+    var selectionFingerprint: Data? = nil
 
     func refreshedReply(codexHome: URL? = nil, legacy: (String, [Message]) -> ReplyReference? = { _, _ in nil }) -> Self {
         guard let uri, let url = URL(string: uri), let id = Session.id(from: url) else { return self }

@@ -29,6 +29,17 @@ public enum CodexWorkflow {
         var replyMode: ReplyOptions.Mode?
         var replySpeed: ReplyOptions.Speed?
         var projectStart: Bool?
+        var selectionFingerprint: Data?
+
+        func fingerprint(proposal: Bool) throws -> Data {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            var input = self
+            input.selectionFingerprint = nil
+            var bytes = try encoder.encode(input)
+            if proposal { bytes.append(Data("\0propose_review".utf8)) }
+            return Data(SHA256.hash(data: bytes))
+        }
     }
     private struct FinalFailure: LocalizedError {
         let message: String
@@ -44,6 +55,7 @@ public enum CodexWorkflow {
         var turn: String?
         var model: String?
         var answer: String?
+        var selectionFingerprint: Data?
     }
     static func source(_ id: UUID, projectPath: String?) throws -> (chat: Session, root: String) {
         let directory = fm.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity")
@@ -96,20 +108,23 @@ public enum CodexWorkflow {
               turn.target.map({ linked($0.uuid, source: chat) }) != false else {
             throw SourceError.unavailable("The calling project or session link has changed.")
         }
+        if turn.singleSubmission {
+            guard turn.matchesOriginalSource(chat) else { throw ConversationTurn.OriginalIssue.changed }
+            try Task.checkCancellation()
+        }
         let key = turn.id.uuidString.lowercased()
         do {
             return try submit(chat: chat, root: turn.directory, key: key,
                               prompt: turn.preview, target: turn.target?.uuid, model: turn.options.model, effort: turn.options.effort,
                               replyMode: turn.options.mode, replySpeed: turn.options.speed,
                               independentReview: turn.review, approval: nil, waitSeconds: waitSeconds, onProgress: nil,
-                              session: session)
+                              session: session, firstOnly: turn.singleSubmission)
         } catch SourceError.unavailable(let reason) {
             // Worker errors cross a process boundary. Never classify a free-form
             // RPC error, a changed chat or a partially recorded send as unsent.
             let job = storage.appendingPathComponent("Replies/\(chat.uuid)/\(key)")
-            guard turn.isReply, let block = ReplyBlock(rawValue: reason),
-                  let progress = try? load(job), !progress.submitting, progress.turn == nil,
-                  !progress.creating, progress.thread == nil else { throw SourceError.unavailable(reason) }
+            guard turn.isReply, let block = originalReplyBlock(in: job, reason: reason)
+            else { throw SourceError.unavailable(reason) }
             throw block
         }
     }
@@ -144,9 +159,10 @@ public enum CodexWorkflow {
                                model: String?, effort: String?, replyMode: ReplyOptions.Mode? = nil,
                                replySpeed: ReplyOptions.Speed? = nil, independentReview: Bool,
                                approval: AutoHandoffs.Approval?, waitSeconds: Int,
-                               onProgress: ((Int, Int) -> Void)?, session: EnsembleCodexSession? = nil) throws -> AgentTurnStatus {
+                               onProgress: ((Int, Int) -> Void)?, session: EnsembleCodexSession? = nil,
+                               firstOnly: Bool = false) throws -> AgentTurnStatus {
         let reply = chat.agent == .codex
-        let ticket = Ticket(prompt: prompt, root: root, target: target, model: model, effort: effort,
+        var ticket = Ticket(prompt: prompt, root: root, target: target, model: model, effort: effort,
                             independentReview: independentReview ? true : nil,
                             replyProject: reply ? chat.codexProjectID : nil, replyCLI: reply ? chat.isCodexCLI : nil,
                             replyMode: replyMode, replySpeed: replySpeed,
@@ -157,12 +173,10 @@ public enum CodexWorkflow {
         // can use the full wait budget once the approved input exists.
         let waitSeconds = approval != nil && !fm.fileExists(atPath: job.appendingPathComponent("input").path)
             ? min(5, waitSeconds) : waitSeconds
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        var fingerprint = try encoder.encode(ticket)
-        if approval != nil { fingerprint.append(Data("\0propose_review".utf8)) }
-        let hash = Data(SHA256.hash(data: fingerprint))
+        let hash = try ticket.fingerprint(proposal: approval != nil)
+        if firstOnly, model != nil || effort != nil { ticket.selectionFingerprint = hash }
         try SessionLinks.withLock(at: job) {
+            if firstOnly { try ConversationTurn.requireFreshJob(job) }
             let input = job.appendingPathComponent("input")
             if fm.fileExists(atPath: input.path) {
                 guard try Data(contentsOf: input) == hash else { throw SourceError.unavailable("This request_id belongs to a different turn.") }
@@ -186,6 +200,7 @@ public enum CodexWorkflow {
         let deadline = started + Double(waitSeconds)
         var nextProgress = started + 3
         repeat {
+            if firstOnly { break } // The caller observes this job read-only.
             if fm.fileExists(atPath: receipt.path) {
                 let result = try JSONDecoder().decode(AgentTurnStatus.self, from: Data(contentsOf: receipt))
                 return result.refreshedReply(codexHome: codexHome) { id, _ in
@@ -211,12 +226,55 @@ public enum CodexWorkflow {
         let progress = try load(job)
         return AgentTurnStatus(surface: chat.isCodexCLI ? "cli" : "desktop", status: fm.fileExists(atPath: job.appendingPathComponent("syncing").path) ? "syncing" : "running",
             requestID: key, callerURI: chat.link.absoluteString, projectPath: root,
-            uri: (progress.thread ?? target).map { "concertino://session/codex/" + $0 }, projectID: progress.project)
+            uri: (progress.thread ?? target).map { "concertino://session/codex/" + $0 }, projectID: progress.project,
+            selectionFingerprint: ticket.selectionFingerprint)
     }
 
     private static func load(_ job: URL) throws -> Progress {
         let file = job.appendingPathComponent("progress.json")
         return fm.fileExists(atPath: file.path) ? try JSONDecoder().decode(Progress.self, from: Data(contentsOf: file)) : Progress()
+    }
+
+    static func originalInput(_ turn: ConversationTurn) throws -> Data {
+        try Ticket(prompt: turn.prompt, root: turn.directory, target: turn.source.uuid,
+                   model: turn.options.model, effort: turn.options.effort, independentReview: nil,
+                   replyProject: turn.source.codexProjectID, replyCLI: false,
+                   replyMode: turn.options.mode, replySpeed: turn.options.speed).fingerprint(proposal: false)
+    }
+
+    static func originalReplyBlock(in job: URL, reason: String) -> ReplyBlock? {
+        guard let block = ReplyBlock(rawValue: reason), let progress = try? load(job),
+              !progress.submitting, progress.turn == nil, !progress.creating, progress.thread == nil else { return nil }
+        return block
+    }
+
+    private static func verifySelection(_ settings: RecordedReplySettings, progress: Progress,
+                                        model: String?, effort: String?, binding: Data?) throws {
+        guard progress.selectionFingerprint == binding else { throw ConversationTurn.OriginalIssue.mismatch }
+        guard binding != nil else { return }
+        guard let observed = settings.model, observed == progress.model,
+              model == nil || model == observed, effort == nil || effort == settings.effort
+        else { throw ConversationTurn.OriginalIssue.mismatch }
+    }
+
+    // The writer can exit after receiving an answer but before the native
+    // transcript flushes. Match the recorded turn ID and answer together,
+    // without reopening the client or calling turn/start again.
+    static func syncedOriginalReceipt(_ request: ConversationTurn, in job: URL, session: Session) throws -> AgentTurnStatus? {
+        let progress = try load(job), source = request.source
+        guard progress.submitting, progress.thread == source.uuid, progress.project == source.codexProjectID,
+              let turn = progress.turn, !turn.isEmpty, let answer = progress.answer, !answer.isEmpty
+        else { throw ConversationTurn.OriginalIssue.unconfirmed }
+        guard request.matchesOriginalSource(session) else { throw ConversationTurn.OriginalIssue.mismatch }
+        let binding = request.options == .init() ? nil : try request.originalInput()
+        let transcript = try CodexSource.transcript(in: session, turn: turn, answer: answer, includeSettings: binding != nil)
+        guard let reply = transcript.reply else { return nil }
+        try verifySelection(transcript.settings, progress: progress, model: request.options.model,
+                            effort: request.options.effort, binding: binding)
+        return AgentTurnStatus(surface: "desktop", status: "completed", requestID: request.id.uuidString.lowercased(),
+            callerURI: source.link.absoluteString, projectPath: request.directory, uri: session.link.absoluteString,
+            projectID: progress.project, observedModel: binding == nil ? nil : progress.model, replyLength: reply.text.count,
+            replyRef: ReplyReference(sessionID: session.id, message: reply).token, selectionFingerprint: binding)
     }
 
     public static func work(owner: String, request: String, reply: Bool = false) {
@@ -230,6 +288,12 @@ public enum CodexWorkflow {
         defer { try? fm.removeItem(at: file) }
         do {
             let ticket = try JSONDecoder().decode(Ticket.self, from: Data(contentsOf: file))
+            if let binding = ticket.selectionFingerprint {
+                guard reply, ticket.target == owner, ticket.replyCLI == false, ticket.replyMode == nil, ticket.replySpeed == nil,
+                      ticket.model != nil || ticket.effort != nil, try binding == ticket.fingerprint(proposal: false),
+                      try binding == Data(contentsOf: job.appendingPathComponent("input"))
+                else { throw ConversationTurn.OriginalIssue.mismatch }
+            }
             let lock = storage.appendingPathComponent("Locks/" + (ticket.target ?? request))
             try SessionLinks.withLock(at: lock, wait: !reply, busyError: ReplyBlock.runningTurn) {
                 let chat: Session
@@ -284,9 +348,12 @@ public enum CodexWorkflow {
                         })
                     }
                     if let native,
-                       let transcript = try? CodexSource.transcript(in: native, turn: turn, answer: answer),
+                       let transcript = try? CodexSource.transcript(in: native, turn: turn, answer: answer,
+                                                                    includeSettings: ticket.selectionFingerprint != nil),
                        let reply = transcript.reply,
                        let offset = SessionLinkReader.offset(of: reply, in: transcript.messages) {
+                        try verifySelection(transcript.settings, progress: progress, model: ticket.model,
+                                            effort: ticket.effort, binding: ticket.selectionFingerprint)
                         ready = (native, reply, offset)
                         break
                     }
@@ -303,10 +370,16 @@ public enum CodexWorkflow {
                 }
                 let result = AgentTurnStatus(surface: chat.isCodexCLI ? "cli" : "desktop", status: "completed", requestID: request, callerURI: chat.link.absoluteString,
                     projectPath: ticket.root, uri: ready.native.link.absoluteString, projectID: progress.project, observedModel: progress.model,
-                    replyOffset: ready.offset, replyLength: ready.reply.text.count, replyRef: ReplyReference(sessionID: ready.native.id, message: ready.reply).token)
+                    replyOffset: ready.offset, replyLength: ready.reply.text.count, replyRef: ReplyReference(sessionID: ready.native.id, message: ready.reply).token,
+                    selectionFingerprint: ticket.selectionFingerprint)
                 try JSONEncoder().encode(result).write(to: job.appendingPathComponent("receipt.json"), options: .atomic)
             }
         } catch {
+            if let issue = error as? ConversationTurn.OriginalIssue, issue == .settings || issue == .mismatch {
+                let marker = issue == .settings ? "selection-unavailable" : "selection-mismatch"
+                try? Data().write(to: job.appendingPathComponent(marker), options: .atomic)
+                return
+            }
             let target = (try? load(job))?.thread
             let message = error.localizedDescription + (target.map { " Conversation: concertino://session/codex/" + $0 } ?? "")
             let name = error is FinalFailure ? "failed" : "error"
@@ -422,6 +495,7 @@ public enum CodexWorkflow {
         }
         let fresh = ticket.projectStart == true
         let reply = chat.agent == .codex && !fresh
+        let selectedReply = ticket.selectionFingerprint != nil
         let project = try reply ? chat.codexProjectID : matchingProject(rpc, root: ticket.root)
         if fresh, let prior = chat.codexProjectID, prior != project {
             throw SourceError.unavailable("The Codex project assignment changed.")
@@ -439,7 +513,9 @@ public enum CodexWorkflow {
             selectedModel = try checkedModel(rpc, model: model, effort: ticket.effort)
         }
         var params: Object = ["cwd": ticket.root]
-        params["model"] = ticket.model
+        // A group override belongs to turn/start only. A normal session
+        // reply keeps its existing thread/resume behavior.
+        if !selectedReply { params["model"] = ticket.model }
         if let target = progress.thread ?? ticket.target {
             guard (!reply || target == chat.uuid), (!fresh || target != chat.uuid) else {
                 throw SourceError.unavailable("Codex resumed a different chat.")
@@ -474,7 +550,7 @@ public enum CodexWorkflow {
             }
             if reply {
                 provider = info?["modelProvider"] as? String
-                if let model = ticket.model {
+                if let model = ticket.model, !selectedReply {
                     selectedModel = try checkedModel(rpc, model: model, effort: ticket.effort,
                                                      speed: ticket.replySpeed, provider: provider)
                 }
@@ -504,6 +580,10 @@ public enum CodexWorkflow {
                 guard let resumed = response["thread"] as? Object, resumed["id"] as? String == target,
                       !reply || ((resumed["cwd"] as? String).flatMap(canonicalRoot) == ticket.root &&
                           resumed["projectId"] as? String == project) else { throw SourceError.unavailable("Codex resumed a different chat.") }
+                if selectedReply, let current = resumed["modelProvider"] as? String {
+                    guard provider == nil || provider == current else { throw ConversationTurn.OriginalIssue.settings }
+                    provider = current
+                }
                 progress.model = response["model"] as? String
                 resumedEffort = response["reasoningEffort"] as? String
             }
@@ -536,8 +616,20 @@ public enum CodexWorkflow {
         }
         guard let target = progress.thread else { throw SourceError.unavailable("Missing Codex thread ID.") }
         session?.bind(thread: target, model: progress.model)
-        if let selectedModel, selectedModel != progress.model { throw SourceError.unavailable("Codex did not select the requested model.") }
-        if selectedModel == nil, ticket.effort != nil || ticket.replySpeed != nil {
+        if selectedReply {
+            guard let effective = ticket.model ?? progress.model else { throw ConversationTurn.OriginalIssue.settings }
+            do {
+                let options = try rpc.replyModels(provider: provider) {
+                    $0["hidden"] as? Bool != true && $0["model"] as? String == effective
+                }
+                guard let offered = options.first, ticket.effort.map(offered.efforts.contains) != false
+                else { throw ConversationTurn.OriginalIssue.settings }
+            } catch { throw ConversationTurn.OriginalIssue.settings }
+            progress.model = effective
+            progress.selectionFingerprint = ticket.selectionFingerprint
+        } else if let selectedModel, selectedModel != progress.model {
+            throw SourceError.unavailable("Codex did not select the requested model.")
+        } else if selectedModel == nil, ticket.effort != nil || ticket.replySpeed != nil {
             guard let model = progress.model else { throw SourceError.unavailable("Codex did not report the resumed chat’s model.") }
             _ = try checkedModel(rpc, model: model, effort: ticket.effort, speed: ticket.replySpeed, provider: provider)
         }

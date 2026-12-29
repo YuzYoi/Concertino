@@ -18,11 +18,13 @@ struct MessageBody: View, Equatable {
         let blocks = documents.document(text, assistant: assistantSession != nil).blocks
         let paragraphLimit = assistantSession == nil ? nil : DesignTokens.maximumParagraphWidth
         let firstPreview = blocks.firstIndex { if case .code(_, _, true) = $0 { return true }; return false }
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 10) {
             ForEach(blocks.indices, id: \.self) { index in
                 switch blocks[index] {
                 case .paragraph(let paragraph):
-                    paragraphView(paragraph).frame(maxWidth: paragraphLimit, alignment: .leading)
+                    paragraphView(paragraph)
+                        .padding(.top, paragraphSpacing(in: blocks, at: index, paragraph))
+                        .frame(maxWidth: paragraphLimit, alignment: .leading)
                 case .rule: Hairline().padding(.vertical, 4)
                 case .table(let table):
                     MessageTable(table: table, terms: terms, typography: typography)
@@ -48,11 +50,21 @@ struct MessageBody: View, Equatable {
                 }
             }
         }
-        .lineSpacing(typography.lineSpacing)
+        .lineSpacing(typography.lineSpacing + 1)
         .textSelection(.enabled)
         .environment(\.openURL, OpenURLAction { url in
             MessageDocument.webLink(url) ? .systemAction : .discarded
         })
+    }
+
+    private func paragraphSpacing(in blocks: [MessageDocument.Block], at index: Int,
+                                  _ item: MessageDocument.Paragraph) -> CGFloat {
+        guard index > 0 else { return 0 }
+        if item.heading != nil { return 7 }
+        guard case .paragraph(let prior) = blocks[index - 1] else { return 0 }
+        if prior.heading != nil { return -3 }
+        if prior.indent > 0 && item.indent > 0 { return -4 }
+        return 1
     }
 
     private func paragraphView(_ item: MessageDocument.Paragraph) -> some View {
@@ -64,14 +76,24 @@ struct MessageBody: View, Equatable {
                 Text(verbatim: item.marker ?? "").foregroundStyle(.secondary)
                     .frame(minWidth: 11, alignment: .trailing)
             }
-            Text(MessageHighlight.marked(item.content, terms: terms))
+            Text(MessageHighlight.prose(item.content, terms: terms))
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(item.heading == nil ? [] : .isHeader)
         }
         .font(font)
         .padding(.leading, CGFloat(min(6, max(0, item.indent - 1))) * 15)
         .padding(.leading, item.quotation ? 11 : 0)
         .overlay(alignment: .leading) { if item.quotation { Capsule().fill(.tertiary).frame(width: 3) } }
-        .padding(.top, item.heading == nil ? 0 : 3)
+    }
+}
+
+extension MessageHighlight {
+    static func prose(_ text: AttributedString, terms: [String]) -> AttributedString {
+        var content = text
+        for (style, range) in text.runs[\.inlinePresentationIntent] where style?.contains(.code) == true {
+            content[range].backgroundColor = Color.primary.opacity(0.07)
+        }
+        return marked(content, terms: terms)
     }
 }
 
@@ -129,12 +151,16 @@ private struct MessageCode: View {
     let terms: [String]
     @ViewState private var preference: Bool?
     @ViewState private var interactive = false
+    @ViewState private var wraps = true
 
     var body: some View {
         let showSource = preference ?? (!initiallyVisible || !terms.isEmpty)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                Text(verbatim: preview ? "HTML" : String(language.prefix(32))).lineLimit(1)
+        let showingPreview = preview && !showSource
+        let languageName = language.isEmpty ? lang.text("Source code") : String(language.prefix(32))
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Text(verbatim: preview ? "HTML" : languageName)
+                    .font(.caption.weight(.medium).monospaced()).lineLimit(1)
                 Spacer(minLength: 0)
                 if preview {
                     if !showSource, source.range(of: #"<script\b|\bon[a-z]+\s*="#,
@@ -146,18 +172,40 @@ private struct MessageCode: View {
                         preference = !showSource
                     }
                 }
+                if !showingPreview {
+                    let title = lang.text(wraps ? "Show unwrapped lines" : "Wrap lines")
+                    Button { wraps.toggle() } label: {
+                        Image(systemName: wraps ? "arrow.left.and.right" : "return")
+                    }
+                    .help(title).accessibilityLabel(title)
+                }
                 Button { store.copy(source, feedback: "Copied") } label: { Image(systemName: "doc.on.doc") }
                     .help(lang.text("Copy code")).accessibilityLabel(lang.text("Copy code"))
             }
-            .font(.caption).foregroundStyle(.secondary).buttonStyle(.plain)
-            if preview && !showSource {
-                MessageHTML(source: source, mode: interactive ? .figure : .staticHTML)
+            .font(.caption).foregroundStyle(.secondary)
+            .buttonStyle(InlineActionStyle(inset: 4, minimumHeight: 22, minimumWidth: 22))
+            .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 4)
+            .background(Color.primary.opacity(0.035))
+            if showingPreview {
+                MessageHTML(source: source, mode: interactive ? .figure : .staticHTML).padding(10)
             } else {
-                PlainMessage(text: source, terms: terms).font(typography.callout.monospaced())
+                // A closing Markdown fence contributes one terminal line
+                // break. Keep the original bytes for Copy and HTML previews.
+                let visibleSource = source.last?.isNewline == true ? String(source.dropLast()) : source
+                let code = PlainMessage(text: visibleSource, terms: terms)
+                    .font(typography.callout.monospaced()).lineSpacing(typography.lineSpacing)
+                Group {
+                    if wraps { code }
+                    else {
+                        ScrollView(.horizontal) { code.fixedSize(horizontal: true, vertical: true) }
+                            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 10)
             }
         }
-        .padding(10)
-        .background(Surface.paper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(showingPreview ? Surface.paper : Color.primary.opacity(0.028))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Surface.rule).allowsHitTesting(false) }
         .onDisappear { interactive = false }
     }

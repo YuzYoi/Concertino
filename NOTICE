@@ -33,6 +33,36 @@ Third-party materials
   Source: https://chatgpt.com/cdn/assets/startup-v2/optimized/assets/icons-301d052732441640.svg
 * Marks/Antigravity.svg is Google's original one-color Antigravity icon.
   Source: https://antigravity.google/assets/image/brand/antigravity-icon__one-color.svg
+* Marks/CodexColor.svg uses the outer path and terminal from Marks/Codex.svg
+  with the gradient from the LobeHub Codex color glyph (license below).
+  Source: https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/codex-color.svg
+* Marks/AntigravityColor.svg uses the official full-color symbol's outline.
+  SVG gradients approximate the original filter effects on Apple platforms.
+  Source: https://antigravity.google/assets/brand/press/antigravity-symbol-full-color.svg
 * Third-party names, logos and site icons belong to their respective owners.
   Their use identifies the relevant products and services. This notice
   does not grant trademark rights or imply endorsement.
+
+LobeHub Codex color glyph
+
+MIT License
+
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

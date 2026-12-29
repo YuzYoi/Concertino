@@ -54,9 +54,8 @@ struct SettingsMetrics {
 
     init(tab: SettingsTab, availableHeight: CGFloat) {
         if tab == .general {
-            // With both agents, the compact form needs 422 pt. Each additional
-            // step expands three control gaps, four divider insets and five rows.
-            let step = min(2, max(0, floor((availableHeight - 422) / 12)))
+            // The six controls, color rows and MCP rows share each extra point of spacing.
+            let step = min(2, max(0, floor((availableHeight - 490) / 14)))
             controlSpacing = 8 + step
             rowHeight = 34 + step
         } else {
@@ -92,22 +91,56 @@ struct SettingsView: View {
     @ViewState private var editingPalette: ProfileAccent.Target?
     var hasServers = false
 
+    private static func sidebarWidth(for language: AppLanguage) -> CGFloat {
+        switch language {
+        case .simplifiedChinese, .traditionalChinese: 136
+        case .english, .japanese: 176
+        }
+    }
+
+    static func idealWidth(for language: AppLanguage) -> CGFloat {
+        let content: CGFloat = language == .english || language == .japanese ? 376 : 342
+        return sidebarWidth(for: language) + content + 44
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            SettingsModePicker(
-                selection: Binding(get: { store.settingsTab }, set: store.openSettings), modes: SettingsTab.allCases,
-                label: lang.text("Settings"), symbol: nil, title: { lang.text($0.rawValue) }
-            )
-            GeometryReader { space in
-                DetailScrollView {
-                    form(SettingsMetrics(tab: store.settingsTab, availableHeight: space.size.height))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.trailing, 14).padding(.vertical, 3)
+        VStack(alignment: .leading, spacing: 12) {
+            Text(verbatim: lang.text("Settings"))
+                .font(.system(size: 14, weight: .medium))
+                .frame(height: DesignTokens.iconButtonSize)
+                .padding(.leading, 20).padding(.top, 16)
+                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .top, spacing: 0) {
+                VStack(spacing: 3) {
+                    ForEach(SettingsTab.allCases, id: \.self) { item in
+                        let active = item == store.settingsTab
+                        RailButton(icon: .symbol(item.symbol), selected: active, fillsRow: false, action: {
+                            store.openSettings(item)
+                        }) {
+                            Text(verbatim: lang.text(item.rawValue))
+                                .fontWeight(active ? .medium : .regular)
+                                .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
                 }
-                .scrollIndicatorsFlash(onAppear: true)
-                .id(store.settingsTab)
-                .padding(.trailing, -14)
+                .accessibilityElement(children: .contain)
+                .padding(.horizontal, 10)
+                .frame(width: Self.sidebarWidth(for: lang))
+                .frame(maxHeight: .infinity, alignment: .top)
+                .overlay(alignment: .trailing) { Hairline(axis: .vertical) }
+
+                GeometryReader { space in
+                    DetailScrollView {
+                        form(SettingsMetrics(tab: store.settingsTab, availableHeight: space.size.height))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.trailing, 14).padding(.vertical, 1)
+                    }
+                    .id(store.settingsTab)
+                    .padding(.trailing, -14)
+                }
+                .padding(.horizontal, 22)
             }
+            .padding(.bottom, 18)
         }
     }
 
@@ -117,6 +150,7 @@ struct SettingsView: View {
         case .general: general(metrics)
         case .layout: LayoutSettings(layout: store.layout(hasServers: hasServers), metrics: metrics)
         case .sources: SourceSettings(metrics: metrics)
+        case .remote: RemoteAccessSettings(host: store.remote.host, language: lang)
         case .network:
             if let draft = store.proxySettings { ProxySettingsView(draft: draft, metrics: metrics) }
         }
@@ -132,6 +166,16 @@ struct SettingsView: View {
                         selection: $store.appearance, modes: AppAppearance.allCases,
                         label: lang.text("Appearance"), symbol: { .system($0.symbol) },
                         title: { lang.text($0.rawValue) }
+                    )
+                }
+                ScoreThemePicker(language: lang)
+                HStack {
+                    Text(lang.text("Client icons"))
+                    Spacer(minLength: 0)
+                    SettingsModePicker(
+                        selection: $store.colorAgentIcons, modes: [false, true],
+                        label: lang.text("Client icons"), symbol: { .system($0 ? "paintpalette" : "circle.lefthalf.filled") },
+                        title: { $0 ? lang.text("Color") : lang.text("Monochrome") }
                     )
                 }
                 HStack {
@@ -280,11 +324,18 @@ struct DetailPageTabs<Mode: Hashable>: View {
 enum SettingsPickerIcon: View {
     case system(String)
     case activity(ActivityChartStyle)
+    case theme(ScoreTheme)
 
     var body: some View {
         switch self {
         case .system(let name):
             Image(systemName: name).font(.system(size: 14))
+        case .theme(let choice):
+            choice.pickerPath
+                .stroke(style: StrokeStyle(lineWidth: 2.1, lineCap: .round, lineJoin: .round))
+                .frame(width: 32, height: 32)
+                .scaleEffect(18.0 / 32)
+                .frame(width: 18, height: 18)
         case .activity(.score):
             StaffPickerIcon()
         case .activity(.grid):

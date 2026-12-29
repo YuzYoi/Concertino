@@ -2,7 +2,17 @@ import Foundation
 import ConcertinoCore
 
 enum SettingsTab: String, CaseIterable {
-    case general = "General", layout = "Layout", sources = "Data sources", network = "Network"
+    case general = "General", layout = "Layout", sources = "Data sources", network = "Network", remote = "Remote access"
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .layout: "sidebar.left"
+        case .sources: "externaldrive"
+        case .network: NetworkTab.symbol
+        case .remote: "iphone"
+        }
+    }
 }
 
 enum WorkspaceSurface: String, CaseIterable {
@@ -19,13 +29,14 @@ enum WorkspaceSurface: String, CaseIterable {
 
 /// Preferences contain explicit choices only. Unchanged rows follow the local setup.
 enum WorkspaceItem: Hashable {
-    case agent(Agent), projects, chats, activity, insights
+    case agent(Agent), groups, projects, chats, activity, insights
     case network
 
     var key: String {
         switch self {
         case .agent(let agent): "agent." + agent.rawValue
         case .network: "network"
+        case .groups: "groups"
         case .projects: "projects"
         case .chats: "chats"
         case .activity: "activity"
@@ -37,6 +48,7 @@ enum WorkspaceItem: Hashable {
         switch self {
         case .agent(let agent): agent.name
         case .network: lang.text("Network")
+        case .groups: lang.text("Groups")
         case .projects: lang.text("Projects")
         case .chats: lang.text("Standalone")
         case .activity: lang.text("Token activity")
@@ -47,7 +59,7 @@ enum WorkspaceItem: Hashable {
     func surfaces(in preferences: WorkspacePreferences) -> [WorkspaceSurface] {
         switch self {
         case .network: WorkspaceSurface.allCases
-        case .chats: [.sidebar]
+        case .groups, .chats: [.sidebar]
         case .insights: preferences.hasTimeSources ? [.sidebar, .overview] : [.sidebar]
         case .activity: [.overview]
         case .agent, .projects: [.sidebar, .overview]
@@ -190,7 +202,7 @@ struct WorkspaceLayout {
         var result = agents.map(WorkspaceItem.agent)
         if !agents.isEmpty || preferences.hasTimeSources { result.append(.insights) }
         result.append(.network)
-        if !agents.isEmpty { result += [.projects, .chats, .activity] }
+        if !agents.isEmpty { result += [.groups, .projects, .chats, .activity] }
         return result
     }
 
@@ -199,7 +211,7 @@ struct WorkspaceLayout {
         switch item {
         case .agent(let agent): guard agents.contains(agent) else { return false }
         case .insights: guard !agents.isEmpty || preferences.hasTimeSources else { return false }
-        case .projects, .chats, .activity: guard !agents.isEmpty else { return false }
+        case .groups, .projects, .chats, .activity: guard !agents.isEmpty else { return false }
         case .network: break
         }
         if let explicit = preferences.choice(item, on: surface) { return explicit }
@@ -216,6 +228,7 @@ struct WorkspaceLayout {
         case .overview, nil: return true
         case .profile(let agent): item = .agent(agent)
         case .insights: item = .insights
+        case .groups: item = .groups
         case .project, .ensemble: item = .projects
         case .chats: item = .chats
         case .network:

@@ -147,6 +147,8 @@ final class SessionReading {
 @MainActor
 struct SessionTranscriptState {
     nonisolated static let previewCount = 20
+    nonisolated static let bandSize = 8
+    private(set) var bandOffset = 0
 
     // Keep the newest exchange together, even if the reply alone exceeds
     // the budget. Long Markdown transcripts should not all be typeset at open.
@@ -173,6 +175,7 @@ struct SessionTranscriptState {
     struct Entry {
         let readAt: Date
         let messages: [Message]
+        let prompts: [Int]
         let reading: SessionReading
         let snapshot: TranscriptSnapshot?
         let byteCost: Int
@@ -203,6 +206,11 @@ struct SessionTranscriptState {
         pinnedID = reading.anchor?.messageID
         if let cached {
             firstRow = reading.expanded ? 0 : Self.previewStart(cached.messages)
+            // Align once on reopening. Never repartition already mounted rows on a jump or resize.
+            if reading.expanded, let pinnedID,
+               let index = cached.messages.firstIndex(where: { $0.id == pinnedID }) {
+                bandOffset = (Self.bandSize - index % Self.bandSize) % Self.bandSize
+            }
         }
     }
 
@@ -220,7 +228,10 @@ struct SessionTranscriptState {
         let tail = start..<messages.endIndex
         guard let pinnedID, !messages[tail].contains(where: { $0.id == pinnedID }),
               let index = messages[..<start].firstIndex(where: { $0.id == pinnedID }) else { return tail }
-        return max(messages.startIndex, index - 3)..<min(messages.endIndex, index + 4)
+        // A bookmark sits at the viewport's top. Preload the band above it normally,
+        // while still requiring all the following rows that can fill the first frame.
+        let bandStart = index - (index - messages.startIndex + bandOffset) % Self.bandSize
+        return max(messages.startIndex, bandStart, index - 3)..<min(messages.endIndex, index + 4)
     }
 
     mutating func showEarlier() {
@@ -237,6 +248,22 @@ struct SessionTranscriptState {
         guard let anchor = reading.anchor else { return }
         pinnedID = anchor.messageID
         restoring = anchor
+    }
+
+    // A popover may still be showing the previous snapshot when a client
+    // rewrites a transcript. Never jump to another message with a reused ID.
+    mutating func jump(to message: Message, terms: [String]) -> Bool {
+        guard let messages = entry?.messages,
+              let index = messages.firstIndex(where: { $0.id == message.id }),
+              messages[index].isUser == message.isUser, messages[index].text == message.text else { return false }
+        if index < earlierCount {
+            reading.expanded = true
+            firstRow = 0
+        }
+        reading.anchor = .init(messageID: message.id, fraction: 0)
+        reading.highlight = terms.isEmpty ? nil : (messages[index], terms)
+        restoreReadingPosition()
+        return true
     }
 
     mutating func followLatest() {
@@ -279,8 +306,10 @@ struct SessionTranscriptState {
                 alignment = Position()
             }
         }
-        let bytes = snapshot?.byteCost ?? messages.reduce(0) { $0 + $1.text.utf8.count + MemoryLayout<Message>.stride }
-        entry = Entry(readAt: Date(), messages: messages, reading: reading, snapshot: snapshot, byteCost: bytes)
+        let transcriptBytes = snapshot?.byteCost ?? messages.reduce(0) { $0 + $1.text.utf8.count + MemoryLayout<Message>.stride }
+        let prompts = messages.indices.filter { messages[$0].isUser }
+        let bytes = transcriptBytes + prompts.count * MemoryLayout<Int>.stride
+        entry = Entry(readAt: Date(), messages: messages, prompts: prompts, reading: reading, snapshot: snapshot, byteCost: bytes)
         readError = nil
         Self.order.removeAll { $0 == sessionID }
         // Oversized conversations are held only by the active view.
@@ -320,6 +349,7 @@ struct UnlinkSessionButton: View {
 
 struct SessionMetadata: View {
     @Environment(\.appLanguage) private var lang
+    @Environment(\.readingNavigation) private var navigation
     let session: Session
 
     var body: some View {
@@ -335,19 +365,209 @@ struct SessionMetadata: View {
                 }.frame(minHeight: RailGlyph.side)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 7) {
-                        Text(verbatim: session.clientName).lineLimit(1)
+                        Text(verbatim: session.clientName).lineLimit(1).layoutPriority(1)
                         Spacer(minLength: 0)
-                        Text(verbatim: date).fixedSize()
+                        ViewThatFits(in: .horizontal) {
+                            Text(verbatim: date).fixedSize()
+                            Text(verbatim: lang.compactDateOrTime(session.updated, relativeTo: .now))
+                                .fixedSize().help(date)
+                        }
                     }.frame(minHeight: RailGlyph.side)
                     if !status.isEmpty { Text(verbatim: status.joined(separator: " · ")) }
                 }
             }
+            // Keep the same line breaks while the first transcript loads.
+            Color.clear.frame(width: 24, height: RailGlyph.side)
+                .overlay { if let navigation { ReadingOutlineButton(navigation: navigation) } }
         }
         .font(.callout).foregroundStyle(.secondary)
     }
 }
 
+extension View {
+    func chatBubble(fill: (some ShapeStyle)? = Color?.none) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background {
+                if let fill { shape.fill(fill) }
+                else { shape.fill(Surface.rule) }
+            }
+    }
+}
+
+extension MessageBody {
+    @ViewBuilder func bubbleContent() -> some View {
+        if usesIntrinsicWidth {
+            BubbleProseLayout { equatable() }
+        } else {
+            equatable()
+        }
+    }
+
+    // Give short replies and small tables their natural width. Code, media
+    // and long answers keep the full proposal without another measurement.
+    private var usesIntrinsicWidth: Bool {
+        guard assistantSession != nil, text.utf8.count <= 2_048 else { return false }
+        return documents.document(text).blocks.allSatisfy { block in
+            switch block {
+            case .paragraph, .literal, .table: true
+            default: false
+            }
+        }
+    }
+}
+
+private struct BubbleProseLayout: Layout {
+    func makeCache(subviews: Subviews) -> CGFloat {
+        ceil(subviews.first?.sizeThatFits(.unspecified).width ?? 0)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CGFloat) -> CGSize {
+        // Even the ideal width can be capped by the paragraph limit. Measure
+        // height at the final width so the last wrapped line stays in the bubble.
+        let width = min(proposal.width ?? cache, cache)
+        return subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: nil)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CGFloat) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+// Keep hover state on the decoration. A pointer crossing a reply shouldn't
+// invalidate the transcript or ask Markdown for another layout.
+private struct ReaderMessageActions: ViewModifier {
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.appLanguage) private var lang
+    @ViewState private var hovering = false
+    @FocusState private var focused: Action?
+    private enum Action { case edit, copy }
+    private static let side: CGFloat = 22
+    let message: Message
+    let attribution: String
+    let showsJumpButton: Bool
+    let edit: () -> Void
+    let copy: () -> Void
+
+    private var editable: Bool { message.annotations?.isBrowserStatus != true && !message.bodyText.isEmpty }
+
+    @ViewBuilder private var actions: some View {
+        if !message.displayText.isEmpty {
+            if editable { Button(lang.text("Open in editor…"), action: edit) }
+            Button(lang.text("Copy message"), action: copy)
+        }
+    }
+
+    func body(content: Content) -> some View {
+        let edge: Edge.Set = message.isUser ? .leading : .trailing
+        let visible = hovering || focused != nil
+        content
+            .accessibilityActions { actions }
+            .contextMenu {
+                if !message.displayText.isEmpty, message.timestamp != nil { Text(verbatim: attribution) }
+                actions
+            }
+            // Borrow the existing side margin and part of the 14 pt row gap.
+            // The inverse padding preserves both the proposal and the row size.
+            .padding(edge, 28).padding(.vertical, 6)
+            .overlay(alignment: message.isUser ? .leading : .trailing) {
+                if visible || voiceOver || NSApp.isFullKeyboardAccessEnabled, !message.displayText.isEmpty {
+                    GeometryReader { frame in
+                        let top = visible ? position(in: frame) : 0
+                        VStack(spacing: 0) {
+                            if editable {
+                                action(.edit, "Open in editor…", "square.and.pencil", edit)
+                            }
+                            action(.copy, "Copy message", "doc.on.doc", copy)
+                        }
+                        .offset(y: top ?? 0)
+                        .opacity(visible && top != nil ? 1 : 0)
+                        .allowsHitTesting(visible && top != nil)
+                        .disabled(top == nil)
+                        .accessibilityHidden(!visible || top == nil)
+                    }
+                    .frame(width: Self.side)
+                }
+            }
+            .onHover { hovering = $0 }
+            .padding(.vertical, -6).padding(edge, -28)
+    }
+
+    // Only the active row follows the scroll view. Keep both tools beside
+    // a long answer even when its first line has scrolled offscreen.
+    private func position(in frame: GeometryProxy) -> CGFloat? {
+        let height = Self.side * (editable ? 2 : 1)
+        let limit = max(0, frame.size.height - height)
+        let start = min(10, limit / 2)
+        guard let viewport = frame.bounds(of: .scrollView) else { return start }
+        let top = min(limit, max(start, viewport.minY + 4))
+        if showsJumpButton && !message.isUser {
+            let inset = DetailLayout.readerInset(in: viewport.width)
+            let side = SessionDetail.jumpButtonSize
+            let jump = CGRect(x: viewport.maxX - inset + 8 - side, y: viewport.maxY - 8 - side, width: side, height: side)
+            if jump.intersects(CGRect(x: 0, y: top, width: Self.side, height: height)) { return nil }
+        }
+        return top
+    }
+
+    private func action(_ action: Action, _ key: String, _ symbol: String, _ perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+        }
+        .buttonStyle(InlineActionStyle(inset: 0, minimumHeight: Self.side, minimumWidth: Self.side))
+        .focused($focused, equals: action)
+        .help(lang.text(key)).accessibilityLabel(lang.text(key))
+    }
+}
+
+struct ReaderDraft: Identifiable {
+    let id = UUID()
+    let text: String
+    private let source: Session
+    private let route: Route?
+    private let split: Bool
+    private let project: String?
+    private let generation: Int
+
+    @MainActor init(text: String, source: Session, splitRoute: Route?, store: AppStore) {
+        self.text = text
+        self.source = source
+        route = splitRoute ?? store.route
+        split = splitRoute != nil
+        project = store.sessionProject(for: source, route: route)
+        generation = store.sourceGeneration
+    }
+
+    // A save panel may complete after a library change. Never resolve the
+    // destination from whichever session is selected when it returns.
+    @MainActor private func canInsert(in store: AppStore) -> Bool {
+        guard generation == store.sourceGeneration, store.workspace.enabledAgents.contains(source.agent),
+              store.productPage == nil, store.route == route, store.trail.isEmpty == split,
+              store.activeReaderID == source.id, let current = store.sessionsByID[source.id],
+              current.sourceFile == source.sourceFile, current.projectID == source.projectID,
+              current.codexProjectID == source.codexProjectID,
+              current.isCodexCLI == source.isCodexCLI, current.isAntigravityCLI == source.isAntigravityCLI,
+              store.sessionProject(for: current, route: route) == project,
+              let directory = source.replyDirectory(in: project) else { return false }
+        return current.replyDirectory(in: project) == directory
+    }
+
+    @MainActor func insertion(in store: AppStore) -> ((String) -> Bool)? {
+        guard source.replyDirectory(in: project) != nil else { return nil }
+        return { text in
+            guard !text.isEmpty, canInsert(in: store) else { return false }
+            let outbox = store.conversationOutbox
+            let prior = outbox.draft(source.id)
+            outbox.insert(text, into: source.id)
+            let expected = prior.isEmpty ? text : prior + "\n\n" + text
+            return outbox.draft(source.id).utf8.elementsEqual(expected.utf8)
+        }
+    }
+}
+
 struct SessionDetail: View {
+    fileprivate static let jumpButtonSize: CGFloat = 28
     @Environment(\.appLanguage) private var lang
     let session: Session
     private let splitRoute: Route?
@@ -360,6 +580,7 @@ struct SessionDetail: View {
         let visit: Int
     }
     @ViewState private var choosing = false
+    @ViewState private var writing: ReaderDraft?
     @ViewState private var followingLatest: Bool
     @ViewState private var documents = MessageDocuments()
 
@@ -373,7 +594,8 @@ struct SessionDetail: View {
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SessionToolbar(session: session, project: projectPath, link: { choosing = true })
+            ReadingHeader(session: session, project: projectPath, link: { choosing = true })
+                .environment(\.readingNavigation, navigation)
             Hairline()
             if let readError = transcript.readError {
                 HStack {
@@ -392,22 +614,30 @@ struct SessionDetail: View {
         }
     }
 
+    private var navigation: ReadingNavigation? {
+        guard let entry = transcript.entry, !entry.messages.isEmpty else { return nil }
+        return ReadingNavigation(entry: entry, agentName: session.agent.name) { message, terms in
+            if transcript.jump(to: message, terms: terms) {
+                followingLatest = false
+            } else {
+                store.alert = "The original message changed or is no longer available."
+            }
+        }
+    }
+
     private var projectPath: String? {
         store.sessionProject(for: session, route: splitRoute ?? store.route)
     }
 
     private func bubble(_ message: Message, typography: TranscriptTypography) -> some View {
         let browserStatus = message.annotations?.isBrowserStatus == true
-        return VStack(alignment: .leading, spacing: 5) {
+        let author = ReadingOutline.author(message, agent: session.agent.name, in: lang)
+        let attribution = message.timestamp.map { author + " · " + lang.timestamp($0) } ?? author
+        return VStack(alignment: .leading, spacing: 7) {
             if message.isDelegatedTask {
-                Text(lang.text("From the parent session")).font(.caption).foregroundStyle(.secondary)
-            } else if !message.isUser && !browserStatus {
-                HStack(spacing: 6) {
-                    Text(session.agent.name).font(.caption).foregroundStyle(.secondary)
-                    if let references = message.annotations?.references, !references.isEmpty {
-                        AnnotationReferences(references: references)
-                    }
-                }
+                Text(author).font(.caption).foregroundStyle(.secondary)
+            } else if let references = message.annotations?.references, !references.isEmpty {
+                AnnotationReferences(references: references)
             }
             let highlight = transcript.reading.highlight
             let marked = highlight?.message.id == message.id && highlight?.message.isUser == message.isUser &&
@@ -430,26 +660,30 @@ struct SessionDetail: View {
                 } else if !message.bodyText.isEmpty {
                     MessageBody(text: message.bodyText, terms: terms, documents: documents, typography: typography,
                                 assistantSession: message.isUser ? nil : session.id)
-                        .equatable()
+                        .bubbleContent()
                 }
             }
-            .padding(.leading, marked ? 8 : 0)
-            .overlay(alignment: .leading) { if marked { Capsule().fill(.blue).frame(width: 2) } }
-        }
-        .padding(.horizontal, message.isUser ? 14 : 0)
-        .padding(.vertical, message.isUser ? 10 : 3)
-        .background {
-            if message.isUser {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(MessageBubbleTint(color: store.profileColor(for: session.agent)))
+            // Mark a result in the existing margin. Changing its text width
+            // would rewrap the reply both on arrival and on Jump to Latest.
+            .overlay(alignment: .leading) {
+                if marked {
+                    Capsule().fill(EffortTint(color: store.profileColor(for: session.agent)))
+                        .frame(width: 2).offset(x: -8).allowsHitTesting(false).accessibilityHidden(true)
+                }
             }
         }
-        .contextMenu {
-            if !message.displayText.isEmpty {
-                Button(lang.text("Copy message")) { store.copy(message.displayText, feedback: "Copied") }
+        .chatBubble(fill: message.isUser ? MessageBubbleTint(color: store.profileColor(for: session.agent)) : nil)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: attribution))
+        .modifier(ReaderMessageActions(message: message, attribution: attribution, showsJumpButton: !followingLatest, edit: {
+            if let snapshot = transcript.entry?.snapshot, snapshot.sourceFile != session.sourceFile {
+                store.alert = "The original message changed or is no longer available."
+                return
             }
-        }
-        .frame(maxWidth: message.isUser ? typography.bubbleWidth : .infinity, alignment: message.isUser ? .trailing : .leading)
+            writing = ReaderDraft(text: message.bodyText, source: session, splitRoute: splitRoute, store: store)
+        }, copy: { store.copy(message.displayText, feedback: "Copied") }))
+        .frame(maxWidth: message.isUser ? typography.bubbleWidth : nil, alignment: .trailing)
+        .padding(message.isUser ? .leading : .trailing, 20)
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
     }
 
@@ -471,9 +705,10 @@ struct SessionDetail: View {
 
     @ViewBuilder private func rows(_ messages: ArraySlice<Message>, typography: TranscriptTypography) -> some View {
         let range = transcript.measuredRange(in: messages)
-        let groupSize = 8
-        ForEach(Array(stride(from: messages.startIndex, to: messages.endIndex, by: groupSize)), id: \.self) { start in
-            let block = messages[start..<min(messages.endIndex, start + groupSize)]
+        let groupSize = SessionTranscriptState.bandSize
+        let first = messages.startIndex - (messages.isEmpty ? 0 : transcript.bandOffset)
+        ForEach(Array(stride(from: first, to: messages.endIndex, by: groupSize)), id: \.self) { start in
+            let block = messages[max(messages.startIndex, start)..<min(messages.endIndex, start + groupSize)]
             TranscriptBand(count: block.count, required: range.overlaps(block.indices)) {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(block) { message in
@@ -522,7 +757,7 @@ struct SessionDetail: View {
         .overlay(alignment: .bottomTrailing) {
             if !followingLatest && transcript.entry?.messages.isEmpty == false {
                 Button(action: latest) {
-                    Image(systemName: "arrow.down").frame(width: 28, height: 28)
+                    Image(systemName: "arrow.down").frame(width: Self.jumpButtonSize, height: Self.jumpButtonSize)
                         .background(Surface.paper, in: Circle())
                         .overlay(Circle().strokeBorder(Surface.rule))
                 }
@@ -553,6 +788,9 @@ struct SessionDetail: View {
             }
         }
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
+        .sheet(item: $writing) { draft in
+            WritingDraft(text: draft.text, onInsert: draft.insertion(in: store))
+        }
         // Validate on navigation and each scan. A retry after a failed read always goes to disk.
         .task(id: ReadRequest(refreshed: store.library.refreshed, retryCount: retryCount, visit: store.messageVisitID)) {
             let generation = store.sourceGeneration
@@ -717,8 +955,6 @@ struct PairPicker: View {
         let options = store.readingCandidates(for: session).filter(query.matches)
         VStack(alignment: .leading, spacing: 12) {
             Text(lang.text("Link sessions")).font(AppTypography.dialogTitle)
-            Text(lang.text("Linking keeps both conversations in place. Links across folders are for navigation only."))
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             LibrarySearchField(label: searchLabel, prompt: searchLabel,
                                text: $search, focused: $searchFocused)
             if options.isEmpty {

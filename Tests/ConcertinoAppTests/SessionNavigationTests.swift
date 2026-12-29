@@ -99,6 +99,10 @@ import SwiftUI
                        alert.window.defaultButtonCell === alert.buttons[1].cell &&
                        alert.window.initialFirstResponder === alert.buttons[1],
                        "Return and initial focus should favor Cancel in \(language)")
+            let editing = QuitConfirmation.alert(in: language, unsaved: true)
+            try expect(editing.informativeText == language.text("Your unsaved writing edits will be lost.") &&
+                       editing.buttons.first?.title == language.text("Discard and quit") &&
+                       editing.window.defaultButtonCell === editing.buttons.last?.cell, "Protect unsaved writing")
             let badge = SidebarFooter.UpdateBadge(tint: AppPalette.iris) {}
             let expanded = NSHostingView(rootView: SidebarFooter(compact: false, update: badge,
                 openSettings: {}).environment(\.appLanguage, language)).fittingSize
@@ -498,6 +502,7 @@ import SwiftUI
                    "A search match takes precedence over the latest exchange")
         try expect(linked.measuredRange(in: history[...]) == 0..<6,
                    "An older match must be measured with its neighbors without loading the whole transcript")
+        try checkBookmarkBands(messages)
 
         for (count, row) in [(41, 23), (43, 30), (70, 33)] {
             let bookmark = SessionReading.Anchor(messageID: messages[row].id, fraction: 0.42)
@@ -590,6 +595,29 @@ import SwiftUI
         reopened.reading.anchor = fresh
         try expect(SessionTranscriptState(sessionID: id).restoring == fresh,
                    "The next bookmark must survive reopening after a rewrite")
+    }
+
+    private static func checkBookmarkBands(_ messages: [Message]) throws {
+        let id = UUID().uuidString
+        let size = SessionTranscriptState.bandSize
+        let bookmark = size - 1
+        var original = SessionTranscriptState(sessionID: id)
+        original.didRead(messages, jumpTo: messages[bookmark].id)
+        var reopened = SessionTranscriptState(sessionID: id)
+        let initial = reopened.measuredRange(in: messages[...])
+        try expect(original.bandOffset == 0 && reopened.bandOffset == 1 &&
+                   initial.lowerBound == bookmark && initial.contains(bookmark + 3),
+                   "Reopening must align the band to the bookmark's array index even with sparse message IDs")
+
+        let boundary = bookmark + size
+        let jumped = reopened.jump(to: messages[boundary - 1], terms: [])
+        try expect(jumped && reopened.bandOffset == 1 && reopened.measuredRange(in: messages[...]).contains(boundary),
+                   "A jump to the last row must keep the next band visible without moving the boundary")
+        reopened.reading.anchor = .init(messageID: messages[boundary + 1].id, fraction: 0.4)
+        reopened.restoreReadingPosition()
+        let resized = reopened.measuredRange(in: messages[...])
+        try expect(reopened.bandOffset == 1 && resized.lowerBound == boundary && resized.contains(boundary + 4),
+                   "Reflow must keep the mounted bands and avoid measuring the band above the bookmark")
     }
 
     static func run() throws {

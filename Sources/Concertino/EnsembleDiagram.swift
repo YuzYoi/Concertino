@@ -118,8 +118,9 @@ struct EnsembleDiagram: View {
                             let phase = tick.date.timeIntervalSinceReferenceDate / 2.35 + Double(index) * 0.18
                             let position = phase - floor(phase)
                             for (edge, active, finished) in [(lane.inlet, running, returned), (lane.outlet, collecting, returned)] {
-                                let tone: Double = active ? 0.72 : (finished ? 0.38 : 0.17)
-                                context.stroke(edge.path, with: .color(.primary.opacity(tone)),
+                                let ink = active || finished ? colors[index] : Color.primary
+                                let tone: Double = active ? 0.78 : (finished ? 0.48 : 0.17)
+                                context.stroke(edge.path, with: .color(ink.opacity(tone)),
                                                style: StrokeStyle(lineWidth: active ? 1.15 : 0.9, lineCap: .round,
                                                                   dash: active ? [3, 4] : []))
                                 if active && motion && edge.length > 12 {
@@ -157,7 +158,7 @@ struct EnsembleDiagram: View {
         Button { select(item) } label: {
             VStack(spacing: Geometry.captionGap) {
                 icon().frame(width: Geometry.iconSize, height: Geometry.iconSize)
-                    .background(Surface.paper, in: RoundedRectangle(cornerRadius: 9))
+                    .background(Surface.card, in: RoundedRectangle(cornerRadius: 9))
                     .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(
                         selection == item ? Color.primary.opacity(0.48) : Surface.rule, lineWidth: 1))
                 Text(verbatim: title).font(.caption).lineLimit(1).frame(height: Geometry.captionHeight)
@@ -178,7 +179,7 @@ struct EnsembleDiagram: View {
         let content = Self.excerpt(value ?? record.steps[step.role] ?? status, result: value != nil)
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         let tint = store.profileMark(for: .agent(agent), in: scheme)
-        let border = active ? tint.opacity(0.68) : Color.primary.opacity(picked ? 0.4 : 0.13)
+        let border = active || picked ? tint.opacity(0.72) : Color.primary.opacity(0.13)
         return Button { select(.role(step.role)) } label: {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
@@ -189,7 +190,7 @@ struct EnsembleDiagram: View {
                     if width >= 244 { Text(verbatim: agent.name).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
                     Group {
                         if step.state == .done {
-                            Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                            Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(tint)
                         } else if step.state == .stopped {
                             Image(systemName: "stop.fill").font(.system(size: 8)).foregroundStyle(.secondary)
                         } else {
@@ -206,7 +207,7 @@ struct EnsembleDiagram: View {
             }
             .padding(.horizontal, 11)
             .frame(width: max(0, width), height: Geometry.laneHeight)
-            .background(picked ? Surface.rule : Surface.paper, in: shape)
+            .background { shape.fill(Surface.card).overlay { shape.fill(tint.opacity(picked ? 0.10 : 0)) } }
             .overlay(shape.strokeBorder(border, lineWidth: 1))
             .contentShape(shape)
         }

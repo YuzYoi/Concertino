@@ -1,6 +1,18 @@
 import Foundation
 
 extension Session {
+    /// A Codex process may work below its displayed project. A Desktop
+    /// Antigravity request must select one of the actual project roots.
+    public func supportsOriginalDesktop(in directory: String) -> Bool {
+        guard canLink, !isProjectless, !isCodexCLI, !isAntigravityCLI,
+              agent == .codex || isAntigravityDesktop, directory.hasPrefix("/"),
+              !directory.utf8.contains(0), !directory.split(separator: "/").contains(".."),
+              replyDirectory(in: directory) == directory else { return false }
+        return roots.contains { root in
+            root.hasPrefix("/") && (root == directory || (agent == .codex && directory.hasPrefix(root == "/" ? "/" : root + "/")))
+        }
+    }
+
     public func hasSameDesktopSource(as previous: Session, in path: String) -> Bool {
         id == previous.id && projectID == previous.projectID && codexProjectID == previous.codexProjectID &&
             canLink && !isCodexCLI && (agent == .codex || isAntigravityDesktop) &&
@@ -32,7 +44,8 @@ public struct ConversationTurn: Sendable, Identifiable {
         case newInProject
     }
 
-    public let id = UUID()
+    public let id: UUID
+    let singleSubmission: Bool
     public let source: Session
     public let target: Session?
     public let agent: Agent
@@ -44,13 +57,38 @@ public struct ConversationTurn: Sendable, Identifiable {
     var isProjectStart: Bool { target == nil && source.agent == agent }
     public var preview: String { get throws { try review ? IndependentReview.prompt(for: prompt) : prompt } }
 
+    /// A locally journaled request may enter the original desktop workflow
+    /// once. The workflow checks freshness under its existing per-job lock.
+    /// Subsequent checks use readOriginalReceipt(), never another submit.
+    public init(original source: Session, directory: String, prompt: String, requestID: UUID,
+                options: ReplyOptions = .init()) throws {
+        guard source.supportsOriginalDesktop(in: directory) else { throw OriginalIssue.changed }
+        guard options.mode == nil, options.speed == nil else { throw OriginalIssue.settings }
+        if options != .init() {
+            do {
+                try options.validate(for: source)
+                if source.agent == .antigravity { _ = try AntigravityWorkflow.originalVariant(options) }
+            } catch { throw OriginalIssue.settings }
+        }
+        try self.init(source: source, project: directory, destination: .original, prompt: prompt,
+                      options: options, originalID: requestID)
+    }
+
     public init(source: Session, project: String?, destination: Destination, prompt: String,
                 options: ReplyOptions = .init()) throws {
+        try self.init(source: source, project: project, destination: destination, prompt: prompt,
+                      options: options, originalID: nil)
+    }
+
+    private init(source: Session, project: String?, destination: Destination, prompt: String,
+                 options: ReplyOptions, originalID: UUID?) throws {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.utf8.count <= 64_000, !text.utf8.contains(0),
               UUID(uuidString: source.uuid)?.uuidString.lowercased() == source.uuid else {
             throw SourceError.unavailable("Enter a message of up to 64 KB.")
         }
+        id = originalID ?? UUID()
+        singleSubmission = originalID != nil
         self.source = source
         self.prompt = text
         self.options = options
@@ -101,6 +139,12 @@ public struct ConversationTurn: Sendable, Identifiable {
     /// Same immutable destination, ID and payload for initial delivery and
     /// recovery. No automatic fallback to a new thread or another surface.
     public func poll(waitSeconds: Int = 3, codexSession: EnsembleCodexSession? = nil) throws -> AgentTurnStatus {
+        if singleSubmission {
+            var isDirectory: ObjCBool = false
+            guard options == .init() || codexSession == nil,
+                  FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory), isDirectory.boolValue,
+                  FileManager.default.fileExists(atPath: source.sourceFile.path) else { throw OriginalIssue.changed }
+        }
         guard (0...60).contains(waitSeconds), canonicalRoot(directory) == directory else {
             throw SourceError.unavailable("The calling project or session link has changed.")
         }
@@ -109,6 +153,7 @@ public struct ConversationTurn: Sendable, Identifiable {
         case .codex: status = try CodexWorkflow.fromApp(self, waitSeconds: waitSeconds, session: codexSession)
         case .antigravity: status = try AntigravityWorkflow.fromApp(self, waitSeconds: waitSeconds)
         }
+        if singleSubmission, options != .init(), !matchesOriginalReceipt(status) { throw OriginalIssue.mismatch }
         let cli = target?.isCodexCLI == true || target?.isAntigravityCLI == true
         guard status.surface == (cli ? "cli" : "desktop"),
               status.requestID == id.uuidString.lowercased(), status.callerURI == source.link.absoluteString,
@@ -122,11 +167,125 @@ public struct ConversationTurn: Sendable, Identifiable {
         return status
     }
 
+    public enum OriginalIssue: Error, Sendable {
+        case changed, busy, failed, unconfirmed, mismatch, oversized, settings
+    }
+
+    public func matchesOriginalSource(_ session: Session) -> Bool {
+        singleSubmission && isReply && session.id == source.id && session.sourceFile == source.sourceFile &&
+            session.projectID == source.projectID && session.codexProjectID == source.codexProjectID &&
+            session.supportsOriginalDesktop(in: directory)
+    }
+
+    static func requireFreshJob(_ job: URL) throws {
+        try Task.checkCancellation()
+        guard try FileManager.default.contentsOfDirectory(atPath: job.path).isEmpty else {
+            throw OriginalIssue.unconfirmed
+        }
+    }
+
+    func originalInput() throws -> Data {
+        switch agent {
+        case .codex: try CodexWorkflow.originalInput(self)
+        case .antigravity: try AntigravityWorkflow.originalInput(self)
+        }
+    }
+
+    /// Reads only the original request's journal. A dead, unacknowledged
+    /// worker is ambiguous. Reading its status must never start a worker,
+    /// consume a retry marker, or substitute a more recent message.
+    public func readOriginalReceipt() throws -> AgentTurnStatus? {
+        let root = agent == .codex ? "CodexTurns" : "AgentTurns"
+        let job = SessionLinks.supportDirectory.appendingPathComponent(
+            "\(root)/Replies/\(source.uuid)/\(id.uuidString.lowercased())", isDirectory: true)
+        return try readOriginalReceipt(in: job)
+    }
+
+    /// Require the exact request and a current-format native reply reference.
+    /// A passing transcript read must also reproduce its length and digest.
+    public func matchesOriginalReceipt(_ receipt: AgentTurnStatus, reply: String? = nil) -> Bool {
+        guard singleSubmission, isReply, receipt.surface == "desktop", receipt.requestID == id.uuidString.lowercased(),
+              receipt.callerURI == source.link.absoluteString, receipt.uri == receipt.callerURI,
+              receipt.projectPath == directory else { return false }
+        let pending = receipt.status == "running" || receipt.status == "syncing"
+        guard receipt.projectID == (agent == .codex ? source.codexProjectID : source.projectID) ||
+                (pending && receipt.projectID == nil) else { return false }
+        if options == .init() {
+            guard receipt.selectionFingerprint == nil else { return false }
+        } else {
+            guard let expected = try? originalInput(), receipt.selectionFingerprint == expected else { return false }
+            if receipt.status == "completed" {
+                let model = agent == .codex ? options.model : try? AntigravityWorkflow.originalVariant(options)
+                guard let observed = receipt.observedModel, ReplyOptions.validID(observed),
+                      model == nil || model == observed else { return false }
+            }
+        }
+        guard receipt.status == "completed" else { return reply == nil && receipt.replyRef == nil }
+        guard let token = receipt.replyRef, let reference = ReplyReference(token, sessionID: source.id),
+              let step = reference.step, step >= 0, reference.token == token, reference.length == receipt.replyLength
+        else { return false }
+        guard let reply else { return true }
+        return reply.count == reference.length && ReplyReference.hash(reply) == reference.fingerprint
+    }
+
+    func readOriginalReceipt(in job: URL) throws -> AgentTurnStatus? {
+        guard singleSubmission, isReply else { throw OriginalIssue.changed }
+        func exists(_ name: String) -> Bool {
+            FileManager.default.fileExists(atPath: job.appendingPathComponent(name).path)
+        }
+        guard exists("input") else { throw OriginalIssue.unconfirmed }
+        // A worker publishes its terminal record before dropping its lock.
+        // Take the lock snapshot first so a fast completion cannot be missed.
+        if AgentTurnWorker.isRunning(in: job) || AgentTurnWorker.isObserving(in: job) { return nil }
+        guard try Data(contentsOf: job.appendingPathComponent("input")) == originalInput()
+        else { throw OriginalIssue.mismatch }
+        if exists("receipt.json") {
+            let data = try Data(contentsOf: job.appendingPathComponent("receipt.json"))
+            let receipt = try agent == .codex ? JSONDecoder().decode(AgentTurnStatus.self, from: data)
+                : AntigravityWorkflow.originalReceipt(data, in: job)
+            guard matchesOriginalReceipt(receipt) else { throw OriginalIssue.mismatch }
+            return receipt
+        }
+        if options != .init() {
+            if exists("selection-unavailable") { throw OriginalIssue.settings }
+            if exists("selection-mismatch") { throw OriginalIssue.mismatch }
+        }
+        if exists("failed") { throw OriginalIssue.failed }
+        if exists("error") {
+            if agent == .codex, let reason = try? String(contentsOf: job.appendingPathComponent("error"), encoding: .utf8),
+               let block = CodexWorkflow.originalReplyBlock(in: job, reason: reason) { throw block }
+            throw OriginalIssue.unconfirmed
+        }
+        if agent == .codex, exists("syncing") {
+            let session = try SessionLinkReader.session(source.id, codexHome: LocalIndex.codexDirectory())
+            return try CodexWorkflow.syncedOriginalReceipt(self, in: job, session: session)
+        }
+        throw OriginalIssue.unconfirmed
+    }
+
     /// A newer message in the same session is not necessarily this turn's
     /// answer. Resolve only the receipt's exact reply in the chosen directory.
     public func confirmedReply(_ receipt: AgentTurnStatus) throws -> (session: Session, text: String) {
-        try Self.confirmedReply(receipt, source: source, agent: agent, directory: directory,
-                                id: id, targetID: target?.id)
+        if singleSubmission {
+            let session = try SessionLinkReader.session(source.id, codexHome: LocalIndex.codexDirectory())
+            return (session, try originalReply(receipt, in: session))
+        }
+        return try Self.confirmedReply(receipt, source: source, agent: agent, directory: directory,
+                                       id: id, targetID: target?.id)
+    }
+
+    // The MCP reader paginates at 16,000 characters. A group stores the
+    // complete answer or leaves it in the original client, never a prefix.
+    static let originalReplyByteLimit = 256_000
+
+    func originalReply(_ receipt: AgentTurnStatus, in session: Session) throws -> String {
+        guard matchesOriginalSource(session), receipt.status == "completed", matchesOriginalReceipt(receipt),
+              let token = receipt.replyRef, let reference = ReplyReference(token, sessionID: session.id)
+        else { throw OriginalIssue.mismatch }
+        guard reference.length <= Self.originalReplyByteLimit else { throw OriginalIssue.oversized }
+        let reply = try SessionLinkReader.referencedReply(reference, in: session)
+        guard reply.text.utf8.count <= Self.originalReplyByteLimit else { throw OriginalIssue.oversized }
+        return reply.text
     }
 
     static func confirmedReply(_ receipt: AgentTurnStatus, source: Session, agent: Agent, directory: String,

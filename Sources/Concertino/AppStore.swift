@@ -5,6 +5,7 @@ import ConcertinoCore
 enum Route: Hashable {
     case overview, insights
     case ensemble(String)
+    case groups(UUID?)
     case profile(Agent)
     case project(String)
     case chats
@@ -15,6 +16,7 @@ enum Route: Hashable {
         case .overview: "Overview"
         case .insights: "Insights"
         case .ensemble: "Ensemble"
+        case .groups: "Groups"
         case .profile: "Usage"
         case .project: "Projects"
         case .chats: "Standalone"
@@ -55,7 +57,14 @@ final class AppStore: ObservableObject {
     }
     private(set) var sessionsByID: [String: Session] = [:]
     private(set) var childrenBySession: [String: [Session]] = [:]
+    let groups: GroupShelf
+    let remote: RemoteControl
+    var remoteTheme: RemoteLibrary.Theme {
+        defaults.string(forKey: ScoreTheme.preferenceKey).flatMap(RemoteLibrary.Theme.init(rawValue:)) ?? .music
+    }
+    @Published var groupEditor: GroupEditor?
     let conversationOutbox = ConversationOutbox()
+    lazy var conversationActivity = ConversationActivity(store: self)
     let ensemble: EnsembleStore
     private var calibration: EnsembleCalibration
     private var cachedEnsembleProject: EnsembleProject?
@@ -161,6 +170,9 @@ final class AppStore: ObservableObject {
     @Published var appearance: AppAppearance {
         didSet { defaults.set(appearance.rawValue, forKey: "interfaceAppearance") }
     }
+    @Published var colorAgentIcons: Bool {
+        didSet { defaults.set(colorAgentIcons, forKey: WorkspaceSymbol.colorKey) }
+    }
     @Published var activityChartStyle: ActivityChartStyle {
         didSet { defaults.set(activityChartStyle.rawValue, forKey: "activityChartStyle") }
     }
@@ -258,7 +270,7 @@ final class AppStore: ObservableObject {
     private let linkPreferences: SessionLinkPreferences
 
     init(defaults: UserDefaults = SessionLinks.preferences, localIndex: LocalIndex? = nil,
-         priceUpdates: APIPriceUpdates? = nil,
+         priceUpdates: APIPriceUpdates? = nil, groupShelf: GroupShelf? = nil,
          appInstallations: [PersonalApp: URL] = [:], fetchCodexQuota: (@Sendable () -> CodexQuotaReport?)? = nil) {
         self.defaults = defaults
         calibration = EnsembleCalibration(defaults: defaults)
@@ -268,6 +280,9 @@ final class AppStore: ObservableObject {
         updateChecks = DailyUpdateCheck(defaults: defaults)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent("io.github.idealstarry.concertino", isDirectory: true)
+        let local = localIndex == nil && defaults === UserDefaults.standard ? support : nil
+        groups = groupShelf ?? GroupShelf(file: local?.appendingPathComponent("Groups/archive.sqlite3"))
+        remote = RemoteControl(file: local?.appendingPathComponent("Remote/receipts.sqlite3"))
         let priceFile = support?.appendingPathComponent("pricing/api-prices.json")
         self.priceUpdates = priceUpdates ?? APIPriceUpdates(defaults: defaults,
             store: APIPriceStore(file: localIndex == nil ? priceFile : nil))
@@ -279,6 +294,7 @@ final class AppStore: ObservableObject {
         autoHandoffs = AutoHandoffs(in: defaults)
         reviewDefaults = ProjectReviewDefaults(defaults: defaults)
         appearance = defaults.string(forKey: "interfaceAppearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
+        colorAgentIcons = defaults.bool(forKey: WorkspaceSymbol.colorKey)
         activityChartStyle = defaults.string(forKey: "activityChartStyle").flatMap(ActivityChartStyle.init(rawValue:)) ?? .score
         let width = defaults.double(forKey: "sessionListWidth")
         sessionListWidth = width.isFinite && width > 0 ? CGFloat(width) : nil
@@ -448,8 +464,16 @@ final class AppStore: ObservableObject {
                                hasProjects: !tree.projects.isEmpty, hasServers: hasServers)
     }
 
+    #if DEBUG || CONCERTINO_PORTABLE_TEST
+    func loadTestLibrary(_ snapshot: Library) {
+        library = snapshot
+        ready = true
+    }
+    #endif
+
     private func changeSources() {
         sourceGeneration += 1
+        remote.reset()
         treeFilter = SessionFilter()
         libraryEditor = nil
         conversationOutbox.reset()
@@ -519,6 +543,7 @@ final class AppStore: ObservableObject {
         SessionTranscriptState.retain(sessions: sessionsByID)
         projectsByPath = Dictionary(library.projects.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         tree = ProjectTreeIndex(library, organization: organization)
+        conversationActivity.refreshTargets(in: self)
         if defaults.object(forKey: "library.expanded.v1") == nil, let first = tree.projects.first {
             expandedFolders.insert(first.path)
         }
@@ -1034,6 +1059,19 @@ final class AppStore: ObservableObject {
         let snapshot = await Task.detached(priority: .utility) { AgentTurnMonitor.snapshot() }.value
         guard !Task.isCancelled, canCollaborate else { return }
         if agentLoops != snapshot { agentLoops = snapshot }
+    }
+
+    /// Refresh only the selected project without applying review defaults
+    /// or changing the window's selection during a remote turn.
+    func refreshRemoteDesktop(_ path: String) async {
+        guard projectsByPath[path] != nil, pendingConnections[path] == nil else { return }
+        let read = connectionRead, source = sourceGeneration
+        let value = await Task.detached(priority: .utility) {
+            DesktopProjectConnection.status(path: path, revision: nil)
+        }.value
+        guard !Task.isCancelled, read == connectionRead, source == sourceGeneration,
+              projectsByPath[path] != nil, pendingConnections[path] == nil else { return }
+        if desktopConnections[path] != value { desktopConnections[path] = value }
     }
 
     @discardableResult
@@ -1558,9 +1596,12 @@ struct AgentIcon: View {
 
     let agent: Agent
     var size: Size = .standard
+    @Environment(\.colorAgentIcons) private var colored
 
     private static let codex = marks(named: "Codex")
     private static let antigravity = marks(named: "Antigravity")
+    private static let colorCodex = marks(named: "CodexColor")
+    private static let colorAntigravity = marks(named: "AntigravityColor")
 
     private static func marks(named name: String) -> [Size: NSImage] {
         guard let url = AppResources.bundle.url(forResource: name, withExtension: "svg", subdirectory: "Marks"),
@@ -1579,9 +1620,9 @@ struct AgentIcon: View {
     }
 
     var body: some View {
-        let marks = agent == .codex ? Self.codex : Self.antigravity
-        Image(nsImage: marks[size] ?? NSImage())
-            .renderingMode(.template)
+        let color = colored ? (agent == .codex ? Self.colorCodex : Self.colorAntigravity)[size] : nil
+        Image(nsImage: color ?? (agent == .codex ? Self.codex : Self.antigravity)[size] ?? NSImage())
+            .renderingMode(color == nil ? .template : .original)
             .foregroundStyle(.primary)
             .frame(width: size.rawValue, height: size.rawValue)
             .accessibilityHidden(true)

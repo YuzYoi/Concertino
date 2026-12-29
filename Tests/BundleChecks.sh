@@ -51,6 +51,31 @@ cmp Sources/CTOML/LICENSE "$resources/tomlc17-LICENSE.txt"
 cmp Sources/CZstd/LICENSE "$resources/zstd-LICENSE.txt"
 cmp Scripts/ConfigureSessionHooks.py "$resources/ConfigureSessionHooks.py"
 diff -r Sources/Concertino/Marks "$resources/Marks"
+python3 -B - "$resources/Marks" <<'END_AGENT_ART'
+import json, sys, xml.etree.ElementTree as ET
+from pathlib import Path
+
+def check_artwork(name, asset, tinted, filename=None):
+    svg = Path(sys.argv[1], name)
+    art = ET.parse(svg).getroot()
+    if not art.findall(".//{*}path") or art.findall(".//{*}image") or "data:image" in svg.read_text():
+        sys.exit(f"Expected vector paths without embedded bitmaps in {name}")
+    filename = filename or svg.name
+    catalog = Path("Companion/Assets.xcassets", asset + ".imageset")
+    info = json.loads((catalog / "Contents.json").read_text())
+    if ([item.get("filename") for item in info["images"]] != [filename] or
+            info["properties"].get("template-rendering-intent") != ("template" if tinted else "original") or
+            not info["properties"].get("preserves-vector-representation") or
+            (catalog / filename).read_bytes() != svg.read_bytes()):
+        sys.exit(f"iPhone must preserve the same vector as the Mac for {name}")
+
+for agent in ("Codex", "Antigravity"):
+    check_artwork(agent + ".svg", agent, True)
+    check_artwork(agent + "Color.svg", "Brand" + agent, False)
+check_artwork("Concertino.svg", "Score", True, "Score.svg")
+if Path(sys.argv[1], "Concertino.svg").read_bytes() != Path("docs/assets/Concertino.svg").read_bytes():
+    sys.exit("The app and site must use the complete Concertino artwork")
+END_AGENT_ART
 diff -r Sources/Concertino/EnsembleApp "$resources/EnsembleApp"
 python3 -B - "$resources/MenuRefresh.png" <<'END_MASK'
 import struct, sys

@@ -155,7 +155,8 @@ private struct TreeFolderRow: View {
     let popoverFolders: Binding<Set<String>>?
     let didSelect: () -> Void
     @ViewState private var hovering = false
-    private enum Action { case ensemble, more }
+    @ViewState private var composing = false
+    private enum Action { case compose, ensemble, more }
     @FocusState private var focusedAction: Action?
 
     private var title: String { store.treeLabel(path) }
@@ -165,8 +166,11 @@ private struct TreeFolderRow: View {
         didSelect()
     }
 
-    @ViewBuilder private var options: some View {
+    @ViewBuilder private func options(canCompose: Bool) -> some View {
         if !path.isEmpty {
+            if canCompose {
+                Button(lang.text("New conversation…")) { composing = true }
+            }
             Button(lang.text("Open Ensemble"), action: openEnsemble)
             Button(lang.text("Manage project…")) { didSelect(); store.libraryEditor = .project(path) }
         }
@@ -178,7 +182,8 @@ private struct TreeFolderRow: View {
     }
 
     var body: some View {
-        let showActions = hovering || focusedAction != nil
+        let showActions = hovering || focusedAction != nil || composing
+        let composeShortcut = ProjectConversation.supported(in: path, store: store)
         let ensembleShortcut = !path.isEmpty
         Button {
             if let popoverFolders {
@@ -187,16 +192,13 @@ private struct TreeFolderRow: View {
                 store.toggleFolder(path)
             }
         } label: {
-            HStack(spacing: 3) {
+            RailEntryLabel(title: title, truncation: .middle) {
                 RailGlyph(icon: .symbol(path.isEmpty ? "bubble.left.and.bubble.right" : "folder"), open: expanded)
                     .foregroundStyle(hovering ? .primary : .secondary)
-                    .frame(width: 32, height: ProjectTreeLayout.folder)
-                Text(verbatim: title).lineLimit(1).truncationMode(.middle)
-                    .font(.system(size: 13, weight: expanded || selected ? .medium : .regular))
             }
-            .padding(.leading, 3)
-            // Reserve both action slots so hovering never reflows the title.
-            .padding(.trailing, ensembleShortcut ? 60 : 32)
+            .frame(height: ProjectTreeLayout.folder)
+            // Reserve action slots so hovering never reflows the title.
+            .padding(.trailing, composeShortcut ? 88 : ensembleShortcut ? 60 : 32)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
@@ -207,6 +209,22 @@ private struct TreeFolderRow: View {
               (store.tree.sources[path] ?? []).map(displayPath)).joined(separator: "\n"))
         .overlay(alignment: .trailing) {
             HStack(spacing: 0) {
+                if composeShortcut {
+                    Button { composing = true } label: {
+                        Image(systemName: "square.and.pencil").font(.system(size: 13, weight: .medium))
+                    }
+                    .buttonStyle(InlineActionStyle(inset: 4, minimumHeight: 26, presented: composing))
+                    .focused($focusedAction, equals: .compose)
+                    .accessibilityLabel(lang.text("New conversation…"))
+                    .help(lang.text("New conversation…"))
+                    .popover(isPresented: $composing, arrowEdge: .trailing) {
+                        ProjectConversationPanel(group: path, outbox: store.conversationOutbox) {
+                            composing = false
+                            didSelect()
+                        }
+                        .id(store.sourceGeneration)
+                    }
+                }
                 if ensembleShortcut {
                     Button(action: openEnsemble) {
                         Image(nsImage: ScoreMark.ensembleImage).renderingMode(.template).resizable()
@@ -219,7 +237,7 @@ private struct TreeFolderRow: View {
                     .help(lang.text("Open Ensemble"))
                 }
                 HeaderIconMenu(style: InlineActionStyle(inset: 4, minimumHeight: 26)) {
-                    options
+                    options(canCompose: composeShortcut)
                 } label: {
                     Image(systemName: "ellipsis").font(.system(size: 12, weight: .medium)).frame(width: 16)
                 }
@@ -233,7 +251,7 @@ private struct TreeFolderRow: View {
         }
         .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Surface.selection : Color.primary.opacity(hovering ? 0.045 : 0)))
         .onHover { hovering = $0 }
-        .contextMenu { options }
+        .contextMenu { options(canCompose: composeShortcut) }
     }
 }
 
@@ -248,6 +266,9 @@ struct TreeSessionRow: View {
     @ViewState private var hovering = false
 
     @ViewBuilder private var options: some View {
+        if GroupTurnDriver.canSend(session), store.layout(hasServers: false).shows(.groups, on: .sidebar) {
+            GroupJoinMenu(shelf: store.groups, session: session, close: didSelect)
+        }
         Button(lang.text("Move session…")) { didSelect(); store.libraryEditor = .move(session.id) }
         if session.canPairForReading && store.canCollaborate {
             Button(lang.text("Link sessions")) { didSelect(); store.libraryEditor = .link(session.id) }
@@ -305,6 +326,7 @@ struct TreeSessionRow: View {
                 }
             }.frame(width: 28).padding(.trailing, 4)
         }
+        .modifier(SessionGroupDrag(session: session))
         .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Surface.selection : Color.primary.opacity(hovering ? 0.045 : 0)))
         .onHover { hovering = $0 }
         .contextMenu { options }

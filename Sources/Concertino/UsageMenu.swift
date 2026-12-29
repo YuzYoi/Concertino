@@ -577,6 +577,7 @@ private struct LiveMenuGroup: View {
             let data = snapshot(at: Date())
             MenuQuotaCard(data: data, tint: store.profileMark(for: .agent(agent), in: scheme),
                           modelColumn: modelColumn, action: action)
+                .environment(\.colorAgentIcons, store.colorAgentIcons)
                 .onChange(of: data, initial: true) { _, value in update(value) }
         }
     }

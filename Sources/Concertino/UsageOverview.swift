@@ -219,7 +219,6 @@ struct UsageOverview: View {
                             ) {
                                 store.openProject(project.path)
                             }
-                            .frame(height: OverviewDisclosure.previewHeight)
                             .transition(.opacity)
                         }
                     }

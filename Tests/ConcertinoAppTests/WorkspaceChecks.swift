@@ -17,7 +17,12 @@ import SystemConfiguration
             try? FileManager.default.removeItem(at: home)
         }
         try clientRows(home, defaults)
-        try overviewIcons()
+        let mono = try overviewIcons(colored: false)
+        let color = try overviewIcons(colored: true)
+        // A malformed path can lose a lobe without changing its outer bounds.
+        try expect(zip(mono, color).allSatisfy { abs($0 - $1) <= 2 },
+                   "Switching to color should preserve the outline of each agent mark")
+        try brandAndMotifs()
         try usageIcons()
         try layout(defaults)
         try windowSurfaces()
@@ -128,7 +133,51 @@ import SystemConfiguration
         }
     }
 
-    private static func overviewIcons() throws {
+    private static func brandAndMotifs() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            var mono: [[Bool]] = []
+            for colored in [false, true] {
+                let icons = HStack(spacing: 0) {
+                    EnsembleMark(size: 26)
+                    ScoreGlyph(index: 10, size: 26)
+                    ScoreGlyph(index: 5, size: 26, mystery: true)
+                }
+                .environment(\.colorScheme, scheme).environment(\.colorAgentIcons, colored)
+                .environment(\.displayScale, 2)
+                let renderer = ImageRenderer(content: icons)
+                renderer.scale = 2
+                guard let image = renderer.cgImage, image.height == 52, image.width == 156 else {
+                    throw AppCheckFailure("Expected three 26 pt identity marks")
+                }
+                let pixels = NSBitmapImageRep(cgImage: image)
+                for mark in 0..<3 {
+                    var ink = 0, tint = 0, shape: [Bool] = []
+                    for y in 0..<52 {
+                        for x in 0..<52 {
+                            guard let color = pixels.colorAt(x: mark * 52 + x, y: y)?.usingColorSpace(.sRGB) else {
+                                throw AppCheckFailure("Could not read the identity mark")
+                            }
+                            let visible = color.alphaComponent >= 0.5
+                            shape.append(visible)
+                            guard visible else { continue }
+                            ink += 1
+                            if color.saturationComponent > 0.25 { tint += 1 }
+                        }
+                    }
+                    try expect(ink > 70 && tint == 0, "Client colors must not tint the logo or group motifs")
+                    if !colored { mono.append(shape) }
+                    else { try expect(mono[mark] == shape, "Client colors must preserve the complete artwork") }
+                }
+            }
+        }
+    }
+
+    private static func overviewIcons(colored: Bool) throws -> [Int] {
+        var outlines: [Int] = []
+        try expect(WorkspaceSymbol.side == RailGlyph.side &&
+                   WorkspaceSymbol.artwork(antigravity: false, in: RailGlyph.side) == AgentIcon.Size.standard.rawValue + 1 &&
+                   WorkspaceSymbol.artwork(antigravity: true, in: RailGlyph.side) == AgentIcon.Size.rail.rawValue + 1,
+                   "Use the same optical inset on Mac and iPhone for each original SVG")
         let marks: [OverviewCardIcon] = [.client(.codex), .client(.antigravity), .time,
                                         .projects(open: false), .projects(open: true), .network]
         let side = Int(RailGlyph.side * 2)
@@ -136,6 +185,7 @@ import SystemConfiguration
             let icons = HStack(spacing: 0) {
                 ForEach(marks.indices, id: \.self) { marks[$0] }
             }.environment(\.colorScheme, scheme).environment(\.displayScale, 2)
+                .environment(\.colorAgentIcons, colored)
             let renderer = ImageRenderer(content: icons)
             renderer.scale = 2
             guard let image = renderer.cgImage else { throw AppCheckFailure("Missing overview icons") }
@@ -147,6 +197,9 @@ import SystemConfiguration
                 var first = side, last = -1, top = side, bottom = -1
                 var area: CGFloat = 0, peak: CGFloat = 0
                 var primary = true
+                var tinted = 0
+                var leading = [Int](repeating: side, count: side)
+                var trailing = [Int](repeating: -1, count: side)
                 for x in 0..<side {
                     for y in 0..<side {
                         guard let color = pixels.colorAt(x: index * side + x, y: y)?.usingColorSpace(.sRGB) else {
@@ -155,12 +208,15 @@ import SystemConfiguration
                         area += color.alphaComponent
                         peak = max(peak, color.alphaComponent)
                         if color.alphaComponent > 0.5 {
+                            leading[y] = min(leading[y], x)
+                            trailing[y] = max(trailing[y], x)
                             first = min(first, x)
                             last = max(last, x)
                             top = min(top, y)
                             bottom = max(bottom, y)
                         }
                         if color.alphaComponent > 0.75 {
+                            if color.saturationComponent > 0.25 { tinted += 1 }
                             primary = primary && (scheme == .light ? color.brightnessComponent < 0.2
                                                                   : color.brightnessComponent > 0.8)
                         }
@@ -169,11 +225,20 @@ import SystemConfiguration
                 let mark = marks[index]
                 try expect((27...31).contains(last - first + 1) && (24...31).contains(bottom - top + 1)
                            && abs(first + last + 1 - side) <= 2 && abs(top + bottom + 1 - side) <= 2,
-                           "Center the visible overview artwork at a consistent size: \(mark)")
-                try expect(primary && peak > 0.8 && (175...330).contains(area),
-                           "Keep a balanced, single-color overview mark: \(mark) (\(area) pixels)")
+                           "Center the visible overview artwork at a consistent size: \(mark), colored=\(colored), \(first)...\(last), \(top)...\(bottom)")
+                if case .client = mark {
+                    // At the antialiased top and bottom edges an empty row has zero span.
+                    outlines += zip(leading, trailing).map { max(0, $1 - $0 + 1) }
+                }
+                if colored, case .client = mark {
+                    try expect(tinted > 120, "Missing brand colors on \(mark) (\(tinted) pixels)")
+                } else {
+                    try expect(primary && peak > 0.8 && (175...330).contains(area),
+                               "Keep a balanced, single-color overview mark: \(mark) (\(area) pixels)")
+                }
             }
         }
+        return outlines
     }
 
     // The collapsed divider used to cross the native traffic lights at x = 54 pt.
@@ -426,7 +491,7 @@ import SystemConfiguration
         hidden.recordedApps = [.chatGPT]
         let restored = WorkspaceLayout(preferences: hidden, agents: [.codex], hasProjects: true, hasServers: false)
         try expect(restored.shows(.insights, on: .sidebar) && !restored.shows(.insights, on: .overview)
-                   && restored.items == [.agent(.codex), .insights, .network, .projects, .chats, .activity],
+                   && restored.items == [.agent(.codex), .insights, .network, .groups, .projects, .chats, .activity],
                    "Do not resurrect a hidden Time card when recording resumes or an older Insights key is present")
         var merged = try loading {
             $0["visibility"] = ["overview.network.IP": false, "overview.network.VPS": true,
@@ -507,6 +572,8 @@ import SystemConfiguration
         let store = AppStore(defaults: defaults, localIndex: index)
         try expect(store.activityChartStyle == .score, "Unsupported chart preference must fall back to sheet music")
         store.activityChartStyle = .grid
+        try expect(!store.colorAgentIcons, "New workspaces must use monochrome client icons")
+        store.colorAgentIcons = true
         try expect(!store.appActivity.observing && store.workspace.recordedApps.isEmpty, "Recording must be opt-in")
         store.applyScannedLibrary(await index.scan())
         try expect(store.detectedAgents.isEmpty, "Missing data was treated as an installed agent")
@@ -560,6 +627,9 @@ import SystemConfiguration
         try expect(store.route == .overview && store.library.profiles.isEmpty && store.detectedAgents.isEmpty &&
                    store.combinedUsage.entries.isEmpty, "An obsolete scan returned after the source was disabled")
         let reopened = AppStore(defaults: defaults, localIndex: index)
+        try expect(reopened.colorAgentIcons, "An explicit client color choice must survive a relaunch")
+        reopened.colorAgentIcons = false
+        try expect(!defaults.bool(forKey: WorkspaceSymbol.colorKey), "The workspace should save a return to monochrome")
         try expect(reopened.activityChartStyle == .grid, "The chart style selected in Settings must survive a relaunch")
         try expect(reopened.workspace.enabledAgents.isEmpty && !reopened.appActivity.observing,
                    "Disabled sources were enabled on relaunch")

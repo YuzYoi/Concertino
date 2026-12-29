@@ -2,6 +2,7 @@ import ConcertinoCore
 import SwiftUI
 
 struct EnsembleProgress: View {
+    @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     @ObservedObject var coordinator: EnsembleStore
     let run: EnsembleStore.Run
@@ -11,7 +12,7 @@ struct EnsembleProgress: View {
         SectionCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text(lang.text(record.flow.title)).font(AppTypography.sectionTitle)
+                    StudioRunStatus(flow: record.flow).font(AppTypography.sectionTitle)
                     if let designer = run.assignments[.designer] {
                         Hairline(axis: .vertical).frame(height: 12)
                         HStack(spacing: 5) {
@@ -22,10 +23,10 @@ struct EnsembleProgress: View {
                         .font(.callout).accessibilityElement(children: .combine)
                     }
                     Spacer()
-                    if coordinator.phase.locked {
-                        Button(lang.text(coordinator.phase == .confirming ? "Cancel" : "Stop next steps")) {
+                    if coordinator.phase.locked && coordinator.phase != .confirming {
+                        Button(lang.text("Stop next steps")) {
                             coordinator.stop()
-                        }.buttonStyle(InlineActionStyle(appearance: .tinted))
+                        }.buttonStyle(InlineActionStyle())
                     }
                 }
                 EnsembleRecordBody(record: record).id(run.id)
@@ -37,20 +38,93 @@ struct EnsembleProgress: View {
                     Text(lang.text("Sent tasks may still finish in the original clients.")).foregroundStyle(.secondary)
                 }
                 if coordinator.phase == .confirming {
-                    Divider()
-                    HStack(spacing: 12) {
-                        Text(lang.text("Confirm to share the listed tasks and required results. Assigned clients use quota."))
-                            .font(.callout).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                        Button(lang.text("Confirm and run")) { coordinator.approve() }
-                            .buttonStyle(InlineActionStyle(appearance: .primary, inset: 12))
-                            .fixedSize()
+                    Text(lang.text("Confirm to share the listed tasks and required results. Assigned clients use quota."))
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            conversationLinks.fixedSize()
+                            Spacer(minLength: 8)
+                            confirmationActions
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            conversationLinks
+                            confirmationActions.frame(maxWidth: .infinity, alignment: .trailing)
+                        }
                     }
+                } else {
+                    conversationLinks
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var confirmationActions: some View {
+        HStack(spacing: 6) {
+            Button(lang.text("Cancel")) { coordinator.stop() }
+                .buttonStyle(InlineActionStyle(inset: 10, minimumHeight: 30))
+            Button(lang.text("Confirm and run")) { coordinator.approve() }
+                .buttonStyle(InlineActionStyle(appearance: .primary, inset: 12))
+        }
+        .fixedSize()
+    }
+
+    /// Only this live run has verified session IDs. A saved run deliberately
+    /// carries no such link. Never infer a recipient from a similar title.
+    private var conversationLinks: some View {
+        let sessions = Agent.allCases.compactMap { agent -> Session? in
+            guard let session = run.sessions[agent], let current = store.sessionsByID[session.id],
+                  current.roots.contains(run.request.project.path), current.sourceFile == session.sourceFile,
+                  current.projectID == session.projectID, current.codexProjectID == session.codexProjectID,
+                  store.workspace.enabledAgents.contains(agent) else { return nil }
+            return current
+        }
+        return Group {
+            if !sessions.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(sessions) { session in
+                        let title = session.displayTitle(in: lang)
+                        Button { store.openInLibrary(session.id, rememberRoute: true) } label: {
+                            HStack(spacing: 5) {
+                                AgentIcon(agent: session.agent, size: .inline)
+                                Text(verbatim: session.agent.name)
+                                Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .buttonStyle(InlineActionStyle(inset: 5))
+                        .help(lang.text("Open conversation") + " · " + title)
+                        .accessibilityLabel(lang.text("Open conversation") + " · " + session.agent.name)
+                        .accessibilityValue(title)
+                    }
+                }
+                .font(.callout)
+            }
+        }
+    }
+}
+
+private struct StudioRunStatus: View {
+    @Environment(\.appLanguage) private var lang
+    let flow: EnsembleFlow
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if flow.stage.terminal {
+                Image(systemName: flow.stage == .done ? "checkmark.circle"
+                      : flow.stage == .stopped ? "stop.circle" : "exclamationmark.triangle")
+                    .foregroundStyle(flow.stage == .done ? Color.green : flow.stage == .stopped ? .secondary : .orange)
+                    .accessibilityHidden(true)
+            }
+            Text(lang.text(flow.title))
+            if !flow.steps.isEmpty && flow.stage != .confirming {
+                let completed = lang.number(flow.completedCount), count = lang.number(flow.steps.count)
+                Text(verbatim: completed + "/" + count)
+                    .font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                    .accessibilityLabel(lang.text("%@ of %@ tasks completed", completed, count))
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -69,17 +143,20 @@ private struct EnsembleRecordBody: View {
                 Text(verbatim: record.goal).foregroundStyle(.secondary).textSelection(.enabled)
             } else {
                 if review {
-                    if !record.summary.isEmpty { Text(verbatim: record.summary).textSelection(.enabled) }
-                    if selection != .brief {
-                        DisclosureGroup(lang.text("Original request")) {
-                            Text(verbatim: record.goal).textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
-                        }
-                        .foregroundStyle(.secondary)
+                    if !record.summary.isEmpty && record.summary != record.goal {
+                        Text(verbatim: record.summary).textSelection(.enabled)
                     }
+                    // The Designer endpoint and the disclosure show the same request.
+                    DisclosureGroup(lang.text("Original request"), isExpanded: Binding(
+                        get: { selection == .brief }, set: { selection = $0 ? .brief : nil }
+                    )) {
+                        Text(verbatim: record.goal).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
+                    }
+                    .foregroundStyle(.secondary)
                 }
                 EnsembleDiagram(record: record, selection: $selection)
-                if selection == .brief {
+                if selection == .brief && !review {
                     detail("Original request", record.goal)
                 } else if case .role(let role) = selection, !review,
                           let step = record.flow.steps.first(where: { $0.role == role }) {
@@ -164,27 +241,61 @@ struct EnsembleHistoryList: View {
     @Environment(\.appLanguage) private var lang
     @ObservedObject var coordinator: EnsembleStore
     let archive: EnsembleHistory
+    let width: CGFloat
     @ViewState private var records: [EnsembleRecord] = []
     @ViewState private var expanded: UUID?
     @ViewState private var deleting: UUID?
     @ViewState private var issue = false
+    @ViewState private var showAll = false
+    @ViewState private var search = ""
+    @ViewState private var hovered: UUID?
+    @FocusState private var searching: Bool
+    @FocusState private var focused: UUID?
+    private static let previewCount = 4
 
     var body: some View {
         let items = records.filter { $0.id != coordinator.run?.id }
+        let filtered = search.isEmpty ? items : items.filter { $0.matchesRequest(search) }
+        let collapsed = !showAll && search.isEmpty
+        let visible = filtered.prefix(collapsed ? Self.previewCount : filtered.count)
         VStack(alignment: .leading, spacing: 0) {
             if !items.isEmpty || issue || coordinator.historyIssue {
                 SectionCard {
-                    VStack(alignment: .leading, spacing: 9) {
-                        Text(lang.text("Recent runs")).font(AppTypography.sectionTitle)
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 12) {
+                            Text(lang.text("Recent runs")).font(AppTypography.sectionTitle)
+                                .accessibilityAddTraits(.isHeader)
+                            Spacer(minLength: 0)
+                            if items.count > Self.previewCount || !search.isEmpty {
+                                LibrarySearchField(label: "Search requests", prompt: "Search requests",
+                                                   text: $search, focused: $searching)
+                                    .frame(maxWidth: 216)
+                                    .onExitCommand { search = ""; searching = false }
+                            }
+                        }
                         if issue || coordinator.historyIssue {
                             Text(lang.text("Could not update Ensemble history.")).foregroundStyle(.secondary)
                         }
-                        ForEach(items) { record in
-                            Divider()
+                        if !items.isEmpty && visible.isEmpty {
+                            Text(lang.text("No matching results")).foregroundStyle(.secondary).padding(.vertical, 8)
+                        }
+                        ForEach(visible) { record in
                             row(record)
                             if expanded == record.id {
                                 EnsembleRecordBody(record: record).id(record.id)
+                                    .padding(.vertical, 7)
+                                Hairline()
                             }
+                        }
+                        if items.count > Self.previewCount && search.isEmpty {
+                            Button { showAll.toggle() } label: {
+                                HStack(spacing: 5) {
+                                    Text(lang.text(showAll ? "Show less" : "Show more"))
+                                    Image(systemName: showAll ? "chevron.up" : "chevron.down").font(.caption)
+                                }
+                                .font(.callout)
+                            }
+                            .buttonStyle(InlineActionStyle())
                         }
                     }
                 }
@@ -206,29 +317,54 @@ struct EnsembleHistoryList: View {
     }
 
     private func row(_ record: EnsembleRecord) -> some View {
-        HStack(spacing: 8) {
+        let open = expanded == record.id
+        let revealDelete = open || hovered == record.id || focused == record.id
+        let stacked = width < 595
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+                             : AnyLayout(HStackLayout(spacing: 8))
+        return HStack(spacing: 4) {
             Button {
-                expanded = expanded == record.id ? nil : record.id
+                expanded = open ? nil : record.id
             } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: expanded == record.id ? "chevron.down" : "chevron.forward")
-                        .font(.caption).frame(width: 12).foregroundStyle(.secondary)
-                    Text(verbatim: record.goal).lineLimit(1)
-                    Spacer(minLength: 6)
-                    Text(lang.text(record.flow.title)).foregroundStyle(.secondary).fixedSize(horizontal: true, vertical: false)
-                    Text(record.started, format: .dateTime.month().day().hour().minute())
-                        .foregroundStyle(.secondary).monospacedDigit()
+                layout {
+                    HStack(spacing: 8) {
+                        Image(systemName: open ? "chevron.down" : "chevron.forward")
+                            .font(.caption).frame(width: 12).foregroundStyle(.secondary).accessibilityHidden(true)
+                        if let agent = record.flow.designer {
+                            AgentIcon(agent: agent, size: .inline).accessibilityLabel(agent.name)
+                        }
+                        Text(verbatim: EnsembleDiagram.excerpt(record.goal)).lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    HStack(spacing: 8) {
+                        StudioRunStatus(flow: record.flow)
+                        Text(verbatim: lang.timestamp(record.started))
+                            .monospacedDigit().lineLimit(1)
+                            .frame(minWidth: 122, alignment: .trailing)
+                    }
+                    .foregroundStyle(.secondary).fixedSize(horizontal: true, vertical: false)
+                    .padding(.leading, stacked ? 20 : 0)
                 }
-                .frame(minHeight: 26)
-                .contentShape(Rectangle())
+                .padding(.horizontal, 7).frame(minHeight: stacked ? 46 : 32)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DetailRowStyle(selected: open))
+            .help(EnsembleDiagram.excerpt(record.goal))
+            .accessibilityAddTraits(open ? .isSelected : [])
             Button { deleting = record.id } label: {
-                Image(systemName: "trash").frame(width: 24, height: 24).foregroundStyle(.secondary)
+                Image(systemName: "trash")
             }
-            .buttonStyle(.plain).help(lang.text("Delete")).accessibilityLabel(lang.text("Delete"))
+            .buttonStyle(DetailIconStyle()).help(lang.text("Delete"))
+            .accessibilityLabel(lang.text("Delete") + " · " + EnsembleDiagram.excerpt(record.goal))
+            .focused($focused, equals: record.id)
+            .opacity(revealDelete ? 1 : 0)
+            .allowsHitTesting(revealDelete)
         }
         .font(.callout)
+        .contentShape(Rectangle())
+        .onHover { over in
+            if over { hovered = record.id }
+            else if hovered == record.id { hovered = nil }
+        }
     }
 
     @MainActor private func refresh(removing id: UUID? = nil) async {

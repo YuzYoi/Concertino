@@ -13,6 +13,7 @@ private struct AntigravityTurn: Codable {
     var replyLength: Int? = nil
     var replyRef: String? = nil
     var status: String? = nil
+    var selectionFingerprint: Data? = nil
 }
 
 public typealias AntigravityTurnStatus = AgentTurnStatus
@@ -98,18 +99,84 @@ public enum AntigravityWorkflow {
               turn.target.map({ SessionLinks.canSendToAntigravity(from: source, to: $0.uuid) }) != false else {
             throw SourceError.unavailable("The calling project or session link has changed.")
         }
+        if turn.singleSubmission {
+            guard turn.matchesOriginalSource(source), let project = source.projectID
+            else { throw ConversationTurn.OriginalIssue.changed }
+            guard DesktopProjectConnection.status(path: turn.directory, revision: nil) == .connected(project)
+            else { throw ReplyCatalog.DesktopIssue.notConnected }
+            guard try DesktopAgentTurn.activity(source.uuid, project: project) == .idle
+            else { throw ConversationTurn.OriginalIssue.busy }
+            if turn.options != .init() {
+                do {
+                    let catalog = try ReplyCatalog.read(for: source, project: turn.directory)
+                    _ = try originalVariant(turn.options, offered: catalog.models)
+                } catch let issue as ReplyCatalog.DesktopIssue { throw issue }
+                catch { throw ConversationTurn.OriginalIssue.settings }
+            }
+            try Task.checkCancellation()
+        }
         return try submit(source: source, root: turn.directory, request: turn.id.uuidString.lowercased(),
                           prompt: turn.preview, target: turn.target?.uuid,
                           surface: turn.target?.antigravityOrigin?.rawValue ?? "desktop",
                           model: turn.options.model, effort: turn.options.effort, replyMode: turn.options.mode,
-                          independentReview: turn.review, approval: nil, waitSeconds: waitSeconds, onProgress: nil)
+                          independentReview: turn.review, approval: nil, waitSeconds: waitSeconds, onProgress: nil,
+                          firstOnly: turn.singleSubmission)
+    }
+
+    static func originalReceipt(_ data: Data, in job: URL) throws -> AgentTurnStatus {
+        let turn = try JSONDecoder().decode(AntigravityTurn.self, from: data)
+        let surface = try String(contentsOf: job.appendingPathComponent("surface"), encoding: .utf8)
+        guard surface == "desktop",
+              try String(contentsOf: job.appendingPathComponent("desktop-project"), encoding: .utf8) == turn.projectID
+        else { throw ConversationTurn.OriginalIssue.mismatch }
+        // Keep the persisted identifiers. Reconstructing them from the caller
+        // could make a receipt from another request appear to belong here.
+        return AgentTurnStatus(surface: surface, status: turn.status ?? "completed", requestID: turn.requestID,
+            callerURI: turn.callerURI, projectPath: turn.projectPath, uri: turn.uri, projectID: turn.projectID,
+            observedModel: turn.observedModel, replyOffset: turn.replyOffset,
+            replyLength: turn.replyLength, replyRef: turn.replyRef, selectionFingerprint: turn.selectionFingerprint)
+    }
+
+    static func inputFingerprint(target: String?, root: String, prompt: String, details: String = "") -> String {
+        digest((target ?? "create") + "\0" + root + "\0" + prompt + details)
+    }
+
+    static func originalInput(_ turn: ConversationTurn) throws -> Data {
+        let selection = try ModelSelection(model: turn.options.model, effort: turn.options.effort, desktop: true)
+        return Data(inputFingerprint(target: turn.source.uuid, root: turn.directory, prompt: turn.prompt,
+                                     details: selection?.fingerprint ?? "").utf8)
+    }
+
+    /// Desktop accepts a concrete variant, not a separate effort setting.
+    /// Never fill in a missing level just because it is first in the picker.
+    static func originalVariant(_ options: ReplyOptions, offered: [ReplyCatalog.Model]? = nil) throws -> String {
+        guard let variant = try ModelSelection(model: options.model, effort: options.effort, desktop: true)?.desktopVariant,
+              ReplyOptions.validID(variant), offered?.contains(where: { entry in
+                  (entry.id == variant && entry.requiredEffort == nil) ||
+                      entry.efforts.contains { entry.id + "-" + $0 == variant }
+              }) != false else { throw ConversationTurn.OriginalIssue.settings }
+        return variant
+    }
+
+    static func confirmsOriginalVariant(_ variant: String, evidence: AntigravitySource.GenerationModel?) -> Bool {
+        guard let evidence else { return false }
+        let settings = evidence.replySettings
+        if let level = ModelSelection.levels.first(where: { variant.hasSuffix("-" + $0) }) {
+            guard settings.effort == level else { return false }
+            if let recorded = ModelSelection.levels.first(where: { evidence.id.hasSuffix("-" + $0) }),
+               recorded != level { return false }
+            if let model = settings.model, model + "-" + level == variant { return true }
+        }
+        // Some native builds record an opaque provider ID and the public
+        // variant only in the generation's display label.
+        return evidence.matches(variant) || settings.model == variant
     }
 
     private static func submit(source: Session, root: String, request: String, prompt: String, target: String?,
                                surface: String?, model: String?, effort: String?, replyMode: ReplyOptions.Mode? = nil,
                                independentReview: Bool,
                                approval: AutoHandoffs.Approval?, waitSeconds: Int,
-                               onProgress: ((Int, Int) -> Void)?) throws -> AgentTurnStatus {
+                               onProgress: ((Int, Int) -> Void)?, firstOnly: Bool = false) throws -> AgentTurnStatus {
         let reply = source.agent == .antigravity
         let job = storage.appendingPathComponent(reply ? "Replies" : "Requests").appendingPathComponent("\(source.uuid)/\(request)")
         let receipt = job.appendingPathComponent("receipt.json")
@@ -121,7 +188,8 @@ public enum AntigravityWorkflow {
         let surfaceFile = job.appendingPathComponent("surface")
         let dispatchSurface = job.appendingPathComponent("dispatch-surface")
         let unconfirmed = job.appendingPathComponent("cli-unconfirmed.json")
-        let (selected, priorUnconfirmed) = try SessionLinks.withLock(at: job) { () -> (String, AntigravityTurn?) in
+        let (selected, priorUnconfirmed, binding) = try SessionLinks.withLock(at: job) { () -> (String, AntigravityTurn?, Data?) in
+            if firstOnly { try ConversationTurn.requireFreshJob(job) }
             let stored = try? String(contentsOf: surfaceFile, encoding: .utf8)
             let key = job.appendingPathComponent("input")
             let legacy = fm.fileExists(atPath: key.path)
@@ -152,14 +220,15 @@ public enum AntigravityWorkflow {
             guard replyMode == nil || (reply && mode == "cli" && replyMode == .plan) else {
                 throw SourceError.unavailable("These reply settings are unavailable in this session.")
             }
-            let ticket = Ticket(prompt: prompt, root: root, target: target, surface: mode, selection: selection,
+            var ticket = Ticket(prompt: prompt, root: root, target: target, surface: mode, selection: selection,
                                 independentReview: independentReview ? true : nil, replyProject: reply ? source.projectID : nil,
                                 replyMode: replyMode, projectStart: reply && target == nil ? true : nil)
             let details = (selection?.fingerprint ?? "") + (independentReview ? "\0independent_review" : "")
                 + (replyMode.map { "\0mode=" + $0.rawValue } ?? "")
                 + (approval == nil ? "" : "\0propose_review")
                 + (ticket.projectStart == true ? "\0project_start" : "")
-            let fingerprint = digest((target ?? "create") + "\0" + root + "\0" + prompt + details)
+            let fingerprint = inputFingerprint(target: target, root: root, prompt: prompt, details: details)
+            if firstOnly, selection != nil { ticket.selectionFingerprint = Data(fingerprint.utf8) }
             if legacy {
                 guard try String(contentsOf: key, encoding: .utf8) == fingerprint else {
                     throw SourceError.unavailable("This request_id belongs to a different turn.")
@@ -177,7 +246,7 @@ public enum AntigravityWorkflow {
                 if mode == "desktop" { _ = try desktopProject(for: ticket, job: job, owner: source.uuid, request: request) }
                 if fm.fileExists(atPath: unconfirmed.path) { try fm.removeItem(at: unconfirmed) }
             })
-            return (mode, prior)
+            return (mode, prior, ticket.selectionFingerprint)
         }
         func unconfirmedStatus(_ turn: AntigravityTurn) -> AntigravityTurnStatus {
             AntigravityTurnStatus(surface: selected, status: "delivery_unconfirmed", requestID: request,
@@ -188,6 +257,7 @@ public enum AntigravityWorkflow {
         let deadline = started + Double(waitSeconds)
         var nextProgress = started + 3
         repeat {
+            if firstOnly { break } // The caller observes this job read-only.
             if fm.fileExists(atPath: receipt.path) {
                 let turn = try JSONDecoder().decode(AntigravityTurn.self, from: Data(contentsOf: receipt))
                 let result = AntigravityTurnStatus(surface: selected, status: turn.status ?? "completed", requestID: request, callerURI: source.link.absoluteString,
@@ -222,7 +292,8 @@ public enum AntigravityWorkflow {
         let syncing = fm.fileExists(atPath: job.appendingPathComponent("syncing").path)
             && AgentTurnWorker.observedPhase(in: job) != .running
         return AntigravityTurnStatus(surface: selected, status: syncing ? "syncing" : "running", requestID: request, callerURI: source.link.absoluteString,
-                                     projectPath: root, uri: id.map { "concertino://session/antigravity/" + $0 }, projectID: nil)
+                                     projectPath: root, uri: id.map { "concertino://session/antigravity/" + $0 }, projectID: nil,
+                                     selectionFingerprint: binding)
     }
 
     private struct ModelSelection: Codable {
@@ -262,6 +333,7 @@ public enum AntigravityWorkflow {
         var replyProject: String?
         var replyMode: ReplyOptions.Mode?
         var projectStart: Bool?
+        var selectionFingerprint: Data?
     }
 
     public static func work(owner: String, request: String, reply: Bool = false) {
@@ -272,6 +344,14 @@ public enum AntigravityWorkflow {
         defer { try? fm.removeItem(at: ticketFile) }
         do {
             let ticket = try JSONDecoder().decode(Ticket.self, from: Data(contentsOf: ticketFile))
+            if let binding = ticket.selectionFingerprint {
+                guard reply, ticket.surface == "desktop", ticket.target == owner, ticket.replyMode == nil,
+                      let selection = ticket.selection, selection.desktopVariant != nil,
+                      binding == Data(inputFingerprint(target: owner, root: ticket.root, prompt: ticket.prompt,
+                                                       details: selection.fingerprint).utf8),
+                      try binding == Data(contentsOf: job.appendingPathComponent("input"))
+                else { throw ConversationTurn.OriginalIssue.mismatch }
+            }
             let source = try reply ? indexed(owner, root: ticket.root) : codexSession(owner)
             if reply {
                 guard (ticket.projectStart == true ? ticket.target == nil && source.canLink && source.isAntigravityDesktop
@@ -289,6 +369,10 @@ public enum AntigravityWorkflow {
             } else { try finish(source: source, request: request, job: job, ticket: ticket) }
         } catch {
             try? fm.removeItem(at: job.appendingPathComponent("syncing"))
+            if case ConversationTurn.OriginalIssue.mismatch = error {
+                try? Data().write(to: job.appendingPathComponent("selection-mismatch"), options: .atomic)
+                return
+            }
             try? Data(error.localizedDescription.utf8).write(to: job.appendingPathComponent("error"), options: .atomic)
         }
     }
@@ -592,21 +676,27 @@ public enum AntigravityWorkflow {
                         var observed: String?
                         if let variant {
                             let evidence = try? DesktopAgentTurn.model(in: native.sourceFile, reply: reply.id)
-                            guard evidence?.matches(variant) == true else {
+                            if ticket.selectionFingerprint != nil {
+                                guard confirmsOriginalVariant(variant, evidence: evidence) else {
+                                    throw ConversationTurn.OriginalIssue.mismatch
+                                }
+                                observed = variant
+                            } else if evidence?.matches(variant) == true { observed = evidence?.label }
+                            else {
                                 throw SourceError.unavailable("Requested " + variant + "; the desktop reply recorded " + (evidence?.label ?? "no verifiable model") + ". Conversation: " + agent.link.absoluteString)
                             }
-                            observed = evidence?.label
                         }
                         let result = AntigravityTurn(uri: agent.link.absoluteString, callerURI: source.link.absoluteString, projectPath: ticket.root, projectID: project,
                                                      requestID: request, observedModel: observed, replyOffset: offset,
-                                                     replyLength: reference.length, replyRef: reference.token)
+                                                     replyLength: reference.length, replyRef: reference.token,
+                                                     selectionFingerprint: ticket.selectionFingerprint)
                         try JSONEncoder().encode(result).write(to: job.appendingPathComponent("receipt.json"), options: .atomic)
                         return true
                     }
                     if confirmed == nil, ended {
                         let result = AntigravityTurn(uri: agent.link.absoluteString, callerURI: source.link.absoluteString,
                                                      projectPath: ticket.root, projectID: project, requestID: request,
-                                                     status: "ended_without_reply")
+                                                     status: "ended_without_reply", selectionFingerprint: ticket.selectionFingerprint)
                         try JSONEncoder().encode(result).write(to: job.appendingPathComponent("receipt.json"), options: .atomic)
                         // The defer clears our pending file after committing the receipt.
                         return true

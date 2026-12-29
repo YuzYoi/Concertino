@@ -8,7 +8,7 @@ struct EnsembleGlyph: View {
     var body: some View {
         Self.path(for: role)
             .stroke(style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .round, lineJoin: .round))
-            .foregroundStyle(Color.primary.opacity(0.68))
+            .foregroundStyle(.primary)
             .frame(width: 16, height: 16)
             .frame(width: 18, height: 18)
             .accessibilityHidden(true)

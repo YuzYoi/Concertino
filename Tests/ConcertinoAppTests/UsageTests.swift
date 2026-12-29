@@ -1205,11 +1205,32 @@ enum UsageChecks {
                            "The round thumb must preserve the switch hit area in both states")
             }
         }
+        let navigation = SettingsTab.allCases.map(\.symbol)
+        let symbols = navigation + ["circle.lefthalf.filled", "paintpalette"]
+        try expect(Set(navigation).count == navigation.count &&
+                   symbols.allSatisfy { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil },
+                   "Settings navigation and client icon options need native symbols")
+        let paths = ScoreTheme.allCases.map(\.pickerPath)
+        for (i, path) in paths.enumerated() {
+            let box = path.boundingRect
+            try expect(!path.isEmpty && abs(box.midX - 16) <= 1 && abs(box.midY - 16) <= 1 &&
+                       max(box.width, box.height) <= 30 && min(box.width, box.height) >= 16 &&
+                       !paths.prefix(i).contains(path),
+                       "Each icon theme needs a distinct, centered vector with room for the stroke")
+        }
         for language in AppLanguage.allCases {
             let appearance = SettingsModePicker(selection: .constant(AppAppearance.system),
                 modes: AppAppearance.allCases, label: language.text("Appearance"),
                 symbol: { .system($0.symbol) }, title: { language.text($0.rawValue) })
             let expectedSize = NSHostingView(rootView: appearance).fittingSize
+            let theme = SettingsModePicker(selection: .constant(ScoreTheme.music), modes: ScoreTheme.allCases,
+                label: language.text("Icon theme"), symbol: SettingsPickerIcon.theme, title: { $0.title(language) })
+            let clients = SettingsModePicker(selection: .constant(false), modes: [false, true],
+                label: language.text("Client icons"), symbol: { .system($0 ? "paintpalette" : "circle.lefthalf.filled") },
+                title: { language.text($0 ? "Color" : "Monochrome") })
+            try expect(NSHostingView(rootView: theme).fittingSize == expectedSize &&
+                       NSHostingView(rootView: clients).fittingSize == expectedSize,
+                       "The two icon controls must align with Appearance in every language")
             for style in ActivityChartStyle.allCases {
                 let chart = SettingsModePicker(selection: .constant(style), modes: ActivityChartStyle.allCases,
                     label: language.text("Activity chart"), symbol: { .activity($0) },

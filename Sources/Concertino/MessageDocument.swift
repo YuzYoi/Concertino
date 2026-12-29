@@ -15,6 +15,16 @@ struct MessageDocument: Sendable {
     struct Table: Sendable {
         let columns: [PresentationIntent.TableColumn]
         var rows: [[AttributedString]]
+
+        // Preserve empty cells and the header when pasting into a spreadsheet.
+        // A line break or tab inside a cell must not create another row or column.
+        var tabSeparatedText: String {
+            rows.map { row in
+                row.map { cell in
+                    String(cell.characters.map { $0.isNewline || $0 == "\t" ? " " : $0 })
+                }.joined(separator: "\t")
+            }.joined(separator: "\n")
+        }
     }
 
     enum Block: Sendable {

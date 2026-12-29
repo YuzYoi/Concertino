@@ -978,6 +978,12 @@ private enum LibraryChecks {
 
     static func history() async throws {
         try WorkSummaryChecks.run()
+        #if CONCERTINO_PORTABLE_TEST
+        try GroupRouterTests.run()
+        try GroupArrangementChecks.run()
+        try GroupTurnOptionsChecks.run()
+        try await GroupArchiveChecks.run()
+        #endif
         let fm = FileManager.default
         let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1686,6 +1692,13 @@ private enum LibraryChecks {
         let before = await reader.scan(now: now)
         try check(before.sessions.map(\.uuid) == [id] && before.profiles[.codex]?.events.first?.tokens == 42
                   && before.profiles[.codex]?.events.first?.model == "fixture", "offline compressed CLI-only import")
+        guard let compressed = before.sessions.first else { throw CheckFailed("missing compressed session") }
+        try compressed.verifyCodexTranscriptIdentity()
+        _ = try TranscriptSnapshot.load(compressed)
+        let stale = Session(agent: .codex, uuid: UUID().uuidString.lowercased(), title: "Old index entry",
+                            roots: [], updated: now, archived: false, isChild: false, isSideChat: false,
+                            projectID: nil, sourceFile: file)
+        try rejectConflictingTranscript(stale)
         let damaged = sessions.appendingPathComponent("broken.jsonl.zst")
         try Data([1, 2, 3]).write(to: damaged)
         let partial = await reader.scan(now: now)
@@ -2735,6 +2748,21 @@ private enum LibraryChecks {
         try check(spacedUsage?.gemini.first?.usedPercent == 25, "Antigravity CLI percentage parser trims spaces before percent")
     }
 
+    private static func rejectConflictingTranscript(_ session: Session, cached: TranscriptSnapshot? = nil) throws {
+        func rejected(_ checkIdentity: () throws -> Void) throws {
+            do {
+                try checkIdentity()
+                throw CheckFailed("accepted a transcript from another conversation")
+            } catch SourceError.unavailable(let message) {
+                try check(!message.contains(session.uuid) && !message.contains(session.sourceFile.path),
+                          "identity failures must not reveal paths or session identifiers")
+            }
+        }
+        try rejected { try session.verifyCodexTranscriptIdentity() }
+        try rejected { _ = try TranscriptSnapshot.load(session, cached: cached) }
+        try rejected { _ = try CodexSource.messages(in: session) }
+    }
+
     static func codexTranscriptKeyOrder() throws {
         let fm = FileManager.default
         let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -2766,6 +2794,21 @@ private enum LibraryChecks {
                   rest.messages.count == 1 && rest.nextOffset == nil &&
                   page.messages[1].text + rest.messages[0].text == answer,
                   "return the entire long assistant reply across read_session pages")
+        let cached = try TranscriptSnapshot.load(session)
+        let different = UUID().uuidString.lowercased()
+        for bad in [#""\#(different)""#, "456"] {
+            let header = #"{"payload":{"id":\#(bad)},"type":"session_meta"}"#
+            try ("\n \r\n" + header + "\n" + lines[1]).write(to: file, atomically: true, encoding: .utf8)
+            try rejectConflictingTranscript(session, cached: cached)
+        }
+        for header in ["", #"{"type":"session_meta","payload":{"source":"desktop"}}"#,
+                       #"{"type":"session_meta","payload":{"id":null}}"#,
+                       #"{"payload":{"id":"\#(id.uppercased())"},"type":"session_meta"}"#] {
+            try (header + "\n" + lines[1]).write(to: file, atomically: true, encoding: .utf8)
+            try session.verifyCodexTranscriptIdentity()
+            let legacy = try TranscriptSnapshot.load(session, cached: cached)
+            try check(legacy.messages.map(\.text) == ["Question"], "read matching and legacy identity headers")
+        }
     }
 
     private static func quotaCacheReplay() throws {

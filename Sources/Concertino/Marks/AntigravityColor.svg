@@ -1,0 +1,76 @@
+<svg viewBox="-15.386 -15.385 237.919 237.919" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Google symbol, padded to the monochrome asset. See NOTICE. -->
+  <defs>
+    <clipPath id="mark"><path d="M175.277 181.636C185.19 189.071 200.06 184.115 186.429 170.484C145.536 130.83 154.211 21.7824 103.404 21.7824C52.598 21.7824 61.2723 130.83 20.3794 170.484C5.50927 185.354 21.6186 189.071 31.532 181.636C69.9465 155.614 67.4682 109.764 103.404 109.764C139.341 109.764 136.862 155.614 175.277 181.636Z"/></clipPath>
+    <linearGradient id="base" x1="14" y1="0" x2="192" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6EAEF2"/>
+      <stop offset="0.3333" stop-color="#2688FF"/>
+      <stop offset="0.6667" stop-color="#1F7EFF"/>
+      <stop offset="1" stop-color="#4F95FF"/>
+    </linearGradient>
+    <radialGradient id="yellow" gradientUnits="userSpaceOnUse" cx="116.74" cy="-13.6521" r="119.859">
+      <stop offset="0" stop-color="#FFB318" stop-opacity="1"/>
+      <stop offset="0.1667" stop-color="#FFB318" stop-opacity="0.9795"/>
+      <stop offset="0.3333" stop-color="#FFB318" stop-opacity="0.9182"/>
+      <stop offset="0.5" stop-color="#FFB318" stop-opacity="0.7918"/>
+      <stop offset="0.6667" stop-color="#FFB318" stop-opacity="0.5234"/>
+      <stop offset="0.8333" stop-color="#FFB318" stop-opacity="0.1825"/>
+      <stop offset="1" stop-color="#FFB318" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="green" gradientUnits="userSpaceOnUse" cx="45.6437" cy="87.629" r="89.8707">
+      <stop offset="0" stop-color="#10EC16" stop-opacity="0.9738"/>
+      <stop offset="0.1667" stop-color="#10EC16" stop-opacity="0.9344"/>
+      <stop offset="0.3333" stop-color="#10EC16" stop-opacity="0.6495"/>
+      <stop offset="0.5" stop-color="#10EC16" stop-opacity="0.3113"/>
+      <stop offset="0.6667" stop-color="#10EC16" stop-opacity="0.1286"/>
+      <stop offset="0.8333" stop-color="#10EC16" stop-opacity="0.0378"/>
+      <stop offset="1" stop-color="#10EC16" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="amber" gradientUnits="userSpaceOnUse" cx="43.5186" cy="59.3415" r="73.1377">
+      <stop offset="0" stop-color="#FFF001" stop-opacity="0.8188"/>
+      <stop offset="0.1667" stop-color="#FFF001" stop-opacity="0.6788"/>
+      <stop offset="0.3333" stop-color="#FFF001" stop-opacity="0.5094"/>
+      <stop offset="0.5" stop-color="#FFF001" stop-opacity="0.3676"/>
+      <stop offset="0.6667" stop-color="#FFF001" stop-opacity="0.2226"/>
+      <stop offset="0.8333" stop-color="#FFF001" stop-opacity="0.0937"/>
+      <stop offset="1" stop-color="#FFF001" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="red" gradientUnits="userSpaceOnUse" cx="188.3471" cy="23.268" r="127.1097">
+      <stop offset="0" stop-color="#FA1300" stop-opacity="1"/>
+      <stop offset="0.1667" stop-color="#FA1300" stop-opacity="1"/>
+      <stop offset="0.3333" stop-color="#FA1300" stop-opacity="0.9972"/>
+      <stop offset="0.5" stop-color="#FA1300" stop-opacity="0.7819"/>
+      <stop offset="0.6667" stop-color="#FA1300" stop-opacity="0.2745"/>
+      <stop offset="0.8333" stop-color="#FA1300" stop-opacity="0"/>
+      <stop offset="1" stop-color="#FA1300" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="blue" gradientUnits="userSpaceOnUse" cx="85.2676" cy="124.7047" r="94.8296">
+      <stop offset="0" stop-color="#3B88FF" stop-opacity="0.95"/>
+      <stop offset="0.1667" stop-color="#3B88FF" stop-opacity="0.8658"/>
+      <stop offset="0.3333" stop-color="#3B88FF" stop-opacity="0.7392"/>
+      <stop offset="0.5" stop-color="#3B88FF" stop-opacity="0.5448"/>
+      <stop offset="0.6667" stop-color="#3B88FF" stop-opacity="0.3188"/>
+      <stop offset="0.8333" stop-color="#3B88FF" stop-opacity="0.1248"/>
+      <stop offset="1" stop-color="#3B88FF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="violet" gradientUnits="userSpaceOnUse" cx="208.8564" cy="49.4667" r="126.4418">
+      <stop offset="0" stop-color="#FFC4E4" stop-opacity="0.6774"/>
+      <stop offset="0.1667" stop-color="#FFC4E4" stop-opacity="0.5654"/>
+      <stop offset="0.3333" stop-color="#FFC4E4" stop-opacity="0.4263"/>
+      <stop offset="0.5" stop-color="#FFC4E4" stop-opacity="0.3026"/>
+      <stop offset="0.6667" stop-color="#FFC4E4" stop-opacity="0.2428"/>
+      <stop offset="0.8333" stop-color="#FFC4E4" stop-opacity="0.1014"/>
+      <stop offset="1" stop-color="#FFC4E4" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <!-- Composite the gradients before clipping to keep one antialiased edge. -->
+  <g opacity="0.9999" clip-path="url(#mark)">
+    <rect width="207" height="207" fill="url(#base)"/>
+    <rect width="207" height="207" fill="url(#yellow)"/>
+    <rect width="207" height="207" fill="url(#green)"/>
+    <rect width="207" height="207" fill="url(#amber)"/>
+    <rect width="207" height="207" fill="url(#red)"/>
+    <rect width="207" height="207" fill="url(#blue)"/>
+    <rect width="207" height="207" fill="url(#violet)"/>
+  </g>
+</svg>

@@ -621,6 +621,29 @@ enum AntigravitySource {
     }
 }
 
+extension Session {
+    /// Read only the last completed planner's model metadata, never message
+    /// bodies. A tool or summary can have a newer, unrelated generation.
+    public func lastAntigravityReplySettings() -> RecordedReplySettings? {
+        guard agent == .antigravity, let db = try? ReadDatabase(sourceFile) else { return nil }
+        do {
+            // Keep the size check, step and matching generation on one snapshot.
+            try db.rows("BEGIN") { _ in }
+            var reply: Int?
+            try db.rows("""
+                SELECT idx, length(metadata) FROM steps
+                WHERE step_type = 15 AND status = 3
+                  AND idx IN (SELECT idx FROM steps ORDER BY idx DESC LIMIT 64)
+                ORDER BY idx DESC LIMIT 1
+                """) { row in
+                if (1...4_194_304).contains(row.number(1)) { reply = Int(row.number(0)) }
+            }
+            guard let reply else { return nil }
+            return try AntigravitySource.GenerationModel.read(in: db, reply: reply, recentOnly: true)?.replySettings
+        } catch { return nil }
+    }
+}
+
 extension AntigravitySource {
     static func history(in session: Session, since start: Date, reusing previous: [SessionReply] = []) throws -> [SessionReply] {
         let db = try ReadDatabase(session.sourceFile)

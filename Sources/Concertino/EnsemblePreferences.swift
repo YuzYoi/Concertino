@@ -39,41 +39,33 @@ struct EnsemblePreferences: View {
     private var gap: CGFloat { 12 + pageLayout.extra / 2 }
 
     var body: some View {
-        SectionCard {
-            if paired {
-                // Share the header height even when the assignment note wraps.
-                Grid(alignment: .topLeading, horizontalSpacing: 2 * pageLayout.gap + Hairline.thickness, verticalSpacing: 6) {
-                    GridRow {
-                        roleHeader
-                        modelHeader
-                    }
-                    GridRow {
-                        roles
-                        VStack(alignment: .leading, spacing: 8) {
-                            models
-                            Divider()
-                            EnsembleCapacity(budgets: budgets, usesClaude: rules.usesClaude, width: layout.workWidth / 2)
-                        }
-                        .frame(minWidth: 0, maxWidth: .infinity)
-                    }
-                }
-                .overlay { HStack { Divider() }.allowsHitTesting(false) }
-                .fixedSize(horizontal: false, vertical: true)
-            } else {
-                VStack(alignment: .leading, spacing: gap) {
+        if paired {
+            // Share the header height even when the assignment note wraps.
+            Grid(alignment: .topLeading, horizontalSpacing: 2 * pageLayout.gap, verticalSpacing: 6) {
+                GridRow {
                     roleHeader
+                    modelHeader
+                }
+                GridRow {
                     roles
-                    Divider()
-                    VStack(alignment: .leading, spacing: 4) {
-                        modelHeader
+                    VStack(alignment: .leading, spacing: 8) {
                         models
+                        EnsembleCapacity(budgets: budgets, usesClaude: rules.usesClaude, width: layout.workWidth / 2)
                     }
-                    .frame(maxHeight: layout.sideBySide && coordinator.run == nil ? .infinity : nil,
-                           alignment: .topLeading)
-                    if !layout.sideBySide {
-                        Divider()
-                        EnsembleCapacity(budgets: budgets, usesClaude: rules.usesClaude, width: layout.workWidth)
-                    }
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            VStack(alignment: .leading, spacing: gap) {
+                roleHeader
+                roles
+                VStack(alignment: .leading, spacing: 4) {
+                    modelHeader
+                    models
+                }
+                if !layout.sideBySide {
+                    EnsembleCapacity(budgets: budgets, usesClaude: rules.usesClaude, width: layout.workWidth)
                 }
             }
         }
@@ -162,11 +154,16 @@ struct EnsemblePreferences: View {
         let title = lang.text(role.rawValue)
         let agent = assignments[role] ?? role.fallback
         return HStack(spacing: 6) {
-            EnsembleGlyph(role: role)
-            Text(title)
-            if title != role.rawValue {
-                Text(verbatim: role.rawValue).font(.callout).foregroundStyle(.secondary)
+            HStack(spacing: 7) {
+                EnsembleGlyph(role: role)
+                Text(title)
+                if title != role.rawValue {
+                    Text(verbatim: role.rawValue).font(.callout).foregroundStyle(.secondary)
+                }
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(lang.text(role.studioHint))
+            .help(lang.text(role.studioHint))
             Spacer(minLength: 0)
             if rules.useCapacity && manuallyAssigned(role) {
                 let help = role == .designer && coordinator.selectedSession != nil
@@ -199,6 +196,18 @@ struct EnsemblePreferences: View {
                                 designWork: isDesigner || roles[.planner] == agent)
         }
         .frame(maxWidth: .infinity, minHeight: rowHeight)
+    }
+}
+
+private extension EnsembleRole {
+    var studioHint: String {
+        switch self {
+        case .designer: "The Designer receives your request and coordinates the work."
+        case .planner: "Breaks the request into steps and identifies dependencies."
+        case .worker: "Carries out the assigned work."
+        case .qc: "Checks the work for mistakes and missing requirements."
+        case .composer: "Refines the wording and presentation of the result."
+        }
     }
 }
 

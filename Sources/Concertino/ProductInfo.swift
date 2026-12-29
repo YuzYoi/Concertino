@@ -36,7 +36,7 @@ struct ProductPanel: View {
         case .about: 334
         case .updates: 388
         case .changes: 468
-        case .settings: 476
+        case .settings: SettingsView.idealWidth(for: lang)
         case .licenses: 648
         }
     }
@@ -51,18 +51,23 @@ struct ProductPanel: View {
                     .onTapGesture(perform: store.closeProductPage)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Text(lang.text(page.panelTitle)).font(AppTypography.dialogTitle)
-                            .accessibilityAddTraits(.isHeader)
-                        Spacer()
-                        closeButton
+                    if page != .settings {
+                        HStack {
+                            Text(lang.text(page.panelTitle)).font(AppTypography.dialogTitle)
+                                .accessibilityAddTraits(.isHeader)
+                            Spacer()
+                            closeButton
+                        }
                     }
                     ProductInfoView(page: page, hasServers: hasServers, notesHeight: max(0, limit - 86))
                         .id(page == .updates ? store.updateRequest : 0)
                         .id(page)
                 }
-                .padding(22)
+                .padding(page == .settings ? 0 : 22)
                 .frame(width: width, height: panelHeight(limit: limit), alignment: .topLeading)
+                .overlay(alignment: .topTrailing) {
+                    if page == .settings { closeButton.padding(16) }
+                }
                 .background(Surface.paper, in: shape)
                 .clipShape(shape)
                 .contentShape(shape)
@@ -81,7 +86,7 @@ struct ProductPanel: View {
     private func panelHeight(limit: CGFloat) -> CGFloat? {
         switch page {
         case .licenses: min(572, limit)
-        case .settings: min(580, limit)
+        case .settings: min(626, limit)
         case .about, .updates, .changes: nil
         }
     }

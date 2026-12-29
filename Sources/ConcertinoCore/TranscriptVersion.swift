@@ -3,7 +3,7 @@ import Foundation
 
 /// A short-lived key for memory-only reads. Replacing a file with another of
 /// the same size and mtime, changing permissions, or committing a WAL invalidates it.
-struct TranscriptVersion: Equatable, Sendable {
+public struct TranscriptVersion: Equatable, Sendable {
     private struct Stamp: Equatable, Sendable {
         let device: dev_t
         let inode: ino_t
@@ -32,7 +32,7 @@ struct TranscriptVersion: Equatable, Sendable {
         Date(timeIntervalSince1970: TimeInterval(max(file.modified, wal?.modified ?? 0)) + 1)
     }
 
-    init?(_ session: Session) {
+    public init?(_ session: Session) {
         let sqlite = session.agent == .antigravity
         path = sqlite ? session.sourceFile.resolvingSymlinksInPath().path : session.sourceFile.path
         var info = stat()

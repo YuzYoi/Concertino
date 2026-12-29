@@ -113,6 +113,22 @@ public enum SessionLinkReader {
         return try? LocalIndex.messages(for: alternate)
     }
 
+    /// Resolve the complete native message once, before a reader applies
+    /// its own page size or local storage bound.
+    static func referencedReply(_ reference: ReplyReference, in session: Session,
+                                home: URL = FileManager.default.homeDirectoryForCurrentUser) throws
+        -> (text: String, index: Int, total: Int) {
+        guard reference.sessionID == session.id else {
+            throw SourceError.unavailable("Use the reply_ref returned for this Concertino conversation.")
+        }
+        let primary = (try? LocalIndex.messages(for: session)) ?? []
+        if let index = reference.index(in: primary) { return (primary[index].text, index, primary.count) }
+        if let alternate = alternateMessages(for: session, home: home), let index = reference.index(in: alternate) {
+            return (alternate[index].text, index, alternate.count)
+        }
+        throw SourceError.unavailable("The confirmed reply is not in the current transcript. Retry this same request after it syncs.")
+    }
+
     public static func read(_ uri: String, offset: Int = 0, limit: Int = 10_000, replyRef: String? = nil,
                             home: URL = FileManager.default.homeDirectoryForCurrentUser,
                             codexHome: URL? = nil) throws -> SessionTranscriptPage {
@@ -127,17 +143,8 @@ public enum SessionLinkReader {
             guard let reference = ReplyReference(replyRef, sessionID: id) else {
                 throw SourceError.unavailable("Use the reply_ref returned for this Concertino conversation.")
             }
-            let primary = (try? LocalIndex.messages(for: session)) ?? []
-            let messages: [Message], index: Int
-            if let match = reference.index(in: primary) {
-                (messages, index) = (primary, match)
-            } else if let alternate = alternateMessages(for: session, home: home), let match = reference.index(in: alternate) {
-                (messages, index) = (alternate, match)
-            } else {
-                throw SourceError.unavailable("The confirmed reply is not in the current transcript. Retry this same request after it syncs.")
-            }
+            let (content, index, total) = try referencedReply(reference, in: session, home: home)
             guard offset <= reference.length else { throw SourceError.unavailable("offset is past the end of the reply.") }
-            let content = messages[index].text
             let first = content.index(content.startIndex, offsetBy: offset)
             let length = min(limit, reference.length - offset)
             let last = content.index(first, offsetBy: length)
@@ -146,7 +153,7 @@ public enum SessionLinkReader {
             ]
             let end = offset + length
             return SessionTranscriptPage(uri: session.link.absoluteString, agent: session.agent.rawValue, title: session.title,
-                totalMessages: messages.count, messages: passages, nextOffset: end < reference.length ? end : nil)
+                totalMessages: total, messages: passages, nextOffset: end < reference.length ? end : nil)
         }
         let messages = try LocalIndex.messages(for: session)
         var passages: [SessionTranscriptPage.Passage] = []

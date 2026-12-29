@@ -61,6 +61,10 @@ struct EnsembleFlow: Equatable, Codable, Sendable {
     var designer: Agent?
     var steps: [Step] = []
 
+    /// Only delivered results count as complete. Stopped and unconfirmed
+    /// assignments stay visible without implying that work was performed.
+    var completedCount: Int { steps.filter { $0.state == .done }.count }
+
     init(stage: Stage, designer: Agent? = nil, steps: [Step] = []) {
         self.stage = stage
         self.designer = designer
@@ -106,6 +110,11 @@ struct EnsembleRecord: Codable, Equatable, Identifiable, Sendable {
     let steps: [EnsembleRole: String]
     let results: [EnsembleRole: String]
     let final: String
+
+    func matchesRequest(_ query: String) -> Bool {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty || goal.localizedCaseInsensitiveContains(text)
+    }
 
     init(id: UUID, started: Date, flow: EnsembleFlow, goal: String, plan: EnsemblePlan,
          results: [EnsembleRole: String], final: String) {
@@ -224,8 +233,14 @@ struct EnsembleHistory: Sendable {
 /// Serialize the menu app and both stdio clients for the same record.
 /// Flow reads use atomic replacements and never wait on a client answer.
 func withEnsembleLock<T>(_ folder: URL, wait: Bool = true, _ body: () throws -> T) throws -> T {
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
-                                            attributes: [.posixPermissions: 0o700])
+    // FileManager can apply attributes *after* creating the directory. A
+    // simultaneous first writer could then see 0755 and reject a valid lock.
+    // Create the lock directory with its private mode in the same system call.
+    try FileManager.default.createDirectory(at: folder.deletingLastPathComponent(),
+                                            withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    if mkdir(folder.path, S_IRWXU) != 0, errno != EEXIST {
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
     let fd = open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
     guard fd >= 0 else { throw CocoaError(.fileReadNoPermission) }
     defer { close(fd) }

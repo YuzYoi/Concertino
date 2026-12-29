@@ -11,12 +11,26 @@
     <key>NSHumanReadableCopyright</key><string>Copyright © 2026 YuzYoi. GPL-3.0-only.</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.2.2</string>
-    <key>CFBundleVersion</key><string>113</string>
-    <key>ConcertinoPublicUpdates</key><true/>
+    <key>CFBundleShortVersionString</key><string>0.3.0</string>
+    <key>ConcertinoPrerelease</key><string>alpha.1</string>
+    <key>CFBundleVersion</key><string>115</string>
+    <key>NSBonjourServices</key><array><string>_concertino._tcp</string></array>
+    <key>NSLocalNetworkUsageDescription</key><string>Pair your iPhone with this Mac to browse conversations and, if allowed, send tasks.</string>
+    <key>ConcertinoPublicUpdates</key><false/>
     <key>ConcertinoUpdatePublicKey</key><string>pfHbBJwmAuphn1gy7TN21GX430JnrGEYCyyCVsubGRU=</string>
     <key>ConcertinoReleaseNotes</key>
     <dict>
+        <key>0.3.0-alpha.1</key>
+        <array>
+            <string>WhatsNew.SessionGroups</string>
+            <string>WhatsNew.GroupContext</string>
+            <string>WhatsNew.ConversationDesk</string>
+            <string>WhatsNew.WritingDraft</string>
+            <string>WhatsNew.ScoreThemes</string>
+            <string>WhatsNew.ConversationOutline</string>
+            <string>WhatsNew.EnsembleStudio</string>
+            <string>WhatsNew.RemoteAccess</string>
+        </array>
         <key>0.2.2</key>
         <array>
             <string>WhatsNew.UsageCapacity</string>
@@ -212,7 +226,7 @@
             <string>WhatsNew.ConfirmQuit</string>
         </array>
     </dict>
-    <key>ConcertinoReleaseDate</key><date>2026-12-27T00:00:00Z</date>
+    <key>ConcertinoReleaseDate</key><date>2026-12-29T00:00:00Z</date>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key><true/>

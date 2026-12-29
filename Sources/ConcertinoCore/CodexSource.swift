@@ -34,7 +34,7 @@ private final class TimestampReader {
 
 // Reads one JSONL record at a time, including Codex's compressed archives.
 // Returning false lets the metadata reader stop immediately after the header.
-private func readLines(_ url: URL, prepare: ((Int32) -> Void)? = nil, _ visit: (Data) -> Bool) throws {
+private func readLines(_ url: URL, prepare: ((Int32) -> Void)? = nil, _ visit: (Data) throws -> Bool) throws {
     let file = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
     guard file >= 0 else { throw SourceError.unavailable("The session file could not be opened.") }
     defer { close(file) }
@@ -56,7 +56,7 @@ private func readLines(_ url: URL, prepare: ((Int32) -> Void)? = nil, _ visit: (
     }
 }
 
-private func readJSONLines(_ read: (UnsafeMutableRawPointer, Int) -> Int, _ visit: (Data) -> Bool) throws {
+private func readJSONLines(_ read: (UnsafeMutableRawPointer, Int) -> Int, _ visit: (Data) throws -> Bool) throws {
     let maximum = 64 * 1024 * 1024
     let chunkSize = 64 * 1024
     var buffer = Data(count: chunkSize)
@@ -70,7 +70,7 @@ private func readJSONLines(_ read: (UnsafeMutableRawPointer, Int) -> Int, _ visi
         }
         guard count >= 0 else { throw SourceError.unavailable("Reading the session file was interrupted.") }
         if count == 0 {
-            if filled > 0 { _ = visit(buffer.prefix(filled)) }
+            if filled > 0 { _ = try visit(buffer.prefix(filled)) }
             return
         }
         let end = filled + count
@@ -80,7 +80,7 @@ private func readJSONLines(_ read: (UnsafeMutableRawPointer, Int) -> Int, _ visi
             guard let base = bytes.baseAddress, let match = memchr(base + search, 10, end - search) else { return nil }
             return base.distance(to: UnsafeRawPointer(match))
         }) {
-            if !visit(buffer[start...newline]) { return }
+            if try !visit(buffer[start...newline]) { return }
             start = newline + 1
             search = start
         }
@@ -106,6 +106,15 @@ struct SourceIndex {
         usageIndexIncomplete = true
         let issue = "Some session files could not be read."
         if !issues.contains(issue) { issues.append(issue) }
+    }
+}
+
+extension Session {
+    /// Recheck the indexed file immediately before using it as a destination
+    /// or workspace reference. Never read the reference conversation's body.
+    public func verifyCodexTranscriptIdentity() throws {
+        guard agent == .codex else { return }
+        try CodexSource.validate(CodexSource.metadata(in: sourceFile), for: self)
     }
 }
 
@@ -431,13 +440,31 @@ enum CodexSource {
         return titles
     }
 
-    private static func metadata(in file: URL) throws -> [String: Any]? {
+    private static func blank(_ line: Data) -> Bool {
+        line.allSatisfy { $0 == 9 || $0 == 10 || $0 == 13 || $0 == 32 }
+    }
+
+    private static func metadata(from line: Data) -> [String: Any]? {
+        guard line.range(of: metaMarker) != nil,
+              let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              obj["type"] as? String == "session_meta" else { return nil }
+        return obj["payload"] as? [String: Any]
+    }
+
+    fileprivate static func validate(_ metadata: [String: Any]?, for session: Session) throws {
+        // Old rollouts can omit the entire header or its ID. An explicit
+        // conflicting identity must never be treated as an old file.
+        guard let id = metadata?["id"], !(id is NSNull) else { return }
+        guard let text = id as? String, text.lowercased() == session.uuid.lowercased() else {
+            throw SourceError.unavailable("The session file belongs to a different conversation.")
+        }
+    }
+
+    fileprivate static func metadata(in file: URL) throws -> [String: Any]? {
         var result: [String: Any]?
         try readLines(file) { line in
-            guard line.range(of: metaMarker) != nil,
-                  let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                  obj["type"] as? String == "session_meta" else { return false }
-            result = obj["payload"] as? [String: Any]
+            if blank(line) { return true }
+            result = metadata(from: line)
             return false
         }
         return result
@@ -739,11 +766,18 @@ enum CodexSource {
         var messages: [Message] = []
         var lastWasItem: Bool?
         var offset: Int64 = 0
+        let readingSettings = includeSettings && turn == nil
+        var replySettings: RecordedReplySettings?
+        var awaitingHeader = true
         try readLines(session.sourceFile) { line in
             defer { offset += Int64(line.count) }
             if (forSearch || includeSettings) && Task.isCancelled { return false }
+            if awaitingHeader && !blank(line) {
+                awaitingHeader = false
+                try validate(metadata(from: line), for: session)
+            }
             if isLargeNonChatRecord(line) { return true }
-            if includeSettings { settings.read(line) }
+            if readingSettings { settings.read(line) }
             // Every supported chat record contains "message". Skip long tool
             // outputs in one pass, but still inspect turn boundaries for handoffs.
             guard turn != nil || line.containsMarker("message") else { return true }
@@ -755,7 +789,12 @@ enum CodexSource {
             guard isItem || isEvent || isBoundary, let obj = try? JSONSerialization.jsonObject(with: line) as? NSDictionary,
                   let payload = obj["payload"] as? NSDictionary else { return true }
             if isBoundary, obj["type"] as? String == "turn_context" || payload["type"] as? String == "task_started",
-               let id = payload["turn_id"] as? String { active = id }
+               let id = payload["turn_id"] as? String {
+                active = id
+                // An explicit group selection needs this turn's evidence,
+                // even if a later turn is already present in the same file.
+                if includeSettings, id == turn, obj["type"] as? String == "turn_context" { settings.read(line) }
+            }
             guard let type = payload["type"] as? String else { return true }
             let text: String, isUser: Bool, fromItem: Bool, images: Int
             if obj["type"] as? String == "response_item", type == "message",
@@ -774,11 +813,11 @@ enum CodexSource {
                 images = isUser ? (payload["images"] as? [String])?.count ?? 0 : 0
             } else { return true }
             guard !text.isEmpty || images > 0 else { return true }
-            let record = includeSettings && images > 0
+            let record = readingSettings && images > 0
                 ? MessageAttachment.Record(file: session.sourceFile, offset: offset, line: line,
                                            singleImage: images == 1 ? MessageAttachment.images(in: payload).first : nil) : nil
             if let origin = lastWasItem, origin != fromItem, let last = messages.last, last.isUser == isUser && last.text == text {
-                if images > 0, includeSettings || forSearch,
+                if images > 0, readingSettings || forSearch,
                    fromItem || last.annotations?.attachments.contains(where: { $0.record != nil }) != true {
                     messages[messages.count - 1].annotations = annotations.read(text, isUser: true, imageCount: images, record: record)
                 }
@@ -786,17 +825,20 @@ enum CodexSource {
                 return true
             }
             var message = Message(id: messages.count, isUser: isUser, text: text)
-            if includeSettings || forSearch {
+            if readingSettings || forSearch {
                 message.annotations = annotations.read(text, isUser: isUser, imageCount: images, record: record)
             }
             if let clock, let stamp = obj["timestamp"] as? String { message.timestamp = clock.read(stamp) }
             messages.append(message)
-            if let turn, active == turn, !isUser, text == answer { reply = messages.last }
+            if let turn, active == turn, !isUser, text == answer {
+                reply = messages.last
+                if includeSettings { replySettings = settings.resolve() }
+            }
             lastWasItem = fromItem
             return true
         }
         if includeSettings { try Task.checkCancellation() }
-        return (messages, reply, settings.resolve())
+        return (messages, reply, replySettings ?? settings.resolve())
     }
 }
 

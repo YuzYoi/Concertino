@@ -91,6 +91,7 @@ struct LayoutSettings: View {
         case .agent(let agent): RailGlyph(icon: .agent(agent))
         case .insights: RailGlyph(icon: .symbol(InsightsView.symbol))
         case .network: RailGlyph(icon: .symbol(NetworkTab.symbol))
+        case .groups: RailGlyph(icon: .symbol("person.2"))
         case .projects: ProjectFolderGlyph()
         case .chats: RailGlyph(icon: .symbol("bubble.left.and.bubble.right"))
         case .activity: ActivityIcon().scaleEffect(0.9)
