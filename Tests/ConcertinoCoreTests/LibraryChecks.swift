@@ -935,7 +935,7 @@ private enum LibraryChecks {
         defer { defaults.removePersistentDomain(forName: suite) }
         for agent in Agent.allCases {
             let fresh = ProfileAccent.load(for: agent, from: defaults)
-            try check(fresh.preset == .blue && fresh.rgb == 0x3566F0, "new profiles select the named Blue preset")
+            try check(fresh.preset == .blue && fresh.rgb == 0x2C67C5, "new profiles select the named Blue preset")
         }
         defaults.set(["codex": 0x00428A, "antigravity": 0x34A853], forKey: "profileColors")
         var codex = ProfileAccent.load(for: .codex, from: defaults)
@@ -953,12 +953,12 @@ private enum LibraryChecks {
         codex.select(.purple)
         codex.save(for: .codex, in: defaults)
         codex = ProfileAccent.load(for: .codex, from: defaults)
-        try check(codex.preset == .purple && codex.rgb == 0xA25BFF, "reopening keeps the selected Purple preset")
+        try check(codex.preset == .purple && codex.rgb == 0x8952EE, "reopening keeps the selected Purple preset")
         codex.select(.custom)
         try check(codex.preset == .custom && codex.rgb == 0x00428A, "switching back recalls the custom color")
 
         defaults.set(Data(#"{"preset":"Custom","customRGB":10640383}"#.utf8), forKey: "profileAccent.codex")
-        try check(ProfileAccent.load(for: .codex, from: defaults).preset == .purple, "recognize an existing Custom #A25BFF")
+        try check(ProfileAccent.load(for: .codex, from: defaults).rgb == 0xA25BFF, "Preserve an existing Custom #A25BFF")
         for preset in ProfileAccent.Preset.allCases {
             guard let value = preset.rgb else { continue }
             codex.setCustom(value)
@@ -2959,8 +2959,15 @@ private enum LibraryChecks {
         let file = config.appendingPathComponent("config.json")
         let id = UUID().uuidString.lowercased(), name = "concertino-" + id
         try check(DesktopProjectConnection.isFirstAuthorization(id: id, config: config), "First authorization without a sidecar")
+        let fresh = DesktopProjectConnection.available(id)
+        try check(fresh.permitsAutomaticConnection(id: id, config: config) &&
+                  !fresh.permitsAutomaticConnection(id: UUID().uuidString, config: config) &&
+                  DesktopProjectConnection.offline(id).automaticTarget == id &&
+                  DesktopProjectConnection.update(id).automaticTarget == id &&
+                  [DesktopProjectConnection.connected(id), .missing, .conflict, .recoverable(id)].allSatisfy { $0.automaticTarget == nil },
+                  "Only an exact, unambiguous, existing project can connect on opening Ensemble")
         try Data("invalid".utf8).write(to: file)
-        try check(!DesktopProjectConnection.isFirstAuthorization(id: id, config: config), "Unknown legacy settings cannot opt in")
+        try check(!fresh.permitsAutomaticConnection(id: id, config: config), "Unknown legacy settings cannot opt in")
         let entry: [String: Any] = ["projectId": id, "enabled": true, "custom": "keep"]
         let settings: [String: Any] = ["sidecars": [name: entry, "other": entry], "theme": "light"]
         try JSONSerialization.data(withJSONObject: settings).write(to: file)
@@ -2990,7 +2997,8 @@ private enum LibraryChecks {
                   "Update should remove only earlier automatic reads and retain explicitly permitted tools")
         try DesktopProjectConnection.disable(id: id, in: config)
         try DesktopProjectConnection.disable(id: id, in: config)
-        try check(!DesktopProjectConnection.isFirstAuthorization(id: id, config: config) &&
+        try check(!fresh.permitsAutomaticConnection(id: id, config: config) &&
+                  !DesktopProjectConnection.isFirstAuthorization(id: id, config: config) &&
                   DesktopProjectConnection.isFirstAuthorization(id: UUID().uuidString, config: config),
                   "Reconnect is not a new authorization and does not change manual review choices")
         let restored = try JSONSerialization.jsonObject(with: Data(contentsOf: projectFile)) as? NSDictionary

@@ -162,11 +162,15 @@ import Foundation
         try expect(select("@Sam 你好").ids == [visitor.id], "Explicitly name a visitor")
         let complete = GroupChoice.completions(matching: "ann", members: [second, first], available: active)
         try expect(complete.map(\.id) == [first.id, second.id], "An exact @name takes precedence over its prefix match")
-        let personal = GroupDraft(text: "谢谢", address: .member(second.id))
-        try expect(GroupChoice.choose(personal, in: room, available: active).ids == [second.id],
-                   "A hand-selected member can receive a thank-you")
-        try expect(GroupChoice.choose(GroupDraft(text: "只记录，不用回复", address: .member(second.id)),
-                                      in: room, available: active).kind == .note, "Do not override a private note")
+        var personal = GroupDraft(text: "谢谢")
+        personal.mention(second, in: group, completing: false)
+        let directed = GroupChoice.choose(personal, in: room, available: active)
+        try expect(directed.kind == .named && directed.ids == [second.id], "Only the mentioned member receives this turn")
+        personal.replaceText("能检查下排版吗？", members: group.members)
+        let automatic = GroupChoice.choose(personal, in: room, available: active)
+        try expect(automatic.kind == .smart && automatic.ids == [first.id] && personal.namedMembers == nil,
+                   "Removing a mention restores local suggestions without a sticky recipient")
+        try expect(select("只记录，不用回复").kind == .note, "Do not override explicit no-reply intent")
         try expect(select("能检查下排版吗？").ids == [first.id], "Local selection")
         try expect(select("テストをお願いします").ids == [second.id], "Local multilingual selection")
         try expect(select("API").kind == .ask && select("UI and QA").kind == .ask, "No guesses across contexts")
@@ -215,7 +219,6 @@ import Foundation
         try expect(typed.text == "@Ann Lee,\n> @Ann Lee said hello",
                    "Keep a selected recipient outside quoted text and never insert it twice")
         typed = addressed
-        typed.address = .member(first.id)
         typed.replaceText("No reply needed @Sam", members: group.members)
         try expect(GroupChoice.choose(typed, in: room, available: active).kind == .note, "Explicit local intent wins")
         try expect(GroupMember.key("QA   Team") == GroupMember.key("qa team"), "Storage and router normalize spaces")
@@ -415,6 +418,17 @@ import Foundation
                    saved.message(two.id)?.receipts.map(\.phase) == [.replied,.replied], "Confirmed group timeline")
         try await rejects(.stale) { try await shelf.submit(two, store: store) }
         try expect(shelf.draft(key).text == "Unsent", "Incoming replies preserve local edits")
+        let namedText = "@"+first.alias+" Check the release"
+        let choice = GroupChoice.choose(GroupDraft(text: namedText), in: saved, available: [first.id,second.id])
+        try expect(choice.kind == .named && choice.ids == [first.id], "A mention has one recipient")
+        let named = try plan(namedText, [first])
+        try await shelf.submit(named, store: store)
+        try await settle(shelf)
+        let history = shelf.room(id)!.messages
+        try expect(history.count == saved.messages.count + 2 && history[history.count - 2].text == namedText &&
+                   history.last?.author?.id == first.id && history.last?.replyTo == named.id &&
+                   sent == [first.sessionID, second.sessionID, first.sessionID],
+                   "A directed request and its single answer stay in the same group history")
         let stopped = try plan("Stop", [first, second])
         try await shelf.submit(stopped, store: store)
         shelf.stopAfterCurrent(id)

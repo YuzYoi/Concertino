@@ -18,7 +18,7 @@ struct TokenActivityGrid: View {
     let activity: TokenActivity
     let tint: Color
     let style: ActivityChartStyle
-    let title: String
+    let estimate: CombinedUsage?
     @ViewState private var width: CGFloat
     @ViewState private var page = 0
     @ViewState private var dailyPage = 0
@@ -26,10 +26,10 @@ struct TokenActivityGrid: View {
     @ViewState private var voiceOverEnabled = NSWorkspace.shared.isVoiceOverEnabled
 
     init(activity: TokenActivity, tint: Color, style: ActivityChartStyle,
-         initialWidth: CGFloat? = nil, title: String = "Token activity") {
+         initialWidth: CGFloat? = nil, estimate: CombinedUsage? = nil) {
         self.style = style
         self.activity = activity
-        self.title = title
+        self.estimate = estimate
         self.tint = tint
         _width = ViewState(initialValue: initialWidth ?? 350)
     }
@@ -46,7 +46,7 @@ struct TokenActivityGrid: View {
         let currentPage = min(position.wrappedValue, lastPage)
         let offset = min(currentPage * layout.weeks, maxOffset)
         let calendar = activity.recentWeeks(layout.weeks, endingWeeksAgo: offset)
-        ActivityCalendar(activity: calendar, mode: mode, select: { mode = $0 }, tint: tint, title: title,
+        ActivityCalendar(activity: calendar, mode: mode, select: { mode = $0 }, tint: tint, estimate: estimate,
                          environment: environment, layout: layout,
                          page: currentPage, lastPage: lastPage, voiceOverEnabled: voiceOverEnabled,
                          navigate: { position.wrappedValue = $0 })
@@ -73,7 +73,7 @@ struct ActivityCalendar: View {
     let activity: TokenActivity
     let series: ActivitySeries
     let tint: Color
-    let title: String
+    let estimate: CombinedUsage?
     let layout: ActivityGridLayout
     let page: Int
     let lastPage: Int
@@ -84,13 +84,13 @@ struct ActivityCalendar: View {
     private let score: ActivityScore?
 
     init(activity: TokenActivity, mode: ActivityMode, select: @escaping (ActivityMode) -> Void,
-         tint: Color, title: String, environment: EnvironmentValues, layout: ActivityGridLayout,
+         tint: Color, estimate: CombinedUsage? = nil, environment: EnvironmentValues, layout: ActivityGridLayout,
          page: Int, lastPage: Int, voiceOverEnabled: Bool, navigate: @escaping (Int) -> Void) {
         self.mode = mode
         self.select = select
         series = ActivitySeries(activity, mode: mode, style: layout.style)
         self.activity = activity
-        self.title = title
+        self.estimate = estimate
         self.page = page
         self.lastPage = lastPage
         self.voiceOverEnabled = voiceOverEnabled
@@ -132,7 +132,7 @@ struct ActivityCalendar: View {
     private var heading: some View {
         HStack(spacing: DesignTokens.cardTitleSpacing) {
             ActivityIcon()
-            Text(lang.text(title)).font(AppTypography.sectionTitle).fixedSize()
+            Text(lang.text("Token activity calendar")).font(AppTypography.sectionTitle).fixedSize()
         }
     }
 
@@ -176,13 +176,25 @@ struct ActivityCalendar: View {
                                    alignment: .leading)
                     }
                     Spacer(minLength: 0)
+                    if let estimate { ActivityEstimateButton(usage: estimate) }
                     controls
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack { heading; Spacer(minLength: 0); controls }
-                    total
+                    HStack(spacing: 8) {
+                        total.fixedSize()
+                        if let estimate {
+                            Spacer(minLength: 0)
+                            ActivityEstimateButton(usage: estimate)
+                        }
+                    }
                 }
-                VStack(alignment: .leading, spacing: 4) { heading; total; controls }
+                VStack(alignment: .leading, spacing: 4) {
+                    heading
+                    total
+                    if let estimate { ActivityEstimateButton(usage: estimate) }
+                    controls
+                }
             }
             VStack(spacing: 8) {
                 plot

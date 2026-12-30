@@ -83,21 +83,23 @@ enum VPSPreferencesChecks {
             calls.append(server)
             return runs[calls.count - 1]
         }
-        try expect(store.refresh(.server(third), using: probe) == nil, "A stale selection started a full test")
+        try expect(store.refresh(third, using: probe) == nil, "A stale selection started a full test")
         // Simulate a temporarily unavailable log directory.
         try Data().write(to: scratch)
-        let single = store.refresh(.server(second), using: probe)
-        try expect(store.testing == second.id && store.refresh(.all, using: probe) == nil, "Overlapping tests started")
+        let single = store.refresh(second, using: probe)
+        try expect(store.testing == second.id && store.refresh(first, using: probe) == nil, "Overlapping tests started")
         await single?.value
         try expect(calls == [second] && store.testing == nil && store.history[first.id]?.isEmpty == true,
                    "A single test should touch only the selected endpoint")
         try expect(store.history[second.id]?.first?.id == runs[0].id, "Fallback history missing from the panel")
         try FileManager.default.removeItem(at: scratch)
-        await store.refresh(.all, using: probe)?.value
-        try expect(calls == [second, first, second], "All should test each configured server exactly once")
+        await store.refresh(first, using: probe)?.value
+        try expect(calls == [second, first], "A manual test must never queue a second server")
+        await store.refresh(second, using: probe)?.value
+        try expect(calls == [second, first, second], "Only the chosen server should run once per click")
         let logRuns = try VPSHistoryFile.read(at: log)
         try expect(logRuns[second.id]?.map(\.id) == [runs[2].id, runs[0].id], "Fallback did not join the next successful write")
-        for _ in 4...8 { await store.refresh(.server(second), using: probe)?.value }
+        for _ in 4...8 { await store.refresh(second, using: probe)?.value }
         let expected = runs[3...7].reversed().map(\.id)
         try expect(store.history[second.id]?.map(\.id) == expected, "History must retain the latest five tests")
         try expect(try VPSHistoryFile.read(at: log)[second.id]?.map(\.id) == expected, "In-memory and persisted history diverged")
@@ -109,13 +111,13 @@ enum VPSPreferencesChecks {
         try expect(reopened.history[second.id]?.map(\.id) == expected, "Mixed targets or duplicates polluted history")
         try expect(reopened.overviewServer == second && VPSTestSummary(reopened.history[second.id]?.first) == .routes(measured: 1, total: 1),
                    "100% ping loss must not hide a successful transfer")
-        await reopened.refresh(.server(second), using: { _ in runs[7] })?.value
+        await reopened.refresh(second, using: { _ in runs[7] })?.value
         try expect(try VPSHistoryFile.read(at: log)[second.id]?.map(\.id) == expected,
                    "A write allowed an obsolete target to evict a comparable test")
-        let queue = reopened.refresh(.all, using: { _ in runs[0] })
-        try expect(reopened.remove(second) && reopened.save(third), "Could not edit a queued server")
-        await queue?.value
+        let pending = reopened.refresh(first, using: { _ in runs[0] })
+        try expect(!reopened.remove(first) && reopened.remove(second) && reopened.save(third), "Only the tested server is busy")
+        await pending?.value
         try expect(reopened.history[second.id] == nil && reopened.history[third.id]?.isEmpty == true,
-                   "The queue resurrected a removed server or tested a new one")
+                   "The test resurrected a removed server or tested a new one")
     }
 }

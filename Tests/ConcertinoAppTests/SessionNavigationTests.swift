@@ -188,7 +188,7 @@ import SwiftUI
                     return NSHostingView(rootView: sample).fittingSize.height
                 }
                 let compact = header(compactWidth)
-                try expect(header(700) == compact && compact == 26,
+                try expect(header(700) == compact && compact == SettingsMetrics.controlHeight,
                            "Only one stable tab row should be present, even on compact or loading pages")
                 let project = "Example"
                 try expect(LibraryView.Page.root(.ensemble("/sample")).projectTitle(project, in: language)
@@ -233,7 +233,8 @@ import SwiftUI
         }
         let short = DetailLayout(viewport: CGSize(width: 2560, height: 880))
         let tall = DetailLayout(viewport: CGSize(width: 1920, height: 1080))
-        try expect(short == DetailLayout.defaultValue && tall.gap > short.gap &&
+        try expect(short.gap == DetailLayout.defaultValue.gap && tall.gap > short.gap &&
+                   short.topInset > DetailLayout.defaultValue.topInset && short.topInset < tall.topInset &&
                    tall == DetailLayout(viewport: CGSize(width: 3440, height: 1440)),
                    "Only expand spacing when both dimensions allow, and cap the increase on larger screens")
         for (window, cap) in [(1512, 1080), (1920, 1200), (2560, 1240)] {

@@ -53,10 +53,9 @@ struct SettingsMetrics {
     var divider: some View { Hairline().padding(.vertical, controlSpacing) }
 
     init(tab: SettingsTab, availableHeight: CGFloat) {
-        if tab == .general {
-            // Eight controls, two dividers and five color/MCP rows. At 8 pt
-            // spacing they need 578 pt. Each extra point adds 7 + 4 + 5 pt.
-            let step = min(2, max(-2, floor((availableHeight - 578) / 16)))
+        if tab == .appearance {
+            // Six switches, a divider and the color rows all yield to smaller windows.
+            let step = min(2, max(-2, floor((availableHeight - 390) / 10)))
             controlSpacing = 8 + step
             rowHeight = 34 + step
         } else {
@@ -148,6 +147,7 @@ struct SettingsView: View {
     private func form(_ metrics: SettingsMetrics) -> some View {
         switch store.settingsTab {
         case .general: general(metrics)
+        case .appearance: appearance(metrics)
         case .layout: LayoutSettings(layout: store.layout(hasServers: hasServers), metrics: metrics)
         case .sources: SourceSettings(metrics: metrics)
         case .network:
@@ -158,43 +158,6 @@ struct SettingsView: View {
     private func general(_ metrics: SettingsMetrics) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(spacing: metrics.controlSpacing) {
-                HStack {
-                    Text(lang.text("Appearance"))
-                    Spacer()
-                    SettingsModePicker(
-                        selection: $store.appearance, modes: AppAppearance.allCases,
-                        label: lang.text("Appearance"), symbol: { .system($0.symbol) },
-                        title: { lang.text($0.rawValue) }
-                    )
-                }
-                HStack {
-                    Text(lang.text("Page color"))
-                    Spacer()
-                    SettingsModePicker(
-                        selection: $store.pageIvory, modes: [false, true],
-                        label: lang.text("Page color"), symbol: { .page(ivory: $0, selected: $0 == store.pageIvory) },
-                        title: { $0 ? lang.text("Ivory") : lang.text("Original page color") }
-                    )
-                }
-                ScoreThemePicker(language: lang, colored: $store.colorGroupAvatars)
-                HStack {
-                    Text(lang.text("Agent logo"))
-                    Spacer()
-                    SettingsModePicker(
-                        selection: $store.colorAgentIcons, modes: [false, true],
-                        label: lang.text("Agent logo"), symbol: { .system($0 ? "paintpalette" : "circle.lefthalf.filled") },
-                        title: { $0 ? lang.text("Multicolor") : lang.text("Monochrome") }
-                    )
-                }
-                HStack {
-                    Text(lang.text("Activity chart"))
-                    Spacer()
-                    SettingsModePicker(
-                        selection: $store.activityChartStyle, modes: ActivityChartStyle.allCases,
-                        label: lang.text("Activity chart"), symbol: { .activity($0) },
-                        title: { lang.text($0.rawValue) }
-                    )
-                }
                 HStack {
                     Text(lang.text("Language"))
                     Spacer()
@@ -231,6 +194,54 @@ struct SettingsView: View {
             }
             if !store.detectedAgents.isEmpty {
                 metrics.divider
+                MCPSettingsSection(agents: store.detectedAgents, metrics: metrics)
+            }
+        }
+    }
+
+    private func appearance(_ metrics: SettingsMetrics) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(spacing: metrics.controlSpacing) {
+                HStack {
+                    Text(lang.text("Color mode"))
+                    Spacer()
+                    SettingsModePicker(
+                        selection: $store.appearance, modes: AppAppearance.allCases,
+                        label: lang.text("Color mode"), symbol: { .system($0.symbol) },
+                        title: { lang.text($0.rawValue) }
+                    )
+                }
+                HStack {
+                    Text(lang.text("Page color"))
+                    Spacer()
+                    SettingsModePicker(
+                        selection: $store.pageIvory, modes: [false, true],
+                        label: lang.text("Page color"), symbol: { .page(ivory: $0, selected: $0 == store.pageIvory) },
+                        title: { $0 ? lang.text("Ivory") : lang.text("Original page color") }
+                    )
+                }
+                ScoreThemePicker(language: lang, colored: $store.colorGroupAvatars)
+                HStack {
+                    Text(lang.text("Agent logo"))
+                    Spacer()
+                    SettingsModePicker(
+                        selection: $store.colorAgentIcons, modes: [false, true],
+                        label: lang.text("Agent logo"), symbol: SettingsPickerIcon.logoStyle,
+                        title: { $0 ? lang.text("Multicolor") : lang.text("Monochrome") }
+                    )
+                }
+                HStack {
+                    Text(lang.text("Token activity calendar"))
+                    Spacer()
+                    SettingsModePicker(
+                        selection: $store.activityChartStyle, modes: ActivityChartStyle.allCases,
+                        label: lang.text("Token activity calendar"), symbol: { .activity($0) },
+                        title: { lang.text($0.rawValue) }
+                    )
+                }
+            }
+            if !store.detectedAgents.isEmpty {
+                metrics.divider
                 SettingsHeading(lang.text("Colors"))
                 ForEach(ProfileAccent.Target.allCases.filter(isDisplayed), id: \.self) { target in
                     ProfileAccentRow(target: target, accent: Binding(
@@ -239,8 +250,6 @@ struct SettingsView: View {
                     ), editingPalette: $editingPalette)
                     .frame(minHeight: metrics.rowHeight)
                 }
-                metrics.divider
-                MCPSettingsSection(agents: store.detectedAgents, metrics: metrics)
             }
         }
     }
@@ -284,7 +293,7 @@ struct SettingsMenuLabel: View {
 }
 
 /// A single stationary control keeps keyboard focus while the page scrolls.
-/// Reserve the same space on both ends so activity never moves the selection.
+/// The leading edge follows the content, independent of the loading indicator.
 struct DetailPageTabs<Mode: Hashable>: View {
     @Binding var selection: Mode
     let modes: [Mode]
@@ -295,12 +304,11 @@ struct DetailPageTabs<Mode: Hashable>: View {
     var body: some View {
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
         let widest = modes.map { (title($0) as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
-        let width = max(66, ceil(widest) + 20) * CGFloat(modes.count) + 6
+        let width = max(76, ceil(widest) + 24) * CGFloat(modes.count) + 6
         SettingsModePicker(selection: $selection, modes: modes, label: label, symbol: nil, title: title)
-            .controlSize(.small)
             .frame(maxWidth: width)
-            .padding(.horizontal, 20)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, DesignTokens.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .trailing) { DetailLoadingIndicator(active: loading) }
     }
 }
@@ -323,6 +331,8 @@ private struct PageColorSwatch: View {
 
 enum SettingsPickerIcon: View {
     case system(String)
+    case avatarStyle(Bool)
+    case logoStyle(Bool)
     case page(ivory: Bool, selected: Bool)
     case activity(ActivityChartStyle)
     case theme(ScoreTheme)
@@ -331,6 +341,16 @@ enum SettingsPickerIcon: View {
         switch self {
         case .system(let name):
             Image(systemName: name).font(.system(size: 14))
+        case .avatarStyle(false):
+            Image(systemName: "pencil").font(.system(size: 15))
+        case .avatarStyle(true):
+            Image(systemName: "paintbrush.pointed.fill").font(.system(size: 14))
+                .symbolRenderingMode(.palette).foregroundStyle(Color.blue, Color.orange)
+        case .logoStyle(false):
+            Image(systemName: "circle.lefthalf.filled").font(.system(size: 14))
+        case .logoStyle(true):
+            Image(systemName: "paintpalette").font(.system(size: 14))
+                .symbolRenderingMode(.multicolor)
         case .page(let ivory, let selected):
             PageColorSwatch(ivory: ivory, selected: selected)
         case .theme(let choice):

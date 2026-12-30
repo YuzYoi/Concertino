@@ -8,16 +8,19 @@ struct PersonalAppIcon: View {
         if let path = store.timeSource(app).url?.path {
             Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().scaledToFit()
         } else {
-            Image(systemName: "app")
+            Color.clear.accessibilityHidden(true)
         }
     }
 }
 
 private extension AppActivityPeriod {
     static let tints: [Color] = [
-        AppPalette.timeViolet, AppPalette.timeCloud, AppPalette.timeBerry, AppPalette.timeGreen,
-        AppPalette.dynamic(light: (241, 171, 83), dark: (248, 188, 114)),
-        AppPalette.dynamic(light: (94, 127, 211), dark: (122, 153, 229))
+        AppPalette.dynamic(light: (76, 117, 202), dark: (110, 149, 226)),
+        AppPalette.dynamic(light: (119, 180, 224), dark: (130, 193, 233)),
+        AppPalette.dynamic(light: (110, 184, 171), dark: (127, 201, 180)),
+        AppPalette.dynamic(light: (169, 157, 207), dark: (189, 175, 225)),
+        AppPalette.dynamic(light: (222, 177, 114), dark: (234, 197, 143)),
+        AppPalette.dynamic(light: (144, 157, 176), dark: (165, 180, 203))
     ]
 
     func tint(_ app: PersonalApp?) -> Color {
@@ -26,13 +29,6 @@ private extension AppActivityPeriod {
         }
         return Self.tints[index]
     }
-}
-
-extension AppPalette {
-    static let timeViolet = dynamic(light: (139, 92, 246), dark: (170, 131, 255))
-    static let timeCloud = dynamic(light: (67, 185, 250), dark: (87, 196, 255))
-    static let timeBerry = dynamic(light: (246, 96, 151), dark: (255, 119, 170))
-    static let timeGreen = dynamic(light: (23, 192, 135), dark: (57, 218, 161))
 }
 
 struct AppActivityView: View {
@@ -50,9 +46,6 @@ struct AppActivityView: View {
             overview(summary.period)
         } else {
             TimeDetails(period: summary.period, today: summary.today, range: $range)
-            if let tip = summary.tip {
-                TimeSuggestionView(tip: tip, range: range, now: monitor.now)
-            }
         }
     }
 
@@ -67,7 +60,7 @@ struct AppActivityView: View {
                         OverviewCardIcon.time
                         Text(lang.text("Time")).font(AppTypography.sectionTitle)
                     }
-                    ForEach(icons.prefix(4), id: \.self) { app in
+                    ForEach(Array(icons.lazy.filter { store.timeSource($0).url != nil }.prefix(4)), id: \.self) { app in
                         PersonalAppIcon(app: app).frame(width: 18, height: 18)
                             .help(store.timeSource(app).name + " · " + lang.duration(period.total(app, on: monitor.today).seconds))
                     }
@@ -80,64 +73,6 @@ struct AppActivityView: View {
                 }.lineLimit(1)
             }.contentShape(Rectangle())
         }.buttonStyle(.plain)
-    }
-}
-
-extension TimeSuggestion {
-    func message(for range: AppTimeRange, at now: Date, in lang: AppLanguage) -> (observation: String, action: String) {
-        // Keep the tip steady across redraws, app switches and changes to the displayed range.
-        let calendar = Calendar.current
-        let day = calendar.ordinality(of: .day, in: .era, for: now) ?? 0
-        let hour = day + calendar.component(.hour, from: now)
-        switch self {
-        case .move(let minutes):
-            let action = switch hour % 3 {
-            case 0: lang.text("Step away from the screen for 5-10 minutes and stretch.")
-            case 1: lang.text("Take 5-10 minutes to get some water and walk around.")
-            default: lang.text("If you’ve been sitting, try walking for 5-10 minutes.")
-            }
-            return (lang.text("%@ min in selected apps over the last hour.", lang.number(minutes)), action)
-        case .lookAway(let minutes):
-            let action = switch hour % 3 {
-            case 0: lang.text("Look 6 metres away for 20 seconds.")
-            case 1: lang.text("Look up from the screen and blink slowly a few times.")
-            default: lang.text("Rest your eyes on something in the distance for 20 seconds.")
-            }
-            return (lang.text("%@ min in selected apps over the last 25 minutes.", lang.number(minutes)), action)
-        case .planBreaks(let days):
-            let action = switch day % 3 {
-            case 0: lang.text("On busy days, pause for a few minutes each hour.")
-            case 1: lang.text("Between tasks, stand up and stretch your shoulders.")
-            default: lang.text("While waiting for a reply, look away from the screen for a moment.")
-            }
-            return (lang.text("At least an hour of app time on %@ of the last %@ days.",
-                              lang.number(days), lang.number(range == .week ? 7 : 30)), action)
-        }
-    }
-}
-
-private struct TimeSuggestionView: View {
-    @Environment(\.appLanguage) private var lang
-    let tip: TimeSuggestion
-    let range: AppTimeRange
-    let now: Date
-
-    var body: some View {
-        let value = tip.message(for: range, at: now, in: lang)
-        HStack(alignment: .firstTextBaseline, spacing: 9) {
-            switch tip {
-            case .move: Image(systemName: "figure.walk").foregroundStyle(.secondary).accessibilityHidden(true)
-            case .lookAway: Image(systemName: "eye").foregroundStyle(.secondary).accessibilityHidden(true)
-            case .planBreaks: TimeGlyph(side: 14)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: value.action).font(.body)
-                Text(verbatim: value.observation).font(.callout).foregroundStyle(.secondary)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, DesignTokens.cardPadding).padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -286,7 +221,7 @@ struct TimeDetails: View {
                     Text(lang.text("No app activity in this period."))
                         .font(.callout).foregroundStyle(.secondary).frame(minHeight: 36)
                 } else {
-                    Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 10 + pageLayout.extra / 2) {
+                    Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 10 + pageLayout.breathingRoom / 5) {
                         ForEach(rows.prefix(expanded ? rows.count : limit), id: \.self) { app in
                             appRow(app, total: total.seconds)
                         }
@@ -358,7 +293,7 @@ private struct TimePlot: View {
     @Binding var hovered: Int?
     // The weekly labels sit above the bars, inside the same plot area as the scale labels.
     private var labelInset: CGFloat { isWeek ? 21 : 7 }
-    private var height: CGFloat { 135 + 8 * pageLayout.extra - labelInset }
+    private var height: CGFloat { 135 + 2 * pageLayout.breathingRoom + 5 * pageLayout.extra - labelInset }
     private var isWeek: Bool { period.range == .week }
 
     private var scale: TimeInterval {

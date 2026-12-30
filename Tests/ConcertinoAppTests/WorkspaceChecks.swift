@@ -783,62 +783,7 @@ import SystemConfiguration
         throw AppCheckFailure("Source selection never finished")
     }
 
-    private static func breakSuggestions() throws {
-        let end = Date(timeIntervalSince1970: 1_800_000_000)
-        let minute = ForegroundCounter.minute(end)
-        let enabled: Set<PersonalApp> = [.muse, .chatGPT]
-        func advice(_ ages: [Int], _ seconds: Double = 60, in apps: Set<PersonalApp> = enabled) -> TimeSuggestion? {
-            var history = ForegroundCounter.History()
-            for age in ages {
-                let app: PersonalApp = age.isMultiple(of: 2) ? .muse : .chatGPT
-                history[app, default: [:]][minute - age] = AppActivityDay(seconds: seconds, switches: 1)
-            }
-            let hours = AppActivityPeriod(history, enabled: apps, range: .hours, now: end)
-            return TimeSuggestion.suggestion(for: hours, recent: history, now: end)
-        }
-        try expect(advice([]) == nil && advice(Array(1...60), 0) == nil &&
-                   advice(Array(1...60), in: []) == nil, "Inactive apps or switch counts caused a prompt")
-        try expect(advice(Array(-1...19)) == nil && advice(Array(1...19), 120) == nil &&
-                   advice(Array(1...20)) == .lookAway(minutes: 20), "Partial, future or overlapping minutes counted")
-        try expect(advice(Array(1...24), in: [.muse]) == nil && advice(Array(1...50)) == .move(minutes: 50)
-                   && advice(Array(1...60)) == .move(minutes: 60), "Mixed enabled sources lost priority")
-        try expect(advice(Array(3...60)) == nil && advice(Array(1...10) + Array(21...60)) == nil
-                   && advice(Array(1...10) + Array(13...24)) == nil,
-                   "A break in observation was mistaken for sustained activity")
-        let calendar = Calendar(identifier: .gregorian)
-        var history = ForegroundCounter.History()
-        for offset in [-12, -8, -2] {
-            let day = calendar.date(byAdding: .day, value: offset, to: end)!
-            history[.muse, default: [:]][AppActivityDay.key(day, calendar: calendar)] = AppActivityDay(seconds: 3600)
-        }
-        let month = AppActivityPeriod(history, enabled: enabled, range: .month, now: end, calendar: calendar)
-        let week = AppActivityPeriod(history, enabled: enabled, range: .week, now: end, calendar: calendar)
-        try expect(TimeSuggestion.suggestion(for: week, recent: [:], now: end) == nil &&
-                   TimeSuggestion.suggestion(for: month, recent: [:], now: end) == .planBreaks(days: 3),
-                   "Daily totals should only suggest a routine for the selected dates")
-        let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: end)!
-        for lang in AppLanguage.allCases {
-            for tip in [TimeSuggestion.move(minutes: 55), .lookAway(minutes: 22), .planBreaks(days: 5)] {
-                let unit: Calendar.Component = tip == .planBreaks(days: 5) ? .day : .hour
-                var actions = Set<String>()
-                for offset in 0..<3 {
-                    let date = Calendar.current.date(byAdding: unit, value: offset, to: noon)!
-                    let value = tip.message(for: .month, at: date, in: lang)
-                    let next = tip.message(for: .week, at: date.addingTimeInterval(60), in: lang)
-                    try expect(value.action == next.action && !value.observation.contains("%@"),
-                               "The break suggestion should stay readable and steady across refreshes")
-                    if case .move = tip {
-                        try expect(value.action.contains("5-10"), "Use a simple hyphen for break durations")
-                    }
-                    actions.insert(value.action)
-                }
-                try expect(actions.count == 3, "Rotate different ways to take a break in each language")
-            }
-        }
-    }
-
     private static func foreground(_ defaults: UserDefaults) throws {
-        try breakSuggestions()
         try expect(PersonalApp.host("com.openai.codex") == .chatGPT &&
                    PersonalApp.host("com.openai.chat") == .chatGPT &&
                    PersonalApp.host("com.openai.chat.helper") == nil, "ChatGPT hosts share a single Time row")

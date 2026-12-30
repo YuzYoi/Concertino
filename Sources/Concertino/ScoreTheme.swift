@@ -26,7 +26,7 @@ struct ScoreThemePicker: View {
             Spacer()
             SettingsModePicker(
                 selection: $colored, modes: [false, true],
-                label: language.text("Group avatars"), symbol: { .system($0 ? "paintpalette" : "pencil.tip") },
+                label: language.text("Group avatars"), symbol: SettingsPickerIcon.avatarStyle,
                 title: { $0 ? language.text("Multicolor") : language.text("Line art") }
             )
         }

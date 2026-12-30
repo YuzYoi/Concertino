@@ -35,12 +35,15 @@ struct DetailLayout: EnvironmentKey, Equatable {
     let extra: CGFloat
     let dashboardWidth: CGFloat
     let readerTypography: TranscriptTypography
-    var topInset: CGFloat { 18 + extra * 2 }
+    let breathingRoom: CGFloat
+    var topInset: CGFloat { 18 + breathingRoom + extra }
+    var sectionGap: CGFloat { gap + (breathingRoom / 3).rounded() }
     var gap: CGFloat { 14 + (extra / 2).rounded() }
 
     init(viewport: CGSize, windowWidth: CGFloat = 0) {
         dashboardWidth = DesignTokens.dashboardWidth(in: windowWidth)
         readerTypography = TranscriptTypography(windowWidth: windowWidth)
+        breathingRoom = max(0, min(32, ((viewport.height - 640) / 8).rounded()))
         let widthRoom = (viewport.width - 760) / 40
         let heightRoom = (viewport.height - DesignTokens.minimumWindowSize.height) / 20
         extra = max(0, min(8, widthRoom, heightRoom).rounded(.down))
@@ -100,6 +103,16 @@ struct HeaderIconButton<Label: View>: View {
             label().font(.system(size: DesignTokens.headerIconSize, weight: .medium))
         }
         .buttonStyle(DetailIconStyle())
+    }
+}
+
+struct HeaderAddButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        HeaderIconButton(action: action) { Image(systemName: "plus") }
+            .help(title).accessibilityLabel(title)
     }
 }
 
@@ -236,6 +249,16 @@ struct RailGlyph: View {
     var body: some View {
         if case .symbol("folder") = icon {
             ProjectFolderGlyph(open: open)
+        } else if case .symbol(SettingsTab.layout.symbol) = icon {
+            // Keep the same three panels but align the outside edges and the gaps.
+            Path { path in
+                for (x, y, height): (CGFloat, CGFloat, CGFloat) in [(2, 3, 4.5), (2, 10.5, 4.5), (10.5, 3, 12)] {
+                    path.addRoundedRect(in: CGRect(x: x, y: y, width: 5.5, height: height),
+                                        cornerSize: CGSize(width: 1, height: 1))
+                }
+            }
+            .stroke(lineWidth: 1.25)
+            .frame(width: Self.side, height: Self.side)
         } else {
             // The Antigravity artwork has more internal whitespace than the Codex mark.
             let padded = if case .agent(.antigravity) = icon { true } else { false }
@@ -1010,13 +1033,12 @@ struct LibraryView: View {
             } else {
                 Text(lang.text(crumb)).font(.body).foregroundStyle(.secondary)
             }
-            Spacer()
-            ConversationActivityButton(store: store, activity: store.conversationActivity, open: store.openConversationActivity)
+            Spacer(minLength: 4)
             if page == .root(.network), store.networkTab != .ip {
                 switch store.networkTab {
+                case .vps: AddVPSButton(store: vps)
                 case .profiles: AddProfileMenu(proxy: vps.network)
-                case .vps: VPSToolbar(store: vps)
-                case .proxy, .rules, .ip: EmptyView()
+                default: Color.clear.frame(width: DesignTokens.iconButtonSize, height: DesignTokens.iconButtonSize)
                 }
             } else {
                 HeaderIconButton(action: refresh) { refreshGlyph }

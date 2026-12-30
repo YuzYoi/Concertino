@@ -60,7 +60,6 @@ final class AppStore: ObservableObject {
     let groups: GroupShelf
     @Published var groupEditor: GroupEditor?
     let conversationOutbox = ConversationOutbox()
-    lazy var conversationActivity = ConversationActivity(store: self)
     let ensemble: EnsembleStore
     private var calibration: EnsembleCalibration
     private var cachedEnsembleProject: EnsembleProject?
@@ -551,7 +550,6 @@ final class AppStore: ObservableObject {
         SessionTranscriptState.retain(sessions: sessionsByID)
         projectsByPath = Dictionary(library.projects.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         tree = ProjectTreeIndex(library, organization: organization)
-        conversationActivity.refreshTargets(in: self)
         if defaults.object(forKey: "library.expanded.v1") == nil, let first = tree.projects.first {
             expandedFolders.insert(first.path)
         }
@@ -1195,21 +1193,27 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func setDesktopConnection(_ enabled: Bool, path: String, id: String?) async {
+    func setDesktopConnection(_ enabled: Bool, path: String, id: String?, automatic: Bool = false) async {
+        if automatic {
+            guard enabled, let id, isShowing(.ensemble(path)), canCollaborate, !ensemble.phase.locked,
+                  !ensemble.quitting, desktopConnections[path]?.automaticTarget == id,
+                  let project = ensembleProject(at: path), project.ready,
+                  project.reference(for: .antigravity)?.projectID == id else { return }
+        }
         guard pendingConnections[path] == nil else { return }
         pendingConnections[path] = enabled ? .connect : .disconnect
         connectionErrors.removeValue(forKey: path)
         do {
             guard let helper = Self.desktopHelper else { throw CocoaError(.fileNoSuchFile) }
             let newProject = try await Task.detached(priority: .userInitiated) {
-                try DesktopProjectConnection.changeAuthorization(enabled, path: path, id: id, helper: helper)
+                try DesktopProjectConnection.changeAuthorization(enabled, path: path, id: id, helper: helper, automatic: automatic)
             }.value
             if let newProject { reviewDefaults.register(path: path, project: newProject) }
             if !enabled, let id { setAutoHandoffs(false, path: path, project: id) }
         } catch {
             let summary = language.text(enabled ? "Could not connect %@." : "Could not disconnect %@.", displayPath(path))
             connectionErrors[path] = error.localizedDescription
-            alert = summary + "\n\n" + language.text(error.localizedDescription)
+            if !automatic { alert = summary + "\n\n" + language.text(error.localizedDescription) }
         }
         // Keep the project unavailable through the read-back. A stale status
         // must never authorize a task while a grant is being changed.

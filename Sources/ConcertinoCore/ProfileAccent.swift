@@ -1,7 +1,7 @@
 import Foundation
 
 public struct ProfileAccent: Codable, Equatable, Sendable {
-    private static let blueRGB = 0x3566F0
+    private static let blueRGB = 0x2C67C5
 
     public enum Preset: String, CaseIterable, Codable, Sendable {
         case blue = "Blue", indigo = "Indigo", green = "Green", yellow = "Yellow"
@@ -11,11 +11,11 @@ public struct ProfileAccent: Codable, Equatable, Sendable {
             switch self {
             case .blue: return ProfileAccent.blueRGB
             case .indigo: return 0x6266CE
-            case .green: return 0x03BB9F
-            case .yellow: return 0xFFCC39
-            case .pink: return 0xFA70AB
-            case .orange: return 0xFF8066
-            case .purple: return 0xA25BFF
+            case .green: return 0x53B558
+            case .yellow: return 0xF6C543
+            case .pink: return 0xF077AF
+            case .orange: return 0xEE7C38
+            case .purple: return 0x8952EE
             case .black: return 0x000000
             case .custom: return nil
             }

@@ -290,9 +290,7 @@ extension Route {
 }
 
 struct GroupDraft: Equatable, Sendable {
-    enum Address: Equatable, Sendable { case smart, arrange, note, member(UUID) }
     var text = ""
-    var address: Address = .smart
     var quoting: UUID?
     var declinedQuote: UUID?
     // Bind a typed or completed name to the roster seen by its author.
@@ -301,13 +299,13 @@ struct GroupDraft: Equatable, Sendable {
     var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     // A dismissed quote can leave an invisible suppression marker. Only
-    // protect text, an active quote or an explicit choice of recipient.
-    var isVacant: Bool { text.isEmpty && quoting == nil && address == .smart }
+    // protect text (including mentions) and an active quote.
+    var isVacant: Bool { text.isEmpty && quoting == nil }
 
     // A short affirmative can open the same review as the button. It is
     // never consent to run tasks, and never consumes a quote or a named turn.
     var reviewsPlan: Bool {
-        address == .smart && quoting == nil && GroupRouter.reviewsPlan(text)
+        quoting == nil && GroupRouter.reviewsPlan(text)
     }
 
     func namesChanged(in profile: GroupProfile) -> Bool {
@@ -328,7 +326,6 @@ struct GroupDraft: Equatable, Sendable {
                                               completing: completing)
         guard updated != text else { return }
         replaceText(updated, members: profile.members)
-        address = .smart
     }
 }
 

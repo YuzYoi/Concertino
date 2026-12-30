@@ -193,45 +193,8 @@ private struct GroupLanding: View {
     }
 }
 
-private enum GroupHeaderGlyph: View {
-    case addMember, details
-
-    var body: some View {
-        Path { path in
-            switch self {
-            case .addMember:
-                path.addEllipse(in: CGRect(x: 4, y: 2, width: 7, height: 7.5))
-                path.move(to: CGPoint(x: 1, y: 17.5))
-                path.addCurve(to: CGPoint(x: 7.5, y: 12), control1: CGPoint(x: 1, y: 14),
-                              control2: CGPoint(x: 3.8, y: 12))
-                path.addCurve(to: CGPoint(x: 14, y: 17.5), control1: CGPoint(x: 11.2, y: 12),
-                              control2: CGPoint(x: 14, y: 14))
-                path.closeSubpath()
-                path.move(to: CGPoint(x: 13.5, y: 9))
-                path.addLine(to: CGPoint(x: 19, y: 9))
-                path.move(to: CGPoint(x: 16.25, y: 6.25))
-                path.addLine(to: CGPoint(x: 16.25, y: 11.75))
-            case .details:
-                path.addEllipse(in: CGRect(x: 1.25, y: 1.25, width: 17.5, height: 17.5))
-                path.move(to: CGPoint(x: 8.5, y: 9))
-                path.addLine(to: CGPoint(x: 10, y: 9))
-                path.addLine(to: CGPoint(x: 10, y: 14.5))
-                path.move(to: CGPoint(x: 8.25, y: 14.5))
-                path.addLine(to: CGPoint(x: 11.75, y: 14.5))
-            }
-        }
-        .stroke(style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
-        .overlay {
-            if self == .details {
-                Circle().frame(width: 2.2, height: 2.2).offset(y: -4.5)
-            }
-        }
-        .frame(width: 20, height: 20)
-        .accessibilityHidden(true)
-    }
-}
-
 private struct GroupConversation: View {
+    @Environment(\.detailLayout) private var layout
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -268,17 +231,12 @@ private struct GroupConversation: View {
             }
         }
         .onChange(of: topic) { _, _ in quote = nil; mention = nil; jump = nil }
-        .onChange(of: shelf.activityJump, initial: true) { _, request in
-            guard let request, request.group == room.id, request.topic == topic else { return }
-            shelf.activityJump = nil
-            if let target = room.message(request.message), target.topic == topic { jump = target.id }
-        }
     }
 
     private func header(docked: Bool, width: CGFloat) -> some View {
         let slots = width >= 820 ? 5 : width >= 608 ? 3 : 2
         let count = width < 370 && profile.members.count > 1 ? 0 : min(slots, profile.members.count)
-        let target: CGFloat = 32
+        let target = DesignTokens.iconButtonSize
         return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 10) {
                 MotifChoice(profile: profile, size: width >= 608 ? 38 : 32)
@@ -294,7 +252,7 @@ private struct GroupConversation: View {
                     ForEach(profile.members.prefix(count)) { member in
                         let label = lang.text("Mention %@", "@" + member.alias)
                         Button { mention = member.id } label: {
-                            PlayerFace(member.motif, size: 24)
+                            PlayerFace(member.motif, size: 22)
                         }
                         .disabled(cannotMention(member))
                         .help([label, member.agent.name, member.role].filter { !$0.isEmpty }.joined(separator: " · "))
@@ -312,12 +270,11 @@ private struct GroupConversation: View {
                         }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
                             .help(lang.text("Members")).accessibilityLabel(lang.text("Members"))
                     }
-                    Button { store.groupEditor = .join(room.id, nil) } label: {
-                        GroupHeaderGlyph.addMember
+                    HeaderAddButton(title: lang.text("Add member")) {
+                        store.groupEditor = .join(room.id, nil)
                     }.disabled(running)
-                        .help(lang.text("Add member")).accessibilityLabel(lang.text("Add member"))
-                    Button { showDetails.toggle() } label: {
-                        GroupHeaderGlyph.details
+                    HeaderIconButton { showDetails.toggle() } label: {
+                        Image(systemName: "info.circle")
                             .foregroundStyle(showDetails ? Color.accentColor : .secondary)
                     }
                     .accessibilityLabel(lang.text("Group details")).help(lang.text("Group details"))
@@ -327,7 +284,7 @@ private struct GroupConversation: View {
                     }
                 }.buttonStyle(DetailIconStyle(size: target)).fixedSize()
             }
-        }.padding(.top, 17).padding(.bottom, 12)
+        }.padding(.top, layout.topInset).padding(.bottom, 12)
     }
 
     private func cannotMention(_ member: GroupMember) -> Bool {
@@ -399,8 +356,7 @@ private struct GroupInspector: View {
                     HStack {
                         Text(lang.text("Members"))
                         Spacer()
-                        Button { open(.join(room.id, nil)) } label: { Image(systemName: "plus") }
-                            .buttonStyle(.plain).help(lang.text("Add member")).accessibilityLabel(lang.text("Add member"))
+                        HeaderAddButton(title: lang.text("Add member")) { open(.join(room.id, nil)) }
                     }.padding(.top, 6)
                     ForEach(room.profile.members) { member in
                         HStack(spacing: 9) {

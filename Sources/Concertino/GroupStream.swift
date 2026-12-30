@@ -175,9 +175,7 @@ struct GroupStream: View {
     }
 
     private var addMember: some View {
-        Button { store.groupEditor = .join(room.id, nil) } label: {
-            Label(lang.text("Add member"), systemImage: "person.badge.plus")
-        }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 14, minimumHeight: 31))
+        HeaderAddButton(title: lang.text("Add member")) { store.groupEditor = .join(room.id, nil) }
     }
 }
 
@@ -218,7 +216,8 @@ private struct GroupLine: View {
     }
 
     private func response(_ member: GroupMember) -> some View {
-        HStack(alignment: .top, spacing: 9) {
+        let tint = MessageBubbleTint(color: store.profileColor(for: member.agent))
+        return HStack(alignment: .top, spacing: 9) {
             PlayerFace(profile.member(member.id)?.motif ?? member.motif, size: 36).help(member.agent.name)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
@@ -254,13 +253,13 @@ private struct GroupLine: View {
                                 .buttonStyle(InlineActionStyle(appearance: .primary, inset: 14, minimumHeight: 30))
                                 .disabled(starting || store.groups.running.contains(plan.groupID))
                         }
-                    }.chatBubble()
+                    }.chatBubble(fill: tint)
                 } else {
                     MessageBody(text: message.text, terms: [], documents: documents,
                                 typography: layout.readerTypography, assistantSession: member.sessionID,
                                 canPreviewHTML: false)
                         .bubbleContent()
-                        .chatBubble()
+                        .chatBubble(fill: tint)
                 }
             }
         }

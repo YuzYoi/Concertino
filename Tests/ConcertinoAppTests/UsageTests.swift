@@ -1143,7 +1143,7 @@ enum UsageChecks {
                 let days = activity.dates.suffix(6).filter { $0 > activity.today }.count
                 let layout = ActivityGridLayout(width: width, style: style, mode: mode, futureDays: days)
                 let chart = ActivityCalendar(activity: activity.recentWeeks(layout.weeks), mode: mode, select: { _ in },
-                    tint: tint, title: "Token activity", environment: environment, layout: layout,
+                    tint: tint, environment: environment, layout: layout,
                     page: 0, lastPage: 0, voiceOverEnabled: false, navigate: { _ in })
                 let sample = VStack(spacing: 0) {
                     tint.frame(height: 4)
@@ -1205,10 +1205,10 @@ enum UsageChecks {
                            "The round thumb must preserve the switch hit area in both states")
             }
         }
-        try expect(SettingsTab.allCases == [.general, .layout, .sources, .network],
+        try expect(SettingsTab.allCases == [.general, .appearance, .layout, .sources, .network],
                    "The Mac settings sidebar omits the paused iPhone service")
         let navigation = SettingsTab.allCases.map(\.symbol)
-        let symbols = navigation + ["pencil.tip", "circle.lefthalf.filled", "paintpalette"]
+        let symbols = navigation + ["pencil", "paintbrush.pointed.fill", "circle.lefthalf.filled", "paintpalette"]
         try expect(Set(navigation).count == navigation.count &&
                    !SettingsTab.layout.symbol.hasPrefix("sidebar.") &&
                    SettingsTab.layout.symbol != UsageOverview.symbol &&
@@ -1224,16 +1224,16 @@ enum UsageChecks {
         }
         for language in AppLanguage.allCases {
             let appearance = SettingsModePicker(selection: .constant(AppAppearance.system),
-                modes: AppAppearance.allCases, label: language.text("Appearance"),
+                modes: AppAppearance.allCases, label: language.text("Color mode"),
                 symbol: { .system($0.symbol) }, title: { language.text($0.rawValue) })
             let expectedSize = NSHostingView(rootView: appearance).fittingSize
             let theme = SettingsModePicker(selection: .constant(ScoreTheme.music), modes: ScoreTheme.allCases,
                 label: language.text("Group theme"), symbol: SettingsPickerIcon.theme, title: { $0.title(language) })
             let avatars = SettingsModePicker(selection: .constant(true), modes: [false, true],
-                label: language.text("Group avatars"), symbol: { .system($0 ? "paintpalette" : "pencil.tip") },
+                label: language.text("Group avatars"), symbol: SettingsPickerIcon.avatarStyle,
                 title: { language.text($0 ? "Multicolor" : "Line art") })
             let clients = SettingsModePicker(selection: .constant(false), modes: [false, true],
-                label: language.text("Agent logo"), symbol: { .system($0 ? "paintpalette" : "circle.lefthalf.filled") },
+                label: language.text("Agent logo"), symbol: SettingsPickerIcon.logoStyle,
                 title: { language.text($0 ? "Multicolor" : "Monochrome") })
             try expect(NSHostingView(rootView: theme).fittingSize == expectedSize &&
                        NSHostingView(rootView: avatars).fittingSize == expectedSize &&
@@ -1241,7 +1241,7 @@ enum UsageChecks {
                        "Group theme, avatar colors and agent logos must align with Appearance in every language")
             for style in ActivityChartStyle.allCases {
                 let chart = SettingsModePicker(selection: .constant(style), modes: ActivityChartStyle.allCases,
-                    label: language.text("Activity chart"), symbol: { .activity($0) },
+                    label: language.text("Token activity calendar"), symbol: { .activity($0) },
                     title: { language.text($0.rawValue) })
                 try expect(NSHostingView(rootView: chart).fittingSize == expectedSize &&
                            expectedSize.width == SettingsMenuLabel.columnWidth &&

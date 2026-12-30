@@ -64,7 +64,6 @@ private enum RoomArchive {
     private var activeDirectories = Set<String>()
     private var drafts: [GroupDraftKey: GroupDraft] = [:]
     @Published var lastTopic: [UUID: UUID] = [:]
-    @Published var activityJump: ConversationActivity.GroupJump?
 
     init(file: URL?, deliver: Deliver? = nil) {
         onDisk = file != nil

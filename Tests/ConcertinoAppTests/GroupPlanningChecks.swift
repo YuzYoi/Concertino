@@ -82,8 +82,8 @@ import Foundation
         }
         let room = try await settled()
         let available = Set(profile.members.map(\.id))
-        func decision(_ text: String, _ address: GroupDraft.Address = .smart) -> GroupChoice {
-            GroupChoice.choose(GroupDraft(text: text, address: address), in: room, available: available, topic: topic)
+        func decision(_ text: String) -> GroupChoice {
+            GroupChoice.choose(GroupDraft(text: text), in: room, available: available, topic: topic)
         }
         let all = decision("@all " + goal)
         try expect(all.kind == .arrange && all.ids == [writer.id] && all.roster == [writer, editor],
@@ -93,7 +93,7 @@ import Foundation
                    "A list of invited members preserves the first planner")
         try expect(decision("@起草人 " + goal).kind == .named &&
                    decision("@起草人 @访客 " + goal).kind == .invalid, "Never expand a name or invite a guest by implication")
-        try expect(decision("@all 介绍新功能", .arrange).kind == .arrange, "Manual planning honors direct invitations")
+        try expect(decision("@起草人 介绍新功能").ids == [writer.id], "A direct @ does not start planning")
         let request = GroupDraft(text: goal)
         let choice = GroupChoice.choose(request, in: room, available: Set(profile.members.map(\.id)), topic: topic)
         try expect(choice.kind == .arrange && choice.ids == [writer.id] && choice.roster == [writer, editor],

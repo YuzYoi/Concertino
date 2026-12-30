@@ -103,7 +103,7 @@ extension LocalControl {
             guard let server = vps.servers.first(where: { Self.serverID($0) == target }) else { throw invalid }
             let last = vps.history[server.id]?.first?.id
             return Proposal([Self.serverName(server), target], binding: [server.id]) { [vps] in
-                guard let task = vps.refresh(.server(server)) else { throw invalid }
+                guard let task = vps.refresh(server) else { throw invalid }
                 await task.value
                 guard !task.isCancelled, let sample = vps.history[server.id]?.first, sample.id != last else { throw failed }
             }

@@ -23,7 +23,6 @@ func expect(_ condition: Bool, _ message: String) throws {
             try GroupDirectionChecks.run()
             try WritingDraftChecks.run()
             try await GroupPlanningChecks.run()
-            try ConversationActivityChecks.run()
             try await ProjectConversationChecks.run()
             try await GroupTurnChecks.run()
             try await GroupQuotaChecks.run()

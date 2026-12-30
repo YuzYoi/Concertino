@@ -20,7 +20,7 @@ struct UsageOverview: View {
 
     var body: some View {
         DetailScrollView {
-            VStack(alignment: .leading, spacing: pageLayout.gap) {
+            VStack(alignment: .leading, spacing: pageLayout.sectionGap) {
                 let agents = twoColumns ? AnyLayout(HStackLayout(alignment: .top, spacing: pageLayout.gap))
                                         : AnyLayout(VStackLayout(spacing: pageLayout.gap))
                 let heroes = layout.agents(on: .overview)

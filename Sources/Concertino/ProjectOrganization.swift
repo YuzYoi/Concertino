@@ -132,11 +132,10 @@ struct ProjectTreeIndex: Sendable {
 }
 
 enum LibraryEditor: Identifiable {
-    case project(String), access(String), move(String), link(String)
+    case project(String), move(String), link(String)
     var id: String {
         switch self {
         case .project(let path): "project/" + path
-        case .access(let path): "access/" + path
         case .move(let id): "move/" + id
         case .link(let id): "link/" + id
         }

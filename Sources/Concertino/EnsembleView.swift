@@ -36,6 +36,14 @@ struct EnsembleView: View {
 
     private var project: EnsembleProject? { store.ensembleProject(at: path) }
 
+    private var automaticConnection: String? {
+        guard store.isShowing(.ensemble(path)), store.canCollaborate, !coordinator.phase.locked,
+              !coordinator.quitting, let project, project.ready,
+              let id = store.desktopConnections[path]?.automaticTarget,
+              project.reference(for: .antigravity)?.projectID == id else { return nil }
+        return id
+    }
+
     var body: some View {
         DetailScrollView {
             let selected = project
@@ -84,6 +92,10 @@ struct EnsembleView: View {
             .padding(.bottom, 28)
             .frame(maxWidth: .infinity)
         }
+        .task(id: automaticConnection) {
+            guard !Task.isCancelled, let id = automaticConnection else { return }
+            await store.setDesktopConnection(true, path: path, id: id, automatic: true)
+        }
         .onChange(of: path) { showingPreferences = false }
         .onChange(of: coordinator.phase.locked) { _, locked in
             if locked { showingPreferences = false }
@@ -105,101 +117,61 @@ struct EnsembleView: View {
             }
             .font(.callout)
         }
-        .buttonStyle(InlineActionStyle(inset: 7, minimumHeight: 30, presented: showingPreferences))
+        .buttonStyle(InlineActionStyle(inset: 7, minimumHeight: 26, presented: showingPreferences))
         .accessibilityAddTraits(showingPreferences ? .isSelected : [])
         .help([lang.text("Role preferences"), lang.text("Models & effort"), lang.text("Remaining quota")].joined(separator: " · "))
     }
 
     private func projectControls(designer: Agent? = nil) -> some View {
-        let tree = store.tree
-        let name = tree.label(path)
-        let group = tree.group[path] ?? path
-        let paths = tree.sources[group] ?? [path]
-        let showFolder = paths.count > 1 || tree.duplicateNames.contains(name) || name != (path as NSString).lastPathComponent
-        return HStack(spacing: 12) {
+        HStack(spacing: 12) {
             if let active = coordinator.path, active != path {
                 Button(lang.text("Return to Ensemble in %@", store.treeLabel(active))) {
                     store.select(.ensemble(active))
                 }
                 .buttonStyle(InlineActionStyle(appearance: .tinted))
-            } else {
-                // The window identifies the project. Show the actual destination
-                // for ambiguous folders and while connecting or running a task.
-                if showFolder || designer == nil { workingFolder(paths) }
-                if let designer {
-                    let hint = lang.text("Review %@’s plan before tasks are sent.", designer.name)
-                    HStack(spacing: 8) {
-                        Text(lang.text("Confirm tasks before sending")).font(.callout).foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                        Toggle(lang.text("Confirm tasks before sending"), isOn: $coordinator.confirm)
-                            .toggleStyle(AppSwitchStyle()).controlSize(.mini)
-                            .accessibilityHint(hint)
-                    }
-                    .fixedSize().help(hint)
-                    .disabled(coordinator.phase.locked)
+            } else if let designer {
+                let hint = lang.text("Review %@’s plan before tasks are sent.", designer.name)
+                HStack(spacing: 8) {
+                    Text(lang.text("Confirm tasks before sending")).font(.callout).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Toggle(lang.text("Confirm tasks before sending"), isOn: $coordinator.confirm)
+                        .toggleStyle(AppSwitchStyle()).controlSize(.mini)
+                        .accessibilityHint(hint)
                 }
+                .fixedSize().help(hint)
+                .disabled(coordinator.phase.locked)
             }
             Spacer(minLength: 0)
             preferencesButton.fixedSize()
         }
     }
 
-    @ViewBuilder private func workingFolder(_ paths: [String]) -> some View {
-        let title = displayPath(path)
-        if paths.count > 1 {
-            Menu {
-                ForEach(paths, id: \.self) { folder in
-                    Button(displayPath(folder)) { store.select(.ensemble(folder)) }
-                }
-            } label: {
-                ProjectItemLabel(title: title, hasMenu: true).font(.callout).foregroundStyle(.secondary)
+    @ViewBuilder private func connectionIssue(_ project: EnsembleProject?) -> some View {
+        let missing = Agent.allCases.filter { project?.reference(for: $0) == nil }
+        if !store.canCollaborate {
+            settingsLink(lang.text("Enable Codex and Antigravity in Settings."), sources: true)
+        } else if !missing.isEmpty {
+            let names = missing.map(\.name).formatted(.list(type: .and).locale(lang.locale))
+            Text(lang.text("Open a conversation in this folder in %@ first.", names))
+        } else if store.pendingConnections[path] == nil, store.desktopConnections[path]?.isConnected == true {
+            if let link = store.projectLinks[path] {
+                if link != .connected { settingsLink(link.guidance(in: lang), sources: false) }
+            } else {
+                Text(lang.text("Checking MCP configuration"))
             }
-            .ensembleMenu(lang.text("Working folder"), value: title)
-            .disabled(coordinator.phase.locked)
-            .help(lang.text("Working folder") + " · " + title)
-        } else {
-            Text(verbatim: title)
-                .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(title)
-                .accessibilityLabel(lang.text("Working folder")).accessibilityValue(title)
+        } else if let reason = store.connectionErrors[path] ?? store.desktopConnections[path]?.unavailableReason {
+            Text(lang.text(reason))
+        } else if case .recoverable = store.desktopConnections[path] {
+            Text(lang.text("Add this folder to Projects in Antigravity Desktop."))
         }
     }
 
-    private func connection(_ project: EnsembleProject?) -> some View {
-        let missing = Agent.allCases.filter { project?.reference(for: $0) == nil }
-        let enabled = store.desktopConnections[path]?.isConnected == true
-        let link = store.projectLinks[path]
-        let clientIssue = enabled && link != nil && link != .connected
-        let checking = store.pendingConnections[path] != nil || (enabled && link == nil)
-        let message: String
-        if !store.canCollaborate {
-            message = lang.text("Enable Codex and Antigravity in Settings.")
-        } else if !missing.isEmpty {
-            let names = missing.map(\.name).formatted(.list(type: .and).locale(lang.locale))
-            message = lang.text("Open a conversation in this folder in %@ first.", names)
-        } else if checking {
-            message = lang.text("Checking MCP configuration")
-        } else if clientIssue, let guidance = link?.guidance(in: lang) {
-            message = guidance
-        } else {
-            message = lang.text(store.desktopConnections[path]?.unavailableReason ?? "Allow both apps to work in this folder before sending.")
-        }
-        return HStack(spacing: 8) {
-            Text(message).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            if !store.canCollaborate || (missing.isEmpty && !checking) {
-                Button {
-                    if !store.canCollaborate { store.openSettings(.sources) }
-                    else if clientIssue { store.openSettings(.general) }
-                    else { store.libraryEditor = .access(path) }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(lang.text(store.canCollaborate && !clientIssue ? "Review access" : "Settings"))
-                        Image(systemName: "chevron.forward").font(.system(size: 9, weight: .medium))
-                    }.font(.callout).fixedSize()
-                }
+    private func settingsLink(_ message: String, sources: Bool) -> some View {
+        HStack(spacing: 8) {
+            Text(message).fixedSize(horizontal: false, vertical: true)
+            Button(lang.text("Settings")) { store.openSettings(sources ? .sources : .general) }
                 .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 9, minimumHeight: 26))
-            }
-        }.frame(minHeight: 26)
+        }
     }
 
     private func composer(_ project: EnsembleProject?, budgets: EnsembleStore.Budgets, layout: EnsembleLayout) -> some View {
@@ -220,7 +192,7 @@ struct EnsembleView: View {
             submit(project, preferred: preferred, agent: agent, selected: selected)
         }
         let title = selected?.displayTitle(in: lang) ?? lang.text(mismatch ? "Choose a conversation" : "New conversation")
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 5) {
             projectControls(designer: connected ? agent : nil)
             VStack(alignment: .leading, spacing: 8) {
                 TextField("", text: $coordinator.draft,
@@ -257,7 +229,7 @@ struct EnsembleView: View {
             }
             .disabled(coordinator.phase.locked)
             if !connected {
-                connection(project)
+                connectionIssue(project).font(.callout).foregroundStyle(.secondary)
             } else if unavailable || mismatch || overLimit {
                 Text(lang.text(overLimit ? "Enter a request of up to 48 KB."
                                : mismatch ? "The calling project or session link has changed."

@@ -2,11 +2,12 @@ import Foundation
 import ConcertinoCore
 
 enum SettingsTab: String, CaseIterable {
-    case general = "General", layout = "Layout", sources = "Data sources", network = "Network"
+    case general = "General", appearance = "Appearance", layout = "Layout", sources = "Data sources", network = "Network"
 
     var symbol: String {
         switch self {
         case .general: "gearshape"
+        case .appearance: "swatchpalette"
         case .layout: "rectangle.3.group"
         case .sources: "externaldrive"
         case .network: NetworkTab.symbol
@@ -50,7 +51,7 @@ enum WorkspaceItem: Hashable {
         case .groups: lang.text("Groups")
         case .projects: lang.text("Projects")
         case .chats: lang.text("Standalone")
-        case .activity: lang.text("Token activity")
+        case .activity: lang.text("Token activity calendar")
         case .insights: lang.text("Insights")
         }
     }

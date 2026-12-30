@@ -65,26 +65,14 @@ private struct VPSEditor: View {
     }
 }
 
-struct VPSToolbar: View {
+struct AddVPSButton: View {
     @Environment(\.appLanguage) private var lang
-    @ObservedObject var store: VPSStore
+    let store: VPSStore
     @ViewState private var adding = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            if !store.servers.isEmpty {
-                VPSAction(title: lang.text("Test all")) { store.refresh(.all) }
-                    .keyboardShortcut("r")
-                    .disabled(store.testing != nil)
-                    .help(lang.text("Test all") + " ⌘R")
-            }
-            HeaderIconButton { adding = true } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
-            }
-            .help(lang.text("Add VPS")).accessibilityLabel(lang.text("Add VPS"))
-        }
-        .sheet(isPresented: $adding) { VPSEditor(store: store, existing: nil) }
+        HeaderAddButton(title: lang.text("Add VPS")) { adding = true }
+            .sheet(isPresented: $adding) { VPSEditor(store: store, existing: nil) }
     }
 }
 
@@ -197,7 +185,7 @@ private struct VPSPanel: View {
                 HStack(spacing: 8) {
                     if store.testing == nil {
                         VPSAction(title: lang.text("Test")) {
-                            store.refresh(.server(server))
+                            store.refresh(server)
                         }
                         .help(lang.text("Measure VPS packet loss and route speeds. Each route downloads and uploads 4 MiB four times."))
                         .accessibilityLabel(lang.text("Test this server"))

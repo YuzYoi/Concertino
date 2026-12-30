@@ -129,7 +129,7 @@ import XCTest
                    "Completion waits for the original confirmed request")
         try await rejects(.stale) { _ = try await run(single, main) }
         guard let room = shelf.room(profile.id) else { throw AppCheckFailure("Missing shelf") }
-        let note = try GroupPlan(room: room, draft: .init(text: "PRIVATE NOTE", address: .note), topic: nil,
+        let note = try GroupPlan(room: room, draft: .init(text: "PRIVATE NOTE"), topic: nil,
                                  recipientIDs: [], language: "en", store: store)
         try await shelf.submit(note, store: store)
         let mainLines = try await page(main)

@@ -430,29 +430,15 @@ struct VPSRouteSource: Equatable {
         return imported.filter { !configuredPorts.contains($0.port) }
     }
 
-    enum TestScope { case all, server(VPSEndpoint) }
-
     @discardableResult
-    func refresh(_ scope: TestScope, using measure: (@MainActor (VPSEndpoint) async -> VPSSample)? = nil) -> Task<Void, Never>? {
-        guard testing == nil else { return nil }
-        let queue: [VPSEndpoint]
-        switch scope {
-        case .all: queue = servers
-        case .server(let selected): queue = servers.filter { $0.id == selected.id }
-        }
-        guard let first = queue.first else { return nil }
-        testing = first.id
+    func refresh(_ selected: VPSEndpoint, using measure: (@MainActor (VPSEndpoint) async -> VPSSample)? = nil) -> Task<Void, Never>? {
+        guard testing == nil, let server = servers.first(where: { $0.id == selected.id }) else { return nil }
+        testing = server.id
         return Task {
             defer { flow = nil; currentPing = nil; currentRoutes = nil; testing = nil }
-            for target in queue {
-                guard !Task.isCancelled else { break }
-                guard let server = servers.first(where: { $0.id == target.id }) else { continue }
-                currentPing = nil
-                currentRoutes = nil
-                testing = server.id
-                let sample = await (measure ?? runProbe)(server)
-                if !Task.isCancelled { record(sample, for: server) }
-            }
+            guard !Task.isCancelled else { return }
+            let sample = await (measure ?? runProbe)(server)
+            if !Task.isCancelled { record(sample, for: server) }
         }
     }
 

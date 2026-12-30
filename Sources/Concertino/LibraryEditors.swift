@@ -11,8 +11,6 @@ struct LibraryEditorView: View {
         switch editor {
         case .project(let path):
             if store.tree.byPath[path] != nil { ProjectManager(path: path) } else { missing }
-        case .access(let path):
-            if let group = store.tree.group[path] { ProjectManager(path: group, focusPath: path) } else { missing }
         case .move(let id):
             if let session = store.sessionsByID[id] { SessionMover(session: session) } else { missing }
         case .link(let id):
@@ -35,7 +33,6 @@ private struct ProjectManager: View {
     @ViewState private var name = ""
     @ViewState private var mergePath: String?
     let path: String
-    var focusPath: String? = nil
 
     private var sources: [String] { store.tree.sources[path] ?? [path] }
     private var others: [Project] { store.tree.projects.filter { $0.path != path } }
@@ -60,15 +57,10 @@ private struct ProjectManager: View {
                 if sources.count <= 2 {
                     sourceList
                 } else {
-                    ScrollViewReader { reader in
-                        ScrollView {
-                            sourceList.padding(.trailing, 8)
-                        }
-                        .frame(height: 270)
-                        .onAppear {
-                            if let focusPath { reader.scrollTo(focusPath, anchor: .top) }
-                        }
+                    ScrollView {
+                        sourceList.padding(.trailing, 8)
                     }
+                    .frame(height: 270)
                 }
             }
             Text(lang.text("Names and groups are local to Concertino. Folders and permissions stay unchanged."))

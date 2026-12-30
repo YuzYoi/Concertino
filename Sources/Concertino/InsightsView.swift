@@ -54,11 +54,11 @@ struct InsightsView: View {
                 }
                 .frame(maxWidth: pageLayout.dashboardWidth)
                 .padding(.horizontal, DetailLayout.pageInset)
-                .padding(.top, 12)
+                .padding(.top, pageLayout.topInset)
             }
             ZStack(alignment: .top) {
                 DetailScrollView {
-                    VStack(alignment: .leading, spacing: pageLayout.gap) {
+                    VStack(alignment: .leading, spacing: pageLayout.sectionGap) {
                         if tab == .statistics {
                             AppActivityView(monitor: store.appActivity)
                         } else {
@@ -69,7 +69,7 @@ struct InsightsView: View {
                     }
                     .frame(maxWidth: pageLayout.dashboardWidth, alignment: .leading)
                     .padding(.horizontal, DetailLayout.pageInset)
-                    .padding(.top, pageLayout.gap).padding(.bottom, 28)
+                    .padding(.top, pageLayout.sectionGap).padding(.bottom, 28)
                     .frame(maxWidth: .infinity)
                 }
                 .id(tab)

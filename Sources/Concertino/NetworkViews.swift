@@ -54,13 +54,13 @@ struct NetworkPage<Content: View>: View {
             }
             .frame(maxWidth: pageLayout.dashboardWidth)
             .padding(.horizontal, DetailLayout.pageInset)
-            .padding(.top, 12)
+            .padding(.top, pageLayout.topInset)
             ZStack(alignment: .top) {
                 DetailScrollView {
-                    VStack(alignment: .leading, spacing: pageLayout.gap) { content() }
+                    VStack(alignment: .leading, spacing: pageLayout.sectionGap) { content() }
                         .frame(maxWidth: pageLayout.dashboardWidth, alignment: .leading)
                         .padding(.horizontal, DetailLayout.pageInset)
-                        .padding(.top, pageLayout.gap).padding(.bottom, 28)
+                        .padding(.top, pageLayout.sectionGap).padding(.bottom, 28)
                         .frame(maxWidth: .infinity)
                 }
                 .id(tab)
@@ -581,7 +581,7 @@ struct NetworkIPView: View {
         let selectedEntry = entries.first { $0.ip == selectedIP } ?? entries.first
         let selectedQuality = selectedEntry.flatMap { measurements.quality[$0.ip] }
         let selectedServer = selectedEntry.flatMap { IPQualityService.savedVPS(ip: $0.ip, servers: servers) }
-        VStack(alignment: .leading, spacing: pageLayout.gap) {
+        VStack(alignment: .leading, spacing: pageLayout.sectionGap) {
             if wideLayout {
                 HStack(alignment: .top, spacing: pageLayout.gap) {
                     VStack(spacing: pageLayout.gap) {
