@@ -9,55 +9,56 @@ struct EnsembleProgress: View {
 
     var body: some View {
         let record = EnsembleRecord(run, phase: coordinator.phase)
-        SectionCard {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    StudioRunStatus(flow: record.flow).font(AppTypography.sectionTitle)
-                    if let designer = run.assignments[.designer] {
-                        Hairline(axis: .vertical).frame(height: 12)
-                        HStack(spacing: 5) {
-                            Text(verbatim: EnsembleRole.designer.rawValue).foregroundStyle(.secondary)
-                            AgentIcon(agent: designer, size: .inline)
-                            Text(verbatim: designer.name)
-                        }
-                        .font(.callout).accessibilityElement(children: .combine)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                StudioRunStatus(flow: record.flow).font(AppTypography.sectionTitle)
+                if let designer = run.assignments[.designer] {
+                    Hairline(axis: .vertical).frame(height: 12)
+                    HStack(spacing: 5) {
+                        Text(lang.text(EnsembleRole.designer.rawValue))
+                        AgentIcon(agent: designer, size: .inline)
+                        Text(verbatim: designer.name)
                     }
-                    Spacer()
-                    if coordinator.phase.locked && coordinator.phase != .confirming {
-                        Button(lang.text("Stop next steps")) {
-                            coordinator.stop()
-                        }.buttonStyle(InlineActionStyle())
-                    }
+                    .font(.callout).accessibilityElement(children: .combine)
                 }
-                EnsembleRecordBody(record: record).id(run.id)
-                if case .notSent(let reason) = coordinator.phase {
-                    Text(lang.text(reason.rawValue)).textSelection(.enabled)
-                } else if case .failed(let message) = coordinator.phase, record.flow.writerBusy != true {
-                    Text(lang.diagnostic(message)).textSelection(.enabled)
-                } else if coordinator.phase == .stopped {
-                    Text(lang.text("Sent tasks may still finish in the original clients.")).foregroundStyle(.secondary)
-                }
-                if coordinator.phase == .confirming {
-                    Text(lang.text("Confirm to share the listed tasks and required results. Assigned clients use quota."))
-                        .font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    ViewThatFits(in: .horizontal) {
-                        HStack {
-                            conversationLinks.fixedSize()
-                            Spacer(minLength: 8)
-                            confirmationActions
-                        }
-                        VStack(alignment: .leading, spacing: 6) {
-                            conversationLinks
-                            confirmationActions.frame(maxWidth: .infinity, alignment: .trailing)
-                        }
-                    }
-                } else {
-                    conversationLinks
+                Spacer()
+                if coordinator.phase.locked && coordinator.phase != .confirming {
+                    Button(lang.text("Stop next steps")) {
+                        coordinator.stop()
+                    }.buttonStyle(InlineActionStyle())
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
+            EnsembleRecordBody(record: record).id(run.id)
+            if case .notSent(let reason) = coordinator.phase {
+                Text(lang.text(reason.rawValue)).textSelection(.enabled)
+            } else if case .failed(let message) = coordinator.phase, record.flow.writerBusy != true {
+                Text(lang.diagnostic(message)).textSelection(.enabled)
+            } else if coordinator.phase == .stopped {
+                Text(lang.text("Sent tasks may still finish in the original clients.")).foregroundStyle(.secondary)
+            }
+            if coordinator.phase == .confirming {
+                Text(lang.text("Confirm to share the listed tasks and required results. Assigned clients use quota."))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        conversationLinks.fixedSize()
+                        Spacer(minLength: 8)
+                        confirmationActions
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        conversationLinks
+                        confirmationActions.frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                }
+            } else {
+                conversationLinks
+            }
         }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, DesignTokens.cardPadding)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var confirmationActions: some View {
@@ -260,45 +261,46 @@ struct EnsembleHistoryList: View {
         let visible = filtered.prefix(collapsed ? Self.previewCount : filtered.count)
         VStack(alignment: .leading, spacing: 0) {
             if !items.isEmpty || issue || coordinator.historyIssue {
-                SectionCard {
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 12) {
-                            Text(lang.text("Recent runs")).font(AppTypography.sectionTitle)
-                                .accessibilityAddTraits(.isHeader)
-                            Spacer(minLength: 0)
-                            if items.count > Self.previewCount || !search.isEmpty {
-                                LibrarySearchField(label: "Search requests", prompt: "Search requests",
-                                                   text: $search, focused: $searching)
-                                    .frame(maxWidth: 216)
-                                    .onExitCommand { search = ""; searching = false }
-                            }
-                        }
-                        if issue || coordinator.historyIssue {
-                            Text(lang.text("Could not update Ensemble history.")).foregroundStyle(.secondary)
-                        }
-                        if !items.isEmpty && visible.isEmpty {
-                            Text(lang.text("No matching results")).foregroundStyle(.secondary).padding(.vertical, 8)
-                        }
-                        ForEach(visible) { record in
-                            row(record)
-                            if expanded == record.id {
-                                EnsembleRecordBody(record: record).id(record.id)
-                                    .padding(.vertical, 7)
-                                Hairline()
-                            }
-                        }
-                        if items.count > Self.previewCount && search.isEmpty {
-                            Button { showAll.toggle() } label: {
-                                HStack(spacing: 5) {
-                                    Text(lang.text(showAll ? "Show less" : "Show more"))
-                                    Image(systemName: showAll ? "chevron.up" : "chevron.down").font(.caption)
-                                }
-                                .font(.callout)
-                            }
-                            .buttonStyle(InlineActionStyle())
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 12) {
+                        Text(lang.text("Recent runs")).font(AppTypography.sectionTitle)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 0)
+                        if items.count > Self.previewCount || !search.isEmpty {
+                            LibrarySearchField(label: "Search requests", prompt: "Search requests",
+                                               text: $search, focused: $searching)
+                                .frame(maxWidth: 216)
+                                .onExitCommand { search = ""; searching = false }
                         }
                     }
+                    if issue || coordinator.historyIssue {
+                        Text(lang.text("Could not update Ensemble history.")).foregroundStyle(.secondary)
+                    }
+                    if !items.isEmpty && visible.isEmpty {
+                        Text(lang.text("No matching results")).foregroundStyle(.secondary).padding(.vertical, 8)
+                    }
+                    ForEach(visible) { record in
+                        row(record)
+                        if expanded == record.id {
+                            EnsembleRecordBody(record: record).id(record.id)
+                                .padding(.vertical, 7)
+                            Hairline()
+                        }
+                    }
+                    if items.count > Self.previewCount && search.isEmpty {
+                        Button { showAll.toggle() } label: {
+                            HStack(spacing: 5) {
+                                Text(lang.text(showAll ? "Show less" : "Show more"))
+                                Image(systemName: showAll ? "chevron.up" : "chevron.down").font(.caption)
+                            }
+                            .font(.callout)
+                        }
+                        .buttonStyle(InlineActionStyle())
+                    }
                 }
+                .padding(.horizontal, DesignTokens.cardPadding)
+                .padding(.vertical, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .task(id: coordinator.historyRevision) { await refresh() }

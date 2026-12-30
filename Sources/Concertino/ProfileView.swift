@@ -53,7 +53,6 @@ struct ProfileView: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
 
-                    Hairline(opacity: 0.75).padding(.horizontal, DesignTokens.cardPadding)
                     SectionCard {
                         let initialGridWidth = availableWidth > 0
                             ? max(200, DetailLayout.cardContentWidth(in: availableWidth))

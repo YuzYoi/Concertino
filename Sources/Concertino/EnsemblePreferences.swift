@@ -34,13 +34,11 @@ struct EnsemblePreferences: View {
 
     private var rules: EnsembleRules { coordinator.rules }
     private var assignments: [EnsembleRole: Agent] { rules.assignments(budgets, designer: coordinator.chosenDesigner) }
-    private var paired: Bool { !layout.sideBySide && layout.width >= 686 }
-    private var rowHeight: CGFloat { layout.sideBySide ? 31 : 34 }
+    private let rowHeight: CGFloat = 34
     private var gap: CGFloat { 12 + pageLayout.extra / 2 }
 
     var body: some View {
-        if paired {
-            // Share the header height even when the assignment note wraps.
+        if layout.pairedPreferences {
             Grid(alignment: .topLeading, horizontalSpacing: 2 * pageLayout.gap, verticalSpacing: 6) {
                 GridRow {
                     roleHeader
@@ -50,7 +48,7 @@ struct EnsemblePreferences: View {
                     roles
                     VStack(alignment: .leading, spacing: 8) {
                         models
-                        EnsembleCapacity(budgets: budgets, usesClaude: rules.usesClaude, width: layout.workWidth / 2)
+                        capacity
                     }
                     .frame(minWidth: 0, maxWidth: .infinity)
                 }
@@ -58,67 +56,59 @@ struct EnsemblePreferences: View {
             .fixedSize(horizontal: false, vertical: true)
         } else {
             VStack(alignment: .leading, spacing: gap) {
-                roleHeader
-                roles
+                VStack(alignment: .leading, spacing: 4) {
+                    roleHeader
+                    roles
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     modelHeader
                     models
                 }
-                if !layout.sideBySide {
-                    EnsembleCapacity(budgets: budgets, usesClaude: rules.usesClaude, width: layout.workWidth)
-                }
+                capacity
             }
         }
     }
 
+    private var capacity: some View {
+        EnsembleCapacity(budgets: budgets, usesClaude: rules.usesClaude, width: layout.preferenceWidth)
+    }
+
     private var roleHeader: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            header.disabled(coordinator.phase.locked)
-            Text(allocationNote)
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        let hint = allocationHint
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 14) {
+                Text(lang.text("Role preferences")).font(AppTypography.sectionTitle)
+                Spacer(minLength: 0)
+                ChartModePicker(selection: $coordinator.rules.useCapacity, modes: [false, true],
+                                label: lang.text("Assignment")) { capacity in
+                    lang.text(capacity ? "By capacity" : "By role")
+                }
+                .help(hint).accessibilityHint(hint)
+                .disabled(coordinator.phase.locked)
+            }
+            .frame(minHeight: 26)
+            if budgets.values.contains(where: \.depleted) {
+                Text(hint).font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
     }
 
     private var roles: some View {
-        VStack(alignment: .leading, spacing: paired ? 6 : gap) {
-            VStack(spacing: 0) {
-                preference(.designer)
-                preference(.planner)
-                preference(.worker)
-                preference(.qc)
-                preference(.composer)
-            }
-            .disabled(coordinator.phase.locked)
-            if let project { ProjectReviewPreference(path: project.path) }
+        VStack(spacing: 0) {
+            preference(.designer)
+            preference(.planner)
+            preference(.worker)
+            preference(.qc)
+            preference(.composer)
         }
-    }
-
-    private var header: some View {
-        HStack(spacing: 14) {
-            Text(lang.text("Role preferences")).font(AppTypography.sectionTitle)
-            Spacer(minLength: 0)
-            ChartModePicker(selection: $coordinator.rules.useCapacity, modes: [false, true],
-                            label: lang.text("Assignment")) { capacity in
-                lang.text(capacity ? "By capacity" : "By role")
-            }
-        }
-        .frame(minHeight: 26)
+        .disabled(coordinator.phase.locked)
     }
 
     private var modelHeader: some View {
-        let arrangement = paired ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                                 : AnyLayout(HStackLayout(spacing: 6))
-        return arrangement {
-            Text(lang.text("Models & effort")).font(AppTypography.sectionTitle)
-                .frame(minHeight: paired ? 26 : nil)
-            if !paired { Spacer(minLength: 0) }
-            Text(lang.text("One conversation per client")).font(.caption).foregroundStyle(.secondary)
-                .help(lang.text("Roles on the same client share one conversation and its model settings."))
-        }
-        .lineLimit(1)
-        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        Text(lang.text("Models & effort")).font(AppTypography.sectionTitle)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 26, alignment: .leading)
+            .help(lang.text("Roles on the same client share one conversation and its model settings."))
     }
 
     private var models: some View {
@@ -133,7 +123,7 @@ struct EnsemblePreferences: View {
         role != .composer && (rules[role] != .automatic || (role == .designer && coordinator.chosenDesigner != nil))
     }
 
-    private var allocationNote: String {
+    private var allocationHint: String {
         if let empty = Agent.allCases.first(where: { budgets[$0]?.depleted == true }) {
             let next = EnsembleRules.available(empty, in: budgets)
             return next == empty ? lang.text("No confirmed quota is available. Check both clients before continuing.")
@@ -157,9 +147,6 @@ struct EnsemblePreferences: View {
             HStack(spacing: 7) {
                 EnsembleGlyph(role: role)
                 Text(title)
-                if title != role.rawValue {
-                    Text(verbatim: role.rawValue).font(.callout).foregroundStyle(.secondary)
-                }
             }
             .accessibilityElement(children: .combine)
             .accessibilityHint(lang.text(role.studioHint))
@@ -181,7 +168,7 @@ struct EnsemblePreferences: View {
             .help(lang.text("Choose a client for %@", title))
             .fixedSize()
         }
-        .lineLimit(1).frame(minHeight: rowHeight, maxHeight: layout.sideBySide ? 46 : rowHeight)
+        .lineLimit(1).frame(height: rowHeight)
     }
 
     private func client(_ agent: Agent) -> some View {
@@ -220,26 +207,15 @@ struct EnsembleCapacity: View {
     let budgets: EnsembleStore.Budgets
     let usesClaude: Bool
     let width: CGFloat
-    var standalone = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if standalone {
-                Button { showEstimates = true } label: {
-                    Text(lang.text("Remaining quota")).font(AppTypography.sectionTitle)
-                }
-                .buttonStyle(.plain)
-                .help(lang.text("How capacity is estimated"))
-            }
-            let stacked = width < 515
-            let accounts = stacked
-                ? AnyLayout(VStackLayout(spacing: 6))
-                : AnyLayout(HStackLayout(spacing: 2 * pageLayout.gap + Hairline.thickness))
-            accounts {
-                ForEach(Agent.allCases, id: \.self) { agent in
-                    // Share any space added by the optional review switch in the other column.
-                    budget(agent).frame(maxHeight: stacked ? .infinity : nil)
-                }
+        let stacked = width < 515
+        let accounts = stacked
+            ? AnyLayout(VStackLayout(spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 2 * pageLayout.gap + Hairline.thickness))
+        accounts {
+            ForEach(Agent.allCases, id: \.self) { agent in
+                budget(agent).frame(maxHeight: stacked ? .infinity : nil)
             }
         }
         .popover(isPresented: $showEstimates) {
@@ -253,6 +229,8 @@ struct EnsembleCapacity: View {
         let window = value.pendingWindow.flatMap { $0 != value.windowMinutes ? lang.quotaWindow($0) + " · " : nil } ?? ""
         let label = checking && value.percent == nil ? lang.text("Checking quota…") : window + lang.estimateLabel(value)
         let percent = value.percent.map(lang.quotaPercent) ?? "–"
+        let showEstimate = value.displayTokens != nil || value.percent == nil || value.depleted ||
+            value.reason != nil || value.minutesToEstimate != nil || !window.isEmpty
         return Button { showEstimates = true } label: {
             HStack(spacing: 9) {
                 ZStack {
@@ -277,15 +255,17 @@ struct EnsembleCapacity: View {
                             Text(lang.quotaWindow(minutes)).font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    ViewThatFits(in: .horizontal) {
-                        Text(label).fixedSize()
-                        if let tokens = value.displayTokens, tokens > 0 {
-                            Text(verbatim: "≈ " + lang.tokens(tokens, compact: true)).fixedSize()
+                    if showEstimate {
+                        ViewThatFits(in: .horizontal) {
+                            Text(label).fixedSize()
+                            if let tokens = value.displayTokens, tokens > 0 {
+                                Text(verbatim: "≈ " + lang.tokens(tokens, compact: true)).fixedSize()
+                            }
+                            Text(label).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         }
-                        Text(label).lineLimit(2, reservesSpace: true).fixedSize(horizontal: false, vertical: true)
+                        .font(.callout).foregroundStyle(.secondary)
+                        .accessibilityLabel(label)
                     }
-                    .font(.callout).foregroundStyle(.secondary)
-                    .accessibilityLabel(label)
                 }
                 .lineLimit(1)
                 Spacer(minLength: 0)
@@ -339,29 +319,24 @@ struct EnsembleEstimateDetails: View {
                             Spacer(minLength: 2)
                             Text(lang.estimateLabel(value)).multilineTextAlignment(.trailing)
                         }
-                        if value.basedOnWorkload {
-                            Text(lang.text("Based on the recent request mix."))
-                                .font(.caption).foregroundStyle(.secondary)
-                        } else if value.basedOnRatio {
-                            Text(lang.text("Based on matched five-hour and weekly usage."))
-                                .font(.caption).foregroundStyle(.secondary)
-                        } else if value.basedOnPeriod {
-                            Text(lang.text("Based on local usage in this window."))
-                                .font(.caption).foregroundStyle(.secondary)
-                        } else if value.displayTokens != nil && value.samples > 0 {
-                            Text(lang.text("Measured quota changes · %@", lang.number(value.samples)))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
+                        .help(source(for: value))
                     }
                 }
                 .font(.subheadline).monospacedDigit()
             }
-            Hairline()
-            Text(lang.text("Each client is limited by its tightest window. With projections, a 25% lead is required to reassign automatic roles."))
-                .font(.caption).foregroundStyle(.secondary)
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(width: 348, alignment: .leading).padding(16)
+    }
+
+    private func source(for value: EnsembleBudget) -> String {
+        if value.basedOnWorkload { return lang.text("Based on the recent request mix.") }
+        if value.basedOnRatio { return lang.text("Based on matched five-hour and weekly usage.") }
+        if value.basedOnPeriod { return lang.text("Based on local usage in this window.") }
+        if value.displayTokens != nil && value.samples > 0 {
+            return lang.text("Measured quota changes · %@", lang.number(value.samples))
+        }
+        return lang.estimateLabel(value)
     }
 }
 

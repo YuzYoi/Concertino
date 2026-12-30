@@ -44,25 +44,28 @@ extension NSWindow {
     }
 }
 
-// Apply the same vertical rhythm across tabs. These are minimums so wrapping
-// messages and the expanded color editor can still grow in the scroll view.
+// Keep one form layout from the minimum window through full screen.
+// Expanded editors and extra rows scroll without moving the sidebar.
 struct SettingsMetrics {
+    // The tallest standard form has six appearance controls and three color rows.
+    static let panelHeight: CGFloat = 442
     static let controlHeight: CGFloat = 32
     let controlSpacing: CGFloat
     let rowHeight: CGFloat
     var divider: some View { Hairline().padding(.vertical, controlSpacing) }
 
-    init(tab: SettingsTab, availableHeight: CGFloat) {
-        if tab == .appearance {
-            // Six switches, a divider and the color rows all yield to smaller windows.
-            let step = min(2, max(-2, floor((availableHeight - 390) / 10)))
-            controlSpacing = 8 + step
-            rowHeight = 34 + step
-        } else {
-            let compact = availableHeight < 434
-            controlSpacing = compact ? 8 : 10
-            rowHeight = compact ? 34 : 38
-        }
+    static func actionStyle(in lang: AppLanguage) -> InlineActionStyle {
+        let font = NSFont.preferredFont(forTextStyle: .callout)
+        let titles = ["Restart core", "Check Now", "Checking…", "Up to date", "Update Now",
+                      "Retry check", "No update", "Unverified"].map { lang.text($0) }
+        let widest = titles.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return InlineActionStyle(appearance: .tinted, inset: 7, minimumHeight: 26,
+                                 minimumWidth: max(68, ceil(widest) + 14))
+    }
+
+    init(tab: SettingsTab) {
+        controlSpacing = tab == .appearance ? 6 : 8
+        rowHeight = tab == .appearance ? 32 : 34
     }
 }
 
@@ -128,15 +131,13 @@ struct SettingsView: View {
                 .frame(maxHeight: .infinity, alignment: .top)
                 .overlay(alignment: .trailing) { Hairline(axis: .vertical) }
 
-                GeometryReader { space in
-                    DetailScrollView {
-                        form(SettingsMetrics(tab: store.settingsTab, availableHeight: space.size.height))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.trailing, 14).padding(.vertical, 1)
-                    }
-                    .id(store.settingsTab)
-                    .padding(.trailing, -14)
+                DetailScrollView {
+                    form(SettingsMetrics(tab: store.settingsTab))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.trailing, 14).padding(.vertical, 1)
                 }
+                .id(store.settingsTab)
+                .padding(.trailing, -14)
                 .padding(.horizontal, 22)
             }
             .padding(.bottom, 18)
@@ -171,7 +172,7 @@ struct SettingsView: View {
                         SettingsMenuLabel(title: store.language.name, width: SettingsMenuLabel.columnWidth,
                                           height: SettingsMetrics.controlHeight)
                     }
-                    .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0)).menuIndicator(.hidden)
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
                     .accessibilityLabel(lang.text("Language"))
                     .accessibilityValue(store.language.name)
                 }
@@ -186,9 +187,9 @@ struct SettingsView: View {
                     .toggleStyle(AppSwitchStyle(labeled: true))
                     .help(lang.text("Check for app updates and API prices daily. Usage stays on this Mac."))
                     Button { store.openProductPage(.updates) } label: {
-                        Text(lang.text("Check Now")).frame(width: SettingsMenuLabel.columnWidth)
+                        Text(lang.text("Check Now")).font(.callout)
                     }
-                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0, minimumHeight: SettingsMetrics.controlHeight))
+                    .buttonStyle(SettingsMetrics.actionStyle(in: lang))
                     .accessibilityLabel(lang.text("Check for Updates"))
                 }
             }
@@ -278,22 +279,19 @@ struct SettingsMenuLabel: View {
     }
 
     var body: some View {
-        Text(verbatim: title).lineLimit(1)
-            // Center in the space before the fixed disclosure indicator.
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.trailing, Self.chevronWidth)
-            .overlay(alignment: .trailing) {
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
-                    .frame(width: Self.chevronWidth).accessibilityHidden(true)
-            }
-            .padding(.horizontal, Self.edgeInset)
-            .frame(width: width, height: height)
-            .contentShape(Capsule())
+        HStack(spacing: 9) {
+            Text(verbatim: title).lineLimit(1)
+            Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium))
+                .foregroundStyle(.secondary).frame(width: Self.chevronWidth)
+                .accessibilityHidden(true)
+        }
+        .frame(width: width, height: height, alignment: .trailing)
+        .contentShape(Rectangle())
     }
 }
 
 /// A single stationary control keeps keyboard focus while the page scrolls.
-/// The leading edge follows the content, independent of the loading indicator.
+/// Loading never changes the center of the selector.
 struct DetailPageTabs<Mode: Hashable>: View {
     @Binding var selection: Mode
     let modes: [Mode]
@@ -302,14 +300,13 @@ struct DetailPageTabs<Mode: Hashable>: View {
     let title: (Mode) -> String
 
     var body: some View {
-        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        let widest = modes.map { (title($0) as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
-        let width = max(76, ceil(widest) + 24) * CGFloat(modes.count) + 6
-        SettingsModePicker(selection: $selection, modes: modes, label: label, symbol: nil, title: title)
-            .frame(maxWidth: width)
-            .padding(.horizontal, DesignTokens.cardPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .trailing) { DetailLoadingIndicator(active: loading) }
+        SettingsModePicker(selection: $selection, modes: modes, label: label,
+                           symbol: nil, textOnly: true, title: title)
+            .controlSize(.small)
+            .fixedSize(horizontal: true, vertical: false)
+            .overlay(alignment: .trailing) {
+                DetailLoadingIndicator(active: loading).offset(x: 24).allowsHitTesting(false)
+            }
     }
 }
 
@@ -375,6 +372,7 @@ struct SettingsModePicker<Mode: Hashable>: View {
     let modes: [Mode]
     let label: String
     let symbol: ((Mode) -> SettingsPickerIcon)?
+    var textOnly = false
     let title: (Mode) -> String
     @FocusState private var focused: Mode?
     private var mini: Bool { controlSize == .mini && symbol == nil }
@@ -384,14 +382,20 @@ struct SettingsModePicker<Mode: Hashable>: View {
     }
 
     var body: some View {
-        options
-            .background { selectionTrack }
-            .padding(mini ? 2 : 3)
-            .frame(width: symbol == nil ? nil : SettingsMenuLabel.columnWidth, height: height)
-            .background(PagePaint(.track, over: Color.primary.opacity(mini ? 0.06 : 0.08)), in: Capsule())
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(label)
-            .accessibilityValue(title(selection))
+        Group {
+            if textOnly {
+                options.frame(height: height)
+            } else {
+                options
+                    .background { selectionTrack }
+                    .padding(3)
+                    .frame(width: symbol == nil ? nil : SettingsMenuLabel.columnWidth, height: height)
+                    .background(PagePaint(.track, over: Color.primary.opacity(0.08)), in: Capsule())
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+        .accessibilityValue(title(selection))
     }
 
     private var options: some View {
@@ -407,15 +411,17 @@ struct SettingsModePicker<Mode: Hashable>: View {
                         } else {
                             Text(name)
                                 .font(mini ? inheritedFont : .body)
-                                .lineLimit(1).minimumScaleFactor(mini ? 0.8 : 1)
-                                .padding(.horizontal, mini ? 3 : 0)
+                                .lineLimit(1).fixedSize(horizontal: mini, vertical: false)
+                                .padding(.horizontal, mini ? 3 : (textOnly ? 11 : 0))
                         }
                     }
                     .foregroundStyle(selection == mode ? Color.primary : .secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Capsule())
+                    .frame(maxWidth: textOnly && !mini ? nil : .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .focusable(interactions: textOnly ? .automatic : .activate)
+                .focusEffectDisabled(textOnly && !NSApplication.shared.isFullKeyboardAccessEnabled)
                 .focused($focused, equals: mode)
                 .help(name).accessibilityLabel(name)
                 .accessibilityAddTraits(selection == mode ? .isSelected : [])

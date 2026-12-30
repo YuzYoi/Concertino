@@ -112,9 +112,6 @@ enum AppLanguage: String, CaseIterable {
     func connectedProjectCount(_ count: Int) -> String {
         text(count == 1 ? "%@ project connected" : "%@ projects connected", number(count))
     }
-    func currentProjectCount(_ count: Int) -> String {
-        text(count == 1 ? "%@ current project" : "%@ current projects", number(count))
-    }
     func compactNumber(_ count: Int) -> String {
         let format = IntegerFormatStyle<Int>.number.notation(.compactName)
             .precision(.significantDigits(1...3)).locale(locale)

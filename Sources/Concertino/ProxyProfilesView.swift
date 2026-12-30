@@ -37,12 +37,7 @@ struct ProxyProfilesView: View {
                 SectionCard {
                     HStack(alignment: .firstTextBaseline, spacing: 9) {
                         Image(systemName: "tray.and.arrow.down").foregroundStyle(.secondary)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(lang.text("Use + to add a subscription or import a YAML file."))
-                            Text(lang.text("Proxy profiles require Mihomo. Concertino asks before downloading it."))
-                                .font(.callout).foregroundStyle(.secondary)
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
+                        Text(lang.text("No profiles yet"))
                     }
                 }
             }
@@ -285,7 +280,7 @@ private struct ProfileEditor: View {
                             SettingsMenuLabel(title: interval == 0 ? lang.text("Manually") : lang.duration(Double(interval) * 60),
                                               width: SettingsMenuLabel.columnWidth, height: 30)
                         }
-                        .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0)).menuIndicator(.hidden)
+                        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
                         .accessibilityLabel(lang.text("Update while running"))
                     }
                     Toggle(lang.text("Keep current rules on update"), isOn: $keepRules)
@@ -490,11 +485,9 @@ struct ProxyRulesView: View {
         var body: some View {
             VStack(alignment: .leading, spacing: 12) {
                 Text(lang.text("Edit priority rules")).font(AppTypography.dialogTitle)
-                Text(lang.text("One Mihomo rule per line. These rules run first and survive subscription updates."))
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Text("DOMAIN-SUFFIX,example.org,DIRECT").font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                 TextEditor(text: $text).focusEffectDisabled().compactScroller().font(.system(.body, design: .monospaced)).frame(height: 190)
                     .border(Surface.rule.opacity(0.5))
+                    .help(lang.text("One Mihomo rule per line. These rules run first and survive subscription updates."))
                 if failed { Text(lang.text(proxy.failure?.message ?? "Check the profile, group names and rules.")).foregroundStyle(.red) }
                 HStack {
                     Spacer()
@@ -585,9 +578,11 @@ private struct AddProxyRule: View {
                     }.labelsHidden().accessibilityLabel(lang.text("Position"))
                 }
             }
-            Text(verbatim: rule ?? [type, hint, policy].joined(separator: ","))
-                .font(.system(.callout, design: .monospaced)).foregroundStyle(.secondary)
-                .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+            if let rule {
+                Text(verbatim: rule)
+                    .font(.system(.callout, design: .monospaced)).foregroundStyle(.secondary)
+                    .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+            }
             if failed {
                 Text(lang.text(proxy.failure?.message ?? "Check the profile, group names and rules."))
                     .foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)

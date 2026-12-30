@@ -69,7 +69,6 @@ import SwiftUI
         try expect(table.tabSeparatedText.hasSuffix("\tfirst line second"), "Tabs inside a cell cannot shift the next column")
 
         _ = NSApplication.shared
-        let navigation = ReadingNavigation(entry: entry, agentName: session.agent.name) { _, _ in }
         let child = Session(agent: .antigravity, uuid: UUID().uuidString, title: "Child", roots: [],
                             updated: session.updated, archived: true, isChild: true, isSideChat: false,
                             projectID: nil, sourceFile: session.sourceFile, antigravityOrigin: .desktop)
@@ -83,13 +82,13 @@ import SwiftUI
                        ReadingOutline.author(delegated, agent: agent, in: language) == language.text("From the parent session"),
                        "The outline and accessible message labels must distinguish the parent from the user")
             for source in [session, child] {
-                let metadata = SessionMetadata(session: source).environment(\.appLanguage, language)
+                let heading = SessionMetadata(session: source).environment(\.appLanguage, language)
+                let title = Text(verbatim: source.displayTitle(in: language)).font(.system(size: 21)).lineLimit(1)
+                let line = NSHostingView(rootView: title).fittingSize.height
                 for width in [narrow - 50, narrow, 450, 720] {
-                    let header = metadata.frame(width: width)
-                    let loading = NSHostingView(rootView: header).fittingSize
-                    let ready = NSHostingView(rootView: header.environment(\.readingNavigation, navigation)).fittingSize
-                    try expect(loading == ready && ready.height > 0 && ready.height <= (width == 720 ? 24 : 44),
-                               "Loading the outline changed the header size for \(source.clientName) at \(width) in \(language)")
+                    let header = NSHostingView(rootView: heading.frame(width: width)).fittingSize
+                    try expect(header.width == width && header.height >= line && header.height <= (source.isChild && width < 720 ? 44 : line),
+                               "Session title and client must share a row for \(source.clientName) at \(width) in \(language)")
                 }
             }
         }

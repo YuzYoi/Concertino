@@ -44,9 +44,9 @@ struct ResponsivenessCard: View {
                         exits(report)
                     }
                 }
-            } else {
-                Text(verbatim: running ? lang.text(checking ? "Pausing IP checks…" :
-                    "Checking IPv4 and IPv6 and measuring latency to Cloudflare…") : notice ?? transfer)
+            } else if let status = running ? lang.text(checking ? "Pausing IP checks…" :
+                "Checking IPv4 and IPv6 and measuring latency to Cloudflare…") : notice {
+                Text(verbatim: status)
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }

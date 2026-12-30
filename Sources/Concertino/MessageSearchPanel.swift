@@ -163,7 +163,11 @@ struct MessageSearchPanel: View {
     }
 
     private func row(_ match: MessageMatch, session: Session, terms: [String]) -> some View {
-        Button {
+        let context = store.searchResultContext(for: session, in: lang)
+        let client = session.isCodexCLI || session.isAntigravityCLI ? session.agent.name : session.clientName
+        let author = match.address.isUser ? lang.text("You") : client
+        let repeated = !match.address.isUser && (context == author || context.hasPrefix(author + " · "))
+        return Button {
             dismiss()
             store.openMessage(match.address, terms: terms)
         } label: {
@@ -177,8 +181,7 @@ struct MessageSearchPanel: View {
                     }
                 }
                 Text(MessageHighlight.string(match.excerpt, terms: terms)).lineLimit(3).lineSpacing(2)
-                Text(verbatim: [match.address.isUser ? lang.text("You") : session.clientName,
-                                store.searchResultContext(for: session, in: lang)].joined(separator: " · "))
+                Text(verbatim: repeated ? context : author + " · " + context)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }.frame(maxWidth: .infinity, alignment: .leading).padding(9)
         }.buttonStyle(DetailRowStyle())
@@ -196,9 +199,10 @@ struct MessageSearchPanel: View {
                                text: $text, focused: $focused)
             filters
             Hairline()
-            if input.text.isEmpty || input.text.count > 256 || (result.matches.isEmpty && !searching) {
-                Text(lang.text(input.text.isEmpty ? "Search local questions and replies across enabled sources." :
-                               input.text.count > 256 ? "Use up to 256 characters." : "No matching results"))
+            if input.text.isEmpty {
+                Spacer(minLength: 0)
+            } else if !input.valid || (result.matches.isEmpty && !searching) {
+                Text(lang.text(!input.valid ? "Use up to 256 characters." : "No matching results"))
                     .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 DetailScrollView {
@@ -216,15 +220,17 @@ struct MessageSearchPanel: View {
                     }
                 }.id(input)
             }
-            HStack(spacing: 8) {
-                if searching { ProgressView().controlSize(.small) }
-                Text(lang.text("%@ matches · %@ sessions searched", lang.number(result.matches.count), lang.number(result.scanned)))
-                    .monospacedDigit()
-                Spacer()
-                if result.unavailable > 0 {
-                    Text(lang.text("%@ could not be read", lang.number(result.unavailable)))
-                }
-            }.font(.caption).foregroundStyle(.secondary)
+            if input.valid {
+                HStack(spacing: 8) {
+                    if searching { ProgressView().controlSize(.small) }
+                    Text(lang.text("%@ matches · %@ sessions searched", lang.number(result.matches.count), lang.number(result.scanned)))
+                        .monospacedDigit()
+                    Spacer()
+                    if result.unavailable > 0 {
+                        Text(lang.text("%@ could not be read", lang.number(result.unavailable)))
+                    }
+                }.font(.caption).foregroundStyle(.secondary)
+            }
         }
         .padding(22).frame(width: 620, height: 474).background(Surface.paper)
         .onAppear { focused = true }

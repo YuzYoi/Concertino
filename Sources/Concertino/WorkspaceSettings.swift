@@ -102,11 +102,12 @@ struct LayoutSettings: View {
 struct SourceSettings: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
-    @EnvironmentObject private var monitor: AppActivityMonitor
-    @ViewState private var clearing = false
     @ViewState private var addingApps = false
     @ViewState private var skippedApps = false
     let metrics: SettingsMetrics
+
+    // Leave room for the optional socket field without moving the sections when it appears.
+    private var sectionDivider: some View { Hairline().padding(.vertical, 5) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -117,28 +118,12 @@ struct SourceSettings: View {
                     RailGlyph(icon: .agent(agent))
                 }
             }
-            metrics.divider
-            SettingsHeading(lang.text("Time")) {
-                if !monitor.history.isEmpty || !monitor.recent.isEmpty {
-                    Button(lang.text("Clear activity…")) { clearing = true }
-                        .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: 26))
-                        .confirmationDialog(lang.text("Clear all recorded app time?"), isPresented: $clearing,
-                                            titleVisibility: .visible) {
-                            Button(lang.text("Clear activity"), role: .destructive) { monitor.clear() }
-                            Button(lang.text("Cancel"), role: .cancel) {}
-                        }
-                }
-            }
+            sectionDivider
+            SettingsHeading(lang.text("Time"))
             Toggle(lang.text("All apps on this Mac"), isOn: $store.workspace.recordAllApps)
                 .toggleStyle(AppSwitchStyle(labeled: true))
                 .frame(minHeight: metrics.rowHeight)
-            Text(lang.text("Foreground time and app switches stay on this Mac for 30 days."))
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, 5)
-            if store.workspace.recordAllApps {
-                Text(lang.text("Turn this off to resume tracking only the apps you selected."))
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            } else {
+            if !store.workspace.recordAllApps {
                 let apps = PersonalApp.ordered(Set(store.appInstallations.keys))
                 ForEach(apps, id: \.self) { app in
                     let enabled = Binding(get: { store.workspace.recordedApps.contains(app) }, set: { active in
@@ -149,7 +134,10 @@ struct SourceSettings: View {
                     }
                 }
                 Button { addingApps = true } label: {
-                    Label(lang.text("Add apps…"), systemImage: "plus")
+                    HStack(spacing: 9) {
+                        Image(systemName: "plus").frame(width: RailGlyph.side).accessibilityHidden(true)
+                        Text(lang.text("Add apps…"))
+                    }
                 }
                 .buttonStyle(TextActionStyle(color: .secondary))
                 .frame(minHeight: metrics.rowHeight)
@@ -163,7 +151,7 @@ struct SourceSettings: View {
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            metrics.divider
+            sectionDivider
             VPNSourcePicker(metrics: metrics)
             Toggle(lang.text("Keep traffic totals for 7 days"), isOn: $store.workspace.keepTrafficHistory)
                 .toggleStyle(AppSwitchStyle(labeled: true))
@@ -200,6 +188,8 @@ struct SourceSettings: View {
             Text(verbatim: enabled.wrappedValue ? status ?? lang.text("Not detected") : lang.text("Disabled"))
                 .foregroundStyle(.secondary).font(.callout)
             Toggle("", isOn: enabled).labelsHidden().toggleStyle(AppSwitchStyle()).controlSize(.small)
+                // The unlabeled style centers its 34 pt track in a 40 pt hit area.
+                .padding(.trailing, -3)
                 .accessibilityLabel(name)
         }.frame(minHeight: metrics.rowHeight)
     }
@@ -211,6 +201,7 @@ struct VPNSourcePicker: View {
     let metrics: SettingsMetrics
 
     var body: some View {
+        let value = title(store.workspace.vpn.source)
         VStack(alignment: .leading, spacing: 0) {
             SettingsHeading(lang.text("App traffic")) {
                 Menu {
@@ -220,13 +211,10 @@ struct VPNSourcePicker: View {
                         }
                     }.labelsHidden().pickerStyle(.inline)
                 } label: {
-                    HStack(spacing: 6) {
-                        Text(verbatim: title(store.workspace.vpn.source))
-                        Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
-                    }
+                    SettingsMenuLabel(title: value, width: nil, height: 26)
                 }
-                .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).menuIndicator(.hidden)
-                .accessibilityLabel(lang.text("App traffic")).accessibilityValue(title(store.workspace.vpn.source))
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
+                .accessibilityLabel(lang.text("App traffic")).accessibilityValue(value)
                 .help(lang.text(sourceHint))
             }
             if store.workspace.vpn.source == .mihomo {

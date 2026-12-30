@@ -18,16 +18,13 @@ struct SessionToolbar: View {
     private var canLink: Bool { store.canCollaborate && session.canPairForReading }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(verbatim: session.displayTitle(in: lang))
-                .font(.system(size: 21)).lineLimit(2)
-                .textSelection(.enabled).help(session.displayTitle(in: lang))
+        VStack(alignment: .leading, spacing: 3) {
             SessionMetadata(session: session)
             HStack(spacing: 4) {
                 if !children.isEmpty || (parent?.agent == session.agent && parent?.id != session.id) {
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 16) { folder.fixedSize(); relationships }
-                        VStack(alignment: .leading, spacing: 5) { folder; relationships }
+                        HStack(spacing: 12) { folder; relationships.fixedSize() }
+                        VStack(alignment: .leading, spacing: 3) { folder; relationships }
                     }.font(.callout)
                 } else {
                     folder
@@ -77,6 +74,7 @@ struct SessionToolbar: View {
         if let path = project ?? session.roots.first {
             let title = ProjectItemLabel(title: displayPath(path), hasMenu: session.roots.count > 1)
                 .font(.callout).foregroundStyle(.secondary)
+                .frame(idealWidth: 80, alignment: .leading)
             if session.roots.count > 1 {
                 Menu {
                     ForEach(session.roots, id: \.self) { root in
@@ -104,16 +102,18 @@ struct SessionToolbar: View {
                 }.help(parent.displayTitle(in: lang))
             }
             if !children.isEmpty {
+                let title = lang.text("Subagents") + " · " + lang.number(children.count)
                 Button { showingChildren.toggle() } label: {
                     HStack(spacing: RailGlyph.labelSpacing) {
                         RailGlyph(icon: .symbol(CardIcon.Kind.subagents.symbolName))
-                        Text(lang.text("Subagents") + " · " + lang.number(children.count))
+                        Text(title).truncationMode(.middle)
                     }
                 }
+                .help(title)
                 .popover(isPresented: $showingChildren) { childList }
             }
         }
-        .buttonStyle(TextActionStyle(color: .secondary)).lineLimit(1).fixedSize()
+        .buttonStyle(TextActionStyle(color: .secondary)).lineLimit(1)
     }
 
     private var childList: some View {
@@ -122,19 +122,21 @@ struct SessionToolbar: View {
             DetailScrollView {
                 LazyVStack(spacing: 3) {
                     ForEach(children) { child in
+                        let name = child.displayTitle(in: lang)
+                        let role = child.childRole(in: lang)
                         Button {
                             showingChildren = false
                             store.showLinked(child, from: session)
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
-                                    Text(child.agent == .antigravity ? child.displayTitle(in: lang) : child.childRole(in: lang))
+                                    Text(child.agent == .antigravity ? name : role)
                                         .font(.callout).lineLimit(1).truncationMode(.middle)
                                     Spacer()
                                     Text(lang.timestamp(child.updated)).foregroundStyle(.secondary).font(.caption)
                                 }
-                                if child.agent != .antigravity || child.title != Session.untitledTitle {
-                                    Text(child.agent == .antigravity ? child.childRole(in: lang) : child.displayTitle(in: lang))
+                                if name != role && (child.agent != .antigravity || child.title != Session.untitledTitle) {
+                                    Text(child.agent == .antigravity ? role : name)
                                         .lineLimit(1).foregroundStyle(.secondary)
                                 }
                             }

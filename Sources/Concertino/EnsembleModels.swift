@@ -86,11 +86,9 @@ private struct EnsembleModels: View {
         } rows: {
             modelPicker
             effortPicker
-            Divider().padding(.vertical, 4)
-            Text(lang.text(issue ?? (inherit ? "Existing Antigravity conversations keep their desktop model and effort."
-                : selected == nil && designWork ? "Automatic effort applies to Designer and Planner. Choose a model to set effort for all roles on this client."
-                : "Roles on the same client share one conversation and its model settings.")))
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let issue {
+                Text(lang.text(issue)).font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
         }
         .disabled(coordinator.phase.locked)
         .task(id: retry) {

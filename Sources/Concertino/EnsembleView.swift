@@ -10,17 +10,14 @@ struct EnsembleMark: View {
     }
 }
 
-/// Reserve enough room for both the editor and the conversation list
-/// (or the role controls when requested). Resizing keeps the editor alive.
+/// The editor always gets the full width. Only the settings below it split.
 struct EnsembleLayout {
     let width: CGFloat
     let gap: CGFloat
-    var sideBySide: Bool { width >= 1024 }
-    var settingsWidth: CGFloat? {
-        sideBySide ? max(360, ((width - 2 * DetailLayout.pageInset) / 3).rounded()) : nil
-    }
-    var workWidth: CGFloat { width - (settingsWidth.map { $0 + gap } ?? 0) }
-    var stackedControls: Bool { workWidth < 595 }
+    var contentWidth: CGFloat { max(0, width - 2 * DetailLayout.pageInset) }
+    var pairedPreferences: Bool { contentWidth / 2 - gap >= 305 }
+    var preferenceWidth: CGFloat { pairedPreferences ? contentWidth / 2 - gap : contentWidth }
+    var stackedControls: Bool { width < 595 }
 }
 
 struct EnsembleView: View {
@@ -29,7 +26,6 @@ struct EnsembleView: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.colorScheme) private var scheme
     @FocusState private var editingRequest: Bool
-    @ViewState private var showingPreferences = false
     @ObservedObject var coordinator: EnsembleStore
     let path: String
     let width: CGFloat
@@ -51,33 +47,20 @@ struct EnsembleView: View {
             VStack(alignment: .leading, spacing: pageLayout.gap) {
                 TimelineView(.everyMinute) { _ in
                     let budgets = store.ensembleBudgets()
-                    let sessions = store.sessionList(for: .project(path), treeFilter: store.treeFilter).rows
-                    let columnWidth = layout.settingsWidth.map { $0 - pageLayout.gap }
-                    let columns = layout.sideBySide
-                        ? AnyLayout(HStackLayout(alignment: .top, spacing: 2 * pageLayout.gap))
-                        : AnyLayout(VStackLayout(alignment: .leading, spacing: pageLayout.gap + 8))
-                    columns {
+                    if let active = coordinator.path, active != path {
+                        Button(lang.text("Return to Ensemble in %@", store.treeLabel(active))) {
+                            store.select(.ensemble(active))
+                        }
+                        .buttonStyle(InlineActionStyle(appearance: .tinted))
+                    } else {
                         VStack(alignment: .leading, spacing: pageLayout.gap) {
-                            if coordinator.phase.locked || (coordinator.path != nil && coordinator.path != path) {
-                                projectControls()
-                            } else {
+                            if !coordinator.phase.locked {
                                 composer(selected, budgets: budgets, layout: layout)
                             }
                             if coordinator.path == path, let run = coordinator.run {
                                 EnsembleProgress(coordinator: coordinator, run: run)
                             }
-                            if showingPreferences && layout.sideBySide {
-                                EnsembleCapacity(budgets: budgets, usesClaude: coordinator.rules.usesClaude,
-                                                 width: layout.workWidth, standalone: true)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        if showingPreferences {
                             EnsemblePreferences(coordinator: coordinator, budgets: budgets, project: selected, layout: layout)
-                                .frame(width: columnWidth)
-                        } else if !sessions.isEmpty {
-                            StudioConversations(sessions: sessions, compact: layout.sideBySide || width < 515)
-                                .id(path).frame(width: columnWidth)
                         }
                     }
                 }
@@ -96,53 +79,12 @@ struct EnsembleView: View {
             guard !Task.isCancelled, let id = automaticConnection else { return }
             await store.setDesktopConnection(true, path: path, id: id, automatic: true)
         }
-        .onChange(of: path) { showingPreferences = false }
         .onChange(of: coordinator.phase.locked) { _, locked in
-            if locked { showingPreferences = false }
             if !locked, store.route == .ensemble(path) { coordinator.chooseProject(path) }
         }
         .onAppear {
             coordinator.chooseProject(path)
             if store.contentVisible { store.refreshMenuIfNeeded() }
-        }
-    }
-
-    private var preferencesButton: some View {
-        Button { showingPreferences.toggle() } label: {
-            HStack(spacing: 7) {
-                Image(systemName: WorkspaceSymbol.preferences)
-                Text(lang.text("Roles & models"))
-                Image(systemName: showingPreferences ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
-            }
-            .font(.callout)
-        }
-        .buttonStyle(InlineActionStyle(inset: 7, minimumHeight: 26, presented: showingPreferences))
-        .accessibilityAddTraits(showingPreferences ? .isSelected : [])
-        .help([lang.text("Role preferences"), lang.text("Models & effort"), lang.text("Remaining quota")].joined(separator: " · "))
-    }
-
-    private func projectControls(designer: Agent? = nil) -> some View {
-        HStack(spacing: 12) {
-            if let active = coordinator.path, active != path {
-                Button(lang.text("Return to Ensemble in %@", store.treeLabel(active))) {
-                    store.select(.ensemble(active))
-                }
-                .buttonStyle(InlineActionStyle(appearance: .tinted))
-            } else if let designer {
-                let hint = lang.text("Review %@’s plan before tasks are sent.", designer.name)
-                HStack(spacing: 8) {
-                    Text(lang.text("Confirm tasks before sending")).font(.callout).foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    Toggle(lang.text("Confirm tasks before sending"), isOn: $coordinator.confirm)
-                        .toggleStyle(AppSwitchStyle()).controlSize(.mini)
-                        .accessibilityHint(hint)
-                }
-                .fixedSize().help(hint)
-                .disabled(coordinator.phase.locked)
-            }
-            Spacer(minLength: 0)
-            preferencesButton.fixedSize()
         }
     }
 
@@ -193,7 +135,6 @@ struct EnsembleView: View {
         }
         let title = selected?.displayTitle(in: lang) ?? lang.text(mismatch ? "Choose a conversation" : "New conversation")
         return VStack(alignment: .leading, spacing: 5) {
-            projectControls(designer: connected ? agent : nil)
             VStack(alignment: .leading, spacing: 8) {
                 TextField("", text: $coordinator.draft,
                           prompt: Text(connected ? lang.text("What would you like %@ to coordinate?", agent.name)
@@ -235,15 +176,9 @@ struct EnsembleView: View {
                                : mismatch ? "The calling project or session link has changed."
                                : "No confirmed quota is available. Check both clients before continuing."))
                     .font(.callout).foregroundStyle(.secondary)
-            } else {
-                if preferred != agent {
-                    Text(lang.text("%@ is out of quota. %@ will take over in a new conversation.", preferred.name, agent.name))
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-                if !coordinator.confirm {
-                    Text(lang.text("This request can send tasks and results to both clients automatically."))
-                        .font(.callout).fixedSize(horizontal: false, vertical: true)
-                }
+            } else if preferred != agent {
+                Text(lang.text("%@ is out of quota. %@ will take over in a new conversation.", preferred.name, agent.name))
+                    .font(.callout).foregroundStyle(.secondary)
             }
         }
     }
@@ -251,8 +186,7 @@ struct EnsembleView: View {
     private func submit(_ project: EnsembleProject, preferred: Agent, agent: Agent, selected: Session?) {
         do {
             let request = try coordinator.request(project: project, preferred: preferred, agent: agent, selected: selected,
-                                                  budgets: store.ensembleBudgets(), goal: coordinator.draft,
-                                                  confirm: coordinator.confirm)
+                                                  budgets: store.ensembleBudgets())
             coordinator.start(request, access: store.ensembleAccess())
         } catch { store.alert = lang.text(error.localizedDescription) }
     }

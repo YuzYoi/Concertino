@@ -459,6 +459,29 @@ struct MenuFooter: View {
         }
     }
 
+    private struct CommandStyle: ButtonStyle {
+        let height: CGFloat
+        @Environment(\.isEnabled) private var enabled
+        @ViewState private var hovered = false
+
+        func makeBody(configuration: Configuration) -> some View {
+            // Long titles use the spare highlight padding before scaling the text.
+            HStack(spacing: 0) {
+                Spacer(minLength: 0).frame(maxWidth: 8)
+                configuration.label.layoutPriority(1)
+                Spacer(minLength: 0).frame(maxWidth: 8)
+            }
+            .background {
+                TextActionHighlight(hovered: enabled && hovered, pressed: enabled && configuration.isPressed,
+                                    labelInset: 6)
+            }
+            .padding(.horizontal, 3)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: height)
+            .contentShape(Rectangle())
+            .onHover { hovered = $0 }
+        }
+    }
+
     private func command<Icon: View>(_ key: String, shortcut: String, action: @escaping () -> Void,
                                      @ViewBuilder icon: () -> Icon) -> some View {
         let title = store.language.text(key)
@@ -468,8 +491,6 @@ struct MenuFooter: View {
                     .foregroundStyle(ink.secondary).accessibilityHidden(true)
                 Text(title).lineLimit(1).minimumScaleFactor(0.9)
             }
-            .frame(maxWidth: .infinity, minHeight: height)
-            .contentShape(Rectangle())
         }
         .help(title + " (" + shortcut + ")")
     }
@@ -482,7 +503,8 @@ struct MenuFooter: View {
             divider
             command("Quit", shortcut: "⌘Q", action: quit) { Image(systemName: "power") }
         }
-        .buttonStyle(TextActionStyle(color: ink.primary, labelInset: 9))
+        .foregroundStyle(ink.primary)
+        .buttonStyle(CommandStyle(height: height))
         .environment(\.pageIvory, store.pageIvory)
         .font(.system(size: MenuRefreshSymbol.pointSize))
         .padding(.horizontal, 4)

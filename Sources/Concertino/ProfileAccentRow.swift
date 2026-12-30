@@ -95,11 +95,11 @@ struct ProfileAccentRow: View {
                 }
             }.pickerStyle(.inline).labelsHidden()
         } label: {
-            SettingsMenuLabel(title: lang.text(accent.preset.rawValue), width: presetWidth, height: 30)
+            SettingsMenuLabel(title: lang.text(accent.preset.rawValue), width: presetWidth - 6, height: 30)
                 .font(.callout)
         }
-        .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0)).menuIndicator(.hidden)
-        .frame(width: presetWidth, height: 30)
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .padding(.trailing, 6)
         .accessibilityLabel(lang.text("%@ color", title))
         .accessibilityValue(lang.text(accent.preset.rawValue))
     }

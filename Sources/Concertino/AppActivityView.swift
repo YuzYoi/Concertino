@@ -221,9 +221,11 @@ struct TimeDetails: View {
                     Text(lang.text("No app activity in this period."))
                         .font(.callout).foregroundStyle(.secondary).frame(minHeight: 36)
                 } else {
+                    let visible = rows.prefix(expanded ? rows.count : limit)
+                    let showIcons = visible.contains { store.timeSource($0).url != nil }
                     Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 10 + pageLayout.breathingRoom / 5) {
-                        ForEach(rows.prefix(expanded ? rows.count : limit), id: \.self) { app in
-                            appRow(app, total: total.seconds)
+                        ForEach(visible, id: \.self) { app in
+                            appRow(app, total: total.seconds, showIcons: showIcons)
                         }
                     }
                 }
@@ -231,7 +233,7 @@ struct TimeDetails: View {
         }
     }
 
-    private func appRow(_ app: PersonalApp, total: TimeInterval) -> some View {
+    private func appRow(_ app: PersonalApp, total: TimeInterval, showIcons: Bool) -> some View {
         let name = store.timeSource(app).name
         let sample = period.total(app, on: activeDay)
         let idle = sample.seconds == 0 && sample.switches == 0
@@ -242,7 +244,9 @@ struct TimeDetails: View {
         let detail = range == .hours || activeDay != nil ? switches : daysLabel + " · " + switches
         let ratio = share(sample.seconds, of: total)
         return GridRow {
-            PersonalAppIcon(app: app).frame(width: 28, height: 28).frame(minHeight: 36)
+            if showIcons {
+                PersonalAppIcon(app: app).frame(width: 28, height: 28)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: name).foregroundStyle(idle ? .secondary : .primary)
                 if !idle {
@@ -251,6 +255,7 @@ struct TimeDetails: View {
                 }
             }
             .frame(width: lang == .english ? 186 : 158, alignment: .leading)
+            .frame(minHeight: 36)
             AppTimeDuration(seconds: sample.seconds)
                 .foregroundStyle(idle ? .secondary : .primary)
             UsageTrack(fraction: fraction, tint: period.tint(app), trackOpacity: 0.065)

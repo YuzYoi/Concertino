@@ -63,8 +63,6 @@ private struct ProjectManager: View {
                     .frame(height: 270)
                 }
             }
-            Text(lang.text("Names and groups are local to Concertino. Folders and permissions stay unchanged."))
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button(lang.text("Reset name")) {
                     store.renameProject(path, name: "")
@@ -219,10 +217,10 @@ private struct SessionMover: View {
                 Toggle(lang.text("Also update the project in Codex"), isOn: $syncCodex)
                     .disabled(change == nil || failed)
             }
-            Text(lang.text(failed ? "Could not verify the Codex move. Refresh and check the original session before retrying."
-                           : syncCodex ? "Codex will update this session’s project. Its ID and working folder stay the same."
-                           : "Only the location in Concertino changes. The original session and its working folder stay in place."))
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if failed {
+                Text(lang.text("Could not verify the Codex move. Refresh and check the original session before retrying."))
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 if store.organization.placement[session.id] != nil {
                     Button(lang.text("Restore original location")) { store.moveSession(session.id, to: nil); dismiss() }

@@ -349,38 +349,39 @@ struct UnlinkSessionButton: View {
 
 struct SessionMetadata: View {
     @Environment(\.appLanguage) private var lang
-    @Environment(\.readingNavigation) private var navigation
     let session: Session
 
     var body: some View {
         let status = session.statusLabels(in: lang)
         let date = lang.timestamp(session.updated)
-        HStack(alignment: .top, spacing: RailGlyph.labelSpacing) {
-            RailGlyph(icon: .agent(session.agent))
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 7) {
-                    Text(verbatim: ([session.clientName] + status).joined(separator: " · ")).fixedSize()
-                    Spacer(minLength: 0)
-                    Text(verbatim: date).fixedSize()
-                }.frame(minHeight: RailGlyph.side)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 7) {
-                        Text(verbatim: session.clientName).lineLimit(1).layoutPriority(1)
-                        Spacer(minLength: 0)
-                        ViewThatFits(in: .horizontal) {
-                            Text(verbatim: date).fixedSize()
-                            Text(verbatim: lang.compactDateOrTime(session.updated, relativeTo: .now))
-                                .fixedSize().help(date)
-                        }
-                    }.frame(minHeight: RailGlyph.side)
-                    if !status.isEmpty { Text(verbatim: status.joined(separator: " · ")) }
+        ViewThatFits(in: .horizontal) {
+            row(status: status, date: date)
+            VStack(alignment: .leading, spacing: 2) {
+                row(status: [], date: lang.compactDateOrTime(session.updated, relativeTo: .now))
+                if !status.isEmpty {
+                    Text(verbatim: status.joined(separator: " · ")).lineLimit(1)
+                        .font(.callout).foregroundStyle(.secondary)
                 }
             }
-            // Keep the same line breaks while the first transcript loads.
-            Color.clear.frame(width: 24, height: RailGlyph.side)
-                .overlay { if let navigation { ReadingOutlineButton(navigation: navigation) } }
         }
-        .font(.callout).foregroundStyle(.secondary)
+    }
+
+    private func row(status: [String], date: String) -> some View {
+        let title = session.displayTitle(in: lang)
+        return HStack(spacing: 10) {
+            Text(verbatim: title)
+                .font(.system(size: 21)).lineLimit(1)
+                .textSelection(.enabled).help(title)
+                // Choose the timestamp format by available space, independent of title length.
+                .frame(idealWidth: 100, alignment: .leading)
+            HStack(spacing: RailGlyph.labelSpacing) {
+                RailGlyph(icon: .agent(session.agent))
+                Text(verbatim: ([session.clientName] + status).joined(separator: " · "))
+            }.font(.callout).foregroundStyle(.secondary).fixedSize()
+            Spacer(minLength: 0)
+            Text(verbatim: date).font(.callout).foregroundStyle(.secondary).fixedSize()
+                .help(lang.timestamp(session.updated))
+        }
     }
 }
 
@@ -595,7 +596,6 @@ struct SessionDetail: View {
     private var heading: some View {
         VStack(alignment: .leading, spacing: 10) {
             SessionToolbar(session: session, project: projectPath, link: { choosing = true })
-                .environment(\.readingNavigation, navigation)
             Hairline()
             if let readError = transcript.readError {
                 HStack {
@@ -610,17 +610,6 @@ struct SessionDetail: View {
                     Button(lang.text("Retry")) { retryCount += 1 }
                         .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
                 }
-            }
-        }
-    }
-
-    private var navigation: ReadingNavigation? {
-        guard let entry = transcript.entry, !entry.messages.isEmpty else { return nil }
-        return ReadingNavigation(entry: entry, agentName: session.agent.name) { message, terms in
-            if transcript.jump(to: message, terms: terms) {
-                followingLatest = false
-            } else {
-                store.alert = "The original message changed or is no longer available."
             }
         }
     }
@@ -970,7 +959,6 @@ struct PairPicker: View {
                                 Text(other.displayTitle(in: lang)).lineLimit(1)
                                 Text(store.searchResultContext(for: other, in: lang)).lineLimit(1).font(.caption).foregroundStyle(.secondary)
                             }
-                            if other.isAntigravityCLI { Text("CLI").font(.caption).foregroundStyle(.secondary) }
                             Spacer()
                             Image(systemName: linked ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(store.profileMark(for: .agent(other.agent), in: scheme))

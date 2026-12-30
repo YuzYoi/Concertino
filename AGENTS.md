@@ -1,3 +1,52 @@
+# Product scope and review
+
+- Implement only the changes the owner requested. Before adding any other
+  feature, control, menu, screen, mode or background behavior, explain its
+  purpose and impact and obtain explicit approval. Permission to improve a
+  design, install a build or push code does not grant that approval.
+- Use the latest feedback to resolve earlier conflicting requests. Check
+  assumptions against the actual interaction and source. Point out mistakes
+  and tradeoffs, including your own. Preserve unrelated behavior and settings.
+- When asked to speed up or work in parallel, split independent tasks among
+  subagents with clear file boundaries. When the owner asks for oversight,
+  assign a separate read-only reviewer to check the team's changes, including
+  the lead's, against the requests, tests and screenshots. Resolve discrepancies.
+- For each UI change, show the owner a current, full-resolution native preview
+  in chat. Check icon sizes optically at actual scale, alignment, hover and
+  click targets. Use real vector artwork, preserve the original Concertino
+  mark and wordmark, and distinguish isolated previews from installed builds.
+
+## UI review for the Mac app
+
+- Use the same control style for the same action across pages. Compare their
+  actual renders together. Check label and button alignment, sizes, hover,
+  selected and disabled states, and narrow layouts in light and dark modes.
+  Include the reviewer in this check and show corrected 2× previews in chat.
+- Keep controls and meaningful data. Remove persistent explanatory captions,
+  duplicate metadata and instructions that repeat what the UI already shows.
+  Preserve user content, essential labels, failures and consent or safety notices.
+- Keep the two panes and the title bar on one canvas, also in ivory. Use a
+  single hairline at each seam. Keep content cards and their internal spacing.
+  Center related views in the existing toolbar. Do not add a second title row
+  or push content down with padding that grows with the window.
+- Keep the existing 970 × 880 pt minimum on supported displays. Use the
+  same navigation and controls through full screen. Fit the available width
+  without alternate toolbars or duplicate layouts. Keep the parent quieter
+  than the current destination and align small chevrons with the text.
+- For Insights, Network and routing modes, make the text itself clickable.
+  No segmented track, sliding pill, shadow or bold selection. Keep keyboard
+  selection, clear state contrast and the existing targets. Show Mihomo
+  check progress, result and update action in the same right-aligned button.
+  Never add a status row or skip required confirmation to reconnect.
+- Show sidebar section actions on hover or keyboard focus without a shaded
+  section header. Keep the note and ellipsis on individual project rows.
+  Use one row highlight, smaller hover glyphs and the full click area.
+  Keep text dropdowns compact with a chevron and no permanent fill.
+- Put Ensemble roles and models directly below the composer. Keep group
+  management in the group, with one settings view and no secondary inspector.
+  Keep the settings panel compact and align the shorter action buttons.
+  Retain at most 30 local calendar days of app activity automatically.
+
 # Release workflow
 
 The default branch does not hide other branches, old pull requests or history.

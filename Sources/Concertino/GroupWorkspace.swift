@@ -34,7 +34,6 @@ struct GroupOverture: View {
     var icons: [Int] = []
     var role: GroupIconRole = .room
     var compact = false
-    var profile: GroupProfile?
 
     var body: some View {
         ZStack {
@@ -54,10 +53,6 @@ struct GroupOverture: View {
                 }
             }.accessibilityHidden(true)
             HStack(spacing: compact ? 5 : 12) {
-                if let profile {
-                    MotifChoice(profile: profile, size: compact ? 66 : 89)
-                        .padding(5).background(Surface.page, in: Circle()).offset(y: -7)
-                }
                 ForEach(icons.indices, id: \.self) { i in
                     let lead = icons.count == 1 || (icons.count == 3 && i == 1)
                     role.mark(icons[i], size: lead ? (compact ? 66 : 89) : (compact ? 45 : 63))
@@ -66,7 +61,7 @@ struct GroupOverture: View {
                 }
             }
         }.frame(maxWidth: compact ? 278 : 432).frame(height: compact ? 96 : 124)
-            .accessibilityHidden(profile == nil)
+            .accessibilityHidden(true)
     }
 }
 
@@ -127,8 +122,8 @@ private struct GroupLanding: View {
         let latest = room.messages.last { !$0.isNote }
         let members = room.profile.members
         let selected = latest?.topic.flatMap { id in room.profile.topics.first { $0.id == id } }
-        return HStack(spacing: featured ? 18 : 8) {
-            Button { open(room, topic: selected?.id) } label: {
+        return Button { open(room, topic: selected?.id) } label: {
+            HStack(spacing: featured ? 18 : 8) {
                 VStack(alignment: .leading, spacing: featured ? 11 : 8) {
                     HStack(spacing: 9) {
                         Text(verbatim: room.profile.title)
@@ -155,15 +150,16 @@ private struct GroupLanding: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .multilineTextAlignment(.leading)
-                .contentShape(Rectangle())
-            }.buttonStyle(DetailRowStyle())
-            if featured {
-                GroupOverture(compact: !wide, profile: room.profile).frame(width: wide ? 303 : 218)
-            } else {
-                MotifChoice(profile: room.profile, size: wide ? 54 : 42)
+                if featured {
+                    GroupOverture(icons: [room.profile.motif], compact: !wide).frame(width: wide ? 303 : 218)
+                } else {
+                    GroupIconRole.room.mark(room.profile.motif, size: wide ? 54 : 42).accessibilityHidden(true)
+                }
             }
+            .padding(.horizontal, 10).padding(.vertical, featured ? 16 : 10)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 10).padding(.vertical, featured ? 16 : 10)
+        .buttonStyle(DetailRowStyle())
         .modifier(GroupDrop(group: room.id))
     }
 
@@ -197,10 +193,8 @@ private struct GroupConversation: View {
     @Environment(\.detailLayout) private var layout
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var shelf: GroupShelf
     let room: GroupRoom
-    @ViewState private var showDetails = false
     @ViewState private var jump: UUID?
     @ViewState private var quote: UUID?
     @ViewState private var mention: UUID?
@@ -211,35 +205,28 @@ private struct GroupConversation: View {
 
     var body: some View {
         GeometryReader { space in
-            let docked = space.size.width >= 956 && space.size.height >= 450
-            let inspector = showDetails && docked
-            let width = max(260, min(1060, space.size.width - (inspector ? 292 : 0)) - 48)
-            HStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    header(docked: docked, width: width)
-                    GroupStream(room: room, topic: topic, jump: $jump, quote: $quote, mention: $mention)
-                        .id(topic).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if running { queue }
-                    GroupComposer(shelf: shelf, room: room, topic: topic, mention: $mention,
-                                  quote: $quote, jump: $jump).id(topic).padding(.bottom, 18)
-                }
-                .frame(width: width).frame(maxWidth: .infinity)
-                if inspector {
-                    Hairline(axis: .vertical)
-                    details.frame(width: 291)
-                }
+            let width = max(260, min(1060, space.size.width) - 48)
+            VStack(spacing: 0) {
+                header(width: width)
+                GroupStream(room: room, topic: topic, jump: $jump, quote: $quote, mention: $mention)
+                    .id(topic).frame(maxWidth: .infinity, maxHeight: .infinity)
+                if running { queue }
+                GroupComposer(shelf: shelf, room: room, topic: topic, mention: $mention,
+                              quote: $quote, jump: $jump).id(topic).padding(.bottom, 18)
             }
+            .frame(width: width).frame(maxWidth: .infinity)
         }
         .onChange(of: topic) { _, _ in quote = nil; mention = nil; jump = nil }
     }
 
-    private func header(docked: Bool, width: CGFloat) -> some View {
-        let slots = width >= 820 ? 5 : width >= 608 ? 3 : 2
-        let count = width < 370 && profile.members.count > 1 ? 0 : min(slots, profile.members.count)
+    private func header(width: CGFloat) -> some View {
         let target = DesignTokens.iconButtonSize
+        // Only reserve a slot for a menu when it contains at least two members.
+        let slots = max(1, min(6, Int((width - 240) / (target + 4))))
+        let count = profile.members.count <= slots ? profile.members.count : slots - 1
         return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 10) {
-                MotifChoice(profile: profile, size: width >= 608 ? 38 : 32)
+                MotifChoice(profile: profile, size: 38)
                 VStack(alignment: .leading, spacing: 1) {
                     Button { store.groupEditor = .settings(room.id) } label: {
                         Text(verbatim: profile.title).font(.system(size: 23))
@@ -250,18 +237,17 @@ private struct GroupConversation: View {
                 Spacer(minLength: 0)
                 HStack(spacing: 4) {
                     ForEach(profile.members.prefix(count)) { member in
-                        let label = lang.text("Mention %@", "@" + member.alias)
-                        Button { mention = member.id } label: {
+                        let label = lang.text("Edit member") + " · " + member.alias
+                        Button { store.groupEditor = .edit(room.id, member.id) } label: {
                             PlayerFace(member.motif, size: 22)
                         }
-                        .disabled(cannotMention(member))
                         .help([label, member.agent.name, member.role].filter { !$0.isEmpty }.joined(separator: " · "))
                         .accessibilityLabel(label)
                     }
                     if profile.members.count > count {
                         Menu {
                             ForEach(profile.members.dropFirst(count)) { member in
-                                Button("@" + member.alias) { mention = member.id }.disabled(cannotMention(member))
+                                Button(member.alias) { store.groupEditor = .edit(room.id, member.id) }
                             }
                         } label: {
                             Text(verbatim: "+" + String(profile.members.count - count))
@@ -273,22 +259,9 @@ private struct GroupConversation: View {
                     HeaderAddButton(title: lang.text("Add member")) {
                         store.groupEditor = .join(room.id, nil)
                     }.disabled(running)
-                    HeaderIconButton { showDetails.toggle() } label: {
-                        Image(systemName: "info.circle")
-                            .foregroundStyle(showDetails ? Color.accentColor : .secondary)
-                    }
-                    .accessibilityLabel(lang.text("Group details")).help(lang.text("Group details"))
-                    .popover(isPresented: Binding(get: { showDetails && !docked },
-                                                  set: { if !docked { showDetails = $0 } }), arrowEdge: .bottom) {
-                        details.frame(width: 310, height: 410)
-                    }
                 }.buttonStyle(DetailIconStyle(size: target)).fixedSize()
             }
         }.padding(.top, layout.topInset).padding(.bottom, 12)
-    }
-
-    private func cannotMention(_ member: GroupMember) -> Bool {
-        member.participation == .paused || shelf.session(member, store: store) == nil
     }
 
     private var topicPicker: some View {
@@ -324,75 +297,5 @@ private struct GroupConversation: View {
                     .disabled(shelf.stopping.contains(room.id))
             }
         }.font(.callout).foregroundStyle(.secondary).padding(.bottom, 10)
-    }
-
-    private var details: some View {
-        GroupInspector(shelf: shelf, room: room, close: { showDetails = false })
-    }
-}
-
-private struct GroupInspector: View {
-    @EnvironmentObject private var store: AppStore
-    @Environment(\.appLanguage) private var lang
-    @ObservedObject var shelf: GroupShelf
-    let room: GroupRoom
-    let close: () -> Void
-
-    private func open(_ editor: GroupEditor) {
-        close()
-        store.groupEditor = editor
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(lang.text("Group details")).font(.system(size: 15))
-                Spacer()
-                Button(action: close) { Image(systemName: "xmark") }.buttonStyle(InlineActionStyle(inset: 6))
-                    .accessibilityLabel(lang.text("Close"))
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text(lang.text("Members"))
-                        Spacer()
-                        HeaderAddButton(title: lang.text("Add member")) { open(.join(room.id, nil)) }
-                    }.padding(.top, 6)
-                    ForEach(room.profile.members) { member in
-                        HStack(spacing: 9) {
-                            MotifChoice(profile: room.profile, member: member, size: 36)
-                            Button { open(.edit(room.id, member.id)) } label: {
-                                HStack(spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(verbatim: member.alias)
-                                        let title = shelf.session(member, store: store)?.displayTitle(in: lang) ?? lang.text("Session unavailable")
-                                        HStack(spacing: 4) {
-                                            AgentIcon(agent: member.agent, size: .inline)
-                                            Text(verbatim: title).truncationMode(.middle)
-                                        }.font(.system(size: 11)).foregroundStyle(.secondary)
-                                        if !member.role.isEmpty {
-                                            Text(verbatim: member.role).font(.callout).foregroundStyle(.secondary)
-                                        }
-                                        if member.participation != .smart {
-                                            Text(lang.text(member.participation.title)).font(.caption).foregroundStyle(.secondary)
-                                        }
-                                    }.lineLimit(1)
-                                    Spacer(minLength: 0)
-                                }.contentShape(Rectangle())
-                            }.buttonStyle(.plain).help(lang.text("Edit member"))
-                            if let actual = shelf.session(member, store: store) {
-                                Button { close(); store.openInLibrary(actual.id, rememberRoute: true) } label: {
-                                    Image(systemName: "arrow.up.right")
-                                }.buttonStyle(.plain).foregroundStyle(.secondary).help(lang.text("Open original session"))
-                                    .accessibilityLabel(lang.text("Open original session"))
-                            }
-                        }.padding(.vertical, 3)
-                    }
-                }
-            }
-            Button { open(.settings(room.id)) } label: {
-                Label(lang.text("Group settings"), systemImage: "gearshape")
-            }.buttonStyle(InlineActionStyle(inset: 7))
-        }.padding(18)
     }
 }

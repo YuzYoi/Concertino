@@ -44,37 +44,24 @@ struct InsightsView: View {
         let latest = report ?? store.recentInsights
         let current = latest?.agents == request.agents ? latest : nil
         let tab = store.insightTab
-        VStack(spacing: 0) {
-            // Keep the picker and keyboard focus alive when resetting the page scroll position.
-            let tabs = store.insightTabs
-            let loading = (current == nil || readingReplies) && tab == .timeline
-            if tabs.count > 1 {
-                DetailPageTabs(selection: $store.insightTab, modes: tabs, label: lang.text("Insights"), loading: loading) {
-                    lang.text($0.rawValue)
-                }
-                .frame(maxWidth: pageLayout.dashboardWidth)
-                .padding(.horizontal, DetailLayout.pageInset)
-                .padding(.top, pageLayout.topInset)
-            }
-            ZStack(alignment: .top) {
-                DetailScrollView {
-                    VStack(alignment: .leading, spacing: pageLayout.sectionGap) {
-                        if tab == .statistics {
-                            AppActivityView(monitor: store.appActivity)
-                        } else {
-                            WorkHistory(tab: tab, data: current ?? Insights(loadingAt: request.date, agents: request.agents),
-                                        network: current != nil && tab == .timeline ? network : [],
-                                        hasServers: !vps.servers.isEmpty, readingReplies: current == nil || readingReplies)
-                        }
+        ZStack(alignment: .top) {
+            DetailScrollView {
+                VStack(alignment: .leading, spacing: pageLayout.gap) {
+                    if tab == .statistics {
+                        AppActivityView(monitor: store.appActivity)
+                    } else {
+                        WorkHistory(tab: tab, data: current ?? Insights(loadingAt: request.date, agents: request.agents),
+                                    network: current != nil && tab == .timeline ? network : [],
+                                    hasServers: !vps.servers.isEmpty, readingReplies: current == nil || readingReplies)
                     }
-                    .frame(maxWidth: pageLayout.dashboardWidth, alignment: .leading)
-                    .padding(.horizontal, DetailLayout.pageInset)
-                    .padding(.top, pageLayout.sectionGap).padding(.bottom, 28)
-                    .frame(maxWidth: .infinity)
                 }
-                .id(tab)
-                .transition(reduceMotion ? .identity : AppMotion.replacement)
+                .frame(maxWidth: pageLayout.dashboardWidth, alignment: .leading)
+                .padding(.horizontal, DetailLayout.pageInset)
+                .padding(.top, pageLayout.topInset).padding(.bottom, 28)
+                .frame(maxWidth: .infinity)
             }
+            .id(tab)
+            .transition(reduceMotion ? .identity : AppMotion.replacement)
         }
         .task(id: request) {
             guard request.visible else { return }
@@ -140,17 +127,22 @@ private struct WorkHistory: View {
             if let day = store.insightDay, !data.dates.contains(day) { store.insightDay = nil }
             if let selected = store.insightProject, !data.projects.contains(selected) { store.insightProject = nil }
         }
-        if data.limitedHistory, tab == .timeline {
-            Text(lang.text("Showing up to %@ handoffs.", lang.number(Insights.historyLimit)))
-                .font(.callout).foregroundStyle(.secondary)
+    }
+
+    private func filterMenu<Items: View>(_ value: String, @ViewBuilder items: () -> Items) -> some View {
+        Menu(content: items) {
+            SettingsMenuLabel(title: value, width: nil, height: 26).truncationMode(.middle)
         }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .font(.callout).foregroundStyle(.primary)
     }
 
     private var filters: some View {
         let period = lang.usageDates(data.dates[0]...data.asOf)
+        let projectName = store.insightProject.map { store.insightTitle($0, in: lang) } ?? lang.text("All projects")
         return HStack(spacing: 16) {
             if tab == .timeline {
-                Menu {
+                filterMenu(store.insightDay.map { lang.usageDates($0...$0) } ?? period) {
                     Picker(lang.text("Timeline"), selection: $store.insightDay) {
                         Text(lang.text("Last 7 Days")).tag(nil as Date?)
                         Divider()
@@ -159,8 +151,6 @@ private struct WorkHistory: View {
                                 .tag(Optional(date))
                         }
                     }.pickerStyle(.inline)
-                } label: {
-                    Text(verbatim: store.insightDay.map { lang.usageDates($0...$0) } ?? period)
                 }.fixedSize()
             } else {
                 HStack(spacing: 10) {
@@ -169,7 +159,8 @@ private struct WorkHistory: View {
                 }.fixedSize()
             }
             Spacer(minLength: 0)
-            Menu {
+                .overlay { DetailLoadingIndicator(active: tab == .timeline && readingReplies) }
+            filterMenu(projectName) {
                 Picker(lang.text("Projects"), selection: $store.insightProject) {
                     Text(lang.text("All projects")).tag(nil as UsageProject?)
                     Divider()
@@ -177,14 +168,14 @@ private struct WorkHistory: View {
                         Text(verbatim: store.insightTitle(project, in: lang)).tag(Optional(project))
                     }
                 }.pickerStyle(.inline)
-            } label: {
-                Text(verbatim: store.insightProject.map { store.insightTitle($0, in: lang) } ?? lang.text("All projects"))
-                    .truncationMode(.middle).lineLimit(1)
-            }.onChange(of: store.insightProject) { _, project in
+            }
+            .help(projectName)
+            .onChange(of: store.insightProject) { _, project in
                 if project != nil, store.insightFilter == .network { store.insightFilter = .all }
             }
             if tab == .timeline {
-                Menu {
+                let hint = data.limitedHistory ? lang.text("Showing up to %@ handoffs.", lang.number(Insights.historyLimit)) : ""
+                filterMenu(lang.text(store.insightFilter.rawValue)) {
                     Picker(lang.text("All events"), selection: $store.insightFilter) {
                         ForEach(TimelineFilter.allCases, id: \.self) { filter in
                             if store.insightProject == nil || filter != .network {
@@ -192,11 +183,12 @@ private struct WorkHistory: View {
                             }
                         }
                     }.pickerStyle(.inline)
-                } label: { Text(lang.text(store.insightFilter.rawValue)) }.fixedSize()
+                }.fixedSize()
+                .help(hint).accessibilityHint(hint)
             } else {
                 WeeklyCopy(data: data, loading: readingReplies)
             }
-        }.menuStyle(.borderlessButton).font(.callout).foregroundStyle(.secondary)
+        }.font(.callout).foregroundStyle(.secondary)
     }
 }
 
@@ -355,8 +347,8 @@ private struct InsightEventRow: View {
                 return (reply.preview, nil)
             }
             return (topic ?? event.project.map { store.insightTitle($0, in: lang) } ?? activity.agent.name, nil)
-        case let .handoff(from, to, phase, _):
-            return (lang.text("Handoffs") + " · " + phase.label(in: lang), name ?? "\(from.name) → \(to.name)")
+        case let .handoff(_, _, phase, _):
+            return (lang.text("Handoffs") + " · " + phase.label(in: lang), name)
         case .network(let kind):
             switch kind {
             case .check(.sites(let focus, let checks)):
@@ -384,17 +376,21 @@ private struct InsightEventRow: View {
                 }
                 AgentIcon(agent: entry.agent, size: .inline)
                     .accessibilityLabel(entry.agent.name).help(entry.agent.name)
-                if entry.reply == nil {
+                if entry.agent.name != title && (entry.reply == nil || store.insightProject != nil) {
                     Text(verbatim: entry.agent.name)
-                    if event.time.timeIntervalSince(entry.start) >= 60 {
-                        let clock = Date.FormatStyle.dateTime.hour().minute().locale(lang.locale)
-                        Text(verbatim: entry.start.formatted(clock) + " – " + event.time.formatted(clock))
-                    }
-                } else if store.insightProject != nil { Text(verbatim: entry.agent.name) }
+                }
+                if entry.reply == nil, event.time.timeIntervalSince(entry.start) >= 60 {
+                    let clock = Date.FormatStyle.dateTime.hour().minute().locale(lang.locale)
+                    Text(verbatim: entry.start.formatted(clock) + " – " + event.time.formatted(clock))
+                }
             case .handoff(let from, let to, _, _):
-                AgentIcon(agent: from, size: .inline)
-                Image(systemName: "arrow.right").font(.caption2)
-                AgentIcon(agent: to, size: .inline)
+                let route = "\(from.name) → \(to.name)"
+                HStack(spacing: 6) {
+                    AgentIcon(agent: from, size: .inline)
+                    Image(systemName: "arrow.right").font(.caption2)
+                    AgentIcon(agent: to, size: .inline)
+                }
+                .accessibilityElement(children: .ignore).accessibilityLabel(route).help(route)
             case .network(let kind):
                 Image(systemName: "waveform.path.ecg").foregroundStyle(kind.issue ? Color.orange : .secondary)
                 Text(lang.text("Network"))

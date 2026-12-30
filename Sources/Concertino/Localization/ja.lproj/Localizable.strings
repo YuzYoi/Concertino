@@ -50,8 +50,6 @@
 "Select an agent or project" = "エージェントまたはプロジェクトを選択";
 "Today" = "今日";
 "Last 7 Days" = "過去7日間";
-"%@ current project" = "現在のプロジェクト %@ 件";
-"%@ current projects" = "現在のプロジェクト %@ 件";
 "No local session index is available for this agent." = "このエージェントのローカルセッション索引が見つかりません。";
 "Remaining quota" = "残りの利用枠";
 "5-hour" = "5時間";
@@ -99,7 +97,6 @@
 "Subagent" = "サブエージェント";
 "Filter" = "絞り込み";
 "Reset filters" = "フィルタをリセット";
-"Search this project by session title or ID" = "タイトルまたは ID でこのプロジェクトのセッションを検索";
 "Search this list" = "このリストを検索";
 "No matching sessions" = "一致するセッションはありません";
 "Hidden by filters" = "絞り込みで非表示";
@@ -356,7 +353,6 @@
 "No tests yet" = "未測定";
 "How handoffs work" = "引き継ぎの仕組み";
 "Open project in Antigravity" = "Antigravity でプロジェクトを開く";
-"Refresh for a forecast" = "更新して予測を表示";
 "Quota used up" = "上限に到達";
 "No usage yet" = "この期間は未使用";
 "May run out %@" = "%@ 頃に上限";
@@ -461,14 +457,8 @@
 "No apps using proxy routes." = "プロキシ経由のアプリは検出されていません。";
 "Cannot read this socket. Check the path and client settings." = "ソケットを読み取れません。パスとクライアント設定を確認してください。";
 "No compatible local controller detected." = "対応するローカルコントローラが見つかりません。";
-"Local sessions appear here when detected." = "ローカルセッションを検出すると、ここに表示されます。";
-"Choose what appears on your Overview." = "概要に表示する項目を選べます。";
 
-"Clear activity…" = "記録を消去…";
-"Clear activity" = "記録を消去";
 "All apps on this Mac" = "このMacのすべてのアプリ";
-"Foreground time and app switches stay on this Mac for 30 days." = "アプリの使用時間と切り替え回数は、このMacにのみ30日間保存されます。";
-"Turn this off to resume tracking only the apps you selected." = "オフにすると、以前選択したアプリのみを記録します。";
 "Add apps…" = "アプリを追加…";
 "Some apps couldn’t be added. Choose apps that run in the foreground." = "追加できないアプリがあります。前面で使えるアプリを選んでください。";
 "Show all %@ apps" = "すべてのアプリを表示（%@件）";
@@ -498,7 +488,6 @@
 "Last 30 Days" = "過去30日間";
 "7 days" = "7日";
 "30 days" = "30日";
-"Clear all recorded app time?" = "アプリの利用時間をすべて消去しますか？";
 "Show full period" = "期間全体を表示";
 
 "Last 5 Hours" = "過去5時間";
@@ -517,6 +506,10 @@
 "Check for updates daily" = "アップデートを毎日確認";
 "Check Now" = "今すぐ確認";
 "Checking…" = "確認中…";
+"Up to date" = "最新です";
+"Update Now" = "今すぐ更新";
+"Retry check" = "再確認";
+"No update" = "更新なし";
 "View release" = "リリースを表示";
 "GitHub rate limit reached. Try again later." = "GitHub の制限に達しました。しばらくしてからお試しください。";
 "Close" = "閉じる";
@@ -645,7 +638,6 @@
 "Not enough samples to compare both transfers." = "比較に必要な応答数が不足しています。";
 "Response times varied. Retest on a quiet connection." = "応答時間が不安定です。通信量が少ないときに再テストしてください。";
 "Measure VPS packet loss and route speeds. Each route downloads and uploads 4 MiB four times." = "この VPS へのパケット損失率と経路別の通信速度を測定します。経路ごとに 4 MiB のダウンロードとアップロードを各 4 回行います。";
-"Enter a hostname, IP address or SSH alias." = "ホスト名、IP アドレス、SSH エイリアスのいずれかを入力します。";
 "Share the title and link with the other agent." = "セッションのタイトルとリンクを別のエージェントと共有します。";
 "No active sessions to link in this project." = "このプロジェクトに連携できるセッションがありません。";
 "When tasks finish, restart the server in Codex Settings → MCP servers, or reopen Codex or ChatGPT." = "作業後に Codex の設定 → MCP サーバーで再起動するか、Codex または ChatGPT を開き直してください。";
@@ -755,7 +747,6 @@
 "Hide Network" = "ネットワークを非表示";
 "Hiding Network keeps your profiles and any active proxy." = "ネットワークを非表示にしても、プロファイルは保持され、使用中のプロキシは動作し続けます。";
 "Network is optional. Hide it in Settings → Layout." = "ネットワークを使わない場合は「設定 → レイアウト」で非表示にできます。";
-"Proxy profiles require Mihomo. Concertino asks before downloading it." = "プロキシのプロファイルには Mihomo が必要です。ダウンロードの前に確認します。";
 "The proxy needs a verified copy of Mihomo." = "プロキシには検証済みの Mihomo が必要です。";
 "Optional download" = "必要に応じてダウンロード";
 "Download Mihomo" = "Mihomo をダウンロード";
@@ -790,7 +781,6 @@
 "Add subscription" = "サブスクリプションを追加";
 "Import YAML file" = "YAML ファイルを読み込む";
 "Import" = "読み込む";
-"Use + to add a subscription or import a YAML file." = "「+」からサブスクリプションを追加するか、YAML ファイルを読み込んでください。";
 "%@ nodes" = "ノード %@ 件";
 "%@ rules" = "ルール %@ 件";
 "Expires %@" = "有効期限 %@";
@@ -1036,7 +1026,6 @@
 "Date" = "日付";
 "All time" = "すべての期間";
 "Search chat text, filenames or paths" = "メッセージ、ファイル名、パスを検索";
-"Search local questions and replies across enabled sources." = "有効なデータソースにある質問と返信をこの Mac で検索します。";
 "Use up to 256 characters." = "256文字以内で入力してください。";
 "%@ matches · %@ sessions searched" = "%@ 件の一致 · %@ 件のセッションを検索";
 "%@ could not be read" = "%@ 件を読み込めませんでした";
@@ -1330,7 +1319,6 @@
 "Restore automatic assignment for %@" = "%@ を自動分担に戻す";
 "Design and planning" = "設計と計画";
 "Client default" = "既定値";
-"Existing Antigravity conversations keep their desktop model and effort." = "既存の Antigravity の会話では、元のモデルと推論の強度を維持します。";
 "About %@" = "約%@";
 "Quota exhausted" = "利用枠なし";
 "How capacity is estimated" = "残りの利用枠の推定方法";
@@ -1347,7 +1335,6 @@
 "Based on matched five-hour and weekly usage." = "5 時間枠と週間枠の同時変化から推定。";
 "Based on the recent request mix." = "最近の利用内訳から推定。";
 "Based on local usage in this window." = "この期間のローカル使用量から推定。";
-"Each client is limited by its tightest window. With projections, a 25% lead is required to reassign automatic roles." = "各クライアントの最も少ない残量を比較します。推定値を使う場合、差が 25% 以上のときだけ自動割り当てを変更します。";
 "Choose project" = "プロジェクトを選択";
 "Open project" = "プロジェクトを開く";
 "Enable Codex and Antigravity in Settings." = "設定で Codex と Antigravity を有効にしてください。";
@@ -1355,12 +1342,9 @@
 "New conversation" = "新しい会話";
 "Working folder" = "作業フォルダ";
 "Choose a conversation" = "会話を選択";
-"Confirm tasks before sending" = "割り当て前に確認";
 "What should the Designer coordinate?" = "一緒に進めたい作業を入力";
 "Request for Designer" = "Designer への依頼";
 "Send to Designer" = "Designer に送信";
-"Review %@’s plan before tasks are sent." = "%@ が分担案を作成し、確認後に各タスクを送信します。";
-"This request can send tasks and results to both clients automatically." = "今回の依頼では、両方のアプリに作業と結果を自動送信します。";
 "%@ is out of quota. %@ will take over in a new conversation." = "%@ の利用枠がなくなりました。%@ の新しい会話に引き継ぎます。";
 "Enter a request of up to 48 KB." = "依頼は 48 KB 以内で入力してください。";
 "No confirmed quota is available. Check both clients before continuing." = "残りの利用枠を確認できません。両方のアプリを確認してください。";
@@ -1388,7 +1372,6 @@
 "Also update the project in Codex" = "Codex のプロジェクトも変更";
 "Before profile rules" = "プロファイルのルールの前";
 "Codex project updated" = "Codex のプロジェクトを変更しました";
-"Codex will update this session’s project. Its ID and working folder stay the same." = "Codex でもこのセッションの所属先を変更します。ID と作業フォルダは変わりません。";
 "Collaboration access" = "連携の権限";
 "Collapse all" = "すべて折りたたむ";
 "Collapsed" = "折りたたみ";
@@ -1408,8 +1391,6 @@
 "Move in both apps" = "両方で移動";
 "Move session" = "セッションを移動";
 "Move session…" = "セッションを移動…";
-"Names and groups are local to Concertino. Folders and permissions stay unchanged." = "名前とグループは Concertino 内だけで変更されます。元のフォルダと連携の権限は変わりません。";
-"Only the location in Concertino changes. The original session and its working folder stay in place." = "Concertino 内の表示先だけを変更します。元のセッションと作業フォルダはそのままです。";
 "Open Ensemble" = "アンサンブルを開く";
 "Original projects" = "元のプロジェクト";
 "Policy" = "ポリシー";
@@ -1447,9 +1428,7 @@
 "The Designer receives your request and coordinates the work." = "Designer が依頼を受け取り、作業を割り振って結果をまとめます。";
 "Open a conversation in this folder in %@ first." = "まず %@ でこのフォルダの会話を開いてください。";
 "Models & effort" = "モデルと推論の強度";
-"One conversation per client" = "各アプリで 1 会話";
 "Roles on the same client share one conversation and its model settings." = "同じクライアントの役割は、1 つの会話とモデル設定を共有します。";
-"Automatic effort applies to Designer and Planner. Choose a model to set effort for all roles on this client." = "自動では推論の強度を設計と計画にのみ適用します。モデルを指定すると、このクライアントの全役割で設定を共有します。";
 "The selected model or effort is no longer available. Check Models & effort." = "選択したモデルまたは推論の強度が利用できません。「モデルと推論の強度」で選び直してください。";
 "Today’s hourly usage" = "今日の時間別使用量";
 "No tokens recorded today" = "今日はまだトークンの使用記録がありません";
@@ -1465,9 +1444,6 @@
 "Message not sent" = "メッセージは未送信です";
 "Copy unsent message" = "未送信のメッセージをコピー";
 "Return to send, Shift-Return for a new line" = "Return で送信、Shift + Return で改行";
-"MCP review suggestions" = "MCP レビューの提案";
-"Either client can suggest a review. Nothing is sent to the other client without your approval." = "どちらのクライアントもレビューを提案できます。相手に依頼を送る前に、毎回確認を求めます。";
-"Suggestions are paused until both clients reconnect. You can still turn them off." = "両方のクライアントが再接続するまで提案は一時停止します。オフにすることもできます。";
 "Could not save the review preference." = "レビューの設定を保存できませんでした。";
 
 "Recent runs" = "最近の実行";
@@ -1613,7 +1589,6 @@
 "Add to group" = "グループに追加";
 "Edit group…" = "グループを編集…";
 "Group settings" = "グループ設定";
-"Group details" = "グループの詳細";
 "Group name" = "グループ名";
 "Icon %@" = "アイコン %@";
 "Create" = "作成";
@@ -1718,12 +1693,12 @@
 "WhatsNew.GroupMentions.detail" = "通常は自動で選択します。@ で指名すると、そのメンバーの返信がクライアントの色でグループ内に表示されます。";
 "WhatsNew.PageColor.title" = "画面とチャットの配色";
 "WhatsNew.PageColor.detail" = "標準とアイボリーを切り替え、カレンダー、Codex、Antigravity の色を個別に設定できます。";
-"WhatsNew.OpenLayout.title" = "枠線を減らしたレイアウト";
-"WhatsNew.OpenLayout.detail" = "概要、使用状況、インサイト、ネットワークの各画面では、余白と最小限の区切り線で情報を整理しました。";
+"WhatsNew.OpenLayout.title" = "カードと表示の切り替え";
+"WhatsNew.OpenLayout.detail" = "概要と使用状況をカードごとに整理しました。インサイトとネットワークではツールバーで表示を切り替えられます。";
 "WhatsNew.ActivityCalendar.title" = "トークン活動カレンダー";
 "WhatsNew.ActivityCalendar.detail" = "概要と使用量でカレンダーの表示を統一しました。概要では過去 30 日間の API 換算額を選択するとモデル別の内訳を確認できます。";
 "WhatsNew.EnsembleAccess.title" = "プロジェクトの自動接続";
-"WhatsNew.EnsembleAccess.detail" = "アンサンブルを開くと現在のプロジェクトに自動接続します。役割とモデルは入力欄のすぐ上で選べます。";
+"WhatsNew.EnsembleAccess.detail" = "アンサンブルを開くと現在のプロジェクトに自動接続します。役割とモデルは入力欄の下で選べます。";
 "WhatsNew.RegularText.title" = "文字の太さを統一";
 "WhatsNew.RegularText.detail" = "ページの見出し、グループ名、メンバーの選択欄を標準の太さにそろえました。選択したり展開したりしても文字の太さは変わりません。";
 "WhatsNew.SessionGroups.title" = "セッションをグループに追加";
@@ -1742,7 +1717,6 @@
 "Use ↑↓ to choose and Tab to complete a name." = "↑↓ で選び、Tab で名前を補完します。";
 "Mention %@" = "%@ にメンション";
 "Main conversation" = "メインの会話";
-"Roles & models" = "役割とモデル";
 "Change group icon" = "グループのアイコンを変更";
 "Change member icon" = "メンバーのアイコンを変更";
 "Choose at least two available members from the same project." = "同じプロジェクトから参加可能なメンバーを2人以上選んでください。";

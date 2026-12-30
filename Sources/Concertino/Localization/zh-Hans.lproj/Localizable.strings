@@ -50,8 +50,6 @@
 "Select an agent or project" = "选择一个智能体或项目";
 "Today" = "今天";
 "Last 7 Days" = "最近 7 天";
-"%@ current project" = "当前项目 %@ 个";
-"%@ current projects" = "当前项目 %@ 个";
 "No local session index is available for this agent." = "未找到这个智能体的本地会话索引。";
 "Remaining quota" = "剩余额度";
 "5-hour" = "5 小时";
@@ -99,7 +97,6 @@
 "Subagent" = "子智能体";
 "Filter" = "筛选";
 "Reset filters" = "恢复默认筛选";
-"Search this project by session title or ID" = "按标题或 ID 搜索此项目的会话";
 "Search this list" = "搜索当前列表";
 "No matching sessions" = "没有匹配的会话";
 "Hidden by filters" = "筛选后无结果";
@@ -356,7 +353,6 @@
 "No tests yet" = "尚未测速";
 "How handoffs work" = "任务交接说明";
 "Open project in Antigravity" = "在 Antigravity 中打开项目";
-"Refresh for a forecast" = "刷新后查看预测";
 "Quota used up" = "额度已用完";
 "No usage yet" = "本周期尚未使用";
 "May run out %@" = "预计 %@ 用完";
@@ -461,14 +457,8 @@
 "No apps using proxy routes." = "此刻没有识别到使用代理的应用。";
 "Cannot read this socket. Check the path and client settings." = "无法读取该套接字，请检查路径和客户端设置。";
 "No compatible local controller detected." = "未检测到兼容的本地代理接口。";
-"Local sessions appear here when detected." = "检测到本地会话后会自动显示在这里。";
-"Choose what appears on your Overview." = "选择要在总览中显示的内容。";
 
-"Clear activity…" = "清除记录…";
-"Clear activity" = "清除记录";
 "All apps on this Mac" = "这台 Mac 上的所有应用";
-"Foreground time and app switches stay on this Mac for 30 days." = "前台使用时长和切换次数只保存在这台 Mac 上，保留 30 天。";
-"Turn this off to resume tracking only the apps you selected." = "关闭后，只统计之前选中的应用。";
 "Add apps…" = "添加应用…";
 "Some apps couldn’t be added. Choose apps that run in the foreground." = "部分应用无法添加。请选择可在前台使用的应用。";
 "Show all %@ apps" = "查看全部 %@ 个应用";
@@ -498,7 +488,6 @@
 "Last 30 Days" = "最近 30 天";
 "7 days" = "7 天";
 "30 days" = "30 天";
-"Clear all recorded app time?" = "清除所有应用的时长记录？";
 "Show full period" = "查看整个时段";
 
 "Last 5 Hours" = "最近 5 小时";
@@ -517,6 +506,10 @@
 "Check for updates daily" = "每天检查更新";
 "Check Now" = "立即检查";
 "Checking…" = "正在检查…";
+"Up to date" = "已是最新";
+"Update Now" = "立即更新";
+"Retry check" = "失败重试";
+"No update" = "暂无更新";
 "View release" = "查看新版";
 "GitHub rate limit reached. Try again later." = "GitHub 请求次数已达上限，请稍后重试。";
 "Close" = "关闭";
@@ -645,7 +638,6 @@
 "Not enough samples to compare both transfers." = "样本不足，暂时无法比较。";
 "Response times varied. Retest on a quiet connection." = "延迟波动较大，网络空闲时再测一次。";
 "Measure VPS packet loss and route speeds. Each route downloads and uploads 4 MiB four times." = "测量到这台 VPS 的丢包率和各条线路的上下行速度。每条线路下载、上传各 4 次，每次 4 MiB。";
-"Enter a hostname, IP address or SSH alias." = "输入主机名、IP 地址或 SSH 别名。";
 "Share the title and link with the other agent." = "将会话标题和链接分享给另一个智能体。";
 "No active sessions to link in this project." = "项目中没有可关联的活跃会话。";
 "When tasks finish, restart the server in Codex Settings → MCP servers, or reopen Codex or ChatGPT." = "任务结束后，在 Codex 设置 → MCP 服务器中重启服务，或重启 Codex 或 ChatGPT。";
@@ -755,7 +747,6 @@
 "Hide Network" = "隐藏网络";
 "Hiding Network keeps your profiles and any active proxy." = "隐藏网络后会保留配置，正在使用的代理也会继续运行。";
 "Network is optional. Hide it in Settings → Layout." = "不使用网络功能时，可在「设置 → 布局」中隐藏。";
-"Proxy profiles require Mihomo. Concertino asks before downloading it." = "代理配置需要 Mihomo。下载前，Concertino 会先征得你的同意。";
 "The proxy needs a verified copy of Mihomo." = "使用代理需要通过校验的 Mihomo 内核。";
 "Optional download" = "按需下载";
 "Download Mihomo" = "下载 Mihomo";
@@ -790,7 +781,6 @@
 "Add subscription" = "添加订阅";
 "Import YAML file" = "导入 YAML 文件";
 "Import" = "导入";
-"Use + to add a subscription or import a YAML file." = "点击「+」添加订阅或导入 YAML 文件。";
 "%@ nodes" = "%@ 个节点";
 "%@ rules" = "%@ 条规则";
 "Expires %@" = "%@ 到期";
@@ -1036,7 +1026,6 @@
 "Date" = "日期";
 "All time" = "全部时间";
 "Search chat text, filenames or paths" = "搜索消息、文件名或路径";
-"Search local questions and replies across enabled sources." = "在已启用的来源中搜索本地提问和回复。";
 "Use up to 256 characters." = "最多输入 256 个字符。";
 "%@ matches · %@ sessions searched" = "找到 %@ 条消息 · 已搜索 %@ 个会话";
 "%@ could not be read" = "%@ 个会话无法读取";
@@ -1330,7 +1319,6 @@
 "Restore automatic assignment for %@" = "恢复「%@」的自动分配";
 "Design and planning" = "设计与规划";
 "Client default" = "沿用客户端";
-"Existing Antigravity conversations keep their desktop model and effort." = "沿用 Antigravity 会话时，保留原模型和推理强度。";
 "About %@" = "约 %@";
 "Quota exhausted" = "额度已用完";
 "How capacity is estimated" = "如何估算剩余额度";
@@ -1347,7 +1335,6 @@
 "Based on matched five-hour and weekly usage." = "按 5 小时和每周额度的同步变化换算。";
 "Based on the recent request mix." = "按近期用量构成估算。";
 "Based on local usage in this window." = "按本周期的本机用量估算。";
-"Each client is limited by its tightest window. With projections, a 25% lead is required to reassign automatic roles." = "以各端最紧张的时段为准。使用推算值时，余量至少多 25% 才调整自动角色。";
 "Choose project" = "选择项目";
 "Open project" = "打开项目";
 "Enable Codex and Antigravity in Settings." = "请在设置中开启 Codex 和 Antigravity。";
@@ -1355,12 +1342,9 @@
 "New conversation" = "新建会话";
 "Working folder" = "工作目录";
 "Choose a conversation" = "选择会话";
-"Confirm tasks before sending" = "分派前确认";
 "What should the Designer coordinate?" = "想让两个助手一起完成什么？";
 "Request for Designer" = "给 Designer 的需求";
 "Send to Designer" = "发送给 Designer";
-"Review %@’s plan before tasks are sent." = "%@ 先拟定分工，你确认后再分派任务。";
-"This request can send tasks and results to both clients automatically." = "这次会自动将任务和结果发送给两个助手。";
 "%@ is out of quota. %@ will take over in a new conversation." = "%@ 的额度已用完，将由 %@ 新建会话接手。";
 "Enter a request of up to 48 KB." = "请输入不超过 48 KB 的任务。";
 "No confirmed quota is available. Check both clients before continuing." = "暂时无法确认可用额度，请先检查两个客户端的额度。";
@@ -1388,7 +1372,6 @@
 "Also update the project in Codex" = "同时更新 Codex 项目";
 "Before profile rules" = "配置规则之前";
 "Codex project updated" = "已更新 Codex 项目";
-"Codex will update this session’s project. Its ID and working folder stay the same." = "Codex 也会更改这条会话的所属项目，会话 ID 和工作目录保持不变。";
 "Collaboration access" = "协作权限";
 "Collapse all" = "全部收起";
 "Collapsed" = "已收起";
@@ -1408,8 +1391,6 @@
 "Move in both apps" = "同时移动";
 "Move session" = "移动会话";
 "Move session…" = "移动会话…";
-"Names and groups are local to Concertino. Folders and permissions stay unchanged." = "改名和合并仅在 Concertino 中生效，原目录和协作权限保持不变。";
-"Only the location in Concertino changes. The original session and its working folder stay in place." = "仅更改会话在 Concertino 中的位置，原会话和工作目录保持不变。";
 "Open Ensemble" = "打开协奏";
 "Original projects" = "原项目";
 "Policy" = "策略";
@@ -1447,9 +1428,7 @@
 "The Designer receives your request and coordinates the work." = "Designer 接收你的需求、分派任务并汇总结果。";
 "Open a conversation in this folder in %@ first." = "先在 %@ 里打开这个目录下的会话。";
 "Models & effort" = "模型与推理强度";
-"One conversation per client" = "每端一条会话";
 "Roles on the same client share one conversation and its model settings." = "同一客户端的角色共用会话和模型设置。";
-"Automatic effort applies to Designer and Planner. Choose a model to set effort for all roles on this client." = "自动模式下，推理强度只用于设计和规划。指定模型后，此客户端的所有角色共用这组设置。";
 "The selected model or effort is no longer available. Check Models & effort." = "选定的模型或推理强度已不可用，请在「模型与推理强度」中重新选择。";
 "Today’s hourly usage" = "今日分时用量";
 "No tokens recorded today" = "今天还没有 token 用量";
@@ -1465,9 +1444,6 @@
 "Message not sent" = "消息未发送";
 "Copy unsent message" = "复制未发送的消息";
 "Return to send, Shift-Return for a new line" = "回车发送，Shift + 回车换行";
-"MCP review suggestions" = "MCP 复核建议";
-"Either client can suggest a review. Nothing is sent to the other client without your approval." = "任一客户端都可以建议由另一端复核。每次都要经你确认，才会发送复核请求。";
-"Suggestions are paused until both clients reconnect. You can still turn them off." = "等待两个客户端重新连接。你仍可以关闭复核建议。";
 "Could not save the review preference." = "无法保存复核偏好。";
 
 "Recent runs" = "最近的协奏";
@@ -1613,7 +1589,6 @@
 "Add to group" = "添加到群聊";
 "Edit group…" = "编辑群聊…";
 "Group settings" = "群聊设置";
-"Group details" = "群聊详情";
 "Group name" = "群聊名称";
 "Icon %@" = "图标 %@";
 "Create" = "创建";
@@ -1718,12 +1693,12 @@
 "WhatsNew.GroupMentions.detail" = "默认智能推荐。@ 指定成员时，回复保留在群聊中，气泡跟随对应客户端的配色。";
 "WhatsNew.PageColor.title" = "页面与对话配色";
 "WhatsNew.PageColor.detail" = "可切换原色或米白，分别为活动日历、Codex 和 Antigravity 选择预设色或自定义颜色。";
-"WhatsNew.OpenLayout.title" = "更少的边框";
-"WhatsNew.OpenLayout.detail" = "总览、用量、洞察与网络页面改用留白和少量分隔线组织内容。";
+"WhatsNew.OpenLayout.title" = "卡片与视图切换";
+"WhatsNew.OpenLayout.detail" = "总览和用量按卡片分组。洞察和网络可在顶栏直接切换视图。";
 "WhatsNew.ActivityCalendar.title" = "Token 活动日历";
 "WhatsNew.ActivityCalendar.detail" = "总览和用量页采用相同的日历布局。点按总览中的近 30 天 API 等值可查看各模型的明细。";
 "WhatsNew.EnsembleAccess.title" = "自动连接协奏项目";
-"WhatsNew.EnsembleAccess.detail" = "打开协奏时自动连接当前项目。角色与模型设置紧靠输入框。";
+"WhatsNew.EnsembleAccess.detail" = "打开协奏时自动连接当前项目。在输入框下方选择角色和模型。";
 "WhatsNew.RegularText.title" = "常规字重";
 "WhatsNew.RegularText.detail" = "页面标题、群名和成员选择器使用常规字重。选中或展开时，文字粗细保持不变。";
 "WhatsNew.SessionGroups.title" = "把会话加入群聊";
@@ -1742,7 +1717,6 @@
 "Use ↑↓ to choose and Tab to complete a name." = "用 ↑↓ 选择，按 Tab 补全名字。";
 "Mention %@" = "提及 %@";
 "Main conversation" = "主对话";
-"Roles & models" = "分工与模型";
 "Change group icon" = "更换群头像";
 "Change member icon" = "更换成员头像";
 "Choose at least two available members from the same project." = "请从同一项目选出至少两位可用成员。";

@@ -45,16 +45,14 @@ import XCTest
         let old = library.projects[0].sessions[0], previous = library.projects[1].sessions[1]
         store.openProject(first, designer: old)
         store.ensemble.draft = "Keep this private"
-        store.ensemble.confirm = false
         store.openProject(second, designer: previous)
-        store.ensemble.confirm = false
         store.select(.overview)
         let folders = store.expandedFolders
         let brief = "Review only the public example.\nKeep all files unchanged."
         store.openEnsembleDraft(brief, at: second)
         try expect(store.route == .ensemble(second) && store.ensemble.path == second &&
                    store.ensemble.draft == brief && store.ensemble.selectedSession == nil &&
-                   store.ensemble.chosenDesigner == previous.agent && store.ensemble.confirm &&
+                   store.ensemble.chosenDesigner == previous.agent && store.ensemble.draftNeedsReview &&
                    store.expandedFolders == folders && store.ensemble.run == nil,
                    "Prepare only the visible brief in its original folder, with no inherited conversation or send")
         store.openInLibrary(previous.id, rememberRoute: true)
@@ -64,25 +62,40 @@ import XCTest
                    store.ensemble.selectedSession == nil && store.ensemble.run == nil,
                    "Reading a previous conversation must not import it or arm a reply")
         store.openEnsembleDraft(brief, at: second)
-        try expect(store.alert == nil && store.ensemble.selectedSession == nil && store.ensemble.confirm,
+        try expect(store.alert == nil && store.ensemble.selectedSession == nil && store.ensemble.draftNeedsReview,
                    "Reopening an unchanged, unsent brief is harmless")
         store.back()
         try expect(store.route == .overview, "Preserve the entry route across a draft and reader visit")
         store.openEnsembleDraft("Do not overwrite", at: first)
         try expect(store.alert != nil && store.ensemble.draft == "Keep this private" &&
-                   store.ensemble.selectedSession == old.id && !store.ensemble.confirm && store.ensemble.run == nil,
-                   "Preserve a conflicting draft, its Designer and its existing confirmation choice")
+                   store.ensemble.selectedSession == old.id && !store.ensemble.draftNeedsReview && store.ensemble.run == nil,
+                   "Preserve a conflicting draft, its Designer and its original source")
         store.alert = nil
         store.openEnsembleDraft("Keep this private", at: first)
         try expect(store.alert != nil && store.ensemble.selectedSession == old.id &&
-                   !store.ensemble.confirm && store.ensemble.run == nil,
-                   "Warn even for identical text when the existing draft is a private reply or dispatches automatically")
+                   !store.ensemble.draftNeedsReview && store.ensemble.run == nil,
+                   "Matching an existing private reply must not turn it into a handoff")
         for (text, path) in [("", second), (brief, ""), (brief, "/absent"), ("bad\0draft", second)] {
             store.alert = nil
             store.openEnsembleDraft(text, at: path)
             try expect(store.alert != nil && store.ensemble.path == first && store.ensemble.draft == "Keep this private",
                        "Do not switch folders when the brief or the original path is invalid")
         }
+        store.select(.ensemble(second))
+        try expect(store.ensemble.draft == brief && store.ensemble.draftNeedsReview,
+                   "A handoff remains protected after visiting another folder")
+        store.ensemble.draft += " Keep it short."
+        store.ensemble.chooseDesigner(.codex)
+        try expect(store.ensemble.draftNeedsReview && !store.ensemble.prepareHandoff(brief, at: first),
+                   "Editing or changing Designer must not remove review or assign this draft to another project")
+        store.ensemble.draft = ""
+        try expect(!store.ensemble.draftNeedsReview, "Clearing the draft forgets its handoff source")
+        store.ensemble.draft = brief
+        store.alert = nil
+        store.openEnsembleDraft(brief, at: second)
+        try expect(store.alert != nil && !store.ensemble.draftNeedsReview && store.ensemble.draft == brief,
+                   "Matching manually typed text does not authorize replacing an existing local draft")
+        store.select(.ensemble(first))
         store.alert = nil
         store.ensemble.suspendForQuit()
         store.openEnsembleDraft(brief, at: second)

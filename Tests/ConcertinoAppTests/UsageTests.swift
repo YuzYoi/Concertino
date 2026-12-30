@@ -639,7 +639,7 @@ enum UsageChecks {
         let english = AppLanguage.english
         try expect(english.linkedPairCount(1) == "1 linked pair" && english.linkedPairCount(2) == "2 linked pairs"
                    && english.connectedProjectCount(1) == "1 project connected" && english.connectedProjectCount(2) == "2 projects connected"
-                   && english.sessionCount(1) == "1 session" && english.currentProjectCount(1) == "1 current project",
+                   && english.sessionCount(1) == "1 session",
                    "Overview and usage summaries should agree with their counts")
         let now = Date()
         var profile = Profile()
@@ -853,20 +853,10 @@ enum UsageChecks {
     }
 
     @MainActor static func projectLayout() throws {
-        for lang in AppLanguage.allCases {
-            func size(_ value: Bool, online: Bool = true) -> NSSize {
-                let row = ProjectReviewSwitch(enabled: .constant(value), available: online)
-                    .environment(\.appLanguage, lang)
-                return NSHostingView(rootView: row).fittingSize
-            }
-            let off = size(false)
-            try expect(off == size(true) && off == size(true, online: false) && off.width < 278 && off.height <= 34,
-                       "Review toggle must stay aligned, including offline and in narrow layouts: \(lang) \(off)")
-            let glyph = NSHostingView(rootView: ProjectFolderGlyph()).fittingSize
-            try expect(glyph == NSSize(width: RailGlyph.side, height: RailGlyph.side) &&
-                       glyph == NSHostingView(rootView: ProjectFolderGlyph(open: true)).fittingSize,
-                       "Project folder outline moved on expansion")
-        }
+        let glyph = NSHostingView(rootView: ProjectFolderGlyph()).fittingSize
+        try expect(glyph == NSSize(width: RailGlyph.side, height: RailGlyph.side) &&
+                   glyph == NSHostingView(rootView: ProjectFolderGlyph(open: true)).fittingSize,
+                   "Project folder outline moved on expansion")
         let columns = [260, 405, 560, 748, 1290, 2400].map { UsageOverview.projectColumns(in: CGFloat($0)) }
         try expect(columns == [1, 2, 3, 4, 4, 4], "Overview must fit the pane and cap the project grid: \(columns)")
     }

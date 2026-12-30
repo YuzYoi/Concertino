@@ -261,7 +261,7 @@ struct ResponseBoard: View {
     let checkedAt: Date?
     let twoColumns: Bool
     var trend: SiteTrend?
-    @ScaledMetric(relativeTo: .callout) private var messageHeight: CGFloat = 50
+    @ScaledMetric(relativeTo: .callout) private var messageHeight: CGFloat = 26
     @Environment(\.pixelLength) private var pixel
     private let rowSpacing: CGFloat = 2
     private let sectionSpacing: CGFloat = 10
@@ -314,7 +314,7 @@ struct ResponseBoard: View {
                     column(items, inline: true, fill: !filtered)
                 }
             }
-            // Let healthy rows share the room reserved for a two-line recommendation.
+            // Let healthy rows share the room reserved for the status and filter.
             // When filtering, keep the remaining sites together at the top.
             .frame(minHeight: listHeight + messageHeight + 2 * sectionSpacing + pixel,
                    maxHeight: .infinity, alignment: .topLeading)
@@ -361,12 +361,10 @@ struct ResponseBoard: View {
         let failures = Set(reports.compactMap(\.failure))
         let status = codes.count == 1 ? codes.first : nil
         let failure = failures.count == 1 ? failures.first : nil
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: focus.label(in: lang, site: site.map { lang.text($0.name) }, status: status, failure: failure))
-                .fixedSize(horizontal: false, vertical: true)
-            Text(verbatim: focus.guidance(in: lang, status: status)).font(.callout).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+        return Text(verbatim: focus.label(in: lang, site: site.map { lang.text($0.name) }, status: status, failure: failure))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help(focus.guidance(in: lang, status: status))
     }
 
     private func column(_ items: [NetworkSite], inline: Bool = false, fill: Bool) -> some View {

@@ -1002,8 +1002,6 @@ import AppKit
             _ = try await pinned.turn(.worker, agent: .codex, prompt: "Check", via: models)
             try expect(false, "A removed model must stop before delivery")
         } catch is EnsembleIssue {}
-        let request = try EnsembleRequest(project: project, designer: nil, rules: rules, budgets: [:],
-                                          goal: "Only for this run", confirm: true)
         let stub = Stub()
         var delivery = EnsembleDelivery()
         delivery.deliver = { turn, _ in try await stub.send(turn) }
@@ -1015,12 +1013,18 @@ import AppKit
             for _ in 0..<250 where desk.phase.running { try await Task.sleep(for: .milliseconds(8)) }
         }
 
+        desk.chooseProject(path)
+        desk.rules = rules
+        try expect(desk.prepareHandoff("Only for this run", at: path), "Stage a forwarded brief")
+        let request = try desk.request(project: project, preferred: .antigravity, agent: .antigravity,
+                                       selected: nil, budgets: [:])
         desk.start(request, access: allow)
         desk.start(request, access: allow)
         try await wait()
         let before = await stub.turns
-        try expect(desk.phase == .confirming && before.count == 1 && before[0].target == nil,
-                   "Double click starts only one new Designer. Wait for consent")
+        try expect(desk.phase == .confirming && before.count == 1 && before[0].target == nil &&
+                   desk.draft.isEmpty && !desk.draftNeedsReview && !desk.prepareHandoff("Other", at: path),
+                   "A forwarded draft waits for review after one Designer turn, even after the editor clears")
         if let run = desk.run {
             let blocked = EnsembleFlow(run, phase: .failed(CodexWorkflow.ReplyBlock.activeWriter.rawValue))
             let saved = try JSONDecoder().decode(EnsembleFlow.self, from: JSONEncoder().encode(blocked))
@@ -1049,8 +1053,16 @@ import AppKit
         let relayStub = Stub()
         delivery.deliver = { turn, _ in try await relayStub.send(turn) }
         let relay = EnsembleStore(defaults: defaults, delivery: delivery)
-        let reuse = try EnsembleRequest(project: project, designer: sessions[1], rules: rules, budgets: [:],
-                                         goal: "Use the original", confirm: true)
+        relay.chooseProject(path)
+        relay.chooseDesigner(.antigravity, session: sessions[1])
+        relay.draft = "Use the original"
+        let reuse = try relay.request(project: project, preferred: .antigravity, agent: .antigravity,
+                                      selected: sessions[1], budgets: [:])
+        try expect(reuse.confirm, "Resuming a private source keeps the plan review")
+        let fallback = try relay.request(project: project, preferred: .antigravity, agent: .codex, selected: nil,
+                                         budgets: [.codex: .init(percent: 25), .antigravity: .init(percent: 0)])
+        try expect(fallback.confirm && fallback.designer == nil,
+                   "A quota change cannot copy private context or remove the review for an existing source")
         var depleted = false
         let permissions = EnsembleStore.Access(refresh: {}, validate: { _, _ in
             depleted ? [.codex: .init(percent: 32), .antigravity: .init(percent: 0, tokens: 0)] : [:]
@@ -1108,9 +1120,11 @@ import AppKit
         func send(_ turn: ConversationTurn) async throws -> EnsembleDelivery.Reply {
             turns.append(turn)
             let result: String
-            if turns.count == 1 {
+            let position = (turns.count - 1) % 4
+            if position == 0 {
+                simultaneous.removeAll()
                 result = "- [Worker] Implement\n- [Composer] Polish"
-            } else if turns.count < 4 {
+            } else if position < 3 {
                 // A serial implementation cannot reach the barrier.
                 simultaneous.insert(turn.agent)
                 for _ in 0..<100 where simultaneous.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
@@ -1145,8 +1159,6 @@ import AppKit
         let project = EnsembleProject(indexed)
         var rules = EnsembleRules()
         rules.effort = .inherited
-        let request = try EnsembleRequest(project: project, designer: sessions[1], rules: rules,
-                                          budgets: [:], goal: "One request", confirm: false)
         let allow = EnsembleStore.Access(refresh: {}, validate: { _, _ in [:] }, received: {})
         func wait(_ desk: EnsembleStore) async throws {
             for _ in 0..<250 where desk.phase.running { try await Task.sleep(for: .milliseconds(8)) }
@@ -1156,28 +1168,74 @@ import AppKit
         var delivery = EnsembleDelivery()
         delivery.deliver = { turn, _ in try await probe.send(turn) }
         let parallel = EnsembleStore(defaults: defaults, delivery: delivery)
+        parallel.chooseProject(path)
+        parallel.rules = rules
+        parallel.draft = "One request"
+        let request = try parallel.request(project: project, preferred: .antigravity, agent: .antigravity,
+                                           selected: nil, budgets: [:])
+        try expect(!request.confirm, "Sending a local request in a fresh conversation starts the plan directly")
         parallel.start(request, access: allow)
-        try expect(parallel.owns(sessions[1].id), "Protect the lead while a request is active")
+        parallel.start(request, access: allow)
         try await wait(parallel)
         let turns = await probe.turns
         try expect(parallel.phase == .done && parallel.run?.sessions.count == 2 &&
-                   turns.count == 4 && turns.last?.target?.id == sessions[1].id &&
-                   !parallel.owns(sessions[1].id) && parallel.confirm,
-                   "Run independent steps concurrently and return to the original Designer. Restore consent next time")
+                   turns.count == 4 && turns.first?.target == nil &&
+                   turns.last?.target?.id == parallel.selectedSession && !parallel.draftNeedsReview,
+                   "A local double click dispatches once, runs both steps, then returns to the same Designer")
+
+        guard let original = parallel.run?.sessions[.antigravity] else {
+            throw AppCheckFailure("Missing the verified Designer receipt")
+        }
+        let updated = EnsembleProject(Project(path: path, agents: Set(Agent.allCases), sessions: sessions + [original]))
+        parallel.draft = "Continue this work"
+        parallel.chooseProject(path + "/Other")
+        parallel.chooseProject(path)
+        for stale in [nil, sessions[1]] {
+            do {
+                _ = try parallel.request(project: updated, preferred: .antigravity, agent: .antigravity,
+                                         selected: stale, budgets: [:])
+                try expect(false, "A local continuation must not silently change its conversation")
+            } catch is EnsembleIssue {}
+        }
+        let followup = try parallel.request(project: updated, preferred: .antigravity, agent: .antigravity,
+                                            selected: original, budgets: [:])
+        try expect(!followup.confirm && followup.designer?.id == original.id,
+                   "A local continuation keeps its own source when returning to the project")
+        parallel.start(followup, access: allow)
+        try await wait(parallel)
+        let continued = await probe.turns
+        try expect(parallel.phase == .done && continued.count == 8 && continued[4].target?.id == original.id,
+                   "A second local plan runs to completion without another approval")
+        parallel.chooseDesigner(.antigravity, session: original)
+        parallel.draft = "Review an existing conversation"
+        let explicit = try parallel.request(project: updated, preferred: .antigravity, agent: .antigravity,
+                                            selected: original, budgets: [:])
+        try expect(explicit.confirm, "Explicitly choosing an existing conversation must restore review")
+        parallel.draft = ""
 
         let denied = EnsembleStore.Access(refresh: { throw EnsembleIssue("Check superseded") },
                                            validate: { _, _ in [:] }, received: {})
         parallel.start(request, access: denied)
         try await wait(parallel)
         let count = await probe.turns.count
-        try expect(parallel.phase == .failed("Check superseded") && count == turns.count,
+        try expect(parallel.phase == .failed("Check superseded") && count == continued.count,
                    "An interrupted permission check cannot rely on stale cached authorization")
+
+        try expect(parallel.prepareHandoff("Review this draft", at: path), "Prepare a fresh handoff after a failure")
+        let handoff = try parallel.request(project: project, preferred: .antigravity, agent: .antigravity,
+                                          selected: nil, budgets: [:])
+        parallel.start(handoff, access: denied)
+        try await wait(parallel)
+        let retry = try parallel.request(project: project, preferred: .antigravity, agent: .antigravity,
+                                        selected: nil, budgets: [:])
+        try expect(parallel.phase == .failed("Check superseded") && retry.confirm && retry.goal == handoff.goal,
+                   "A failed authorization cannot turn a forwarded retry into an automatic dispatch")
 
         let empty: EnsembleStore.Budgets = [.codex: .init(percent: 0), .antigravity: .init(percent: 0)]
         parallel.start(request, access: .init(refresh: {}, validate: { _, _ in empty }, received: {}))
         try await wait(parallel)
         let exhausted = await probe.turns.count
-        try expect(exhausted == turns.count && !parallel.phase.locked, "Two depleted clients must never start a turn")
+        try expect(exhausted == continued.count && !parallel.phase.locked, "Two depleted clients must never start a turn")
 
         let rejected = Stub()
         let occupied = try EnsembleRequest(project: project, designer: sessions[0], rules: rules,
@@ -1193,10 +1251,11 @@ import AppKit
             blocked.chooseDesigner(.codex, session: sessions[0])
             blocked.draft = occupied.goal
             blocked.start(occupied, access: allow)
+            try expect(blocked.owns(sessions[0].id), "Protect the lead while a request is active")
             try await wait(blocked)
             blocked.approve()
             let attempts = await log.turns
-            try expect(blocked.phase == .notSent(reason) && !blocked.phase.locked &&
+            try expect(blocked.phase == .notSent(reason) && !blocked.phase.locked && !blocked.owns(sessions[0].id) &&
                        blocked.draft == occupied.goal && blocked.selectedSession == sessions[0].id &&
                        attempts.count == 1 && attempts.first?.target?.id == sessions[0].id,
                        "A refused Designer must preserve the draft, without retrying or changing clients")

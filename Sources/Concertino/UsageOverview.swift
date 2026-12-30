@@ -20,7 +20,7 @@ struct UsageOverview: View {
 
     var body: some View {
         DetailScrollView {
-            VStack(alignment: .leading, spacing: pageLayout.sectionGap) {
+            VStack(alignment: .leading, spacing: pageLayout.gap) {
                 let agents = twoColumns ? AnyLayout(HStackLayout(alignment: .top, spacing: pageLayout.gap))
                                         : AnyLayout(VStackLayout(spacing: pageLayout.gap))
                 let heroes = layout.agents(on: .overview)
@@ -47,16 +47,13 @@ struct UsageOverview: View {
                     if layout.agents.isEmpty && !layout.hasServers && !store.recordsAppTime
                         && !store.workspace.enabledAgents.isEmpty
                         && store.workspace.isAutomaticLayout {
-                        setup(title: "Local sessions appear here when detected.", tab: .sources)
+                        setup(.sources)
                     } else if !layout.items.contains(where: shows) {
-                        setup(title: "Choose what appears on your Overview.", tab: .layout)
+                        setup(.layout)
                     }
                     if shows(.projects) { projectsTileGrid }
                     if shows(.network) { networkSummary }
                     if shows(.activity) {
-                        if !heroes.isEmpty || shows(.network) || shows(.projects) || shows(.insights) {
-                            Hairline(opacity: 0.75).padding(.horizontal, DesignTokens.cardPadding)
-                        }
                         let request = ActivityRequest(refreshed: store.library.refreshed, agents: layout.agents)
                         CombinedActivityCard(availableWidth: availableWidth)
                             .task(id: store.isShowing(.overview) ? request : nil) {
@@ -75,14 +72,11 @@ struct UsageOverview: View {
         .onChange(of: shows(.projects)) { _, visible in if !visible { projectsExpanded = false } }
     }
 
-    private func setup(title: String, tab: SettingsTab) -> some View {
+    private func setup(_ tab: SettingsTab) -> some View {
         SectionCard {
-            HStack(spacing: 12) {
-                Text(lang.text(title)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                Button(lang.text(tab == .layout ? "Customize" : "Data sources")) { store.openSettings(tab) }
-                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).fixedSize()
-            }
+            Button(lang.text(tab == .layout ? "Customize" : "Data sources")) { store.openSettings(tab) }
+                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).fixedSize()
+                .frame(maxWidth: .infinity)
         }
     }
 

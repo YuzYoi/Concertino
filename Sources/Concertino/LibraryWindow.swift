@@ -36,8 +36,7 @@ struct DetailLayout: EnvironmentKey, Equatable {
     let dashboardWidth: CGFloat
     let readerTypography: TranscriptTypography
     let breathingRoom: CGFloat
-    var topInset: CGFloat { 18 + breathingRoom + extra }
-    var sectionGap: CGFloat { gap + (breathingRoom / 3).rounded() }
+    var topInset: CGFloat { 18 }
     var gap: CGFloat { 14 + (extra / 2).rounded() }
 
     init(viewport: CGSize, windowWidth: CGFloat = 0) {
@@ -990,64 +989,94 @@ struct LibraryView: View {
         store.trail.isEmpty ? (store.route?.sectionTitle ?? "Overview") : "Sessions"
     }
 
-    private func topHeaderBar(leadingInset: CGFloat, gutter: CGFloat) -> some View {
-        HStack(spacing: 0) {
-            if store.canGoBack {
-                HeaderIconButton(action: store.back) {
-                    Image(systemName: "chevron.backward")
-                        .font(.system(size: DesignTokens.headerIconSize, weight: .medium))
-                }
-                .keyboardShortcut("[", modifiers: .command)
-                .help(lang.text("Back") + " ⌘[").accessibilityLabel(lang.text("Back"))
+    private var networkLoading: Bool {
+        store.networkTab == .ip ? ipMeasurements.checking : store.networkTab.section == .proxy && vps.network.busy
+    }
+
+    private var showsPageSelector: Bool {
+        (page == .root(.insights) && store.insightTabs.count > 1)
+            || (page == .root(.network) && store.networkTab == store.networkTab.section)
+    }
+
+    @ViewBuilder private var pageSelector: some View {
+        if page == .root(.insights) {
+            DetailPageTabs(selection: $store.insightTab, modes: store.insightTabs, label: lang.text("Insights")) {
+                lang.text($0.rawValue)
             }
-            if store.backLeadsToOverview {
+        } else if page == .root(.network) {
+            DetailPageTabs(selection: $store.networkTab, modes: NetworkTab.sections,
+                           label: lang.text("Network"), loading: networkLoading) {
+                lang.text($0.rawValue)
+            }
+        }
+    }
+
+    private var headerTitle: some View {
+        let parent = store.backLeadsToOverview
+        return HStack(spacing: 0) {
+            if store.canGoBack {
                 Button(action: store.back) {
-                    Text(lang.text("Overview"))
-                        .font(.system(size: 13)).foregroundStyle(.secondary)
+                    HStack(spacing: 0) {
+                        Image(systemName: "chevron.backward")
+                            .font(.system(size: 11.5))
+                            .frame(width: DesignTokens.iconButtonSize)
+                        if parent { Text(lang.text("Overview")).font(.callout) }
+                    }
+                    .frame(height: DesignTokens.iconButtonSize)
+                    .foregroundStyle(.secondary)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .keyboardShortcut("[", modifiers: .command)
+                .help(lang.text("Back") + " ⌘[")
+                .accessibilityLabel(parent ? lang.text("Overview") : lang.text("Back"))
+            }
+            if parent {
                 Image(systemName: "chevron.forward")
-                    .font(.system(size: 10, weight: .medium)).foregroundStyle(.tertiary)
-                    .padding(.horizontal, 6)
-                    .accessibilityHidden(true)
+                    .font(.system(size: 8)).foregroundStyle(.tertiary)
+                    .padding(.horizontal, 7).accessibilityHidden(true)
             }
             if let folder = store.route?.folderPath ?? store.route?.ensemblePath, !folder.isEmpty {
                 let title = page.projectTitle(store.treeLabel(folder), in: lang)
                 Text(verbatim: title)
-                    .font(.body).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
                     .help(title + "\n" + displayPath(folder))
                     .accessibilityHint(lang.text("Working folder") + " · " + displayPath(folder))
             } else if case .root(.profile(let agent)) = page {
                 Text(verbatim: lang.text("Usage") + " · " + agent.name)
-                    .font(.body).foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
-                if let profile = store.library.profiles[agent] {
-                    let count = store.projectsByAgent[agent]?.count ?? 0
-                    ViewThatFits(in: .horizontal) {
-                        Text(verbatim: lang.sessionCount(profile.sessions) + " · " + lang.currentProjectCount(count))
-                            .font(.callout).foregroundStyle(.secondary)
-                            .fixedSize().padding(.leading, 12)
-                        Color.clear.frame(width: 0, height: 0)
-                    }
-                }
+                    .layoutPriority(1)
             } else {
-                Text(lang.text(crumb)).font(.body).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 4)
-            if page == .root(.network), store.networkTab != .ip {
-                switch store.networkTab {
-                case .vps: AddVPSButton(store: vps)
-                case .profiles: AddProfileMenu(proxy: vps.network)
-                default: Color.clear.frame(width: DesignTokens.iconButtonSize, height: DesignTokens.iconButtonSize)
-                }
-            } else {
-                HeaderIconButton(action: refresh) { refreshGlyph }
-                    .keyboardShortcut("r").disabled(refreshDisabled)
-                    .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
+                Text(lang.text(crumb))
             }
         }
-        .padding(.leading, leadingInset)
-        .padding(.trailing, gutter + DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
+        .font(.system(size: 13)).foregroundStyle(.primary)
+        .lineLimit(1)
+    }
+
+    @ViewBuilder private var headerActions: some View {
+        if page == .root(.network), store.networkTab != .ip {
+            switch store.networkTab {
+            case .vps: AddVPSButton(store: vps)
+            case .profiles: AddProfileMenu(proxy: vps.network)
+            default: Color.clear.frame(width: DesignTokens.iconButtonSize, height: DesignTokens.iconButtonSize)
+            }
+        } else {
+            HeaderIconButton(action: refresh) { refreshGlyph }
+                .keyboardShortcut("r").disabled(refreshDisabled)
+                .help(lang.text("Refresh") + " ⌘R").accessibilityLabel(lang.text("Refresh"))
+        }
+    }
+
+    private func topHeaderBar(leadingInset: CGFloat, gutter: CGFloat) -> some View {
+        HStack(spacing: 6) {
+            headerTitle
+                .padding(.leading, leadingInset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if showsPageSelector { pageSelector }
+            headerActions
+                .padding(.trailing, gutter + DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
+                .frame(maxWidth: showsPageSelector ? .infinity : nil, alignment: .trailing)
+        }
     }
 
     private func columns(_ sizes: LibraryColumns) -> some View {
@@ -1246,9 +1275,7 @@ struct LibraryView: View {
         case .project(let path):
             LibraryReader(route: .project(path)).frame(width: sizes.detailWidth)
         case .network:
-            let loading = store.networkTab == .ip ? ipMeasurements.checking :
-                store.networkTab.section == .proxy && vps.network.busy
-            NetworkPage(loading: loading) {
+            NetworkPage(loading: networkLoading) {
                 switch store.networkTab {
                 case .ip:
                     NetworkIPView(measurements: ipMeasurements, journal: store.networkJournal,

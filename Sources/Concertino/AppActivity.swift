@@ -346,6 +346,7 @@ final class AppActivityMonitor: ObservableObject {
     private var labels: [PersonalApp: (name: String, url: URL?)] = [:]
     private var counter = ForegroundCounter()
     private var lastTrim: Int?
+    private var lastTrimDay: Int?
     private enum Pause { case display, computer, user }
     private var pauses = Set<Pause>()
     @Published private(set) var history = ForegroundCounter.History()
@@ -404,16 +405,19 @@ final class AppActivityMonitor: ObservableObject {
         publish(at: Date())
     }
 
+    nonisolated private static func stored(_ key: String, in defaults: UserDefaults) -> ForegroundCounter.History {
+        guard let data = defaults.data(forKey: key) else { return [:] }
+        return (try? JSONDecoder().decode(ForegroundCounter.History.self, from: data)) ?? [:]
+    }
+
     // Read the same validated records from a headless query. No tracker
     // or frontmost-application observer is started by a read.
     nonisolated static func recorded(in defaults: UserDefaults, minutes: Bool = false) -> ForegroundCounter.History {
         let key = minutes ? Self.minutesKey : Self.key
         let maxSeconds: TimeInterval = minutes ? 60.001 : 48 * 3600
         func load(_ key: String, maxSeconds: TimeInterval) -> ForegroundCounter.History {
-            guard let data = defaults.data(forKey: key),
-                  let saved = try? JSONDecoder().decode(ForegroundCounter.History.self, from: data) else { return [:] }
             // Discard damaged samples before adding counts or formatting durations.
-            return saved.compactMapValues { records in
+            return stored(key, in: defaults).compactMapValues { records in
                 let valid = records.filter { _, value in
                     (0...maxSeconds).contains(value.seconds) && UInt32(exactly: value.switches) != nil
                 }
@@ -482,19 +486,6 @@ final class AppActivityMonitor: ObservableObject {
         checkpoint()
     }
 
-    func clear() {
-        summaries.removeAll()
-        counter = ForegroundCounter()
-        history = [:]
-        recent = [:]
-        labels.removeAll()
-        for key in [Self.key, Self.minutesKey] {
-            defaults.removeObject(forKey: key)
-            defaults.removeObject(forKey: key + ".mac")
-        }
-        checkpoint()
-    }
-
     func checkpoint(at now: Date = Date()) {
         guard observing else { publish(at: now); return }
         guard pauses.isEmpty else { record(nil, activation: false, at: now); return }
@@ -520,7 +511,8 @@ final class AppActivityMonitor: ObservableObject {
             if extra != previous.filter({ $0.key.additional }) { save(extra, key: key + ".mac") }
         }
         let stamp = ForegroundCounter.minute(now)
-        if stamp != lastTrim {
+        let day = AppActivityDay.key(now, calendar: .current)
+        if stamp != lastTrim || day != lastTrimDay {
             counter.trim(at: now)
             lastTrim = stamp
         }
@@ -535,6 +527,21 @@ final class AppActivityMonitor: ObservableObject {
         if daysChanged {
             persist(counter.history, replacing: history, key: Self.key)
             history = counter.history
+        }
+        // Invalid samples never reached the counter. Expire their storage too,
+        // even when recording is disabled and the validated counts never change.
+        if day != lastTrimDay {
+            lastTrimDay = day
+            for suffix in ["", ".mac"] {
+                let days = Self.stored(Self.key + suffix, in: defaults)
+                let minutes = Self.stored(Self.minutesKey + suffix, in: defaults)
+                var raw = ForegroundCounter()
+                raw.history = days
+                raw.recent = minutes
+                raw.trim(at: now)
+                if raw.history != days { save(raw.history, key: Self.key + suffix) }
+                if raw.recent != minutes { save(raw.recent, key: Self.minutesKey + suffix) }
+            }
         }
     }
 }

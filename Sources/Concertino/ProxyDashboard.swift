@@ -59,20 +59,16 @@ struct ProxyDashboard: View {
                 .fixedSize(horizontal: false, vertical: true)
             } else if !proxy.damaged {
                 SectionCard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 10) {
-                            CardIcon(kind: .profiles, color: AppPalette.cobalt)
-                            Text(lang.text("No profiles yet")).font(AppTypography.sectionTitle)
-                            Spacer()
-                            Button(lang.text("Add profile")) { app.networkTab = .profiles }
-                                .buttonStyle(InlineActionStyle(appearance: .primary, inset: 14))
-                                .disabled(proxy.locked)
-                        }
-                        Button(lang.text("Network is optional. Hide it in Settings → Layout.")) {
-                            app.openSettings(.layout)
-                        }
-                        .buttonStyle(.plain).font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 10) {
+                        CardIcon(kind: .profiles, color: AppPalette.cobalt)
+                        Text(lang.text("No profiles yet")).font(AppTypography.sectionTitle)
+                        Spacer()
+                        Button(lang.text("Layout")) { app.openSettings(.layout) }
+                            .buttonStyle(TextActionStyle())
+                            .help(lang.text("Network is optional. Hide it in Settings → Layout."))
+                        Button(lang.text("Add profile")) { app.networkTab = .profiles }
+                            .buttonStyle(InlineActionStyle(appearance: .primary, inset: 14))
+                            .disabled(proxy.locked)
                     }
                 }
             }
@@ -190,6 +186,7 @@ struct ProxyDashboard: View {
                     GridRow {
                         Text(lang.text("Routing mode")).fixedSize()
                         ProxyModeControl(proxy: proxy, profile: profile, lang: lang).controlSize(.small)
+                            .padding(.leading, -11)
                     }.frame(height: 34)
                 }
             }

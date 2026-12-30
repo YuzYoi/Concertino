@@ -34,10 +34,9 @@ import AppKit
         try expect(store.route == .ensemble(a) && store.ensemble.selectedSession == first.id &&
                    store.activeReaderID == nil && store.ensemble.run == nil, "Only the named project opens, without a send")
         store.ensemble.draft = "A only"
-        store.ensemble.confirm = false
         store.openProject(b)
-        try expect(store.ensemble.path == b && store.ensemble.draft.isEmpty && store.ensemble.confirm &&
-                   store.ensemble.selectedSession == nil, "No prompt, consent or Designer can cross folders")
+        try expect(store.ensemble.path == b && store.ensemble.draft.isEmpty && !store.ensemble.draftNeedsReview &&
+                   store.ensemble.selectedSession == nil, "No prompt, handoff or Designer can cross folders")
         store.openProject(a)
         try expect(store.ensemble.draft == "A only" && store.ensemble.selectedSession == first.id &&
                    store.expandedFolders == initialFolders,

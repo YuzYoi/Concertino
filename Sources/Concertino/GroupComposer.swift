@@ -136,6 +136,9 @@ struct GroupComposer: View {
     @ViewState private var returningDraft: String?
     @ViewState private var resolved: (GroupLongRequest, GroupChoice, GroupMentionPreview?)?
     @ViewState private var showingMembers = false
+    @ViewState private var matchingMembers = false
+    @ViewState private var memberStrip = NSView()
+    @ViewState private var memberToggle = NSView()
     @ViewState private var sending = false
     @ViewState private var errorKey: String?
     @ViewState private var cancelledHint: String?
@@ -154,8 +157,21 @@ struct GroupComposer: View {
     }
 
     private func completions(_ eligible: Set<UUID>, term: String?) -> [GroupMember] {
-        guard focused, cancelledHint != draft.text, let term = term ?? (showingMembers ? "" : nil) else { return [] }
+        guard showingMembers || matchingMembers, cancelledHint != draft.text,
+              let term = term ?? (showingMembers ? "" : nil) else { return [] }
         return GroupChoice.completions(matching: term, members: room.profile.members, available: eligible)
+    }
+
+    // The library window ends field editing on mouse-down, before SwiftUI
+    // delivers a button's mouse-up. Keep both the picker and its toggle alive
+    // across that click, including for a typed @ with no explicit toggle.
+    private var clickingMembers: Bool {
+        guard let window = memberStrip.window, let event = NSApp.currentEvent,
+              event.window === window, event.type == .leftMouseDown || event.type == .leftMouseUp else { return false }
+        return [memberStrip, memberToggle].contains { view in
+            view.window === window &&
+                view.bounds.intersection(view.visibleRect).contains(view.convert(event.locationInWindow, from: nil))
+        }
     }
 
     private func suggestions(_ matches: [GroupMember]) -> some View {
@@ -170,7 +186,8 @@ struct GroupComposer: View {
                                 Text(verbatim: member.alias)
                                 Text(member.agent.name).foregroundStyle(.secondary)
                             }
-                        }.buttonStyle(InlineActionStyle(inset: 9, minimumHeight: 29))
+                            .padding(.horizontal, 9).frame(minHeight: 29).contentShape(Rectangle())
+                        }.buttonStyle(DetailRowStyle())
                             .background(member.id == selected ? Surface.selection : .clear,
                                         in: RoundedRectangle(cornerRadius: 9))
                             .accessibilityAddTraits(member.id == selected ? .isSelected : [])
@@ -178,6 +195,7 @@ struct GroupComposer: View {
                     }
                 }
             }.scrollIndicators(.hidden).frame(height: 32)
+                .background { MemberAnchor(view: memberStrip).allowsHitTesting(false).accessibilityHidden(true) }
                 .help(lang.text("Use ↑↓ to choose and Tab to complete a name."))
                 .onChange(of: selected) { _, id in
                     if let id { scroll.scrollTo(id) }
@@ -265,6 +283,7 @@ struct GroupComposer: View {
                         Button {
                             cancelledHint = matches.isEmpty ? nil : draft.text
                             showingMembers = matches.isEmpty
+                            returningDraft = draft.text
                             focused = true
                         } label: {
                             HStack(spacing: 5) {
@@ -275,6 +294,7 @@ struct GroupComposer: View {
                             }.font(.callout)
                         }
                         .buttonStyle(InlineActionStyle(inset: 7, minimumHeight: 27))
+                        .background { MemberAnchor(view: memberToggle).allowsHitTesting(false).accessibilityHidden(true) }
                         .disabled(eligible.isEmpty)
                         .help(lang.text("Choose a member"))
                         Spacer(minLength: 4)
@@ -312,7 +332,18 @@ struct GroupComposer: View {
         }
         .onChange(of: draft) { _, value in shelf.edit(value, at: key); errorKey = nil; reviewing = nil }
         .onChange(of: draft.text) { _, _ in highlighted = nil; cancelledHint = nil; showingMembers = false }
-        .onChange(of: focused) { _, active in if !active { showingMembers = false } }
+        .onChange(of: focused) { _, active in
+            if active { matchingMembers = true }
+            else if clickingMembers {
+                // A press in a gap or a drag off a button has no action to
+                // restore focus. Keep the next outside click dismissible too.
+                returningDraft = draft.text
+                focused = true
+            } else {
+                matchingMembers = false
+                showingMembers = false
+            }
+        }
         .onChange(of: quote) { _, value in
             guard let value else { return }
             draft.declinedQuote = nil
@@ -422,6 +453,12 @@ struct GroupComposer: View {
             } catch { errorKey = error.localizedDescription }
         }
     }
+}
+
+private struct MemberAnchor: NSViewRepresentable {
+    let view: NSView
+    func makeNSView(context: Context) -> NSView { view }
+    func updateNSView(_ view: NSView, context: Context) {}
 }
 
 // Draw only the ink behind the native field. Text, selection, input methods

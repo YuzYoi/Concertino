@@ -163,7 +163,7 @@ struct GroupStream: View {
                 if hasRoster {
                     GroupOverture(icons: room.profile.members.prefix(3).map(\.motif), role: .member)
                 } else {
-                    GroupOverture(profile: room.profile)
+                    GroupOverture(icons: [room.profile.motif])
                 }
                 Text(lang.text(hasRoster ? "What shall we work on?" : "Who’s joining you?"))
                     .font(.system(size: 21))

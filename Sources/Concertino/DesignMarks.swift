@@ -15,8 +15,7 @@ enum PagePalette: Sendable {
 
     static func color(_ surface: Self, dark: Bool) -> Color {
         let rgb: UInt32 = switch surface {
-        case .canvas: dark ? 0x1C1C1A : 0xFFFDF7
-        case .rail: dark ? 0x161614 : 0xF8F5EC
+        case .canvas, .rail: dark ? 0x1C1C1A : 0xFFFDF7
         case .panel: dark ? 0x262623 : 0xFFFBF2
         case .field: dark ? 0x2A2A27 : 0xFFFEFB
         case .selected: dark ? 0x3C3A34 : 0xEBE5D7

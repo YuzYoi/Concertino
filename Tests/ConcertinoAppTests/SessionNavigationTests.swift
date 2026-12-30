@@ -188,7 +188,7 @@ import SwiftUI
                     return NSHostingView(rootView: sample).fittingSize.height
                 }
                 let compact = header(compactWidth)
-                try expect(header(700) == compact && compact == SettingsMetrics.controlHeight,
+                try expect(header(700) == compact && compact == 26,
                            "Only one stable tab row should be present, even on compact or loading pages")
                 let project = "Example"
                 try expect(LibraryView.Page.root(.ensemble("/sample")).projectTitle(project, in: language)
@@ -234,9 +234,9 @@ import SwiftUI
         let short = DetailLayout(viewport: CGSize(width: 2560, height: 880))
         let tall = DetailLayout(viewport: CGSize(width: 1920, height: 1080))
         try expect(short.gap == DetailLayout.defaultValue.gap && tall.gap > short.gap &&
-                   short.topInset > DetailLayout.defaultValue.topInset && short.topInset < tall.topInset &&
+                   short.topInset == 18 && tall.topInset == short.topInset &&
                    tall == DetailLayout(viewport: CGSize(width: 3440, height: 1440)),
-                   "Only expand spacing when both dimensions allow, and cap the increase on larger screens")
+                   "Keep the top edge fixed and expand card gaps only when both dimensions allow")
         for (window, cap) in [(1512, 1080), (1920, 1200), (2560, 1240)] {
             let open = LibraryColumns(windowWidth: CGFloat(window), rail: 220, pixel: 0.5)
             let closed = LibraryColumns(windowWidth: CGFloat(window), rail: 54, pixel: 0.5)
@@ -259,12 +259,16 @@ import SwiftUI
             previousMeasure = measure
             previousIncrease = increase
         }
-        for width: CGFloat in [970, 1023.5, 1024, 1080, 1128, 1288] {
-            let layout = EnsembleLayout(width: width, gap: tall.gap)
-            let space = layout.sideBySide ? (layout.settingsWidth ?? 0) + tall.gap : 0
-            try expect(layout.sideBySide == (width >= 1024) && layout.workWidth >= 640 &&
-                       layout.workWidth + space == width,
-                       "Splitting preferences must preserve enough width for the editor and task cards")
+        for (gap, split): (CGFloat, CGFloat) in [(14, 686), (18, 694)] {
+            for width: CGFloat in [420, 594.5, 595, 685.5, 686, 694, 970, 1024, 1288] {
+                let layout = EnsembleLayout(width: width, gap: gap)
+                let expectedPair = width >= split
+                let used = expectedPair ? 2 * (layout.preferenceWidth + gap) : layout.preferenceWidth
+                try expect(layout.contentWidth == width - 2 * DetailLayout.pageInset &&
+                           layout.pairedPreferences == expectedPair && used == layout.contentWidth &&
+                           layout.stackedControls == (width < 595),
+                           "Ensemble keeps its full-width editor above the roles and models at every size")
+            }
         }
     }
 
@@ -366,7 +370,9 @@ import SwiftUI
             let header = SessionMetadata(session: session).environment(\.appLanguage, language)
             let narrow = NSHostingView(rootView: header.frame(width: width)).fittingSize
             let wide = NSHostingView(rootView: header.frame(width: 640)).fittingSize
-            try expect(wide.height <= 24 && narrow.height >= wide.height && narrow.height <= 44,
+            let title = Text(verbatim: session.displayTitle(in: language)).font(.system(size: 21)).lineLimit(1)
+            let line = NSHostingView(rootView: title).fittingSize.height
+            try expect(wide.height == line && narrow.height >= wide.height && narrow.height <= 44,
                        "Session metadata fits one or two lines in \(language)")
             if language == .japanese {
                 try expect(narrow.height > wide.height, "Keep the client and timestamp intact above long status labels")

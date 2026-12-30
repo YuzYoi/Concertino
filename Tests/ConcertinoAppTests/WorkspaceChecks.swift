@@ -46,6 +46,7 @@ import SystemConfiguration
         try await agentSelection(home, defaults)
         try recoverPreferences(defaults)
         try foreground(defaults)
+        try foregroundRetention()
         try allAppTime(home)
         try installedSources(home, defaults)
         try await vpn(home)
@@ -55,7 +56,7 @@ import SystemConfiguration
     private static func clientRows(_ home: URL, _ defaults: UserDefaults) throws {
         let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home), appInstallations: [:])
         let layout = WorkspaceLayout(preferences: store.workspace, agents: Agent.allCases, hasProjects: true, hasServers: false)
-        let metrics = SettingsMetrics(tab: .layout, availableHeight: 500)
+        let metrics = SettingsMetrics(tab: .layout)
         func ink(_ view: some View, width: Int, heading: Int = 0) throws -> [Bool] {
             let renderer = ImageRenderer(content: view.frame(width: 455, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -368,9 +369,18 @@ import SystemConfiguration
                 try color($0, 80) == divider && color($0, 79) == canvas &&
                 color($0, 81) == ($0 == x ? divider : canvas)
             }, "The title bar rule must reach both window edges without a gap or double stroke at the junction")
-            try expect(try [19, 20, 21, 280, 579, 580].allSatisfy { try color($0, 280) == canvas } &&
-                       [219, 220, 221, 338, 339, 340].allSatisfy { try color(280, $0) == canvas },
-                       "At rest a section shares the page canvas, including its four edges")
+            let edge = try color(20, 280)
+            let inside = try color(280, 280)
+            let expected = [canvas, edge, inside, inside, edge, canvas]
+            let horizontal = try [19, 20, 21, 578, 579, 580].map { try color($0, 280) }
+            let vertical = try [219, 220, 221, 338, 339, 340].map { try color(280, $0) }
+            try expect(edge != inside && horizontal == expected && vertical == expected,
+                       "Keep all four card edges one pixel wide, with a flat fill and no outside shadow")
+            if scheme == .light {
+                try expect(inside == canvas && abs(edge.redComponent - edge.greenComponent) < 0.01 &&
+                           abs(edge.blueComponent - edge.greenComponent) < 0.01,
+                           "White cards need a neutral outline without an accent wash")
+            }
         }
     }
 
@@ -379,31 +389,50 @@ import SystemConfiguration
             let dark = scheme == .dark
             let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
             for colored in [false, true] {
-                let pane = LibraryPanes(railWidth: 144, headerHeight: 40) {
-                    Color.clear
-                } header: { Color.clear } detail: { Color.clear }
-                let samples = dark ? [0x161614, 0x1C1C1A, 0x262623] : [0xF8F5EC, 0xFFFDF7, 0xFFFBF2]
+                let widths = [DesignTokens.railCompactWidth, DesignTokens.railExpandedWidth]
+                let samples = dark ? [0x1C1C1A, 0x393833, 0x262623] : [0xFFFDF7, 0xEBE7DD, 0xFFFBF2]
                 let screen = HStack(spacing: 0) {
-                    pane.frame(width: 300, height: 100)
+                    VStack(spacing: 0) {
+                        ForEach(widths, id: \.self) { width in
+                            LibraryPanes(railWidth: width, headerHeight: 40) {
+                                Color.clear
+                            } header: { Color.clear } detail: { Color.clear }
+                            .frame(width: 300, height: 100)
+                        }
+                    }
                     Rectangle().fill(Surface.sheet).frame(width: 50)
                     // Reference chips pass through the same display profile as the window.
                     ForEach(samples, id: \.self) { rgb in
                         Color(.sRGB, red: Double(rgb >> 16) / 255, green: Double(rgb >> 8 & 255) / 255,
                               blue: Double(rgb & 255) / 255).frame(width: 10)
                     }
+                    SectionCard(padding: 0) { Color.clear.frame(height: 60) }
+                        .frame(width: 50)
+                        .background(Surface.page)
                 }
-                .frame(height: 100)
+                .frame(height: 200)
+                .environment(\.displayScale, 1)
                 .environment(\.pageIvory, true).environment(\.colorScheme, scheme)
                 .environment(\.colorAgentIcons, colored)
                 let renderer = ImageRenderer(content: screen)
                 renderer.scale = 1
                 guard let image = renderer.cgImage else { throw AppCheckFailure("Missing page colors") }
                 let pixels = NSBitmapImageRep(cgImage: image)
-                for (index, x) in [70, 230, 320].enumerated() {
-                    let reference = pixels.colorAt(x: 355 + 10 * index, y: 75)
-                    try expect(reference?.alphaComponent == 1 && pixels.colorAt(x: x, y: 75) == reference,
-                               "The page color must stay independent of the agent icons at \(x)")
+                guard let page = pixels.colorAt(x: 355, y: 75), let rule = pixels.colorAt(x: 365, y: 75),
+                      let panel = pixels.colorAt(x: 375, y: 75) else { throw AppCheckFailure("Missing ivory color samples") }
+                try expect([page, rule, panel].allSatisfy { $0.alphaComponent == 1 }, "Ivory colors must be opaque")
+                for (index, width) in widths.enumerated() {
+                    let boundary = Int(width)
+                    for y in [20, 39, 40, 41, 75] {
+                        for x in [0, boundary - 1, boundary, boundary + 1, 299] {
+                            let divider = y == 40 || (y > 40 && x == boundary)
+                            try expect(pixels.colorAt(x: x, y: index * 100 + y) == (divider ? rule : page),
+                                       "Ivory panes and title bar must share one canvas with aligned rules at \(x), \(y)")
+                        }
+                    }
                 }
+                try expect(pixels.colorAt(x: 320, y: 75) == panel && pixels.colorAt(x: 405, y: 100) == panel,
+                           "Ivory sheets and section cards must use the panel color in both appearances")
                 let menu = Surface.cardColor(for: appearance, ivory: true)
                 try expect(menu == NSColor(PagePalette.color(.panel, dark: dark)), "Keep sheets and menus on the same paper")
             }
@@ -901,9 +930,46 @@ import SystemConfiguration
         try expect(monitor.recent == (inRange ? minuteHistory : [:]), "Midnight changed the rolling window")
         monitor.checkpoint(at: tomorrow.addingTimeInterval(5 * 3600))
         try expect(monitor.recent.isEmpty, "Expired minutes survived an idle morning")
-        monitor.clear()
+        monitor.checkpoint(at: Calendar.current.date(byAdding: .day, value: 30, to: recordedAt)!)
         try expect(AppActivityMonitor(defaults: defaults).history.isEmpty && defaults.data(forKey: "personalAppMinutes.v1") == nil,
-                   "Cleared app totals survived relaunch")
+                   "An expired app total survived relaunch")
+    }
+
+    private static func foregroundRetention() throws {
+        let suite = "io.github.idealstarry.concertino.retention." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let calendar = Calendar.current, now = Date()
+        func day(_ offset: Int) -> Int {
+            AppActivityDay.key(calendar.date(byAdding: .day, value: offset, to: now)!, calendar: calendar)
+        }
+        let daily = "personalAppActivity.v1", minutes = "personalAppMinutes.v1"
+        let extra = PersonalApp.mac("org.example.Synthetic")
+        let value = AppActivityDay(seconds: 24, switches: 2)
+        let invalid = AppActivityDay(seconds: -1, switches: 1)
+        let saved: ForegroundCounter.History = [.muse: [day(-30): value, day(-29): value, day(0): value]]
+        let damaged: ForegroundCounter.History = [extra: [day(-30): invalid, day(-29): invalid, day(0): value]]
+        let staleMinute: ForegroundCounter.History = [extra: [ForegroundCounter.minute(now) - 301: invalid]]
+        let unknown = Data("unknown storage format".utf8)
+        defaults.set(try JSONEncoder().encode(saved), forKey: daily)
+        defaults.set(try JSONEncoder().encode(damaged), forKey: daily + ".mac")
+        defaults.set(try JSONEncoder().encode(staleMinute), forKey: minutes + ".mac")
+        defaults.set(unknown, forKey: minutes)
+        let monitor = AppActivityMonitor(defaults: defaults, frontmost: { fatalError("Recording is off") })
+        func stored(_ key: String) throws -> ForegroundCounter.History {
+            try JSONDecoder().decode(ForegroundCounter.History.self, from: defaults.data(forKey: key) ?? Data())
+        }
+        try expect(try stored(daily) == [.muse: [day(-29): value, day(0): value]] &&
+                   stored(daily + ".mac") == [extra: [day(-29): invalid, day(0): value]] &&
+                   defaults.data(forKey: minutes + ".mac") == nil && defaults.data(forKey: minutes) == unknown,
+                   "Launch must age both app stores without erasing unrecognized formats or in-range records")
+        try expect(!monitor.observing && monitor.history[extra] == [day(0): value] &&
+                   monitor.summary(for: .month, enabled: [.muse, extra]).period.total() == .init(seconds: 72, switches: 6),
+                   "Only valid samples in the last 30 local dates contribute to time and switches")
+        monitor.checkpoint(at: calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))!)
+        try expect(try stored(daily) == [.muse: [day(0): value]] &&
+                   stored(daily + ".mac") == [extra: [day(0): value]] && defaults.data(forKey: minutes) == unknown,
+                   "A disabled monitor must expire damaged rows even if its validated totals did not change")
     }
 
     private static func allAppTime(_ home: URL) throws {
@@ -1008,13 +1074,13 @@ import SystemConfiguration
                    "A busy day must keep distinct leaders, every app in the list and every second in the chart")
         let data = defaults.data(forKey: "personalAppActivity.v1")!
         try expect(!String(decoding: data, as: UTF8.self).contains(id), "An extra app broke legacy history")
-        reloaded.clear()
+        reloaded.checkpoint(at: Calendar.current.date(byAdding: .day, value: 30, to: now)!)
         try expect(AppTimeRange.allCases.allSatisfy {
             reloaded.summary(for: $0, enabled: enabled).period.rankedApps.isEmpty
-        }, "Clearing time must also discard every cached range")
+        }, "Expired times must leave every cached range")
         for key in ["personalAppActivity.v1", "personalAppMinutes.v1"] {
             try expect(defaults.data(forKey: key) == nil && defaults.data(forKey: key + ".mac") == nil,
-                       "Clear activity left saved app data")
+                       "The 30-day limit left expired app data")
         }
 
         let url = home.appendingPathComponent("Example Reader.app")

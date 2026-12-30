@@ -186,8 +186,13 @@ struct QuotaOutlook: View {
     let outlook: QuotaForecast
     let budget: EnsembleBudget
 
+    private var hasEstimate: Bool { (budget.displayTokens ?? 0) > 0 }
+
     var body: some View {
-        let hasEstimate = (budget.displayTokens ?? 0) > 0
+        if hasEstimate || outlook != .refresh { readings }
+    }
+
+    private var readings: some View {
         VStack(spacing: 3) {
             if hasEstimate {
                 let estimate = Text(lang.estimateLabel(budget)).foregroundStyle(.primary)
@@ -200,7 +205,7 @@ struct QuotaOutlook: View {
             }
             switch outlook {
             case .refresh:
-                Text(lang.text("Refresh for a forecast"))
+                EmptyView()
             case let .budget(sustainable):
                 Text(verbatim: rate(sustainable, limit: true))
                     .font(.callout).foregroundStyle(.primary)

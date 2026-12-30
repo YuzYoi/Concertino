@@ -55,6 +55,7 @@ enum DesignTokens {
         min(contentMaxWidth, max(standardDashboardWidth, (windowWidth * 5 / 8).rounded(.down)))
     }
 
+    static let cardRadius: CGFloat = 14
     static let cardPadding: CGFloat = 15
     static let cardTitleSpacing: CGFloat = 8
     static let controlRadius: CGFloat = 8
@@ -251,16 +252,32 @@ struct Hairline: View {
     }
 }
 
-/// Layout only. Related content shares the page canvas in both appearances.
+/// Keep color on the data and state indicators. A single inset line
+/// separates the cards even when both the page and the card are white.
+struct CardSurface: View {
+    var nested = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.pixelLength) private var pixel
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: nested ? 10 : DesignTokens.cardRadius, style: .continuous)
+        let ink: Color = scheme == .dark ? .white : .black
+        let opacity = contrast == .increased ? 0.35 : (nested ? 0.09 : 0.14)
+        shape.fill(PagePaint(.panel, over: Surface.card))
+            .overlay { shape.strokeBorder(ink.opacity(opacity), lineWidth: pixel) }
+    }
+}
+
 struct SectionCard<Content: View>: View {
     var padding: CGFloat = DesignTokens.cardPadding
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content() }
-            .padding(.horizontal, padding)
-            .padding(.vertical, min(padding, 9))
+            .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background { CardSurface() }
     }
 }
 
@@ -720,11 +737,13 @@ struct ProjectBentoTile: View {
                     }.fixedSize()
                 }
             }
-            .padding(.horizontal, 7)
+            .padding(.horizontal, 11)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: OverviewDisclosure.previewHeight)
+            .background { CardSurface(nested: true) }
+            .contentShape(Rectangle())
         }
-        .buttonStyle(DetailRowStyle())
+        .buttonStyle(.plain)
         .help(displayPath(project.path))
     }
 }

@@ -156,11 +156,11 @@ private struct MCPClientRow: View {
                 Button(lang.text("Unavailable")) {
                     alert = ConfigurationError(id: error, retryWrite: false)
                 }
-                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
+                .font(.callout).buttonStyle(SettingsMetrics.actionStyle(in: lang))
                 .help(lang.text(error))
             } else if let configurationAction {
                 Button(lang.text(configurationAction), action: configure)
-                    .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
+                    .font(.callout).buttonStyle(SettingsMetrics.actionStyle(in: lang))
             }
         }
         .font(.body)

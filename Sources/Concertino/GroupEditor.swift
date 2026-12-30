@@ -450,6 +450,42 @@ struct GroupField: View {
         if editor.seed != nil && (member != nil || errorKey == nil) {
             Hairline()
             memberOptions
+        } else if case .settings = editor, let members = shelf.room(profile.id)?.profile.members, !members.isEmpty {
+            Hairline()
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(members) { memberRow($0) }
+                }
+            }
+            .frame(height: CGFloat(min(7, members.count) * 38 - 2))
+            .compactScroller()
+            .disabled(profile != original || removing)
+        }
+    }
+
+    private func memberRow(_ person: GroupMember) -> some View {
+        let edit = lang.text("Edit member") + " · " + person.alias
+        return HStack(spacing: 4) {
+            Button { store.groupEditor = .edit(profile.id, person.id) } label: {
+                HStack(spacing: 8) {
+                    PlayerFace(person.motif, size: 22)
+                    Text(verbatim: person.alias).lineLimit(1)
+                    AgentIcon(agent: person.agent, size: .inline)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 6).frame(height: 36).contentShape(Rectangle())
+            }
+            .buttonStyle(DetailRowStyle())
+            .accessibilityLabel(edit + " · " + person.agent.name).help(edit)
+            if let session = shelf.session(person, store: store) {
+                let open = lang.text("Open original session")
+                HeaderIconButton {
+                    dismiss()
+                    store.openInLibrary(session.id, rememberRoute: true)
+                } label: { Image(systemName: "arrow.up.right") }
+                .accessibilityLabel(open + " · " + person.alias)
+                .help(open + " · " + session.displayTitle(in: lang))
+            }
         }
     }
 

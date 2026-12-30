@@ -16,16 +16,18 @@ struct ProjectSectionHeader: View {
         let reveal = hovering || focused != nil || voiceOver
         HStack(spacing: 0) {
             Button { folded.toggle() } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 0) {
                     Text(verbatim: title).font(.system(size: 11)).lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: folded ? "chevron.right" : "chevron.down")
-                        .font(.system(size: 8, weight: .medium))
-                        .opacity(folded || reveal ? 1 : 0)
+                        .font(.system(size: RailActionStyle.chevronSize, weight: .medium))
+                        .frame(width: RailActionStyle.slotWidth)
+                        .opacity(reveal ? 1 : 0)
                         .accessibilityHidden(true)
                 }
                 .foregroundStyle(.secondary)
                 .padding(.leading, 10)
-                .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                .frame(minHeight: 26)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -59,7 +61,8 @@ struct TreeFilterMenu: View {
 
     var body: some View {
         let filter = $store.treeFilter
-        HeaderIconMenu(style: InlineActionStyle(inset: 6, minimumHeight: 23)) {
+        let tint: Color? = store.treeFilter == SessionFilter() ? nil : .accentColor
+        HeaderIconMenu(style: RailActionStyle(hitHeight: 23, tint: tint)) {
             Section(lang.text("Agent")) {
                 choice(lang.text("All agents"), nil, filter.agent)
                 ForEach(store.detectedAgents, id: \.self) { agent in
@@ -92,9 +95,9 @@ struct TreeFilterMenu: View {
             HStack(spacing: 6) {
                 Text(store.treeFilter.agent?.name ?? lang.text(store.treeFilter == SessionFilter() ? "All" : "Filter"))
                     .font(.system(size: 11)).lineLimit(1)
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .medium))
+                Image(systemName: "chevron.down").font(.system(size: RailActionStyle.chevronSize, weight: .medium))
             }
-            .foregroundStyle(store.treeFilter == SessionFilter() ? Color.secondary : .accentColor)
+            .padding(.horizontal, 6)
         }
         .help(lang.text("Filter")).accessibilityLabel(lang.text("Filter"))
     }
@@ -189,9 +192,13 @@ struct TreeRowID: Hashable {
     var session: String
 }
 
-/// Each rail action keeps the full 28-point slot, including the area outside the circle.
+/// Rows own their highlight. Actions change only the foreground, including in section headers.
 struct RailActionStyle: ButtonStyle {
-    let diameter: CGFloat
+    static let slotWidth: CGFloat = 28
+    static let symbolSize: CGFloat = 11
+    static let chevronSize: CGFloat = 8
+    var hitHeight: CGFloat = 26
+    var tint: Color?
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var hovered = false
@@ -199,17 +206,11 @@ struct RailActionStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let active = enabled && (hovered || configuration.isPressed)
         return configuration.label
-            .foregroundStyle(Color.primary)
-            .frame(width: 28, height: diameter)
+            .foregroundStyle(tint ?? (active ? Color.primary : Color.secondary))
+            .frame(minWidth: Self.slotWidth, minHeight: hitHeight)
             .contentShape(Rectangle())
-            .background {
-                Circle()
-                    .fill(Color.primary.opacity(active ? (configuration.isPressed ? 0.16 : 0.095) : 0))
-                    .frame(width: diameter, height: diameter)
-                    .animation(reduceMotion ? nil : AppMotion.hover, value: active)
-                    .allowsHitTesting(false)
-            }
-            .opacity(enabled ? 1 : 0.5)
+            .opacity(enabled ? (configuration.isPressed ? 0.65 : 1) : 0.5)
+            .animation(reduceMotion ? nil : AppMotion.hover, value: active)
             .onHover { hovered = $0 }
     }
 }
@@ -275,19 +276,19 @@ private struct TreeFolderRow: View {
             HStack(spacing: 0) {
                 if !path.isEmpty {
                     Button(action: openEnsemble) {
+                        // The full mark has 12 pt of visible ink on this canvas.
                         Image(nsImage: ScoreMark.ensembleImage).renderingMode(.template).resizable()
-                            .frame(width: 20, height: 20)
-                            .foregroundStyle(Color.primary)
+                            .frame(width: 15, height: 15)
                     }
-                    .buttonStyle(RailActionStyle(diameter: 26))
+                    .buttonStyle(RailActionStyle())
                     .focused($focusedAction, equals: .ensemble)
                     .accessibilityLabel(lang.text("Open Ensemble"))
                     .help(lang.text("Open Ensemble"))
                 }
-                HeaderIconMenu(style: RailActionStyle(diameter: 26)) {
+                HeaderIconMenu(style: RailActionStyle()) {
                     options
                 } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 12, weight: .medium)).frame(width: 16)
+                    Image(systemName: "ellipsis").font(.system(size: RailActionStyle.symbolSize, weight: .medium))
                 }
                 .focused($focusedAction, equals: .more)
                 .accessibilityLabel(lang.text("More options"))
@@ -366,14 +367,14 @@ struct TreeSessionRow: View {
                         .accessibilityLabel(lang.text("Linked sessions"))
                 }
                 if hovering {
-                    HeaderIconMenu(style: RailActionStyle(diameter: 24)) {
+                    HeaderIconMenu(style: RailActionStyle(hitHeight: 24)) {
                         options
                     } label: {
-                        Image(systemName: "ellipsis").font(.system(size: 12, weight: .medium)).frame(width: 16)
+                        Image(systemName: "ellipsis").font(.system(size: RailActionStyle.symbolSize, weight: .medium))
                     }
                     .accessibilityLabel(lang.text("More options"))
                 }
-            }.frame(width: 28).padding(.trailing, 4)
+            }.frame(width: RailActionStyle.slotWidth).padding(.trailing, 4)
         }
         .modifier(SessionGroupDrag(session: session))
         .background(RoundedRectangle(cornerRadius: 8).fill(Surface.row(selected, hovering, opacity: 0.045)))

@@ -62,18 +62,28 @@ import Foundation
     }
     @Published private(set) var run: Run?
     @Published private(set) var quitting = false
+    private struct DesignerSession {
+        let source: Session
+        let needsReview: Bool
+    }
     private struct ProjectDraft {
         let text: String
         let designer: Agent?
-        let session: String?
-        let confirm: Bool
+        let session: DesignerSession?
+        let needsReview: Bool
     }
     private var drafts: [String: ProjectDraft] = [:]
-    @Published var draft = ""
+    private(set) var draftNeedsReview = false
+    @Published var draft = "" {
+        didSet {
+            // Edits and failed sends retain a handoff's provenance until the draft is cleared.
+            if draft.isEmpty { draftNeedsReview = false }
+        }
+    }
     @Published var path: String?
     @Published var chosenDesigner: Agent?
-    @Published var selectedSession: String?
-    @Published var confirm = true
+    @Published private var designerSession: DesignerSession?
+    var selectedSession: String? { designerSession?.source.id }
 
     init(defaults: UserDefaults, delivery: EnsembleDelivery = EnsembleDelivery(),
          historyRoot: URL? = nil) {
@@ -107,23 +117,33 @@ import Foundation
         guard !phase.locked, path != self.path else { return }
         if let current = self.path {
             drafts[current] = ProjectDraft(text: draft, designer: chosenDesigner,
-                                           session: selectedSession, confirm: confirm)
+                                           session: designerSession, needsReview: draftNeedsReview)
         }
         let saved = path.flatMap { drafts.removeValue(forKey: $0) }
         self.path = path
         historyIssue = false
         chosenDesigner = saved?.designer
-        selectedSession = saved?.session
+        designerSession = saved?.session
+        draftNeedsReview = saved?.needsReview ?? false
         draft = saved?.text ?? ""
-        confirm = saved?.confirm ?? true
         run = nil
         phase = .idle
+    }
+
+    /// A handoff cannot inherit a private conversation or claim an identical local draft.
+    func prepareHandoff(_ text: String, at project: String) -> Bool {
+        guard path == project, !phase.locked, !quitting, StudioDraft.isValid(text) else { return false }
+        guard draft.isEmpty else { return draftNeedsReview && selectedSession == nil && draft == text }
+        designerSession = nil
+        draftNeedsReview = true
+        draft = text
+        return true
     }
 
     func chooseDesigner(_ agent: Agent?, session: Session? = nil) {
         guard !phase.locked else { return }
         chosenDesigner = agent
-        selectedSession = session?.id
+        designerSession = session.map { DesignerSession(source: $0, needsReview: true) }
     }
 
     func prefer(_ choice: EnsembleRules.Choice, for role: EnsembleRole) {
@@ -148,8 +168,7 @@ import Foundation
         path = nil
         draft = ""
         chosenDesigner = nil
-        selectedSession = nil
-        confirm = true
+        designerSession = nil
         phase = .idle
     }
 
@@ -178,7 +197,6 @@ import Foundation
         run = newRun
         path = request.project.path
         self.access = access
-        confirm = true
         phase = .designing
         schedule(newRun.id, planning: true)
     }
@@ -279,7 +297,8 @@ import Foundation
         try receive(reply, turn: turn, id: id)
         if current.plan == nil { run?.planningAgent = agent }
         chosenDesigner = agent
-        selectedSession = reply.session.id
+        // A verified continuation inherits its origin. Selecting an existing thread is always explicit.
+        designerSession = DesignerSession(source: reply.session, needsReview: current.request.confirm)
         access.received()
         return reply.text
     }
@@ -343,13 +362,24 @@ import Foundation
 
 extension EnsembleStore {
     func request(project: EnsembleProject, preferred: Agent, agent: Agent, selected: Session?,
-                 budgets: Budgets, goal: String, confirm: Bool) throws -> EnsembleRequest {
+                 budgets: Budgets) throws -> EnsembleRequest {
+        let matchesSource = switch (designerSession, selected) {
+        case (nil, nil): true
+        case (nil, _): false
+        case (_, nil): agent != preferred
+        case (let saved?, let current?):
+            current.agent == agent && current.hasSameDesktopSource(as: saved.source, in: project.path)
+        }
+        guard path == project.path, matchesSource else {
+            throw EnsembleIssue("The calling project or session link has changed.")
+        }
         guard EnsembleRules.available(preferred, in: budgets) == agent else {
             throw EnsembleIssue("Quota changed. Check both clients before continuing.")
         }
         var settings = rules
         settings[.designer] = preferred == .codex ? .codex : .antigravity
         return try EnsembleRequest(project: project, designer: selected, rules: settings,
-                                   budgets: budgets, goal: goal, confirm: confirm)
+                                   budgets: budgets, goal: draft,
+                                   confirm: draftNeedsReview || designerSession?.needsReview == true)
     }
 }

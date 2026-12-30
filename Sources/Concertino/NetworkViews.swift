@@ -23,8 +23,6 @@ struct NetworkHeading<Title: View, Actions: View>: View {
     }
 }
 
-/// The same fixed selector used in Insights. All three sections
-/// keep one header and keyboard focus while their scroll views change.
 struct NetworkPage<Content: View>: View {
     @Environment(\.detailLayout) private var pageLayout
     @EnvironmentObject private var store: AppStore
@@ -35,32 +33,25 @@ struct NetworkPage<Content: View>: View {
 
     var body: some View {
         let tab = store.networkTab
-        let selection = Binding<NetworkTab>(get: { store.networkTab.section }, set: { store.networkTab = $0 })
         VStack(spacing: 0) {
-            Group {
-                if tab == tab.section {
-                    DetailPageTabs(selection: selection, modes: NetworkTab.sections, label: lang.text("Network"), loading: loading) {
-                        lang.text($0.rawValue)
-                    }
-                } else {
-                    HStack(spacing: 8) {
-                        HeaderIconButton { store.networkTab = .proxy } label: { Image(systemName: "chevron.backward") }
-                            .help(lang.text("Back")).accessibilityLabel(lang.text("Back"))
-                        Text(lang.text(tab.rawValue)).font(.body).lineLimit(1).accessibilityAddTraits(.isHeader)
-                        Spacer()
-                        DetailLoadingIndicator(active: loading).accessibilityLabel(lang.text("Checking network"))
-                    }
+            if tab != tab.section {
+                HStack(spacing: 8) {
+                    HeaderIconButton { store.networkTab = .proxy } label: { Image(systemName: "chevron.backward") }
+                        .help(lang.text("Back")).accessibilityLabel(lang.text("Back"))
+                    Text(lang.text(tab.rawValue)).font(.body).lineLimit(1).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    DetailLoadingIndicator(active: loading).accessibilityLabel(lang.text("Checking network"))
                 }
+                .frame(maxWidth: pageLayout.dashboardWidth)
+                .padding(.horizontal, DetailLayout.pageInset)
+                .padding(.top, pageLayout.topInset)
             }
-            .frame(maxWidth: pageLayout.dashboardWidth)
-            .padding(.horizontal, DetailLayout.pageInset)
-            .padding(.top, pageLayout.topInset)
             ZStack(alignment: .top) {
                 DetailScrollView {
-                    VStack(alignment: .leading, spacing: pageLayout.sectionGap) { content() }
+                    VStack(alignment: .leading, spacing: pageLayout.gap) { content() }
                         .frame(maxWidth: pageLayout.dashboardWidth, alignment: .leading)
                         .padding(.horizontal, DetailLayout.pageInset)
-                        .padding(.top, pageLayout.sectionGap).padding(.bottom, 28)
+                        .padding(.top, tab == tab.section ? pageLayout.topInset : pageLayout.gap).padding(.bottom, 28)
                         .frame(maxWidth: .infinity)
                 }
                 .id(tab)
@@ -581,7 +572,7 @@ struct NetworkIPView: View {
         let selectedEntry = entries.first { $0.ip == selectedIP } ?? entries.first
         let selectedQuality = selectedEntry.flatMap { measurements.quality[$0.ip] }
         let selectedServer = selectedEntry.flatMap { IPQualityService.savedVPS(ip: $0.ip, servers: servers) }
-        VStack(alignment: .leading, spacing: pageLayout.sectionGap) {
+        VStack(alignment: .leading, spacing: pageLayout.gap) {
             if wideLayout {
                 HStack(alignment: .top, spacing: pageLayout.gap) {
                     VStack(spacing: pageLayout.gap) {

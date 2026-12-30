@@ -50,8 +50,6 @@
 "Select an agent or project" = "Select an agent or project";
 "Today" = "Today";
 "Last 7 Days" = "Last 7 Days";
-"%@ current project" = "%@ current project";
-"%@ current projects" = "%@ current projects";
 "No local session index is available for this agent." = "No local session index is available for this agent.";
 "Remaining quota" = "Remaining quota";
 "5-hour" = "5-hour";
@@ -99,7 +97,6 @@
 "Subagent" = "Subagent";
 "Filter" = "Filter";
 "Reset filters" = "Reset filters";
-"Search this project by session title or ID" = "Search this project by session title or ID";
 "Search this list" = "Search this list";
 "No matching sessions" = "No matching sessions";
 "Hidden by filters" = "Hidden by filters";
@@ -356,7 +353,6 @@
 "No tests yet" = "No tests yet";
 "How handoffs work" = "How handoffs work";
 "Open project in Antigravity" = "Open project in Antigravity";
-"Refresh for a forecast" = "Refresh for a forecast";
 "Quota used up" = "Quota used up";
 "No usage yet" = "No usage yet";
 "May run out %@" = "May run out %@";
@@ -461,14 +457,8 @@
 "No apps using proxy routes." = "No apps using proxy routes.";
 "Cannot read this socket. Check the path and client settings." = "Cannot read this socket. Check the path and client settings.";
 "No compatible local controller detected." = "No compatible local controller detected.";
-"Local sessions appear here when detected." = "Local sessions appear here when detected.";
-"Choose what appears on your Overview." = "Choose what appears on your Overview.";
 
-"Clear activity…" = "Clear activity…";
-"Clear activity" = "Clear activity";
 "All apps on this Mac" = "All apps on this Mac";
-"Foreground time and app switches stay on this Mac for 30 days." = "Foreground time and app switches stay on this Mac for 30 days.";
-"Turn this off to resume tracking only the apps you selected." = "Turn this off to resume tracking only the apps you selected.";
 "Add apps…" = "Add apps…";
 "Some apps couldn’t be added. Choose apps that run in the foreground." = "Some apps couldn’t be added. Choose apps that run in the foreground.";
 "Show all %@ apps" = "Show all %@ apps";
@@ -498,7 +488,6 @@
 "Last 30 Days" = "Last 30 Days";
 "7 days" = "7 days";
 "30 days" = "30 days";
-"Clear all recorded app time?" = "Clear all recorded app time?";
 "Show full period" = "Show full period";
 
 "Last 5 Hours" = "Last 5 Hours";
@@ -517,6 +506,10 @@
 "Check for updates daily" = "Check for updates daily";
 "Check Now" = "Check Now";
 "Checking…" = "Checking…";
+"Up to date" = "Up to date";
+"Update Now" = "Update Now";
+"Retry check" = "Retry check";
+"No update" = "No update";
 "View release" = "View release";
 "GitHub rate limit reached. Try again later." = "GitHub rate limit reached. Try again later.";
 "Close" = "Close";
@@ -645,7 +638,6 @@
 "Not enough samples to compare both transfers." = "Not enough samples to compare both transfers.";
 "Response times varied. Retest on a quiet connection." = "Response times varied. Retest on a quiet connection.";
 "Measure VPS packet loss and route speeds. Each route downloads and uploads 4 MiB four times." = "Measure VPS packet loss and route speeds. Each route downloads and uploads 4 MiB four times.";
-"Enter a hostname, IP address or SSH alias." = "Enter a hostname, IP address or SSH alias.";
 "Share the title and link with the other agent." = "Share the session title and link with the other agent.";
 "No active sessions to link in this project." = "No active sessions to link in this project.";
 "When tasks finish, restart the server in Codex Settings → MCP servers, or reopen Codex or ChatGPT." = "When tasks finish, restart the server in Codex Settings → MCP servers, or reopen Codex or ChatGPT.";
@@ -755,7 +747,6 @@
 "Hide Network" = "Hide Network";
 "Hiding Network keeps your profiles and any active proxy." = "Hiding Network keeps your profiles and any active proxy.";
 "Network is optional. Hide it in Settings → Layout." = "Network is optional. Hide it in Settings → Layout.";
-"Proxy profiles require Mihomo. Concertino asks before downloading it." = "Proxy profiles require Mihomo. Concertino asks before downloading it.";
 "The proxy needs a verified copy of Mihomo." = "The proxy needs a verified copy of Mihomo.";
 "Optional download" = "Optional download";
 "Download Mihomo" = "Download Mihomo";
@@ -790,7 +781,6 @@
 "Add subscription" = "Add subscription";
 "Import YAML file" = "Import YAML file";
 "Import" = "Import";
-"Use + to add a subscription or import a YAML file." = "Use + to add a subscription or import a YAML file.";
 "%@ nodes" = "%@ nodes";
 "%@ rules" = "%@ rules";
 "Expires %@" = "Expires %@";
@@ -1036,7 +1026,6 @@
 "Date" = "Date";
 "All time" = "All time";
 "Search chat text, filenames or paths" = "Search messages, filenames or paths";
-"Search local questions and replies across enabled sources." = "Search local questions and replies from enabled sources.";
 "Use up to 256 characters." = "Use up to 256 characters.";
 "%@ matches · %@ sessions searched" = "%@ matches · %@ sessions searched";
 "%@ could not be read" = "%@ could not be read";
@@ -1330,7 +1319,6 @@
 "Restore automatic assignment for %@" = "Restore automatic assignment for %@";
 "Design and planning" = "Design and planning";
 "Client default" = "Client default";
-"Existing Antigravity conversations keep their desktop model and effort." = "Existing Antigravity conversations keep their desktop model and effort.";
 "About %@" = "About %@";
 "Quota exhausted" = "Quota exhausted";
 "How capacity is estimated" = "How capacity is estimated";
@@ -1347,7 +1335,6 @@
 "Based on matched five-hour and weekly usage." = "Based on matched five-hour and weekly usage.";
 "Based on the recent request mix." = "Based on the recent request mix.";
 "Based on local usage in this window." = "Based on local usage in this window.";
-"Each client is limited by its tightest window. With projections, a 25% lead is required to reassign automatic roles." = "Each client is limited by its tightest window. With projections, a 25% lead is required to reassign automatic roles.";
 "Choose project" = "Choose project";
 "Open project" = "Open project";
 "Enable Codex and Antigravity in Settings." = "Enable Codex and Antigravity in Settings.";
@@ -1355,12 +1342,9 @@
 "New conversation" = "New conversation";
 "Working folder" = "Working folder";
 "Choose a conversation" = "Choose a conversation";
-"Confirm tasks before sending" = "Confirm tasks before sending";
 "What should the Designer coordinate?" = "What should the Designer coordinate?";
 "Request for Designer" = "Request for Designer";
 "Send to Designer" = "Send to Designer";
-"Review %@’s plan before tasks are sent." = "Review %@’s plan before tasks are sent.";
-"This request can send tasks and results to both clients automatically." = "This request can send tasks and results to both clients automatically.";
 "%@ is out of quota. %@ will take over in a new conversation." = "%@ is out of quota. %@ will take over in a new conversation.";
 "Enter a request of up to 48 KB." = "Enter a request of up to 48 KB.";
 "No confirmed quota is available. Check both clients before continuing." = "No confirmed quota is available. Check both clients before continuing.";
@@ -1388,7 +1372,6 @@
 "Also update the project in Codex" = "Also update the project in Codex";
 "Before profile rules" = "Before profile rules";
 "Codex project updated" = "Codex project updated";
-"Codex will update this session’s project. Its ID and working folder stay the same." = "Codex will update this session’s project. Its ID and working folder stay the same.";
 "Collaboration access" = "Collaboration access";
 "Collapse all" = "Collapse all";
 "Collapsed" = "Collapsed";
@@ -1408,8 +1391,6 @@
 "Move in both apps" = "Move in both apps";
 "Move session" = "Move session";
 "Move session…" = "Move session…";
-"Names and groups are local to Concertino. Folders and permissions stay unchanged." = "Names and groups are local to Concertino. Folders and permissions stay unchanged.";
-"Only the location in Concertino changes. The original session and its working folder stay in place." = "Only the location in Concertino changes. The original session and its working folder stay in place.";
 "Open Ensemble" = "Open Ensemble";
 "Original projects" = "Original projects";
 "Policy" = "Policy";
@@ -1447,9 +1428,7 @@
 "The Designer receives your request and coordinates the work." = "The Designer receives your request and coordinates the work.";
 "Open a conversation in this folder in %@ first." = "Open a conversation in this folder in %@ first.";
 "Models & effort" = "Models & effort";
-"One conversation per client" = "One conversation per client";
 "Roles on the same client share one conversation and its model settings." = "Roles on the same client share one conversation and its model settings.";
-"Automatic effort applies to Designer and Planner. Choose a model to set effort for all roles on this client." = "Automatic effort applies to Designer and Planner. Choose a model to set effort for all roles on this client.";
 "The selected model or effort is no longer available. Check Models & effort." = "The selected model or effort is no longer available. Check Models & effort.";
 "Today’s hourly usage" = "Today’s hourly usage";
 "No tokens recorded today" = "No tokens recorded today";
@@ -1465,9 +1444,6 @@
 "Message not sent" = "Message not sent";
 "Copy unsent message" = "Copy unsent message";
 "Return to send, Shift-Return for a new line" = "Return to send, Shift-Return for a new line";
-"MCP review suggestions" = "MCP review suggestions";
-"Either client can suggest a review. Nothing is sent to the other client without your approval." = "Either client can suggest a review. Nothing is sent to the other client without your approval.";
-"Suggestions are paused until both clients reconnect. You can still turn them off." = "Suggestions are paused until both clients reconnect. You can still turn them off.";
 "Could not save the review preference." = "Could not save the review preference.";
 
 "Recent runs" = "Recent runs";
@@ -1613,7 +1589,6 @@
 "Add to group" = "Add to group";
 "Edit group…" = "Edit group…";
 "Group settings" = "Group settings";
-"Group details" = "Group details";
 "Group name" = "Group name";
 "Icon %@" = "Icon %@";
 "Create" = "Create";
@@ -1718,12 +1693,12 @@
 "WhatsNew.GroupMentions.detail" = "Smart routing is the default. Mention a member with @ to get their reply in the group, in their client’s color.";
 "WhatsNew.PageColor.title" = "Page and chat colors";
 "WhatsNew.PageColor.detail" = "Choose the original or ivory background and pick a preset or custom color for the calendar, Codex and Antigravity.";
-"WhatsNew.OpenLayout.title" = "Fewer borders";
-"WhatsNew.OpenLayout.detail" = "Overview, Usage, Insights and Network use spacing and a few dividers to separate sections.";
+"WhatsNew.OpenLayout.title" = "Dashboard cards";
+"WhatsNew.OpenLayout.detail" = "Overview and Usage group related data in cards. Switch views in the Insights and Network toolbars.";
 "WhatsNew.ActivityCalendar.title" = "Token activity calendar";
 "WhatsNew.ActivityCalendar.detail" = "Overview and Usage share one calendar layout. Select the 30-day API equivalent in Overview to see the breakdown by model.";
 "WhatsNew.EnsembleAccess.title" = "Automatic project connection";
-"WhatsNew.EnsembleAccess.detail" = "Ensemble connects to the current project when you open it. Choose roles and models above the composer.";
+"WhatsNew.EnsembleAccess.detail" = "Ensemble connects to the current project when opened. Choose roles and models below the composer.";
 "WhatsNew.RegularText.title" = "Regular text";
 "WhatsNew.RegularText.detail" = "Page titles, group names and member menus use regular text. The weight stays the same when you select or expand an item.";
 "WhatsNew.SessionGroups.title" = "Group your sessions";
@@ -1742,7 +1717,6 @@
 "Use ↑↓ to choose and Tab to complete a name." = "Use ↑↓ to choose and Tab to complete a name.";
 "Mention %@" = "Mention %@";
 "Main conversation" = "Main conversation";
-"Roles & models" = "Roles & models";
 "Change group icon" = "Change group icon";
 "Change member icon" = "Change member icon";
 "Choose at least two available members from the same project." = "Choose at least two available members from the same project.";

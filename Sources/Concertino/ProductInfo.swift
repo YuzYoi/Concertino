@@ -86,7 +86,7 @@ struct ProductPanel: View {
     private func panelHeight(limit: CGFloat) -> CGFloat? {
         switch page {
         case .licenses: min(572, limit)
-        case .settings: min(store.detectedAgents.count > 1 ? 688 : 626, limit)
+        case .settings: min(SettingsMetrics.panelHeight, limit)
         case .about, .updates, .changes: nil
         }
     }

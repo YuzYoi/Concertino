@@ -30,8 +30,6 @@ private struct VPSEditor: View {
                 field("SSH user", $login, lang.text("SSH configuration"))
                 field("Port", $port, lang.text("SSH configuration or 22"))
             }
-            Text(lang.text("Measure VPS packet loss and route speeds. Each route downloads and uploads 4 MiB four times."))
-                .font(.caption).foregroundStyle(.secondary)
             if let error { Text(lang.text(error)).foregroundStyle(.red).font(.caption) }
             HStack {
                 Spacer()
@@ -98,7 +96,7 @@ struct NetworkVPSView: View {
         VStack(alignment: .leading, spacing: pageLayout.gap) {
             if store.servers.isEmpty {
                 SectionCard {
-                    Text(lang.text("Enter a hostname, IP address or SSH alias.")).foregroundStyle(.secondary)
+                    Text(lang.text("No VPS configured"))
                 }
             } else {
                 LazyVGrid(columns: columns, alignment: .leading, spacing: pageLayout.gap) {

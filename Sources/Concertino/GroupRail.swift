@@ -98,39 +98,56 @@ struct GroupRail: View {
     var close: () -> Void = {}
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @ViewState private var folded = false
+    @ViewState private var hoveringHeader = false
+    private enum HeaderAction { case groups, disclosure, create }
+    @FocusState private var focusedHeader: HeaderAction?
 
     private var header: some View {
-        HStack(spacing: 5) {
+        let title = lang.text("Groups")
+        let showActions = hoveringHeader || focusedHeader != nil || voiceOver
+        return HStack(spacing: 5) {
             Button {
                 if compact { close() }
                 store.select(.groups(nil))
             } label: {
-                Text(lang.text("Groups")).font(.system(size: compact ? 13 : 11))
+                Text(verbatim: title).font(.system(size: compact ? 13 : 11, weight: .regular)).lineLimit(1)
                     .foregroundStyle(compact ? .primary : .secondary)
-            }.buttonStyle(.plain)
-            Spacer()
-            if !compact && !shelf.rooms.isEmpty {
-                Button { folded.toggle() } label: {
-                    Image(systemName: folded ? "chevron.right" : "chevron.down").font(.system(size: 9, weight: .semibold))
+            }
+            .buttonStyle(.plain)
+            .focused($focusedHeader, equals: .groups)
+            Spacer(minLength: 0)
+            HStack(spacing: 0) {
+                if !compact && !shelf.rooms.isEmpty {
+                    let label = lang.text(folded ? "Expand %@" : "Collapse %@", title)
+                    Button { folded.toggle() } label: {
+                        Image(systemName: folded ? "chevron.right" : "chevron.down")
+                            .font(.system(size: RailActionStyle.chevronSize, weight: .medium))
+                    }
+                    .buttonStyle(RailActionStyle(hitHeight: 23))
+                    .focused($focusedHeader, equals: .disclosure)
+                    .accessibilityLabel(label).help(label)
+                    .accessibilityValue(lang.text(folded ? "Collapsed" : "Expanded"))
                 }
-                .buttonStyle(RailActionStyle(diameter: 23))
-                .accessibilityLabel(lang.text(folded ? "Expand %@" : "Collapse %@", lang.text("Groups")))
+                Button {
+                    close()
+                    folded = false
+                    store.groupEditor = .create(nil)
+                } label: {
+                    Image(systemName: "plus").font(.system(size: RailActionStyle.symbolSize, weight: .medium))
+                }
+                .buttonStyle(RailActionStyle())
+                .focused($focusedHeader, equals: .create)
+                .help(lang.text("New group")).accessibilityLabel(lang.text("New group"))
+                .disabled(!shelf.ready || shelf.issue != nil)
             }
-            Button {
-                close()
-                folded = false
-                store.groupEditor = .create(nil)
-            } label: {
-                Image(systemName: "plus").font(.system(size: 12, weight: .medium))
-            }
-            .buttonStyle(DetailIconStyle(size: 26))
-            .frame(width: 28)
-            .help(lang.text("New group")).accessibilityLabel(lang.text("New group"))
-            .disabled(!shelf.ready || shelf.issue != nil)
+            .opacity(showActions ? 1 : 0)
+            .allowsHitTesting(showActions)
         }
         .padding(.leading, 10).padding(.trailing, 4)
         .modifier(GroupDrop(group: nil, close: close))
+        .onHover { hoveringHeader = $0 }
     }
 
     private var entries: some View {
@@ -147,26 +164,7 @@ struct GroupRail: View {
                 .buttonStyle(DetailRowStyle()).modifier(GroupDrop(group: nil, close: close))
             }
             ForEach(shelf.rooms) { room in
-                let selected = store.route == .groups(room.id) && store.trail.isEmpty
-                HStack(spacing: 0) {
-                    MotifChoice(profile: room.profile, size: RailGlyph.side)
-                        .frame(width: RailGlyph.side + 20)
-                    Button { close(); store.select(.groups(room.id)) } label: {
-                        HStack(spacing: 8) {
-                            Text(verbatim: room.profile.title).font(.system(size: 13)).lineLimit(1)
-                            Spacer(minLength: 0)
-                            if shelf.running.contains(room.id) { ProgressView().controlSize(.mini) }
-                        }.padding(.trailing, 10).frame(height: 35).contentShape(Rectangle())
-                    }
-                    .buttonStyle(DetailRowStyle())
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                }
-                .background(RoundedRectangle(cornerRadius: 8).fill(Surface.row(selected, false)))
-                .modifier(GroupDrop(group: room.id, close: close))
-                .contextMenu {
-                    Button(lang.text("Add member…")) { close(); store.groupEditor = .join(room.id, nil) }
-                    Button(lang.text("Edit group…")) { close(); store.groupEditor = .settings(room.id) }
-                }
+                GroupRailRow(profile: room.profile, running: shelf.running.contains(room.id), close: close)
             }
         }
     }
@@ -177,6 +175,54 @@ struct GroupRail: View {
             if compact && shelf.rooms.count > 7 {
                 ScrollView { entries }.frame(height: 257)
             } else if !folded || compact { entries }
+        }
+    }
+}
+
+private struct GroupRailRow: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.appLanguage) private var lang
+    let profile: GroupProfile
+    let running: Bool
+    let close: () -> Void
+    @ViewState private var hovering = false
+
+    private var selected: Bool { store.route == .groups(profile.id) && store.trail.isEmpty }
+
+    private func openGroup() {
+        close()
+        store.select(.groups(profile.id))
+    }
+
+    var body: some View {
+        Button(action: openGroup) {
+            HStack(spacing: 8) {
+                RailEntryLabel(title: profile.title) {
+                    RoomMark(index: profile.motif, size: RailGlyph.side).accessibilityHidden(true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if running {
+                    ProgressView().controlSize(.mini).accessibilityHidden(true)
+                }
+            }
+            .padding(.trailing, 10)
+            .frame(height: 35)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(profile.title)
+        .accessibilityValue(running ? lang.text("Running") : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .background(RoundedRectangle(cornerRadius: 8).fill(Surface.row(selected, hovering, opacity: 0.045)))
+        .modifier(GroupDrop(group: profile.id, close: close))
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button(lang.text("Add member…")) { close(); store.groupEditor = .join(profile.id, nil) }
+            Button(lang.text("Edit group…")) {
+                openGroup()
+                guard selected else { return }
+                store.groupEditor = .settings(profile.id)
+            }
         }
     }
 }

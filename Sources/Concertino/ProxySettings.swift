@@ -302,18 +302,18 @@ struct ProxySettingsView: View {
     }
     @ViewState private var confirm: CoreAction?
     private var proxy: NetworkProxy { draft.proxy }
-    private var componentButton: InlineActionStyle {
-        InlineActionStyle(appearance: .tinted, inset: 10, minimumHeight: SettingsMetrics.controlHeight,
-                          minimumWidth: SettingsMenuLabel.columnWidth)
-    }
     private var needsCore: Bool { inspected && installed == nil && !proxy.running }
     private var update: MihomoUpdate? {
         check.map { MihomoUpdate.resolve(installed: installed?.version, supported: $0.target.version, upstream: $0.upstream) }
     }
     private var target: MihomoRelease { check?.target ?? .bundled }
+    private var coreRestriction: String? {
+        if proxy.tunEnabled { return lang.text("Turn off TUN before restarting Mihomo.") }
+        if proxy.ownsSystemProxy && !proxy.systemMatches { return lang.text("Restore previous proxy settings") }
+        return nil
+    }
     private var canChangeCore: Bool {
-        proxy.current != nil && !proxy.locked && !proxy.tunEnabled &&
-            (!proxy.ownsSystemProxy || proxy.systemMatches) && !draft.edited && !draft.saving
+        proxy.current != nil && !proxy.locked && coreRestriction == nil && !draft.edited && !draft.saving
     }
 
     private var confirmationTitle: String {
@@ -397,7 +397,7 @@ struct ProxySettingsView: View {
             ports
             metrics.divider
             updates
-            tunnelService.frame(minHeight: metrics.rowHeight)
+            tunnelService
             if draft.tunnelStatus == .disabled { approvalLink }
         }
     }
@@ -422,7 +422,7 @@ struct ProxySettingsView: View {
                 SettingsMenuLabel(title: target.rawValue, width: SettingsMenuLabel.columnWidth,
                                   height: SettingsMetrics.controlHeight)
             }
-            .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0)).menuIndicator(.hidden)
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
             .disabled(!proxy.canSelectComparisonSite)
             .accessibilityLabel(title).accessibilityValue(target.rawValue)
         }
@@ -431,8 +431,29 @@ struct ProxySettingsView: View {
             : "Wait for the comparison to finish and turn off auto-switch to change sites."))
     }
 
+    private func componentRow<Title: View, Actions: View>(
+        @ViewBuilder title: () -> Title, @ViewBuilder actions: () -> Actions
+    ) -> some View {
+        let label = title()
+        let buttons = HStack(spacing: 6, content: actions)
+            .font(.callout)
+            .buttonStyle(SettingsMetrics.actionStyle(in: lang))
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                label.fixedSize()
+                Spacer(minLength: 8)
+                buttons.fixedSize()
+            }
+            VStack(alignment: .trailing, spacing: 4) {
+                label.frame(maxWidth: .infinity, alignment: .leading)
+                buttons
+            }
+        }
+        .frame(minHeight: metrics.rowHeight)
+    }
+
     private var tunnelService: some View {
-        HStack(spacing: 8) {
+        componentRow {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(lang.text("TUN service"))
                 if draft.tunnelVerified {
@@ -440,7 +461,7 @@ struct ProxySettingsView: View {
                 }
             }
             .font(.body)
-            Spacer(minLength: 0)
+        } actions: {
             if draft.tunnelStatus == .absent || draft.tunnelStatus == .update {
                 Button(lang.text(draft.tunnelStatus == .absent ? "Install" : "Repair")) { draft.changeTunnel(true) }
             }
@@ -448,7 +469,6 @@ struct ProxySettingsView: View {
                 Button(lang.text("Remove")) { draft.changeTunnel(false) }
             }
         }
-        .buttonStyle(componentButton)
         .disabled(proxy.tunEnabled || proxy.locked || draft.edited)
         .help(lang.text(proxy.tunEnabled ? "Turn off TUN before changing its service." :
             "Administrator approval lets you switch TUN manually. TUN stays off at launch."))
@@ -472,7 +492,7 @@ struct ProxySettingsView: View {
                 SettingsMenuLabel(title: value, width: max(width, SettingsMenuLabel.columnWidth),
                                   height: SettingsMetrics.controlHeight)
             }
-            .menuStyle(.button).buttonStyle(InlineActionStyle(appearance: .tinted, inset: 0)).menuIndicator(.hidden)
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
             .accessibilityLabel(title).accessibilityValue(value)
             .help(lang.text("Enable the system proxy first. Turning it off also cancels automatic resumption."))
         }
@@ -517,46 +537,46 @@ struct ProxySettingsView: View {
         }
     }
 
-    private var releaseMessage: String? {
+    private var updateAction: (title: String, help: String, release: MihomoRelease?) {
+        if checking {
+            return (lang.text("Checking…"), lang.text("Check for Updates"), nil)
+        }
+        if proxy.failure == .coreInUse, let pending = proxy.pendingCoreUpdate, proxy.running, !proxy.tunEnabled {
+            let help = coreRestriction ?? (lang.text(ProxyFailure.coreInUse.message) + "\n" + lang.text("Update and reconnect"))
+            return (lang.text("Update Now"), help, pending)
+        }
         switch update {
         case .current:
-            return lang.text("Mihomo is up to date.")
+            return (lang.text("Up to date"), lang.text("Mihomo is up to date."), nil)
         case .upstreamOnly(let version):
-            return lang.text("No verified update for Mihomo v%@ is available yet.", version)
+            return (lang.text("No update"), lang.text("No verified update for Mihomo v%@ is available yet.", version), nil)
         case .upgrade:
-            if proxy.tunEnabled { return lang.text("Turn off TUN before restarting Mihomo.") }
-            return proxy.running ? nil : lang.text("Start Mihomo to update to %@.", target.version)
+            let help = coreRestriction ??
+                lang.text(proxy.running ? "Update to %@" : "Start Mihomo to update to %@.", target.version)
+            return (lang.text("Update Now"), help, target)
         case .newerInstalled:
-            return lang.text("The installed core is newer than the latest verified update (%@).", target.version)
-        case .unverified: return lang.text("No verified Mihomo core is installed.")
-        case .rateLimited: return lang.text("GitHub rate limit reached. Try again later.")
-        case .failed: return lang.text("Couldn’t check for updates")
-        case nil: return nil
+            let help = lang.text("The installed core is newer than the latest verified update (%@).", target.version)
+            return (lang.text("No update"), help, nil)
+        case .unverified:
+            return (lang.text("Unverified"), lang.text("No verified Mihomo core is installed."), nil)
+        case .rateLimited:
+            return (lang.text("Retry check"), lang.text("GitHub rate limit reached. Try again later."), nil)
+        case .failed:
+            return (lang.text("Retry check"), lang.text("Couldn’t check for updates"), nil)
+        case nil:
+            return (lang.text("Check Now"), lang.text("Check for Updates"), nil)
         }
     }
 
     private var updates: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    coreVersion.fixedSize()
-                    Spacer(minLength: 5)
-                    coreActions.fixedSize()
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    coreVersion
-                    coreActions
-                }
+            componentRow {
+                coreVersion
+            } actions: {
+                coreActions
             }
-            .frame(minHeight: metrics.rowHeight)
             if needsCore, let failure = proxy.failure, failure == .binary || failure == .save {
                 Text(lang.text(failure.message)).font(.callout).foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if proxy.failure == .coreInUse, proxy.pendingCoreUpdate != nil, proxy.running, !proxy.tunEnabled {
-                Text(lang.text(ProxyFailure.coreInUse.message)).font(.callout).foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if let releaseMessage {
-                Text(verbatim: releaseMessage).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if draft.edited, !draft.saving, draft.error == nil, proxy.current != nil || needsCore {
@@ -574,25 +594,21 @@ struct ProxySettingsView: View {
                 Text(verbatim: version).foregroundStyle(.secondary)
                 Image(systemName: "checkmark.seal").foregroundStyle(.secondary)
                     .help(lang.text("Verified")).accessibilityLabel(lang.text("Verified"))
-            } else if needsCore {
-                Text(lang.text("Optional download")).foregroundStyle(.secondary)
             }
         }
     }
 
-    private var coreActions: some View {
-        HStack(spacing: 6) {
-            if let phase = proxy.corePhase {
-                MihomoDownload.progress(phase, in: lang, cancel: proxy.cancelCoreDownload)
-            } else if needsCore {
-                Button(lang.text("Download")) { proxy.installCore() }
-                    .accessibilityLabel(lang.text("Download Mihomo"))
-                    .disabled(proxy.locked || draft.edited)
-            } else if inspected {
-                installedActions
-            }
+    @ViewBuilder private var coreActions: some View {
+        if let phase = proxy.corePhase {
+            MihomoDownload.progress(phase, in: lang, cancel: proxy.cancelCoreDownload)
+        } else if needsCore {
+            Button(lang.text("Download")) { proxy.installCore() }
+                .help(lang.text("Optional download"))
+                .accessibilityLabel(lang.text("Download Mihomo"))
+                .disabled(proxy.locked || draft.edited)
+        } else if inspected {
+            installedActions
         }
-        .buttonStyle(componentButton)
     }
 
     @ViewBuilder private var installedActions: some View {
@@ -607,24 +623,20 @@ struct ProxySettingsView: View {
                 }
             }
             .disabled(!canChangeCore)
-            .help(lang.text(proxy.tunEnabled ? "Turn off TUN before restarting Mihomo." :
-                proxy.running ? "Restart core" : "Start Mihomo without changing system settings."))
+            .help(coreRestriction ?? lang.text(proxy.running ? "Restart core" : "Start Mihomo without changing system settings."))
         }
-        if proxy.failure == .coreInUse, let pending = proxy.pendingCoreUpdate, proxy.running, !proxy.tunEnabled {
-            Button(lang.text("Update and reconnect")) { confirm = CoreAction(release: pending) }
-                .disabled(!canChangeCore)
-        } else if update == .upgrade && proxy.running && !proxy.tunEnabled {
-            Button(lang.text("Update to %@", target.version)) { confirm = CoreAction(release: target) }
-                .disabled(!canChangeCore)
-        } else {
-            Button(lang.text(checking ? "Checking…" : "Check Now")) {
+        let action = updateAction
+        Button(action.title) {
+            if let release = action.release {
+                confirm = CoreAction(release: release)
+            } else {
                 check = nil
                 checking = true
             }
-            .help(lang.text("Check for Updates"))
-            .accessibilityLabel(lang.text(checking ? "Checking…" : "Check for Updates"))
-            .disabled(checking || proxy.locked)
         }
+        .disabled(checking || proxy.locked || (action.release != nil && (!proxy.running || !canChangeCore)))
+        .help(action.help)
+        .accessibilityHint(action.help)
     }
 
     private func refreshInstalledCore() async {

@@ -215,7 +215,7 @@ struct ProxyModeControl: View {
     var body: some View {
         SettingsModePicker(selection: Binding(get: { profile.mode }, set: {
             if $0 != profile.mode { proxy.change(mode: $0, profileID: profile.id) }
-        }), modes: ProxyMode.allCases, label: lang.text("Routing mode"), symbol: nil) { lang.text($0.title) }
+        }), modes: ProxyMode.allCases, label: lang.text("Routing mode"), symbol: nil, textOnly: true) { lang.text($0.title) }
             .disabled(proxy.locked)
             .help(lang.text("Choose how Mihomo routes the traffic it receives."))
     }

@@ -84,6 +84,7 @@ struct ProfileTrafficDetails: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(lang.text("Proxied traffic on this Mac")).font(AppTypography.sectionTitle)
+                .help(lang.text("Days start at local midnight. Only confirmed proxy traffic is counted here."))
             Grid(alignment: .trailing, horizontalSpacing: 18, verticalSpacing: 8) {
                 GridRow {
                     Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
@@ -97,14 +98,11 @@ struct ProfileTrafficDetails: View {
             }
             .font(.callout).monospacedDigit()
             .frame(minWidth: 306).fixedSize()
-            VStack(alignment: .leading, spacing: 4) {
-                if [today, week].compactMap({ $0 }).contains(where: { $0.download == nil }) {
-                    Text(lang.text("Some earlier records contain only the total."))
-                }
-                Text(lang.text("Days start at local midnight. Only confirmed proxy traffic is counted here."))
+            if [today, week].compactMap({ $0 }).contains(where: { $0.download == nil }) {
+                Text(lang.text("Some earlier records contain only the total."))
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .frame(width: 306, alignment: .leading).fixedSize(horizontal: false, vertical: true)
             }
-            .font(.subheadline).foregroundStyle(.secondary)
-            .frame(width: 306, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         }
         .padding(16)
     }
