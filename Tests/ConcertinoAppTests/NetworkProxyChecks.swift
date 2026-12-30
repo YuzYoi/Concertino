@@ -1676,7 +1676,7 @@ import Darwin
         }
         try expect(footer.refresh.agents == [.codex] && footer.refresh.subscriptionID(in: store) == first.id &&
                    footer.refresh.canRefresh(in: store), "One footer refresh covers both visible sections")
-        try expect(card.frame.width == 272 && card.frame.height == 161 && card.frame.height == card.rootView.height &&
+        try expect(card.frame.width == MenuQuotaGroup.width && card.frame.height == 161 && card.frame.height == card.rootView.height &&
                    card.rootView.presentation?.isOpen == false && visible[2].submenu == nil,
                    "Reserve a usage row for a subscription without observing traffic in a closed menu")
         let raw = ["日本 | AnyTLS", "Tokyo 01｜VLESS", "A | B", "Tokyo | 01 | VLESS", "🇭🇰 Hong Kong · 02", "日本 |"]
@@ -1731,6 +1731,9 @@ import Darwin
                 try expect(size.width == MenuQuotaGroup.width && size.height == body.height && size.height == card.frame.height,
                            "Use a single switch row and leave room for the full confirmation in \(language)")
                 if screen == .controls {
+                    let naturalWidth = NSHostingView(rootView: body).fittingSize.width
+                    try expect(naturalWidth <= MenuQuotaGroup.width,
+                               "Keep routing icons and complete labels in one menu row in \(language): \(naturalWidth)")
                     let nodes = body.nodeMenu(group)
                     let profiles = body.profileMenu(first)
                     try expect(nodes.title == language.text("Node") && nodes.items.last?.title == language.text("Test all") &&

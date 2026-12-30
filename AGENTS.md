@@ -15,6 +15,8 @@
   in chat. Check icon sizes optically at actual scale, alignment, hover and
   click targets. Use real vector artwork, preserve the original Concertino
   mark and wordmark, and distinguish isolated previews from installed builds.
+  Render the production icons in previews, including the actual opening and
+  closing project folder. Compare them with the complete app before sharing.
 
 ## UI review for the Mac app
 
@@ -27,22 +29,40 @@
   Preserve user content, essential labels, failures and consent or safety notices.
 - Keep the two panes and the title bar on one canvas, also in ivory. Use a
   single hairline at each seam. Keep content cards and their internal spacing.
-  Center related views in the existing toolbar. Do not add a second title row
-  or push content down with padding that grows with the window.
+  In ivory, match outer and nested card interiors to the page pixel for pixel.
+  Give the sidebar search field the same shade as a selected row in ivory.
+  Show the optional Time Spent row above the client usage cards in Overview.
+  Do not add a second title row or grow the top padding with the window.
 - Keep the existing 970 × 880 pt minimum on supported displays. Use the
   same navigation and controls through full screen. Fit the available width
   without alternate toolbars or duplicate layouts. Keep the parent quieter
   than the current destination and align small chevrons with the text.
-- For Insights, Network and routing modes, make the text itself clickable.
-  No segmented track, sliding pill, shadow or bold selection. Keep keyboard
-  selection, clear state contrast and the existing targets. Show Mihomo
+  Keep the Concertino mark and wordmark below the native controls during
+  full-screen transitions. Inspect the four corners of the full window, both
+  sidebar states and the title bar with controls visible and retracted.
+  Clearly label offscreen simulations when showing previews.
+- Center Insights and Network tabs in the existing toolbar. Keep plain
+  clickable text without individual borders, a card or a segmented track.
+  Keep proxy modes as direct text controls.
+  In the menu bar window, use a two-way signpost for Rule, a globe for
+  Global and a power plug for Direct. Keep 6 pt between icon and label.
+  Align the first icon with the profile and node values. Check all four
+  languages at 304 pt. Use primary ink for the selection and secondary for
+  the rest. Preserve keyboard access without a track, shadow or bold. Show Mihomo
   check progress, result and update action in the same right-aligned button.
   Never add a status row or skip required confirmation to reconnect.
 - Show sidebar section actions on hover or keyboard focus without a shaded
   section header. Keep the note and ellipsis on individual project rows.
-  Use one row highlight, smaller hover glyphs and the full click area.
+  Only the targeted control gets circular hover and press feedback. Keep
+  the smaller glyphs and full click areas. Test the actual pointer events.
   Keep text dropdowns compact with a chevron and no permanent fill.
-- Put Ensemble roles and models directly below the composer. Keep group
+- Preserve ordinary session bubble widths. Leave more vertical space at
+  speaker changes. Keep copying available without message editing or a
+  separate editor in these sessions.
+- Put Ensemble roles and models in one card directly above the composer.
+  Give Ensemble its own width limit. Align the title, card, composer and
+  refresh action. Keep quota rows vertical even on very wide screens.
+  Align the two effort values and preserve actual client defaults. Keep group
   management in the group, with one settings view and no secondary inspector.
   Keep the settings panel compact and align the shorter action buttons.
   Retain at most 30 local calendar days of app activity automatically.

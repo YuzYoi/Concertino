@@ -158,7 +158,7 @@ struct EnsembleDiagram: View {
         Button { select(item) } label: {
             VStack(spacing: Geometry.captionGap) {
                 icon().frame(width: Geometry.iconSize, height: Geometry.iconSize)
-                    .background(Surface.card, in: RoundedRectangle(cornerRadius: 9))
+                    .background(PagePaint(.canvas, over: Surface.card), in: RoundedRectangle(cornerRadius: 9))
                     .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(
                         selection == item ? Color.primary.opacity(0.48) : Surface.rule, lineWidth: 1))
                 Text(verbatim: title).font(.caption).lineLimit(1).frame(height: Geometry.captionHeight)
@@ -207,7 +207,10 @@ struct EnsembleDiagram: View {
             }
             .padding(.horizontal, 11)
             .frame(width: max(0, width), height: Geometry.laneHeight)
-            .background { shape.fill(Surface.card).overlay { shape.fill(tint.opacity(picked ? 0.10 : 0)) } }
+            .background {
+                shape.fill(PagePaint(.canvas, over: Surface.card))
+                    .overlay { shape.fill(tint.opacity(picked ? 0.10 : 0)) }
+            }
             .overlay(shape.strokeBorder(border, lineWidth: 1))
             .contentShape(shape)
         }

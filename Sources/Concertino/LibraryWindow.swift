@@ -182,11 +182,11 @@ struct LibrarySearchField: View {
     @Binding var text: String
     @FocusState.Binding var focused: Bool
     var searchConversations: (() -> Void)?
-    var showsGlobalShortcut = false
+    var isSidebar = false
 
     private var magnifier: some View {
         Image(systemName: WorkspaceSymbol.search)
-            .font(.system(size: showsGlobalShortcut ? DesignTokens.headerIconSize : 12.5, weight: .medium))
+            .font(.system(size: isSidebar ? DesignTokens.headerIconSize : 12.5, weight: .medium))
     }
 
     @ViewBuilder private var searchIcon: some View {
@@ -201,7 +201,7 @@ struct LibrarySearchField: View {
                 .foregroundStyle(.secondary)
             }
             .accessibilityLabel(lang.text(SessionCommand.messages.rawValue))
-            .help(lang.text("Search chat text, filenames or paths") + (showsGlobalShortcut ? " ⇧⌘F" : ""))
+            .help(lang.text("Search chat text, filenames or paths") + (isSidebar ? " ⇧⌘F" : ""))
         } else {
             magnifier
                 .foregroundStyle(.secondary)
@@ -223,7 +223,7 @@ struct LibrarySearchField: View {
             .padding(.leading, searchConversations == nil ? 10 : 0)
             .padding(.trailing, 10).frame(height: DesignTokens.iconButtonSize)
         field
-            .background { FieldSurface() }
+            .background { isSidebar ? FieldSurface.sidebarSearch : FieldSurface() }
     }
 }
 
@@ -491,20 +491,28 @@ struct LibraryColumns {
         return (railWidth - labelThreshold) / (end - labelThreshold)
     }
 
-    // Keep the moving control clear of the traffic lights, the mark in full
-    // screen and the leading edge of the breadcrumb throughout the transition.
-    func toggleLeading(fullScreen: Bool) -> CGFloat {
-        let minimum = fullScreen ? DesignTokens.railCompactWidth + 12 : 84
-        return max(minimum, railWidth - DetailLayout.trailingControlCenter - DesignTokens.iconButtonSize / 2)
+    // Reserve the traffic lights' space even while the title bar is reappearing.
+    var toggleLeading: CGFloat {
+        max(84, railWidth - DetailLayout.trailingControlCenter - DesignTokens.iconButtonSize / 2)
     }
 
     var dashboardPageWidth: CGFloat {
         DetailLayout.pageWidth(in: detailWidth, limit: dashboardWidth)
     }
 
+    var ensemblePageWidth: CGFloat {
+        DetailLayout.pageWidth(in: detailWidth, limit: EnsembleLayout.maximumContentWidth)
+    }
+
     func gutter(for page: LibraryView.Page) -> CGFloat {
-        let margin = page.isReader ? DetailLayout.readerInset(in: detailWidth) - DetailLayout.pageInset
-                                   : (detailWidth - dashboardPageWidth) / 2
+        let margin: CGFloat
+        if page.isReader {
+            margin = DetailLayout.readerInset(in: detailWidth) - DetailLayout.pageInset
+        } else if case .root(.ensemble) = page {
+            margin = (detailWidth - ensemblePageWidth) / 2
+        } else {
+            margin = (detailWidth - dashboardPageWidth) / 2
+        }
         return (margin / pixel).rounded() * pixel
     }
 
@@ -739,7 +747,7 @@ struct LibraryView: View {
         .frame(width: toggleWidth, height: headerHeight)
     }
 
-    // Keep a single mark outside both the scrolling content and its transition.
+    // Never share the window controls' row, even when they retract in full screen.
     private func sidebarBrand(_ sizes: LibraryColumns) -> some View {
         HStack(spacing: 4) {
             Image(nsImage: ScoreMark.sidebarImage)
@@ -752,8 +760,7 @@ struct LibraryView: View {
         }
         .fixedSize()
         .padding(.leading, 17)
-        .frame(height: store.isFullScreen ? headerHeight : nil)
-        .padding(.top, store.isFullScreen ? 0 : headerHeight + 12)
+        .padding(.top, headerHeight + 12)
         .padding(.bottom, 12)
         .allowsHitTesting(false)
     }
@@ -768,7 +775,7 @@ struct LibraryView: View {
             if canSearch {
                 LibrarySearchField(label: "Search project names, paths, session titles or IDs", prompt: SessionCommand.titles.rawValue,
                                    text: $searching, focused: $searchFocus, searchConversations: searchMessages,
-                                   showsGlobalShortcut: true)
+                                   isSidebar: true)
                     .padding(.horizontal, 11).padding(.bottom, 10)
                     .onChange(of: query) { matchingProjectsFolded = false }
                     .onSubmit(searchMessages)
@@ -792,7 +799,7 @@ struct LibraryView: View {
                     }
                     .padding(.horizontal, 10)
                     .frame(maxWidth: .infinity, minHeight: DesignTokens.iconButtonSize, alignment: .leading)
-                    .background { FieldSurface() }
+                    .background { FieldSurface.sidebarSearch }
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
@@ -1080,7 +1087,7 @@ struct LibraryView: View {
     }
 
     private func columns(_ sizes: LibraryColumns) -> some View {
-        let toggleX = sizes.toggleLeading(fullScreen: store.isFullScreen)
+        let toggleX = sizes.toggleLeading
         let gutter = sizes.gutter(for: page)
         let headerLeading = sizes.titleLeading(back: store.canGoBack, toggleLeading: toggleX, gutter: gutter)
 
@@ -1270,7 +1277,8 @@ struct LibraryView: View {
         case .groups(let id):
             GroupWorkspace(shelf: store.groups, id: id).id(id).frame(width: sizes.detailWidth)
         case .ensemble(let path):
-            EnsembleView(coordinator: store.ensemble, path: path, width: layoutWidth).frame(width: sizes.detailWidth)
+            EnsembleView(coordinator: store.ensemble, path: path, width: sizes.ensemblePageWidth)
+                .frame(width: sizes.detailWidth)
         case .chats: LibraryReader(route: .chats).frame(width: sizes.detailWidth)
         case .project(let path):
             LibraryReader(route: .project(path)).frame(width: sizes.detailWidth)

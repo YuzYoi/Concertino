@@ -150,6 +150,11 @@ struct SessionTranscriptState {
     nonisolated static let bandSize = 8
     private(set) var bandOffset = 0
 
+    // Use the visible transcript, not the current band. A turn may straddle two bands.
+    nonisolated static func turnInset(in messages: ArraySlice<Message>, before index: Int) -> CGFloat {
+        index > messages.startIndex && messages[index - 1].isUser != messages[index].isUser ? 8 : 0
+    }
+
     // Keep the newest exchange together, even if the reply alone exceeds
     // the budget. Long Markdown transcripts should not all be typeset at open.
     nonisolated static func previewStart(_ messages: [Message]) -> Int {
@@ -442,27 +447,22 @@ private struct ReaderMessageActions: ViewModifier {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.appLanguage) private var lang
     @ViewState private var hovering = false
-    @FocusState private var focused: Action?
-    private enum Action { case edit, copy }
+    @FocusState private var focused: Bool
     private static let side: CGFloat = 22
     let message: Message
     let attribution: String
     let showsJumpButton: Bool
-    let edit: () -> Void
     let copy: () -> Void
-
-    private var editable: Bool { message.annotations?.isBrowserStatus != true && !message.bodyText.isEmpty }
 
     @ViewBuilder private var actions: some View {
         if !message.displayText.isEmpty {
-            if editable { Button(lang.text("Open in editor…"), action: edit) }
             Button(lang.text("Copy message"), action: copy)
         }
     }
 
     func body(content: Content) -> some View {
         let edge: Edge.Set = message.isUser ? .leading : .trailing
-        let visible = hovering || focused != nil
+        let visible = hovering || focused
         content
             .accessibilityActions { actions }
             .contextMenu {
@@ -476,17 +476,12 @@ private struct ReaderMessageActions: ViewModifier {
                 if visible || voiceOver || NSApp.isFullKeyboardAccessEnabled, !message.displayText.isEmpty {
                     GeometryReader { frame in
                         let top = visible ? position(in: frame) : 0
-                        VStack(spacing: 0) {
-                            if editable {
-                                action(.edit, "Open in editor…", "square.and.pencil", edit)
-                            }
-                            action(.copy, "Copy message", "doc.on.doc", copy)
-                        }
-                        .offset(y: top ?? 0)
-                        .opacity(visible && top != nil ? 1 : 0)
-                        .allowsHitTesting(visible && top != nil)
-                        .disabled(top == nil)
-                        .accessibilityHidden(!visible || top == nil)
+                        copyButton
+                            .offset(y: top ?? 0)
+                            .opacity(visible && top != nil ? 1 : 0)
+                            .allowsHitTesting(visible && top != nil)
+                            .disabled(top == nil)
+                            .accessibilityHidden(!visible || top == nil)
                     }
                     .frame(width: Self.side)
                 }
@@ -495,11 +490,10 @@ private struct ReaderMessageActions: ViewModifier {
             .padding(.vertical, -6).padding(edge, -28)
     }
 
-    // Only the active row follows the scroll view. Keep both tools beside
+    // Only the active row follows the scroll view. Keep Copy beside
     // a long answer even when its first line has scrolled offscreen.
     private func position(in frame: GeometryProxy) -> CGFloat? {
-        let height = Self.side * (editable ? 2 : 1)
-        let limit = max(0, frame.size.height - height)
+        let limit = max(0, frame.size.height - Self.side)
         let start = min(10, limit / 2)
         guard let viewport = frame.bounds(of: .scrollView) else { return start }
         let top = min(limit, max(start, viewport.minY + 4))
@@ -507,63 +501,18 @@ private struct ReaderMessageActions: ViewModifier {
             let inset = DetailLayout.readerInset(in: viewport.width)
             let side = SessionDetail.jumpButtonSize
             let jump = CGRect(x: viewport.maxX - inset + 8 - side, y: viewport.maxY - 8 - side, width: side, height: side)
-            if jump.intersects(CGRect(x: 0, y: top, width: Self.side, height: height)) { return nil }
+            if jump.intersects(CGRect(x: 0, y: top, width: Self.side, height: Self.side)) { return nil }
         }
         return top
     }
 
-    private func action(_ action: Action, _ key: String, _ symbol: String, _ perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
-            Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+    private var copyButton: some View {
+        Button(action: copy) {
+            Image(systemName: "doc.on.doc").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
         }
         .buttonStyle(InlineActionStyle(inset: 0, minimumHeight: Self.side, minimumWidth: Self.side))
-        .focused($focused, equals: action)
-        .help(lang.text(key)).accessibilityLabel(lang.text(key))
-    }
-}
-
-struct ReaderDraft: Identifiable {
-    let id = UUID()
-    let text: String
-    private let source: Session
-    private let route: Route?
-    private let split: Bool
-    private let project: String?
-    private let generation: Int
-
-    @MainActor init(text: String, source: Session, splitRoute: Route?, store: AppStore) {
-        self.text = text
-        self.source = source
-        route = splitRoute ?? store.route
-        split = splitRoute != nil
-        project = store.sessionProject(for: source, route: route)
-        generation = store.sourceGeneration
-    }
-
-    // A save panel may complete after a library change. Never resolve the
-    // destination from whichever session is selected when it returns.
-    @MainActor private func canInsert(in store: AppStore) -> Bool {
-        guard generation == store.sourceGeneration, store.workspace.enabledAgents.contains(source.agent),
-              store.productPage == nil, store.route == route, store.trail.isEmpty == split,
-              store.activeReaderID == source.id, let current = store.sessionsByID[source.id],
-              current.sourceFile == source.sourceFile, current.projectID == source.projectID,
-              current.codexProjectID == source.codexProjectID,
-              current.isCodexCLI == source.isCodexCLI, current.isAntigravityCLI == source.isAntigravityCLI,
-              store.sessionProject(for: current, route: route) == project,
-              let directory = source.replyDirectory(in: project) else { return false }
-        return current.replyDirectory(in: project) == directory
-    }
-
-    @MainActor func insertion(in store: AppStore) -> ((String) -> Bool)? {
-        guard source.replyDirectory(in: project) != nil else { return nil }
-        return { text in
-            guard !text.isEmpty, canInsert(in: store) else { return false }
-            let outbox = store.conversationOutbox
-            let prior = outbox.draft(source.id)
-            outbox.insert(text, into: source.id)
-            let expected = prior.isEmpty ? text : prior + "\n\n" + text
-            return outbox.draft(source.id).utf8.elementsEqual(expected.utf8)
-        }
+        .focused($focused)
+        .help(lang.text("Copy message")).accessibilityLabel(lang.text("Copy message"))
     }
 }
 
@@ -581,7 +530,6 @@ struct SessionDetail: View {
         let visit: Int
     }
     @ViewState private var choosing = false
-    @ViewState private var writing: ReaderDraft?
     @ViewState private var followingLatest: Bool
     @ViewState private var documents = MessageDocuments()
 
@@ -664,13 +612,8 @@ struct SessionDetail: View {
         .chatBubble(fill: message.isUser ? MessageBubbleTint(color: store.profileColor(for: session.agent)) : nil)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: attribution))
-        .modifier(ReaderMessageActions(message: message, attribution: attribution, showsJumpButton: !followingLatest, edit: {
-            if let snapshot = transcript.entry?.snapshot, snapshot.sourceFile != session.sourceFile {
-                store.alert = "The original message changed or is no longer available."
-                return
-            }
-            writing = ReaderDraft(text: message.bodyText, source: session, splitRoute: splitRoute, store: store)
-        }, copy: { store.copy(message.displayText, feedback: "Copied") }))
+        .modifier(ReaderMessageActions(message: message, attribution: attribution, showsJumpButton: !followingLatest,
+                                       copy: { store.copy(message.displayText, feedback: "Copied") }))
         .frame(maxWidth: message.isUser ? typography.bubbleWidth : nil, alignment: .trailing)
         .padding(message.isUser ? .leading : .trailing, 20)
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
@@ -700,7 +643,7 @@ struct SessionDetail: View {
             let block = messages[max(messages.startIndex, start)..<min(messages.endIndex, start + groupSize)]
             TranscriptBand(count: block.count, required: range.overlaps(block.indices)) {
                 VStack(alignment: .leading, spacing: 14) {
-                    ForEach(block) { message in
+                    ForEach(Array(zip(block.indices, block)), id: \.1.id) { index, message in
                         trackedBubble(message, typography: typography)
                             .background {
                                 if message.id == transcript.pinnedID {
@@ -709,6 +652,7 @@ struct SessionDetail: View {
                                         .allowsHitTesting(false).accessibilityHidden(true)
                                 }
                             }
+                            .padding(.top, SessionTranscriptState.turnInset(in: messages, before: index))
                     }
                 }
             }
@@ -777,9 +721,6 @@ struct SessionDetail: View {
             }
         }
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
-        .sheet(item: $writing) { draft in
-            WritingDraft(text: draft.text, onInsert: draft.insertion(in: store))
-        }
         // Validate on navigation and each scan. A retry after a failed read always goes to disk.
         .task(id: ReadRequest(refreshed: store.library.refreshed, retryCount: retryCount, visit: store.messageVisitID)) {
             let generation = store.sourceGeneration

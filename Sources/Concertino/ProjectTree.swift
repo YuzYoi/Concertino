@@ -30,7 +30,7 @@ struct ProjectSectionHeader: View {
                 .frame(minHeight: 26)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(RailActionStyle(trailingSlot: RailActionStyle.slotWidth))
             .focused($focused, equals: .section)
             .accessibilityValue(lang.text(folded ? "Collapsed" : "Expanded"))
             .help(lang.text(folded ? "Expand %@" : "Collapse %@", title))
@@ -62,7 +62,7 @@ struct TreeFilterMenu: View {
     var body: some View {
         let filter = $store.treeFilter
         let tint: Color? = store.treeFilter == SessionFilter() ? nil : .accentColor
-        HeaderIconMenu(style: RailActionStyle(hitHeight: 23, tint: tint)) {
+        HeaderIconMenu(style: RailActionStyle(hitHeight: 23, tint: tint, trailingSlot: 20)) {
             Section(lang.text("Agent")) {
                 choice(lang.text("All agents"), nil, filter.agent)
                 ForEach(store.detectedAgents, id: \.self) { agent in
@@ -192,26 +192,34 @@ struct TreeRowID: Hashable {
     var session: String
 }
 
-/// Rows own their highlight. Actions change only the foreground, including in section headers.
+/// A text label can toggle its entire row while only its trailing icon gets a hover circle.
 struct RailActionStyle: ButtonStyle {
     static let slotWidth: CGFloat = 28
     static let symbolSize: CGFloat = 11
     static let chevronSize: CGFloat = 8
     var hitHeight: CGFloat = 26
     var tint: Color?
+    var trailingSlot: CGFloat?
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var hovered = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let active = enabled && (hovered || configuration.isPressed)
+        let active = enabled && (hovered || (trailingSlot == nil && configuration.isPressed))
         return configuration.label
             .foregroundStyle(tint ?? (active ? Color.primary : Color.secondary))
             .frame(minWidth: Self.slotWidth, minHeight: hitHeight)
             .contentShape(Rectangle())
-            .opacity(enabled ? (configuration.isPressed ? 0.65 : 1) : 0.5)
+            .overlay(alignment: trailingSlot == nil ? .center : .trailing) {
+                Circle()
+                    .fill(Color.primary.opacity(active ? (configuration.isPressed ? 0.14 : 0.065) : 0))
+                    .frame(width: 20, height: 20)
+                    .frame(width: trailingSlot ?? Self.slotWidth, height: hitHeight)
+                    .contentShape(Rectangle())
+                    .onHover { hovered = $0 }
+            }
+            .opacity(enabled ? 1 : 0.5)
             .animation(reduceMotion ? nil : AppMotion.hover, value: active)
-            .onHover { hovered = $0 }
     }
 }
 

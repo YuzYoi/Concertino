@@ -42,7 +42,6 @@ import SwiftUI
     @Published private var groupRequests = [String: UUID]()
     private var tasks: [String: Task<Void, Never>] = [:]
     private var drafts = [String: String]()
-    let inserted = PassthroughSubject<String, Never>()
     private var finished = [String]()
     typealias Transport = @Sendable (ConversationTurn) throws -> AgentTurnStatus
     typealias ProjectObserver = @Sendable (ConversationTurn) throws -> ProjectReceipt?
@@ -74,12 +73,6 @@ import SwiftUI
     }
 
     func draft(_ id: String) -> String { drafts[id] ?? "" }
-
-    func insert(_ text: String, into id: String) {
-        let original = draft(id)
-        edit(original.isEmpty ? text : original + "\n\n" + text, for: id)
-        inserted.send(id)
-    }
     func edit(_ text: String, for id: String) { drafts[id] = text.isEmpty ? nil : text }
     func selection(_ id: String) -> ReplySelection { selections[id] ?? ReplySelection() }
     func select(_ value: ReplySelection, for id: String) {
@@ -380,7 +373,6 @@ struct SessionComposer: View {
                 }
             }
             .onAppear { message = outbox.draft(session.id) }
-            .onReceive(outbox.inserted) { if $0 == session.id { message = outbox.draft($0) } }
             .onChange(of: delivery?.phase) { _, phase in
                 if case .notSent = phase, message.isEmpty { message = outbox.draft(session.id) }
             }

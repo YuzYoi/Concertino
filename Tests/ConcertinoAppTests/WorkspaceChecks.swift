@@ -89,7 +89,7 @@ import SystemConfiguration
                    "Both client marks should match the sidebar in every settings pane")
 
         let capacity = EnsembleCapacity(budgets: [.codex: .init(percent: 100), .antigravity: .init(percent: 100)],
-                                        usesClaude: false, width: 342).frame(width: 321, height: 139)
+                                        usesClaude: false).frame(width: 321, height: 139)
         let rings = try ink(capacity, width: 45)
         let middle = rings.count / 2
         try expect(rings.prefix(36).contains(true) && rings.suffix(36).contains(true) &&
@@ -406,9 +406,13 @@ import SystemConfiguration
                         Color(.sRGB, red: Double(rgb >> 16) / 255, green: Double(rgb >> 8 & 255) / 255,
                               blue: Double(rgb & 255) / 255).frame(width: 10)
                     }
-                    SectionCard(padding: 0) { Color.clear.frame(height: 60) }
+                    SectionCard(padding: 10) { CardSurface(nested: true).frame(height: 40) }
                         .frame(width: 50)
                         .background(Surface.page)
+                    FieldSurface.sidebarSearch.frame(width: 40, height: 30)
+                    Rectangle().fill(Surface.row(true, false)).frame(width: 10)
+                    FieldSurface().frame(width: 40, height: 30)
+                    Rectangle().fill(PagePalette.color(.field, dark: dark)).frame(width: 10)
                 }
                 .frame(height: 200)
                 .environment(\.displayScale, 1)
@@ -431,8 +435,20 @@ import SystemConfiguration
                         }
                     }
                 }
-                try expect(pixels.colorAt(x: 320, y: 75) == panel && pixels.colorAt(x: 405, y: 100) == panel,
-                           "Ivory sheets and section cards must use the panel color in both appearances")
+                // Cross the outer card and its inset project tile through their straight edges.
+                let edges = [380, 390, 419, 429]
+                try expect((380..<430).allSatisfy { x in
+                    guard let color = pixels.colorAt(x: x, y: 100) else { return false }
+                    return edges.contains(x) ? color != page : color == page
+                }, "Ivory section and project cards must match the page except for one-pixel outlines")
+                try expect(pixels.colorAt(x: 320, y: 75) == panel, "Keep the ivory sheet color independent of cards")
+                guard let search = pixels.colorAt(x: 450, y: 100),
+                      let field = pixels.colorAt(x: 500, y: 100) else {
+                    throw AppCheckFailure("Missing search and field samples")
+                }
+                try expect(search == pixels.colorAt(x: 475, y: 100) && search != page &&
+                           field == pixels.colorAt(x: 525, y: 100) && field != search,
+                           "Only search should use the ivory sidebar selection shade")
                 let menu = Surface.cardColor(for: appearance, ivory: true)
                 try expect(menu == NSColor(PagePalette.color(.panel, dark: dark)), "Keep sheets and menus on the same paper")
             }
@@ -448,19 +464,19 @@ import SystemConfiguration
                    DetailLayout.titleBarHeight(controlsCenterY: 24, fullScreen: true) == 40,
                    "Hidden native controls must leave a usable title bar")
         let open = LibraryColumns(windowWidth: 1080, rail: DesignTokens.railExpandedWidth, pixel: 0.5)
-        let toggle = open.toggleLeading(fullScreen: false)
+        let toggle = open.toggleLeading
         let backStart = open.titleLeading(back: true, toggleLeading: toggle)
         try expect(backStart + DesignTokens.iconButtonSize / 2 == DetailLayout.pageInset + 4 &&
                    backStart + DesignTokens.iconButtonSize == DetailLayout.pageInset + DesignTokens.cardPadding + 4 &&
                    open.titleLeading(back: false, toggleLeading: toggle) == DetailLayout.pageInset,
                    "Inset the back arrow and breadcrumb together, leaving single page titles on the grid")
-        for fullScreen in [false, true] {
+        for window: CGFloat in [780, 970, 1728, 2560] {
             for rail in [DesignTokens.railCompactWidth, 78.2, 110.7, 163, DesignTokens.railExpandedWidth] {
-                let columns = LibraryColumns(windowWidth: 780, rail: rail, pixel: 0.5)
-                let x = columns.toggleLeading(fullScreen: fullScreen)
+                let columns = LibraryColumns(windowWidth: window, rail: rail, pixel: 0.5)
+                let x = columns.toggleLeading
                 let origin = columns.railWidth + 0.5
                 let end = x + DesignTokens.iconButtonSize
-                try expect(x >= (fullScreen ? DesignTokens.railCompactWidth + 12 : 84) &&
+                try expect(x >= 84 &&
                            origin + columns.titleLeading(back: true, toggleLeading: x) >= end + 8 &&
                            origin + columns.titleLeading(back: false, toggleLeading: x) >= end + 12,
                            "Keep the toggle clear of the mark, window controls, back button and title")

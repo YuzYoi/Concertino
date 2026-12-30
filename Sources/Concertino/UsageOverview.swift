@@ -21,6 +21,9 @@ struct UsageOverview: View {
     var body: some View {
         DetailScrollView {
             VStack(alignment: .leading, spacing: pageLayout.gap) {
+                if store.startupUsage == nil && shows(.insights) {
+                    AppActivityView(monitor: store.appActivity, compact: true)
+                }
                 let agents = twoColumns ? AnyLayout(HStackLayout(alignment: .top, spacing: pageLayout.gap))
                                         : AnyLayout(VStackLayout(spacing: pageLayout.gap))
                 let heroes = layout.agents(on: .overview)
@@ -43,7 +46,6 @@ struct UsageOverview: View {
                     }
                     .font(.callout).foregroundStyle(.secondary)
                 } else {
-                    if shows(.insights) { AppActivityView(monitor: store.appActivity, compact: true) }
                     if layout.agents.isEmpty && !layout.hasServers && !store.recordsAppTime
                         && !store.workspace.enabledAgents.isEmpty
                         && store.workspace.isAutomaticLayout {

@@ -146,6 +146,7 @@ struct GroupRail: View {
             .allowsHitTesting(showActions)
         }
         .padding(.leading, 10).padding(.trailing, 4)
+        .contentShape(Rectangle())
         .modifier(GroupDrop(group: nil, close: close))
         .onHover { hoveringHeader = $0 }
     }

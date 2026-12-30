@@ -301,7 +301,7 @@ struct DetailPageTabs<Mode: Hashable>: View {
 
     var body: some View {
         SettingsModePicker(selection: $selection, modes: modes, label: label,
-                           symbol: nil, textOnly: true, title: title)
+                           symbol: nil, presentation: .plain, title: title)
             .controlSize(.small)
             .fixedSize(horizontal: true, vertical: false)
             .overlay(alignment: .trailing) {
@@ -333,11 +333,19 @@ enum SettingsPickerIcon: View {
     case page(ivory: Bool, selected: Bool)
     case activity(ActivityChartStyle)
     case theme(ScoreTheme)
+    case routing(ProxyMode)
 
     var body: some View {
         switch self {
         case .system(let name):
             Image(systemName: name).font(.system(size: 14))
+        case .routing(let mode):
+            let name = switch mode {
+            case .rule: "signpost.right.and.left"
+            case .global: "globe.americas"
+            case .direct: "powerplug"
+            }
+            Image(systemName: name).resizable().scaledToFit().frame(width: 12, height: 12)
         case .avatarStyle(false):
             Image(systemName: "pencil").font(.system(size: 15))
         case .avatarStyle(true):
@@ -363,6 +371,8 @@ enum SettingsPickerIcon: View {
 }
 
 struct SettingsModePicker<Mode: Hashable>: View {
+    enum Presentation { case segmented, plain }
+
     @Environment(\.font) private var inheritedFont
     @Environment(\.controlSize) private var controlSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -372,10 +382,10 @@ struct SettingsModePicker<Mode: Hashable>: View {
     let modes: [Mode]
     let label: String
     let symbol: ((Mode) -> SettingsPickerIcon)?
-    var textOnly = false
+    var presentation: Presentation = .segmented
     let title: (Mode) -> String
     @FocusState private var focused: Mode?
-    private var mini: Bool { controlSize == .mini && symbol == nil }
+    private var mini: Bool { controlSize == .mini && presentation == .plain }
     private var height: CGFloat {
         if mini { return 21 }
         return controlSize == .small && symbol == nil ? 26 : SettingsMetrics.controlHeight
@@ -383,7 +393,7 @@ struct SettingsModePicker<Mode: Hashable>: View {
 
     var body: some View {
         Group {
-            if textOnly {
+            if presentation != .segmented {
                 options.frame(height: height)
             } else {
                 options
@@ -406,22 +416,31 @@ struct SettingsModePicker<Mode: Hashable>: View {
                     selection = mode
                 } label: {
                     Group {
-                        if let symbol {
+                        if mini, let symbol {
+                            HStack(spacing: 6) {
+                                symbol(mode).accessibilityHidden(true)
+                                Text(name).font(inheritedFont).lineLimit(1)
+                            }
+                            .padding(.trailing, mode == modes.last ? 0 : 14)
+                            .fixedSize(horizontal: true, vertical: false)
+                        } else if let symbol {
                             symbol(mode).accessibilityHidden(true)
                         } else {
                             Text(name)
                                 .font(mini ? inheritedFont : .body)
                                 .lineLimit(1).fixedSize(horizontal: mini, vertical: false)
-                                .padding(.horizontal, mini ? 3 : (textOnly ? 11 : 0))
+                                .padding(.horizontal, mini ? 3 : (presentation == .segmented ? 0 : 11))
                         }
                     }
                     .foregroundStyle(selection == mode ? Color.primary : .secondary)
-                    .frame(maxWidth: textOnly && !mini ? nil : .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: presentation == .plain && !mini ? nil : .infinity,
+                           maxHeight: .infinity,
+                           alignment: mini && symbol != nil ? .leading : .center)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .focusable(interactions: textOnly ? .automatic : .activate)
-                .focusEffectDisabled(textOnly && !NSApplication.shared.isFullKeyboardAccessEnabled)
+                .focusable(interactions: presentation == .segmented ? .activate : .automatic)
+                .focusEffectDisabled(presentation != .segmented && !NSApplication.shared.isFullKeyboardAccessEnabled)
                 .focused($focused, equals: mode)
                 .help(name).accessibilityLabel(name)
                 .accessibilityAddTraits(selection == mode ? .isSelected : [])

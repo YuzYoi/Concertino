@@ -1,5 +1,4 @@
 import AppKit
-@testable import ConcertinoCore
 #if !CONCERTINO_PORTABLE_TEST
 import XCTest
 @testable import Concertino
@@ -81,60 +80,19 @@ import XCTest
         }
         try expect(released == nil && !WritingDraft.hasUnsavedChanges, "The quit check must not retain drafts")
         try checkPreviewEdits()
-        try checkDestination()
+        try checkSessionDrafts()
     }
 
-    private static func checkDestination() throws {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: home) }
-        let suite = "WritingDraftChecks." + UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home))
-        func session() -> Session {
-            let id = UUID().uuidString.lowercased()
-            return Session(agent: .codex, uuid: id, title: "Same title", roots: [home.path], updated: .now,
-                           archived: false, isChild: false, isSideChat: false, projectID: nil,
-                           sourceFile: home.appendingPathComponent(id), codexDirectory: home.path, codexProjectID: "project")
-        }
-        let one = session(), two = session(), route = Route.project(home.path)
-        var library = Library()
-        library.sessions = [one, two]
-        library.projects = [Project(path: home.path, agents: [.codex], sessions: library.sessions)]
-        store.library = library
-        store.route = route
-        let outbox = store.conversationOutbox
-        store.selectedSessions[route] = one.id
-        let split = ReaderDraft(text: "source", source: one, splitRoute: route, store: store).insertion(in: store)
-        try expect(split?("prefix") == true, "Split reader accepts a draft in the selected session")
-        store.selectedSessions[route] = two.id
-        try expect(split?("stale") == false, "A changed split selection must reject the old insertion")
-
-        store.show(one)
-        let insert = ReaderDraft(text: "source", source: one, splitRoute: nil, store: store).insertion(in: store)
+    private static func checkSessionDrafts() throws {
+        let outbox = ConversationOutbox()
         let text = "🌱 e\u{301}  \n"
-        try expect(insert?(text) == true, "The active reader can append a selection")
-        store.show(two)
-        try expect(insert?("stale") == false, "Do not redirect edits to another reader with the same title")
-        store.back()
-        store.route = .overview
-        try expect(insert?("stale") == false, "A hidden reader cannot accept an insertion")
-        store.route = route
-        store.library.sessions[0].sourceFile = home.appendingPathComponent("replacement")
-        try expect(insert?("stale") == false, "A replacement transcript cannot receive the original edits")
-        store.library = library
-        store.library.projects = []
-        try expect(insert?("stale") == false, "A lost project invalidates the original draft destination")
-        try expect(outbox.draft(one.id).utf8.elementsEqual(("prefix\n\n" + text).utf8) &&
-                   outbox.draft(two.id).isEmpty && outbox.deliveries.isEmpty,
-                   "Append exact text only to the original draft without sending anything")
-        store.library = library
-        outbox.edit("", for: one.id)
-        let observer = outbox.inserted.sink { outbox.edit("é", for: $0) }
-        defer { observer.cancel() }
-        try expect(insert?("e\u{301}") == false && outbox.draft(one.id).utf8.count == 2,
-                   "Do not close if the destination replaced the inserted bytes with equivalent Unicode")
+        outbox.edit(text, for: "first")
+        outbox.edit("Another draft", for: "second")
+        try expect(outbox.draft("first").utf8.elementsEqual(text.utf8) && outbox.draft("second") == "Another draft",
+                   "Switching sessions preserves the exact text of each unsent draft")
+        outbox.edit("", for: "second")
+        try expect(outbox.draft("second").isEmpty && outbox.draft("first").utf8.elementsEqual(text.utf8)
+                   && outbox.deliveries.isEmpty, "Clearing one draft cannot change or send another")
     }
 
     private static func checkPreviewEdits() throws {

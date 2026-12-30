@@ -203,26 +203,34 @@ import SwiftUI
     private static func checkWideLayout() throws {
         let reader = LibraryView.Page.session("s", depth: 1)
         let dashboard = LibraryView.Page.root(.overview)
+        let collaboration = LibraryView.Page.root(.ensemble("/A"))
         try expect(!LibraryView.Page.root(.ensemble("/A")).isReader && !dashboard.isReader &&
                    LibraryView.Page.root(.project("/A")).isReader &&
                    LibraryView.Page.root(.chats).isReader && reader.isReader,
                    "The top bar must use the width of its current page")
         for pixel: CGFloat in [0.5, 1] {
-            for width: CGFloat in [970, 1244, 1245, 1300, 1301, 1512, 1920, 2560, 3440] {
+            for width: CGFloat in [970, 1028, 1029, 1244, 1245, 1300, 1301, 1512, 1728, 1754, 1920, 2560, 3440] {
                 for rail in [DesignTokens.railCompactWidth, DesignTokens.railExpandedWidth, 340] {
                     let pane = LibraryColumns(windowWidth: width, rail: rail, pixel: pixel, expanded: 340)
                     let inset = DetailLayout.readerInset(in: pane.detailWidth)
                     let transcript = pane.detailWidth - 2 * inset
+                    let room = DetailLayout(viewport: CGSize(width: pane.detailWidth, height: 1080))
+                    let ensemble = EnsembleLayout(width: pane.ensemblePageWidth, gap: room.gap)
+                    try expect(ensemble.pairedPreferences && !ensemble.stackedControls &&
+                               ensemble.columnWidth <= 351 &&
+                               pane.ensemblePageWidth == min(pane.detailWidth, 760 + 2 * DetailLayout.pageInset),
+                               "Keep the two columns compact and the composer aligned on wide displays")
                     try expect(inset >= DetailLayout.pageInset && transcript >= pane.detailWidth * 0.8 &&
                                (pane.detailWidth > 900 || inset == DetailLayout.pageInset),
                                "Wide sessions should use the pane while compact sessions keep normal page margins")
-                    for page in [reader, dashboard] {
-                        let used = page.isReader ? transcript + 2 * DetailLayout.pageInset : pane.dashboardPageWidth
+                    for page in [reader, dashboard, collaboration] {
+                        let used = page.isReader ? transcript + 2 * DetailLayout.pageInset
+                            : (page == collaboration ? pane.ensemblePageWidth : pane.dashboardPageWidth)
                         let margin = pane.gutter(for: page)
                         try expect(margin.truncatingRemainder(dividingBy: pixel) == 0 &&
                                    abs(used + 2 * margin - pane.detailWidth) <= pixel,
                                    "Center the page within the space remaining beside the sidebar")
-                        let toggle = pane.toggleLeading(fullScreen: false)
+                        let toggle = pane.toggleLeading
                         let origin = pane.titleLeading(back: false, toggleLeading: toggle, gutter: margin)
                         let afterToggle = toggle + DesignTokens.iconButtonSize + 12 - pane.railWidth - pixel
                         try expect(origin == max(afterToggle, margin + DetailLayout.pageInset),
@@ -259,15 +267,15 @@ import SwiftUI
             previousMeasure = measure
             previousIncrease = increase
         }
-        for (gap, split): (CGFloat, CGFloat) in [(14, 686), (18, 694)] {
-            for width: CGFloat in [420, 594.5, 595, 685.5, 686, 694, 970, 1024, 1288] {
+        for (gap, split): (CGFloat, CGFloat) in [(14, 626), (18, 634)] {
+            for width: CGFloat in [420, 594.5, 595, 686, 694, split - 0.5, split, 749.5, 970, 1024, 1288] {
                 let layout = EnsembleLayout(width: width, gap: gap)
                 let expectedPair = width >= split
-                let used = expectedPair ? 2 * (layout.preferenceWidth + gap) : layout.preferenceWidth
-                try expect(layout.contentWidth == width - 2 * DetailLayout.pageInset &&
-                           layout.pairedPreferences == expectedPair && used == layout.contentWidth &&
+                let used = expectedPair ? 2 * (layout.columnWidth + gap) : layout.cardContentWidth
+                try expect(used + 2 * DesignTokens.cardPadding == width - 2 * DetailLayout.pageInset &&
+                           layout.pairedPreferences == expectedPair && (expectedPair ? layout.columnWidth : used) >= 260 &&
                            layout.stackedControls == (width < 595),
-                           "Ensemble keeps its full-width editor above the roles and models at every size")
+                           "Roles and models must fit inside one card without narrowing the editor below")
             }
         }
     }
@@ -476,6 +484,14 @@ import SwiftUI
         let id = UUID().uuidString
         var state = SessionTranscriptState(sessionID: id)
         let messages = (0..<72).map { Message(id: $0 * 3, isUser: $0.isMultiple(of: 2), text: String($0)) }
+        let boundary = SessionTranscriptState.bandSize
+        var consecutive = messages
+        consecutive[boundary] = Message(id: messages[boundary].id, isUser: messages[boundary - 1].isUser, text: "More")
+        try expect(SessionTranscriptState.turnInset(in: messages[...], before: boundary) == 8 &&
+                   SessionTranscriptState.turnInset(in: messages[...], before: boundary + 1) == 8 &&
+                   SessionTranscriptState.turnInset(in: consecutive[...], before: boundary) == 0 &&
+                   SessionTranscriptState.turnInset(in: messages[boundary...], before: boundary) == 0,
+                   "Only a speaker change adds space, including across bands and after showing earlier messages")
         let initial = Array(messages.prefix(40))
         state.didRead(initial)
         let earlier = initial.count - SessionTranscriptState.previewCount

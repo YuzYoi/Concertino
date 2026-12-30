@@ -176,12 +176,14 @@ struct FormFieldStyle: TextFieldStyle {
     }
 }
 
-/// Give search and editable color fields the same quiet background.
+/// In ivory, only the sidebar search matches the selected row.
 struct FieldSurface: View {
     @Environment(\.colorSchemeContrast) private var contrast
+    var ivoryFill: PagePalette = .field
+    static var sidebarSearch: Self { Self(ivoryFill: .selected) }
 
     var body: some View {
-        Capsule().fill(PagePaint(.field, over: Color.primary.opacity(0.05)))
+        Capsule().fill(PagePaint(ivoryFill, over: Color.primary.opacity(0.05)))
             .overlay {
                 if contrast == .increased {
                     Capsule().strokeBorder(Color.secondary, lineWidth: 1)
@@ -264,7 +266,7 @@ struct CardSurface: View {
         let shape = RoundedRectangle(cornerRadius: nested ? 10 : DesignTokens.cardRadius, style: .continuous)
         let ink: Color = scheme == .dark ? .white : .black
         let opacity = contrast == .increased ? 0.35 : (nested ? 0.09 : 0.14)
-        shape.fill(PagePaint(.panel, over: Surface.card))
+        shape.fill(PagePaint(.canvas, over: Surface.card))
             .overlay { shape.strokeBorder(ink.opacity(opacity), lineWidth: pixel) }
     }
 }

@@ -372,7 +372,7 @@ struct VPSResults: View {
                                 }
                             }
                             .frame(minWidth: 178, maxWidth: 204, alignment: .leading)
-                            transferTable(summary).frame(minWidth: 344, maxWidth: 408)
+                            transferTable(summary).frame(minWidth: 344, maxWidth: 408).layoutPriority(1)
                         }
                         .fixedSize(horizontal: false, vertical: true)
                     }

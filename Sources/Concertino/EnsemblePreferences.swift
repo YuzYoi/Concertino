@@ -46,10 +46,11 @@ struct EnsemblePreferences: View {
                 }
                 GridRow {
                     roles
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
                         models
                         capacity
                     }
+                    .padding(.bottom, 4)
                     .frame(minWidth: 0, maxWidth: .infinity)
                 }
             }
@@ -70,7 +71,7 @@ struct EnsemblePreferences: View {
     }
 
     private var capacity: some View {
-        EnsembleCapacity(budgets: budgets, usesClaude: rules.usesClaude, width: layout.preferenceWidth)
+        EnsembleCapacity(budgets: budgets, usesClaude: rules.usesClaude)
     }
 
     private var roleHeader: some View {
@@ -112,9 +113,17 @@ struct EnsemblePreferences: View {
     }
 
     private var models: some View {
-        VStack(spacing: 0) {
-            client(.codex)
-            client(.antigravity)
+        let roles = assignments
+        func context(_ agent: Agent) -> EnsembleModelContext {
+            let designer = roles[.designer] == agent
+            let session = designer ? project?.conversations(for: agent).first { $0.id == coordinator.selectedSession } : nil
+            return .init(agent: agent, session: session, designWork: designer || roles[.planner] == agent)
+        }
+        let codex = context(.codex)
+        let antigravity = context(.antigravity)
+        return VStack(spacing: 0) {
+            client(codex, peer: antigravity)
+            client(antigravity, peer: codex)
         }
         .disabled(coordinator.phase.locked)
     }
@@ -171,16 +180,13 @@ struct EnsemblePreferences: View {
         .lineLimit(1).frame(height: rowHeight)
     }
 
-    private func client(_ agent: Agent) -> some View {
-        let roles = assignments
-        let isDesigner = roles[.designer] == agent
-        let picked = isDesigner ? project?.conversations(for: agent).first { $0.id == coordinator.selectedSession } : nil
+    private func client(_ client: EnsembleModelContext, peer: EnsembleModelContext) -> some View {
+        let agent = client.agent
         return HStack(spacing: 6) {
             AgentIcon(agent: agent, size: .inline).frame(width: 18)
             Text(verbatim: agent.name).fixedSize()
             Spacer(minLength: 0)
-            EnsembleModelButton(coordinator: coordinator, project: project, agent: agent, session: picked,
-                                designWork: isDesigner || roles[.planner] == agent)
+            EnsembleModelButton(coordinator: coordinator, project: project, client: client, peer: peer)
         }
         .frame(maxWidth: .infinity, minHeight: rowHeight)
     }
@@ -200,22 +206,16 @@ private extension EnsembleRole {
 
 struct EnsembleCapacity: View {
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.detailLayout) private var pageLayout
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
     @ViewState private var showEstimates = false
     let budgets: EnsembleStore.Budgets
     let usesClaude: Bool
-    let width: CGFloat
 
     var body: some View {
-        let stacked = width < 515
-        let accounts = stacked
-            ? AnyLayout(VStackLayout(spacing: 6))
-            : AnyLayout(HStackLayout(spacing: 2 * pageLayout.gap + Hairline.thickness))
-        accounts {
+        VStack(spacing: 6) {
             ForEach(Agent.allCases, id: \.self) { agent in
-                budget(agent).frame(maxHeight: stacked ? .infinity : nil)
+                budget(agent).frame(maxHeight: .infinity)
             }
         }
         .popover(isPresented: $showEstimates) {

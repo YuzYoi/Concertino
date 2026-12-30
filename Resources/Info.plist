@@ -12,12 +12,22 @@
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.3.0</string>
-    <key>ConcertinoPrerelease</key><string>alpha.2</string>
-    <key>CFBundleVersion</key><string>119</string>
+    <key>ConcertinoPrerelease</key><string>alpha.3</string>
+    <key>CFBundleVersion</key><string>120</string>
     <key>ConcertinoPublicUpdates</key><false/>
     <key>ConcertinoUpdatePublicKey</key><string>pfHbBJwmAuphn1gy7TN21GX430JnrGEYCyyCVsubGRU=</string>
     <key>ConcertinoReleaseNotes</key>
     <dict>
+        <key>0.3.0-alpha.3</key>
+        <array>
+            <string>WhatsNew.TimeAboveUsage</string>
+            <string>WhatsNew.IvorySurfaces</string>
+            <string>WhatsNew.EnsembleCard</string>
+            <string>WhatsNew.SessionTurnSpacing</string>
+            <string>WhatsNew.RailActionFeedback</string>
+            <string>WhatsNew.MenuRouteSymbols</string>
+            <string>WhatsNew.FullScreenAlignment</string>
+        </array>
         <key>0.3.0-alpha.2</key>
         <array>
             <string>WhatsNew.GroupArtwork</string>

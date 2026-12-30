@@ -1,6 +1,30 @@
 import ConcertinoCore
 import SwiftUI
 
+struct EnsembleModelContext {
+    let agent: Agent
+    let session: Session?
+    let designWork: Bool
+
+    func summary(_ rules: EnsembleRules, in lang: AppLanguage) -> (model: String, effort: String) {
+        if let selected = rules.models?[agent] {
+            return (ReplySummary.displayName(selected.title), selected.effort.map(lang.replyEffort) ?? lang.text("Default"))
+        }
+        let inherit = session?.isAntigravityDesktop == true
+        let recorded = session.map {
+            ReplySummary(session: $0, recorded: nil, catalog: nil, selection: ReplySelection())
+        }
+        let model = recorded?.model ?? lang.text(inherit ? "Use session settings" : "Automatic")
+        let level = rules.defaultEffort(for: agent)
+        // Only design and planning request a level. Other roles and resumed
+        // Desktop sessions leave it to the client unless explicitly selected.
+        if inherit || !designWork || level == .inherited {
+            return (model, recorded?.effort.map(lang.replyEffort) ?? lang.text("Default"))
+        }
+        return (model, lang.text(level == .high ? "High" : "Max"))
+    }
+}
+
 /// The composer edits the active Designer's client setting, the same value as
 /// the corresponding preferences row. There are at most two threads per run.
 struct EnsembleModelButton: View {
@@ -8,45 +32,36 @@ struct EnsembleModelButton: View {
     @Environment(\.appLanguage) private var lang
     @ObservedObject var coordinator: EnsembleStore
     let project: EnsembleProject?
-    let agent: Agent
-    let session: Session?
-    var designWork = true
+    let client: EnsembleModelContext
+    var peer: EnsembleModelContext?
     var composer = false
     @ViewState private var showing = false
 
     var body: some View {
-        let selected = coordinator.rules.models?[agent]
-        let level = coordinator.rules.defaultEffort(for: agent)
-        let inherit = session?.isAntigravityDesktop == true && selected == nil
-        let recorded = selected == nil ? session.map {
-            ReplySummary(session: $0, recorded: nil, catalog: nil, selection: ReplySelection())
-        } : nil
-        let label = selected.map { ReplySummary.displayName($0.title) } ?? recorded?.model
-            ?? lang.text(inherit ? "Use session settings" : "Automatic")
-        let effort: String? = if let selected {
-            selected.effort.map(lang.replyEffort)
-        } else if inherit || !designWork || level == .inherited {
-            recorded?.effort.map(lang.replyEffort)
-        } else {
-            lang.text(level == .high ? "High" : "Max")
-        }
+        let agent = client.agent
+        let session = client.session
+        let (label, effort) = client.summary(coordinator.rules, in: lang)
         let title = agent.name + " · " + lang.text("Models & effort")
-        let details = [label, effort].compactMap { $0 }.joined(separator: " · ")
+        let details = label + " · " + effort
         Button { showing.toggle() } label: {
             ModelChoiceLabel(presented: showing, compact: composer) {
                 Text(verbatim: label).truncationMode(.middle)
-                if let effort {
+                ZStack(alignment: .trailing) {
+                    if let peer {
+                        Text(verbatim: peer.summary(coordinator.rules, in: lang).effort)
+                            .hidden().accessibilityHidden(true)
+                    }
                     Text(verbatim: effort)
                         .foregroundStyle(EffortTint(color: store.profileColor(for: agent)))
-                        .fixedSize()
                 }
+                .fixedSize()
             }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title).accessibilityValue(details)
         .help(title + "\n" + details)
         .popover(isPresented: $showing, arrowEdge: .bottom) {
-            EnsembleModels(coordinator: coordinator, project: project, agent: agent, session: session, designWork: designWork)
+            EnsembleModels(coordinator: coordinator, project: project, agent: agent, session: session, designWork: client.designWork)
         }
         .onChange(of: agent) { showing = false }
         .onChange(of: session?.id) { showing = false }

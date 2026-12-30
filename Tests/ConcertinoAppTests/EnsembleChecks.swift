@@ -26,6 +26,7 @@ import AppKit
         try representativeUsage()
         try workloadCalibration()
         try allocationModes()
+        try modelSummaries()
         try display()
         try planning()
         try await command()
@@ -616,6 +617,34 @@ import AppKit
         try expect(rules.assignments(restored)[.worker] == .codex, "Projected capacity respects manual choices")
         rules.useCapacity = false
         try expect(rules.allocation(in: restored) == .roles, "Role mode ignores projected capacity")
+    }
+
+    private static func modelSummaries() throws {
+        var rules = EnsembleRules()
+        for agent in Agent.allCases {
+            let designer = EnsembleModelContext(agent: agent, session: nil, designWork: true)
+            let worker = EnsembleModelContext(agent: agent, session: nil, designWork: false)
+            try expect(designer.summary(rules, in: .english) == ("Automatic", "High") &&
+                       worker.summary(rules, in: .english) == ("Automatic", "Default"),
+                       "Switching the Designer keeps both effort labels and reserves High for design work")
+            rules.setEffort(.maximum, for: agent)
+            try expect(designer.summary(rules, in: .english).effort == "Max" &&
+                       worker.summary(rules, in: .english).effort == "Default",
+                       "The design effort must not leak into a worker's automatic model")
+            let model = ReplyCatalog.Model(id: "sample", title: "Sample", efforts: ["low"], requiredEffort: nil)
+            rules.select(.init(model), for: agent)
+            try expect(designer.summary(rules, in: .english) == ("Sample", "Default"),
+                       "A model without an explicit effort stays on its own default")
+            rules.select(.init(model, preferred: "low"), for: agent)
+            try expect(worker.summary(rules, in: .english) == ("Sample", "Low"),
+                       "A client override applies to every role")
+            rules.select(nil, for: agent)
+        }
+        var desktop = session(.antigravity)
+        desktop.recordedReply = .init(model: "gemini", effort: "medium")
+        let resumed = EnsembleModelContext(agent: .antigravity, session: desktop, designWork: true)
+        try expect(resumed.summary(rules, in: .english) == ("gemini", "Medium"),
+                   "A resumed Desktop conversation retains its recorded model and effort")
     }
 
     private static func display() throws {

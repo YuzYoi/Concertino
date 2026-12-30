@@ -10,13 +10,16 @@ struct EnsembleMark: View {
     }
 }
 
-/// The editor always gets the full width. Only the settings below it split.
+/// Only the preferences split into columns. The editor below spans the whole card width.
 struct EnsembleLayout {
+    // Keep short role and model labels close to their controls on wide displays.
+    static let maximumContentWidth: CGFloat = 760
     let width: CGFloat
     let gap: CGFloat
-    var contentWidth: CGFloat { max(0, width - 2 * DetailLayout.pageInset) }
-    var pairedPreferences: Bool { contentWidth / 2 - gap >= 305 }
-    var preferenceWidth: CGFloat { pairedPreferences ? contentWidth / 2 - gap : contentWidth }
+    var cardContentWidth: CGFloat { DetailLayout.cardContentWidth(in: width) }
+    // Leave both columns visible even with a 340 pt sidebar in the minimum window.
+    var columnWidth: CGFloat { cardContentWidth / 2 - gap }
+    var pairedPreferences: Bool { columnWidth >= 260 }
     var stackedControls: Bool { width < 595 }
 }
 
@@ -54,13 +57,16 @@ struct EnsembleView: View {
                         .buttonStyle(InlineActionStyle(appearance: .tinted))
                     } else {
                         VStack(alignment: .leading, spacing: pageLayout.gap) {
+                            SectionCard {
+                                EnsemblePreferences(coordinator: coordinator, budgets: budgets,
+                                                    project: selected, layout: layout)
+                            }
                             if !coordinator.phase.locked {
                                 composer(selected, budgets: budgets, layout: layout)
                             }
                             if coordinator.path == path, let run = coordinator.run {
                                 EnsembleProgress(coordinator: coordinator, run: run)
                             }
-                            EnsemblePreferences(coordinator: coordinator, budgets: budgets, project: selected, layout: layout)
                         }
                     }
                 }
@@ -69,7 +75,7 @@ struct EnsembleView: View {
                     EnsembleHistoryList(coordinator: coordinator, archive: archive, width: width).id(archive.folder)
                 }
             }
-            .frame(maxWidth: pageLayout.dashboardWidth, alignment: .leading)
+            .frame(maxWidth: DetailLayout.contentWidth(in: width), alignment: .leading)
             .padding(.horizontal, DetailLayout.pageInset)
             .padding(.top, pageLayout.topInset)
             .padding(.bottom, 28)
@@ -232,8 +238,8 @@ private struct DesignerBar: View {
             }
             HStack(spacing: 6) {
                 if stacked { Spacer(minLength: 0) }
-                EnsembleModelButton(coordinator: coordinator, project: project, agent: agent,
-                                    session: selected, composer: true)
+                EnsembleModelButton(coordinator: coordinator, project: project,
+                                    client: .init(agent: agent, session: selected, designWork: true), composer: true)
                 Button(action: send) { SendGlyph(agent: agent) }
                     .buttonStyle(.plain).fixedSize().keyboardShortcut(.return, modifiers: .command)
                     .help(lang.text("Send to Designer")).accessibilityLabel(lang.text("Send to Designer"))
