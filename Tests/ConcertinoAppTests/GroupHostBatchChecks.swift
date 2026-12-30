@@ -246,7 +246,8 @@ import Foundation
             guard let room = shelf.room(id) else { throw GroupIssue.storage }
             return room
         }
-        func post(_ text: String, topic: UUID? = nil, quote: UUID? = nil) async throws -> GroupMessage {
+        func post(_ text: String, topic: UUID? = nil, quote: UUID? = nil,
+                  authorized: @escaping @MainActor () -> Bool = { true }) async throws -> GroupMessage {
             let snapshot = try room()
             var draft = GroupDraft(quoting: quote)
             draft.replaceText(text, members: snapshot.profile.members)
@@ -255,7 +256,7 @@ import Foundation
             try expect(choice.ready, "Unroutable batch fixture: " + text)
             let plan = try await GroupPlan.prepare(room: snapshot, draft: draft, choice: choice, topic: topic,
                                                    language: "zh-Hans", store: store)
-            try await shelf.submit(plan, store: store)
+            try await shelf.submit(plan, store: store, authorized: authorized)
             try expect(try room().message(plan.id)?.text == text, "Every post is durable before the host answers")
             return plan.message
         }
@@ -407,6 +408,24 @@ import Foundation
         await shelf.load(retry: true)
         try expect(try room() == final && shelf.running.isEmpty && client.calls.count == calls &&
                    client.deliveries.count == 3, "Reopening preserves batch links and never replays requests")
+
+        let waitingOn = try await post("上一期的校样呢？")
+        let earlierClient = try await client.next()
+        try await earlierClient.prepare([waitingOn])
+        let permission = Progress(totalUnitCount: 1)
+        let revoked = try await post("再查一下下一期。", authorized: { !permission.isCancelled })
+        let unused = try await client.next()
+        unused.ready = true
+        try await until("Follow-up never reached its input gate") { unused.requestingInput }
+        permission.cancel()
+        earlierClient.answer()
+        try await drain()
+        try await until("A revoked client did not close") { client.active == 0 }
+        let revokedRoom = try room()
+        try expect(unused.input == nil && revokedRoom.message(revoked.id)?.receipts.first?.phase == .skipped &&
+                   revokedRoom.message(waitingOn.id)?.receipts.first?.phase == .replied &&
+                   !revokedRoom.messages.contains { $0.replyTo == revoked.id },
+                   "Revoking a waiting follow-up keeps its post local without a replacement client or reply")
 
         let neverSent = try await post("暂时不发给管家。")
         let openingClient = try await client.next()

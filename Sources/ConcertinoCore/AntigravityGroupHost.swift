@@ -6,6 +6,12 @@ import Security
 /// One headless conversation per request. The CLI owns authentication. The app
 /// neither resumes a member's conversation nor supplies its workspace or keys.
 public enum AntigravityGroupHost {
+    // Only the callback preparing this client's first input sees the cutoff.
+    // Login, a discarded launch and other conversations have separate clocks.
+    @TaskLocal private static var preparationDeadline: ContinuousClock.Instant?
+    public static var inputDeadline: ContinuousClock.Instant? { preparationDeadline }
+    private static let startupTimeout: TimeInterval = 25
+    private static let replyTimeout = 60
     private static var unavailable: SourceError { .unavailable("Couldn’t load models from the original client.") }
     private static var invalid: SourceError { .unavailable("Could not verify the group host’s response.") }
     /// The official CLI did not confirm login. No conversation was opened.
@@ -209,9 +215,10 @@ public enum AntigravityGroupHost {
             guard Binary(binary.path) == binary else { throw unavailable }
             let command = Command(cli: binary.path, root: root, arguments: [
                 "--no-server", "--settings", settings, "--disable-slash-commands", "--log-file", "/dev/null",
-                "--input-format", "stream-json", "--output-format", "stream-json", "--print-timeout", "60s",
+                "--input-format", "stream-json", "--output-format", "stream-json", "--print-timeout", "\(replyTimeout)s",
                 "--model", slug, "--json-schema", outputSchema
-            ], timeout: 85, trusted: native ? binary : nil, localProxyPort: localProxyPort, cancellation: cancellation,
+            ], timeout: startupTimeout + Double(replyTimeout), trusted: native ? binary : nil,
+               localProxyPort: localProxyPort, cancellation: cancellation,
                multiTurn: lookup != nil && expected == GroupArrangement.hostSchema)
             var conversation: String?
             var answer: String?
@@ -224,6 +231,7 @@ public enum AntigravityGroupHost {
                 sent += 1
                 return try JSONSerialization.data(withJSONObject: ["event": "user", "message": ["content": text]]) + Data([10])
             }
+            let deadline = ContinuousClock.now.advanced(by: .seconds(startupTimeout))
             try run(command) { line in
                 guard answer == nil, let event = GroupArrangement.hostObject(line) else {
                     guard conversation == nil, isLaunchDiagnostic(line) else { throw invalid }
@@ -240,7 +248,7 @@ public enum AntigravityGroupHost {
                           AntigravityCLI.physicalPath(command.workspace) == command.workspace.path,
                           matchesSchema(info["json_schema"], expected) else { throw invalid }
                     conversation = id
-                    return try input(prompt())
+                    return try $preparationDeadline.withValue(deadline) { try input(prompt()) }
                 case "step_update":
                     guard let conversation, let step = event["step_update"] as? Object,
                           step["conversation_id"] as? String == conversation,
@@ -327,7 +335,7 @@ public enum AntigravityGroupHost {
         guard now < deadline else { throw unavailable }
         if awaitingInit {
             if receivedBytes == 0, now - start >= 15 { throw LaunchDiagnostic() }
-            if now - start >= 25 { throw unavailable }
+            if now - start >= startupTimeout { throw unavailable }
         }
     }
 

@@ -1575,7 +1575,7 @@
 "WhatsNew.UsageHome.title" = "Usage at launch";
 "WhatsNew.UsageHome.detail" = "Concertino opens on Usage. Enable Network in Settings to show its controls, Tools entry and menu bar panel.";
 "WhatsNew.GroupReplyTiming.title" = "Faster group replies";
-"WhatsNew.GroupReplyTiming.detail" = "The Codex host checks sign-in faster. Member replies appear as soon as Concertino verifies them.";
+"WhatsNew.GroupReplyTiming.detail" = "Codex checks sign-in faster. Gemini can answer a queued follow-up without restarting. Member replies appear as soon as they’re verified.";
 "WhatsNew.GroupMemberContext.title" = "Replies with context";
 "WhatsNew.GroupMemberContext.detail" = "When you ask everyone for an update, members can summarize progress they already know from their own sessions.";
 "WhatsNew.GroupDelivery.title" = "Quieter conversations";

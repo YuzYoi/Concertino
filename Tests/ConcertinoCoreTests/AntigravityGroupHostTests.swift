@@ -178,6 +178,8 @@ enum AntigravityGroupHostChecks {
             let progress = Progress(totalUnitCount: 1)
             var previousRoot: String?
             var helpCount = 0, statuses = 0, lists = 0, turns = 0, sends = 0, preparations = 0
+            var lastLogin = ContinuousClock.now
+            var launched = lastLogin
             let mock: AntigravityGroupHost.Runner = { command, receive in
                 if let root, root != command.root.path {
                     guard ["startup-once", "startup-twice", "recheck", "login-changed", "silent", "eof-failure"].contains(mode),
@@ -202,6 +204,7 @@ enum AntigravityGroupHostChecks {
                     return
                 }
                 if args == ["--no-server", "login", "--status"] {
+                    lastLogin = .now
                     statuses += 1
                     if mode == "signed-out" || (mode == "login-changed" && statuses == 2) {
                         throw SourceError.unavailable("signed out")
@@ -216,6 +219,7 @@ enum AntigravityGroupHostChecks {
                     return
                 }
                 turns += 1
+                launched = .now
                 let diagnostic = Data("Error: connection failed before startup".utf8)
                 if mode == "warning" { _ = try receive(Data("warning".utf8)) }
                 if mode == "json-diagnostic" { _ = try receive(Data(#"{"error":"failed""#.utf8)) }
@@ -335,11 +339,23 @@ enum AntigravityGroupHostChecks {
                             throw Failure(reason: "catalog")
                         }
                     }
-                    return try client.reply(prompt: { preparations += 1; return prompt }, model: mode == "unknown-model" ? "missing" : "sample",
-                                            effort: mode == "bad-effort" ? "max" : mode == "invalid-slug" ? " --help" : "low",
-                                            schema: mode == "schema" ? Data(#"{"type":"object"}"#.utf8) : contract)
+                    return try client.reply(prompt: {
+                        preparations += 1
+                        guard let deadline = AntigravityGroupHost.inputDeadline,
+                              deadline >= lastLogin.advanced(by: .seconds(25)),
+                              deadline <= launched.advanced(by: .seconds(25)) else {
+                            throw Failure(reason: "startup budget does not belong to this launch")
+                        }
+                        if mode == "silent" {
+                            let forwarded = try GroupHostInput.wait(progress) { AntigravityGroupHost.inputDeadline }
+                            guard forwarded == deadline else { throw Failure(reason: "lost deadline at async handoff") }
+                        }
+                        return prompt
+                    }, model: mode == "unknown-model" ? "missing" : "sample",
+                       effort: mode == "bad-effort" ? "max" : mode == "invalid-slug" ? " --help" : "low",
+                       schema: mode == "schema" ? Data(#"{"type":"object"}"#.utf8) : contract)
                 }
-                guard ok, let result = GroupArrangement.hostAnswer(answer, memberCount: 1),
+                guard AntigravityGroupHost.inputDeadline == nil, ok, let result = GroupArrangement.hostAnswer(answer, memberCount: 1),
                       result.reply == (mode == "lookup" ? "" : "Ready"),
                       result.assignments.count == (["chat", "lookup"].contains(mode) ? 0 : 1),
                       result.calls == (mode == "lookup" ? [.init(action: "activity", arguments: #"{"limit":3}"#)] : [])

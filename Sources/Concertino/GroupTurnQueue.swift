@@ -9,6 +9,7 @@ import Foundation
     private let open: @MainActor (@escaping GroupShelf.PrepareHostInput) -> Reply
     private let prepare: GroupShelf.PrepareHostInput
     private var client: Reply?
+    private var expiresAt: ContinuousClock.Instant?
     private var expiration: Task<Void, Never>?
     private var waiting: CheckedContinuation<Void, Error>?
     private var admitted = false
@@ -34,10 +35,12 @@ import Foundation
         guard !requested, !discarded, !Task.isCancelled else { throw CancellationError() }
         requested = true
         guard !admitted else { return }
-        // Start the idle limit only once the client actually asks for input.
-        // Slow login is already bounded by the native client's own deadline.
+        // Use the remaining startup budget of this specific Antigravity
+        // launch. Other clients retain their own idle limit after sign-in.
+        let deadline = AntigravityGroupHost.inputDeadline ?? .now.advanced(by: limit)
+        expiresAt = deadline
         expiration = Task { [weak self] in
-            do { try await Task.sleep(for: limit) } catch { return }
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
             self?.discard()
         }
         try await withCheckedThrowingContinuation { waiting = $0 }
@@ -55,6 +58,8 @@ import Foundation
     }
 
     func start() -> Reply {
+        // The timer may still be awaiting the main actor after its deadline.
+        if let expiresAt, .now >= expiresAt { discard() }
         admitted = true
         expiration?.cancel()
         guard let client else { return open(prepare) }
