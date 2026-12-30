@@ -102,7 +102,7 @@ struct PortraitSheet: Sendable {
     }
 }
 
-/// A group badge is always an object. Only a member can have a portrait.
+/// Group badges are objects. Members and conversations use portraits.
 enum GroupIconRole {
     case room, member
 

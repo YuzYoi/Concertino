@@ -158,8 +158,7 @@ struct ProjectTree: View {
             let route = Route.folder(path)
             let open = (popoverFolders?.wrappedValue ?? store.expandedFolders).contains(path)
             let selected = store.route == route
-            let home = store.route?.ensemblePath.flatMap { store.tree.group[$0] }
-            TreeFolderRow(path: path, expanded: open, selected: home == path || (selected && (!open || selection == nil)),
+            TreeFolderRow(path: path, expanded: open, selected: selected && (!open || selection == nil),
                           popoverFolders: popoverFolders, didSelect: didSelect)
             if open {
                 TreeSessionRows(path: path, list: store.sessionList(for: route, treeFilter: filter),
@@ -246,21 +245,13 @@ private struct TreeFolderRow: View {
     let popoverFolders: Binding<Set<String>>?
     let didSelect: () -> Void
     @ViewState private var hovering = false
-    private enum Action { case disclosure, ensemble, more }
+    private enum Action { case disclosure, more }
     @FocusState private var focusedAction: Action?
 
     private var title: String { store.treeLabel(path) }
 
-    private func openEnsemble() {
-        store.openProject(path)
-        didSelect()
-    }
-
-    @ViewBuilder private func options(canOpenEnsemble: Bool) -> some View {
+    @ViewBuilder private var options: some View {
         if !path.isEmpty {
-            if canOpenEnsemble {
-                Button(lang.text("Open Ensemble"), action: openEnsemble)
-            }
             Button(lang.text("Manage project…")) { didSelect(); store.libraryEditor = .project(path) }
         }
         Button(SessionCommand.messages.menuTitle(in: lang)) { didSelect(); store.openListSearch(for: .folder(path)) }
@@ -272,12 +263,6 @@ private struct TreeFolderRow: View {
 
     var body: some View {
         let showActions = hovering || focusedAction != nil || voiceOver
-        // Desktop eligibility inspects the original directory's sessions.
-        // Only resolve it for rows presenting actions, never for the whole tree.
-        let canOpenEnsemble = showActions && !path.isEmpty && store.ensembleDraftProject(at: path) != nil
-        // Size the title from the existing directory index so long names
-        // don't jump on hover. Any unused space belongs to the disclosure.
-        let reserveSlot = !canOpenEnsemble && store.projectsByPath[path]?.agents.count == Agent.allCases.count && store.canCollaborate
         HStack(spacing: 0) {
             Button {
                 if let popoverFolders {
@@ -290,7 +275,6 @@ private struct TreeFolderRow: View {
                     RailGlyph(icon: .symbol(path.isEmpty ? "bubble.left.and.bubble.right" : "folder"), open: expanded)
                         .foregroundStyle(hovering ? .primary : .secondary)
                 }
-                .padding(.trailing, reserveSlot ? RailActionStyle.slotWidth : 0)
                 .frame(height: ProjectTreeLayout.folder)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -301,27 +285,14 @@ private struct TreeFolderRow: View {
             .accessibilityValue(lang.text(expanded ? "Expanded" : "Collapsed"))
             .help(([lang.text(expanded ? "Collapse %@" : "Expand %@", title)] +
                   (store.tree.sources[path] ?? []).map(displayPath)).joined(separator: "\n"))
-            HStack(spacing: 0) {
-                if canOpenEnsemble {
-                    Button(action: openEnsemble) {
-                        // The full mark has 12 pt of visible ink on this canvas.
-                        Image(nsImage: ScoreMark.ensembleImage).renderingMode(.template).resizable()
-                            .frame(width: 15, height: 15)
-                    }
-                    .buttonStyle(RailActionStyle())
-                    .focused($focusedAction, equals: .ensemble)
-                    .accessibilityLabel(lang.text("Open Ensemble"))
-                    .help(lang.text("Open Ensemble"))
-                }
-                HeaderIconMenu(style: RailActionStyle()) {
-                    options(canOpenEnsemble: canOpenEnsemble)
-                } label: {
-                    Image(systemName: "ellipsis").font(.system(size: RailActionStyle.symbolSize, weight: .medium))
-                }
-                .focused($focusedAction, equals: .more)
-                .accessibilityLabel(lang.text("More options"))
-                .help(lang.text("More options"))
+            HeaderIconMenu(style: RailActionStyle()) {
+                options
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: RailActionStyle.symbolSize, weight: .medium))
             }
+            .focused($focusedAction, equals: .more)
+            .accessibilityLabel(lang.text("More options"))
+            .help(lang.text("More options"))
             .padding(.trailing, 4)
             .opacity(showActions ? 1 : 0)
             .allowsHitTesting(showActions)
@@ -329,7 +300,7 @@ private struct TreeFolderRow: View {
         .contentShape(Rectangle())
         .background(RoundedRectangle(cornerRadius: 8).fill(Surface.row(selected, hovering, opacity: 0.045)))
         .onHover { hovering = $0 }
-        .contextMenu { options(canOpenEnsemble: canOpenEnsemble) }
+        .contextMenu { options }
     }
 }
 
@@ -350,14 +321,6 @@ struct TreeSessionRow: View {
         Button(lang.text("Move session…")) { didSelect(); store.libraryEditor = .move(session.id) }
         if session.canPairForReading && store.canCollaborate {
             Button(lang.text("Link sessions")) { didSelect(); store.libraryEditor = .link(session.id) }
-        }
-        if let path = store.sessionProject(for: session, route: route),
-           store.ensembleDraftProject(at: path, designer: session) != nil {
-            Button(lang.text("Use as Designer in Ensemble")) {
-                didSelect()
-                store.openProject(path, designer: session)
-            }
-            .disabled(store.ensemble.phase.locked || store.ensemble.quitting)
         }
         Button(lang.text("Copy session link")) { store.copy(session.link.absoluteString, feedback: "Session link copied") }
         if let destination = session.desktopDestination(in: lang) {

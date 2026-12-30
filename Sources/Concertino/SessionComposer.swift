@@ -2,6 +2,12 @@ import Combine
 import ConcertinoCore
 import SwiftUI
 
+struct ConversationIssue: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+    init(_ message: String) { self.message = message }
+}
+
 /// A send belongs to its conversation, not the lifetime of the split view.
 /// Only an explicit send creates a request. Polls and retries reuse that ID.
 @MainActor final class ConversationOutbox: ObservableObject {
@@ -62,7 +68,7 @@ import SwiftUI
         }, transport: { turn in
             if let project = turn.projectStart, let id = project.reference.projectID,
                project.agent == .antigravity, DesktopProjectConnection.status(path: project.path, revision: nil) != .connected(id) {
-                throw EnsembleIssue("Check this project’s desktop connection before sending.")
+                throw ConversationIssue("Check this project’s desktop connection before sending.")
             }
             return try turn.poll()
         })
@@ -94,7 +100,7 @@ import SwiftUI
         }
     }
 
-    // SessionComposer, Ensemble and project moves all consult busy(). Keep the
+    // SessionComposer and project moves all consult busy(). Keep the
     // group's prompt and recovery state out of the single-session retry UI.
     func canReserveGroupTurn(_ id: String) -> Bool {
         !busy(id) && !deliveries.contains { key, value in
@@ -126,8 +132,7 @@ import SwiftUI
     func send(_ turn: ConversationTurn, store: AppStore) -> Bool {
         guard store.movingCodexID != turn.source.id,
               turn.target.map({ store.movingCodexID != $0.id }) != false,
-              !store.ensemble.owns(turn.source.id),
-              turn.target.map({ !store.ensemble.owns($0.id) }) != false else { return false }
+              !store.isQuitting else { return false }
         let project = turn.projectStart
         let source = project?.draftKey(in: store) ?? turn.source.id
         guard !busy(source), turn.target.map({ !busy($0.id) }) != false,
@@ -164,7 +169,7 @@ import SwiftUI
                         if let receipt {
                             (phase, targetID) = try receipt.check(turn)
                             projectID = receipt.projectID
-                            if let id = targetID, existing.contains(id) { throw EnsembleIssue("Could not verify the destination of this message.") }
+                            if let id = targetID, existing.contains(id) { throw ConversationIssue("Could not verify the destination of this message.") }
                         } else {
                             phase = self?.deliveries[source]?.phase ?? .uncertain
                         }
@@ -330,7 +335,6 @@ struct SessionComposer: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     @ObservedObject var outbox: ConversationOutbox
-    @ObservedObject var ensemble: EnsembleStore
     let session: Session
     let recorded: RecordedReplySettings?
     let project: String?
@@ -345,7 +349,7 @@ struct SessionComposer: View {
         return .status(for: session, connection: store.desktopConnections[path])
     }
     private var busy: Bool {
-        ensemble.owns(session.id) || outbox.busy(session.id) || store.agentLoops.contains {
+        store.isQuitting || outbox.busy(session.id) || store.agentLoops.contains {
             $0.phase.isActive && $0.targetURI == session.link.absoluteString
         }
     }

@@ -90,7 +90,6 @@ public struct ReplyCatalog: Sendable {
         public let requiredEffort: String?
         public internal(set) var speeds: [ReplyOptions.Speed] = []
         public internal(set) var defaultSpeed: ReplyOptions.Speed?
-        var isDefault = false
     }
 
     public let models: [Model]
@@ -101,26 +100,15 @@ public struct ReplyCatalog: Sendable {
     public internal(set) var currentSpeed: ReplyOptions.Speed?
     public internal(set) var projectSpeed: ReplyOptions.Speed?
 
-    public static func read(for session: Session, project: String? = nil, newConversation: Bool = false) throws -> Self {
+    public static func read(for session: Session, project: String? = nil) throws -> Self {
         let unavailable = SourceError.unavailable("Couldn’t load models from the original client.")
         if session.agent == .codex {
             let home = FileManager.default.homeDirectoryForCurrentUser
             guard let command = CodexAppServer.executable(home: home),
-                  let directory = session.replyDirectory(), canonicalRoot(directory) == directory,
-                  !newConversation || directory == project else { throw unavailable }
+                  let directory = session.replyDirectory(), canonicalRoot(directory) == directory else { throw unavailable }
             let server = try CodexAppServer(command: command, home: URL(fileURLWithPath: directory), codexHome: LocalIndex.codexDirectory())
             defer { server.close() }
             try server.initialize(experimental: true)
-            if newConversation {
-                // Use the same project model as CodexWorkflow before thread/start.
-                // The project reference is not the thread that will receive the turn.
-                let models = try server.replyModels()
-                guard !models.isEmpty else { throw unavailable }
-                let response = try? server.request("config/read", ["cwd": directory, "includeLayers": false])
-                let config = response?["config"] as? CodexAppServer.Object
-                let model = config.flatMap { $0["model"] as? String ?? models.first(where: \.isDefault)?.id }
-                return Self(models: models, modes: [], currentModel: model, currentEffort: nil)
-            }
             let info = try? server.request("thread/read", ["threadId": session.uuid, "includeTurns": false])
             let thread = info?["thread"] as? CodexAppServer.Object
             let current = thread?["id"] as? String == session.uuid ? thread : nil
@@ -247,7 +235,7 @@ extension CodexAppServer {
                 let title = row["displayName"] as? String ?? ""
                 let speed = (row["defaultServiceTier"] as? String).flatMap(ReplyOptions.Speed.init(tier:))
                 result.append(.init(id: id, title: title.isEmpty ? id : title, efforts: efforts, requiredEffort: nil,
-                                    speeds: Self.replySpeeds(row), defaultSpeed: speed, isDefault: row["isDefault"] as? Bool == true))
+                                    speeds: Self.replySpeeds(row), defaultSpeed: speed))
                 if matches != nil { return result }
             }
             guard let next = page["nextCursor"] as? String, !next.isEmpty else { break }

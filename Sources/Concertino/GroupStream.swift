@@ -244,16 +244,7 @@ private struct GroupLine: View {
                         Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
                             ForEach(proposal.parts, id: \.memberID) { part in
                                 GridRow(alignment: .firstTextBaseline) {
-                                    if let target = plan?.targets.first(where: { $0.member.id == part.memberID }) {
-                                        DeliveryDetails(target: target, shelf: store.groups) {
-                                            HStack(spacing: 5) {
-                                                AgentIcon(agent: target.member.agent, size: .inline)
-                                                Text(verbatim: part.alias)
-                                            }.lineLimit(1).truncationMode(.middle)
-                                        }.padding(.horizontal, -6)
-                                    } else {
-                                        Text(verbatim: "@" + part.alias).lineLimit(1)
-                                    }
+                                    Text(verbatim: "@" + part.alias).lineLimit(1).truncationMode(.middle)
                                     Text(verbatim: part.task).lineSpacing(3)
                                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                                 }
@@ -388,8 +379,5 @@ private struct GroupLine: View {
             }
         }
         Button(lang.text("Copy")) { store.copy(message.text, feedback: "Copied") }
-        if let path = profile.directory, store.ensembleDraftProject(at: path) != nil {
-            Button(lang.text("Draft in Ensemble…")) { store.openEnsembleDraft(message.text, at: path) }
-        }
     }
 }

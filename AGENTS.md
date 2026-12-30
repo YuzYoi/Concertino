@@ -84,7 +84,7 @@
 - Place each unshaded disclosure arrow directly after Groups, Projects or Tools.
   Show it on hover or keyboard focus while expanded and keep it visible
   while collapsed. Never shade the section header. Only the targeted add,
-  filter, project note or ellipsis gets circular hover and press feedback.
+  filter or ellipsis gets circular hover and press feedback.
   Keep the smaller glyphs and full click areas. Test the actual pointer events.
   Keep text dropdowns compact with a chevron and no permanent fill.
 - Preserve ordinary session bubble widths. Leave more vertical space at
@@ -104,35 +104,36 @@
   Manual refresh joins an active read or starts immediately. Keep the normal
   quota color with the clock on last-known values and exclude them from
   confirmed budgets. Check the menu, profile, reset boundaries and recovery.
-- Keep the Ensemble title and project name in the toolbar. Start the page
-  directly with unframed roles, models and effort controls. Only show the
-  project row's note on hover or keyboard focus when that exact project has
-  eligible desktop sessions from both Codex and Antigravity. Apply the same
-  condition to navigation, menus and history. A project click only expands
-  or collapses its sessions. Keep client, conversation, model, effort
-  and send controls inside the composer along its lower edge. Omit example
-  actions and instructional text. Verify single-client projects while both
-  clients exist elsewhere.
-  Use the same expanding page width as other dashboards in Ensemble.
-  Align the toolbar, form and composer. Pair each quota ring and time
-  window with its own client, model and effort in one row. Check both
-  rows at minimum width and full screen in all four languages, with
-  long model names. Preserve actual client defaults. Keep group
-  management in the group, with one settings view and no secondary inspector.
+- A project click expands or collapses its sessions. Do not restore the
+  music-note action, Ensemble page, its MCP tools or its progress UI.
+  Preserve ordinary session controls, links, quota estimates and chat history.
+- Settings fills the footer up to the separate Quit control. Default to
+  silent daily checks. Show a blue button with a download icon and New beside
+  the wordmark only when checks are enabled and a newer build is available.
+  Never reserve footer space for it. Test switching off during a check, manual checks
+  while off and a relaunch. Keep explicit confirmation before download.
+- Keep group management within the group, with one settings view.
+  Give each conversation its own persistent portrait. Changing a conversation
+  icon does not rename or change the members, messages or draft.
   Limit additions to 12 members per group. Prevent duplicate portraits in
   each group before selection, including after theme changes. At capacity
   keep messaging available and suppress only additions. Match the band's
   front-facing, level, eyes-open and neutral portraits in both vector styles.
-  Unaddressed group posts reach eligible participants. Only named members
-  receive a directed post. Keep both in the same topic. Test recipient
-  changes with Return, Command-Return and the send button.
+  Send directly in the current topic. Unaddressed posts reach eligible
+  participants, with relevant replies and no echoes. @All asks everyone
+  eligible to answer. Only named members receive a directed post. Keep
+  the group history. Omit recipient confirmation and internal prompts for
+  ordinary posts. Preserve project boundaries and approval before execution.
+  Test recipient changes with Return, Command-Return and the send button.
   Typing @ opens suggestions. A pick replaces the trigger immediately with
   one inline avatar, member name and session title. Hide the @ in the token
-  and omit duplicate names. Preserve the recipient. Align the text with
+  and omit duplicate names even when word separators differ. Highlight only
+  one candidate. Hide the placeholder throughout marked text composition.
+  Preserve the recipient. Align the text with
   the message baseline. Backspace removes the whole mention and its own
   separator. Verify spaced names, paste, undo and input method composition.
-  Bind effort choices to the actual model's capabilities. Test the outgoing
-  setting, inherited defaults and model changes as well as the menu.
+  Preserve client defaults. Bind effort choices to actual model capabilities.
+  Test outgoing settings, inheritance and model changes as well as the menu.
   Keep the settings panel compact and align the shorter action buttons.
   Retain at most 30 local calendar days of app activity automatically.
 

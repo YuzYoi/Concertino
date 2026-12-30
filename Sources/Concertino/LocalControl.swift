@@ -129,15 +129,9 @@ import ConcertinoCore
             store.select(.profile(agent))
         case "standalone": store.select(.chats)
         case "session": store.openInLibrary(try session(command.session).id)
-        case "project", "ensemble":
+        case "project":
             guard let path = command.project, store.tree.group[path] != nil else { throw Failure("Unknown project.") }
-            if store.ensembleDraftProject(at: path) != nil {
-                store.select(.ensemble(path))
-            } else if command.target == "project" {
-                store.select(.project(path))
-            } else {
-                throw Failure("This data source is unavailable.")
-            }
+            store.select(.project(path))
         default: throw Failure(command.action.hint)
         }
     }
@@ -153,13 +147,6 @@ import ConcertinoCore
                 "projects": store.tree.projects.count, "sessions": store.sessionsByID.count,
                 "standalone": store.tree.standalone.count, "review_pending": changing
             ])
-        case .progress:
-            guard let path = command.project, store.tree.group[path] != nil else { throw Failure("Unknown project.") }
-            let ensemble = store.ensemble
-            guard let run = ensemble.run, run.request.project.path == path else {
-                return try LocalCommand.encode(["stage": "idle"])
-            }
-            return try LocalCommand.encode(LocalCommand.record(EnsembleRecord(run, phase: ensemble.phase)))
         default: return try await networkReport(command)
         }
     }
@@ -191,6 +178,15 @@ import ConcertinoCore
                 store.separateProject(path)
                 guard store.organization.mergedInto[path] == nil else { throw failed }
             }
+        case .review:
+            let enable = value == "on"
+            guard let id = store.autoHandoffs.switchTarget(path: path, connection: store.desktopConnections[path]),
+                  !enable || store.isProjectConnected(path) else { throw invalid }
+            let old = store.autoHandoffs.isEnabled(path: path, project: id)
+            return Proposal([path, lang.text(enable ? "On" : "Off")], binding: [id, String(old)]) {
+                store.setAutoHandoffs(enable, path: path, project: id)
+                guard store.autoHandoffs.isEnabled(path: path, project: id) == enable else { throw failed }
+            }
         case .move:
             let chat = try session(command.session)
             let destination = target == "standalone" ? "" : target
@@ -207,27 +203,6 @@ import ConcertinoCore
                   !link || a.canPairForReading && b.canPairForReading else { throw invalid }
             return Proposal([a.title, command.session, b.title, target], binding: binding) {
                 guard await store.changeLink(link, between: a, and: b) else { throw failed }
-            }
-        case .review:
-            let enable = value == "on"
-            guard let id = store.autoHandoffs.switchTarget(path: path, connection: store.desktopConnections[path]),
-                  !enable || store.isProjectConnected(path) else { throw invalid }
-            let old = store.autoHandoffs.isEnabled(path: path, project: id)
-            return Proposal([path, lang.text(enable ? "On" : "Off")], binding: [id, String(old)]) {
-                store.setAutoHandoffs(enable, path: path, project: id)
-                guard store.autoHandoffs.isEnabled(path: path, project: id) == enable else { throw failed }
-            }
-        case .role:
-            guard !store.ensemble.phase.locked, let role = EnsembleRole(rawValue: target),
-                  let choice = EnsembleRules.Choice(rawValue: value), role.choices.contains(choice) else { throw invalid }
-            return Proposal([target, store.ensemble.rules[role].rawValue + " → " + value]) {
-                store.ensemble.prefer(choice, for: role)
-                guard store.ensemble.rules[role] == choice else { throw failed }
-            }
-        case .strategy:
-            guard !store.ensemble.phase.locked, ["roles", "capacity"].contains(value) else { throw invalid }
-            return Proposal([value], binding: [String(store.ensemble.rules.useCapacity)]) {
-                store.ensemble.rules.useCapacity = value == "capacity"
             }
         case .language:
             guard let next = AppLanguage(rawValue: value) else { throw invalid }

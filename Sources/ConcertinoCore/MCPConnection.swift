@@ -13,14 +13,16 @@ public final class MCPConnection {
 
     /// Bump only when MCP tool schemas, stdio framing, or worker contracts change incompatibly.
     /// Avoids invalidating running Codex/Antigravity MCP transports on UI-only app rebuilds.
-    // Older transports cannot present or advance an in-chat Ensemble.
-    public static let protocolVersion = "concertino-mcp-protocol-2026-12-24-v4"
+    public static let protocolVersion = "concertino-mcp-protocol-2026-12-30-v5"
 
     private static let currentBuild: String? = buildIdentifier(for: protocolVersion)
-    // v3 already verifies callers, scoped projects and review consent. Keep
-    // those workflows available during a rolling update, but never claim it
-    // supports the in-chat Ensemble or control tools introduced in v4.
-    static let projectBuild = buildIdentifier(for: "concertino-mcp-protocol-2026-12-14-v3")
+    // Older transports can still use the scoped project tools. Report them as
+    // outdated for full capability checks until the client reconnects.
+    private static let priorProjectBuilds: Set<String> = [
+        buildIdentifier(for: "concertino-mcp-protocol-2026-12-14-v3"),
+        buildIdentifier(for: "concertino-mcp-protocol-2026-12-24-v4")
+    ]
+
     private static func buildIdentifier(for version: String) -> String {
         let hash = Array(SHA256.hash(data: Data(version.utf8)))
         var bytes = Array(hash.prefix(16))
@@ -90,7 +92,7 @@ public final class MCPConnection {
                 pruneStaleMarker(file, olderThan: staleBefore)
                 continue
             }
-            if build == current || (projectToolsOnly && build.uuidString == projectBuild) {
+            if build == current || (projectToolsOnly && priorProjectBuilds.contains(build.uuidString)) {
                 hasCurrent = true
             } else { hasOther = true }
             if hasCurrent && hasOther { return .mixed }

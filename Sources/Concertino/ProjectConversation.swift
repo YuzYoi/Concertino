@@ -116,7 +116,7 @@ struct ProjectReceipt: Decodable, Sendable {
               (pending && projectID == nil) || (projectID?.isEmpty == false && (expected == nil || projectID == expected)),
               id.map({ $0 != turn.source.id && $0.hasPrefix(turn.agent.rawValue + "/") &&
                   uri == "concertino://session/" + $0 }) ?? (pending && uri == nil)
-        else { throw EnsembleIssue("Could not verify the destination of this message.") }
+        else { throw ConversationIssue("Could not verify the destination of this message.") }
         switch status {
         case "running": return (.sending, id)
         case "syncing": return (.syncing, id)
@@ -131,13 +131,13 @@ struct ProjectReceipt: Decodable, Sendable {
     }
 
     static func read(_ turn: ConversationTurn, support: URL, home: URL, codexHome: URL) throws -> Self? {
-        guard turn.projectStart != nil else { throw EnsembleIssue("Check delivery") }
+        guard turn.projectStart != nil else { throw ConversationIssue("Check delivery") }
         let root = turn.agent == .codex ? "CodexTurns" : "AgentTurns"
         let job = support.appendingPathComponent("\(root)/Replies/\(turn.source.uuid)/\(turn.id.uuidString.lowercased())")
         let receipt = job.appendingPathComponent("receipt.json")
         guard FileManager.default.fileExists(atPath: receipt.path) else {
             for marker in ["failed", "error"] where FileManager.default.fileExists(atPath: job.appendingPathComponent(marker).path) {
-                throw EnsembleIssue("Delivery unconfirmed")
+                throw ConversationIssue("Delivery unconfirmed")
             }
             return nil
         }
@@ -148,7 +148,7 @@ struct ProjectReceipt: Decodable, Sendable {
             guard try String(contentsOf: job.appendingPathComponent("surface"), encoding: .utf8) == "desktop",
                   try String(contentsOf: job.appendingPathComponent("desktop-project"), encoding: .utf8) == turn.source.projectID,
                   targetID == "antigravity/" + uuid
-            else { throw EnsembleIssue("Could not verify the destination of this message.") }
+            else { throw ConversationIssue("Could not verify the destination of this message.") }
         }
         if phase == .received, let uri = result.uri, let ref = result.replyRef {
             // The reader checks the exact native message and digest before pagination.

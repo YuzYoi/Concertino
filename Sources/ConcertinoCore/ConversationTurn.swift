@@ -147,11 +147,10 @@ public struct ConversationTurn: Sendable, Identifiable {
 
     /// Same immutable destination, ID and payload for initial delivery and
     /// recovery. No automatic fallback to a new thread or another surface.
-    public func poll(waitSeconds: Int = 3, codexSession: EnsembleCodexSession? = nil) throws -> AgentTurnStatus {
+    public func poll(waitSeconds: Int = 3) throws -> AgentTurnStatus {
         if singleSubmission {
             var isDirectory: ObjCBool = false
-            guard options == .init() || codexSession == nil,
-                  FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory), isDirectory.boolValue,
+            guard FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory), isDirectory.boolValue,
                   FileManager.default.fileExists(atPath: source.sourceFile.path) else { throw OriginalIssue.changed }
         }
         guard (0...60).contains(waitSeconds), canonicalRoot(directory) == directory else {
@@ -159,7 +158,7 @@ public struct ConversationTurn: Sendable, Identifiable {
         }
         let status: AgentTurnStatus
         switch agent {
-        case .codex: status = try CodexWorkflow.fromApp(self, waitSeconds: waitSeconds, session: codexSession)
+        case .codex: status = try CodexWorkflow.fromApp(self, waitSeconds: waitSeconds)
         case .antigravity: status = try AntigravityWorkflow.fromApp(self, waitSeconds: waitSeconds)
         }
         if singleSubmission, options != .init(), !matchesOriginalReceipt(status) { throw OriginalIssue.mismatch }

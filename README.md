@@ -18,25 +18,20 @@
 
 ## Why Concertino?
 
-A hiker loses signal halfway through a map update. Can they still use the old map? Give that question to **Ensemble**. Codex can implement the change while Antigravity checks interrupted downloads. The Designer brings the findings back to the same conversation.
-
-Open a project to start a run, or pick a session to continue where you left off. If you use just one client, you can still search local history, follow Git changes and check your limits.
+Pick a session to continue where you left off. If you use just one client, you can still search local history, follow Git changes and check your limits.
 
 ## Quick start
 
 1. [Download the DMG](https://github.com/YuzYoi/Concertino/releases/download/0.2.2/Concertino-0.2.2-arm64.dmg) for Apple silicon and macOS 14 or later. Drag **Concertino** into **Applications** and open it. The public app uses an ad hoc signature and has not been notarized by Apple.
 2. Click the music notes in the menu bar to see your limits. Choose **Open** to browse projects.
-3. Choose either or both clients in **Settings → Data sources**. To try Ensemble, open the same folder in both desktop clients and follow the setup below.
+3. Choose either or both clients in **Settings → Data sources**.
 
 ## Features
 
-- **Ensemble.** Assign work by role or estimated capacity. Follow the plan, tasks and result in one view.
 - **Conversations.** Search across clients, link sessions and reply through the original client. Read equations, tables and supported interactive figures inline.
 - **Projects.** Organize sessions, browse subagents and inspect a commit or file diff without leaving the project.
 - **Usage and Insights.** Check quota resets in the menu bar. Compare token activity, opt into local app time and export a weekly review with source links.
 - **Network.** Inspect traffic, manage rules and compare routes. The optional Mihomo core is installed separately.
-
-[![Ensemble tracking a map update from planning through review](docs/assets/ensemble.webp)](https://yuzyoi.github.io/Concertino/?lang=en#demo)
 
 | To | Where to go | Shortcut |
 | --- | --- | --- |
@@ -45,7 +40,7 @@ Open a project to start a run, or pick a session to continue where you left off.
 | Search messages | Magnifying glass → Search chat history | `⇧⌘F` |
 | Choose visible sections | Settings → Layout | `⌘,` |
 
-The screenshots and [interactive demo](https://yuzyoi.github.io/Concertino/?lang=en#product) use sample data. Local history works offline. Replies and Ensemble use your signed-in clients and can consume their quotas. Live quota and network checks contact the relevant services.
+The screenshots and [interactive demo](https://yuzyoi.github.io/Concertino/?lang=en#product) use sample data. Local history works offline. Replies use your signed-in clients and can consume their quotas. Live quota and network checks contact the relevant services.
 
 ## Using Concertino
 
@@ -70,7 +65,7 @@ Use sheet music or a heatmap to explore daily, weekly and cumulative token usage
 
 Select the dollar amount to see the last 30 calendar days at API rates, including today, broken down by agent and model. Unpriced records are excluded. This estimate is separate from your subscription bill.
 
-When enough readings are available, Usage estimates how many tokens remain in each quota window. In quota mode, Ensemble uses these estimates to assign roles left on automatic. The estimates depend on recent quota changes, model mix and cache reads on this Mac.
+When enough readings are available, Usage estimates how many tokens remain in each quota window. The estimates depend on recent quota changes, model mix and cache reads on this Mac.
 
 Moving or deleting a session keeps its usage and estimated cost on this Mac. The usage record contains no conversation text. Restoring a session counts each request only once. When automatic updates are enabled, Concertino checks a signed price list separately. If verification fails, it keeps using local prices.
 
@@ -96,7 +91,7 @@ Compare projects, sessions, and models to find where your tokens went. Each agen
 <details>
 <summary><strong>Find, organize and continue a session</strong></summary>
 
-Expand a project to open Ensemble. Collapse it to hide the list and keep the current page. Choose **Standalone** for conversations outside projects. Use **⌘F** for a title or ID, **⇧⌘F** for a phrase or path in messages, and **⌘L** to open a Concertino session link. Filters narrow matches by project, client, author and date.
+Expand a project to see its sessions. Collapse it to hide the list and keep the current page. Choose **Standalone** for conversations outside projects. Use **⌘F** for a title or ID, **⇧⌘F** for a phrase or path in messages, and **⌘L** to open a Concertino session link. Filters narrow matches by project, client, author and date.
 
 Use the project menu to rename or group projects locally. Moving a conversation changes its place in Concertino. When a Codex destination is available, you can also update its project in Codex without changing the session ID or working folder. Linking two sessions leaves both in place.
 
@@ -107,26 +102,21 @@ Open a supported conversation to reply in its original client. Choose the model 
 [![Replying in the original Codex session from Concertino](docs/assets/project.webp)](https://yuzyoi.github.io/Concertino/?lang=en#session-d3e00000-0000-4000-8000-000000000001)
 
 <details>
-<summary><strong>Set up Ensemble and review suggestions</strong></summary>
+<summary><strong>Set up Concertino MCP and prompt hooks</strong></summary>
 
 1. Open the same project folder in Codex and Antigravity Desktop. In **Settings → General → Concertino MCP**, choose **Set up** for both clients.
-2. Install the prompt hooks and link the bundled skill. Adjust the path if you installed the app elsewhere. The two commands handle hooks and the skill separately.
+2. Install the prompt hooks. Adjust the path if you installed the app elsewhere.
 
 ```sh
 app="/Applications/Concertino.app"
 hooks="$app/Contents/Resources/ConfigureSessionHooks.py"
 /usr/bin/python3 "$hooks" "$app"
-/usr/bin/python3 "$hooks" "$app" --skill
 ```
 
 3. In Codex Settings → Hooks, trust **Check Concertino session links** under **UserPromptSubmit**. Restart the clients’ Concertino MCP servers and send a fresh prompt. If you see **Other build**, restart the indicated server after its tasks finish.
-4. Check **Collaboration access** in the project menu. In Concertino, open the project, choose a new or existing Designer conversation and describe the task. In Codex, type `@concertino` and choose the **Concertino** skill. Use `$concertino` in Codex CLI or `/concertino` in Antigravity. When invoked in a chat, that conversation stays the Designer.
+4. In the project menu, choose **Manage project…** and check **Collaboration access**.
 
-Each client shares one session and model across its roles. You can pin assignments or let recent consumption and remaining quota guide them. When an estimate is unavailable, the role settings apply. If a client runs out of quota, the other can take over unsent work.
-
-Sending the request uses the Designer’s quota. With confirmation enabled, inspect each task and recipient before choosing **Confirm and run**. In a client chat, a tool permission request and the plan confirmation are separate. If the approval policy blocks prompts, check it in that client. **MCP review suggestions** lets either client propose a review. You approve or skip each suggestion in the original conversation.
-
-The managed link lives at `~/.agents/skills/concertino`. Existing skills are left intact. Run the second command with `--remove` appended to remove just that link.
+You approve or skip each review suggestion in the original conversation.
 
 </details>
 

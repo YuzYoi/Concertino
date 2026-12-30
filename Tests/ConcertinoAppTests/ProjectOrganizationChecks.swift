@@ -34,35 +34,25 @@ import AppKit
         let store = AppStore(defaults: defaults)
         store.library = library
         store.syncSplitSelection(isSplit: true)
-        let initialFolders = store.expandedFolders
-        store.openProject(a, designer: first)
-        try expect(store.route == .ensemble(a) && store.ensemble.selectedSession == first.id &&
-                   store.activeReaderID == nil && store.ensemble.run == nil, "Only the named project opens, without a send")
-        store.ensemble.draft = "A only"
-        store.openProject(b, designer: second)
-        try expect(store.route == .ensemble(a) && store.ensemble.selectedSession == first.id &&
-                   store.ensemble.draft == "A only", "A single-source folder cannot start a Designer draft")
-        store.openProject(b)
-        var prepared = false
-        store.openDetail(.ensemble(b)) { _ in prepared = true }
-        store.select(.ensemble(b), recordHistory: true)
-        store.route = .ensemble(b)
-        try expect(!prepared && store.route == .ensemble(a) && store.ensemble.path == a &&
-                   store.ensemble.draft == "A only" && store.ensemble.selectedSession == first.id && !store.canGoBack,
-                   "A registered directory without both sessions cannot replace the current workspace or prepare a draft")
-        store.openProject(a)
-        try expect(store.ensemble.draft == "A only" && store.ensemble.selectedSession == first.id &&
-                   store.expandedFolders == initialFolders,
-                   "Restore the right Designer draft without changing the initial sidebar disclosure")
+        let initialRoute = store.route
+        try expect(store.expandedFolders == [a], "Only the first project is expanded for a new library")
+        store.toggleFolder(a)
+        for path in [a, b] {
+            store.toggleFolder(path)
+            try expect(store.expandedFolders == [path] && store.route == initialRoute && !store.canGoBack,
+                       "Opening a folder only reveals its sessions, regardless of client count")
+            store.toggleFolder(path)
+            try expect(store.expandedFolders.isEmpty && store.route == initialRoute && !store.canGoBack,
+                       "Closing a folder leaves the current page and history alone")
+        }
         store.readFromTree(first, in: .project(a))
         store.toggleFolder(a)
         store.toggleFolder("")
         try expect(store.expandedFolders == [""] && store.activeReaderID == first.id && store.route == .project(a),
                    "Closing a project or toggling Standalone must keep the current reader")
         store.toggleFolder(b)
-        try expect(store.expandedFolders == [b, ""] && store.activeReaderID == first.id &&
-                   store.route == .project(a) && store.ensemble.path == a && store.ensemble.draft == "A only",
-                   "Expanding another project keeps the current reader and Designer draft")
+        try expect(store.expandedFolders == [b, ""] && store.activeReaderID == first.id && store.route == .project(a),
+                   "Expanding another project keeps the current reader")
         let reopened = AppStore(defaults: defaults)
         reopened.library = library
         try expect(reopened.expandedFolders == [b, ""], "Remember each folder independently, including Standalone")
@@ -75,31 +65,21 @@ import AppKit
         paired.projects[1] = Project(path: b, agents: [.codex, .antigravity], sessions: [partner, second])
         paired.sessions.append(partner)
         store.library = paired
-        store.openProject(b)
-        try expect(store.expandedFolders.isEmpty && store.route == .ensemble(b) && store.ensemble.draft.isEmpty,
-                   "The music note opens a collapsed project's own workspace without expanding it")
-        store.toggleFolder(a)
-        try expect(store.expandedFolders == [a] && store.route == .ensemble(b) && store.ensemble.path == b,
-                   "Expanding a different project keeps the visible Ensemble workspace")
-        store.toggleFolder(a)
-        try expect(store.expandedFolders.isEmpty && store.route == .ensemble(b),
-                   "Closing an expanded project must leave Ensemble visible")
+        store.readFromTree(second, in: .project(b), revealInSidebar: false)
         try expect(store.initialProjectPopoverFolders() == [b] && store.expandedFolders.isEmpty,
                    "The compact picker can reveal only its current project without writing sidebar state")
-        store.ensemble.draft = "Private B"
         store.openDetail(.insights)
-        try expect(store.routeHistory.last == .ensemble(b), "A valid workspace should be in the back stack")
+        try expect(store.routeHistory.last == .project(b), "The current project should be in the back stack")
         store.applyScannedLibrary(library)
         store.back()
-        try expect(store.route == .insights && !store.canGoBack && store.ensemble.draft == "Private B",
-                   "Back must skip a workspace that lost a desktop session without destroying its draft")
+        try expect(store.route == .project(b) && !store.canGoBack && store.activeReaderID == second.id,
+                   "Back must restore the selected conversation after another client disappears")
         store.library = paired
-        store.openProject(b)
         store.openSettings(.general)
         store.applyScannedLibrary(library)
         store.closeProductPage()
-        try expect(store.route == .project(b) && store.ensemble.path == b && store.ensemble.draft == "Private B",
-                   "A refresh behind settings leaves the reader available without a stale workspace")
+        try expect(store.route == .project(b) && store.activeReaderID == second.id,
+                   "A refresh behind settings preserves the open conversation")
         let ungrouped = store.sessionList(for: .chats, treeFilter: store.treeFilter)
         try expect(ungrouped.rows.map(\.id) == [alone.id], "Standalone lists sessions directly even with all folders closed")
         store.readFromTree(alone, in: .chats, revealInSidebar: false)
@@ -109,25 +89,12 @@ import AppKit
         store.readFromTree(first, in: .project(a), revealInSidebar: false)
         try expect(store.activeReaderID == first.id && store.expandedFolders.isEmpty,
                    "Opening a session from a popover must preserve the full sidebar")
-        store.openProject(a)
-        try expect(store.expandedFolders.isEmpty && store.ensemble.draft == "A only",
-                   "The compact Ensemble shortcut must not expand a collapsed folder or lose its draft")
         store.toggleFolder(a)
-        try expect(store.expandedFolders == [a] && store.route == .ensemble(a) && store.ensemble.draft == "A only",
-                   "Expanding a project leaves its current workspace and draft intact")
-        store.readFromTree(first, in: .project(a))
-        store.openProject(a)
-        try expect(store.route == .ensemble(a) && store.expandedFolders == [a] &&
-                   store.ensemble.draft == "A only" && store.ensemble.selectedSession == first.id &&
-                   store.activeReaderID == nil,
-                   "One click on the project note returns from a session without folding the project or losing its draft")
-        store.readFromTree(first, in: .project(a))
+        try expect(store.expandedFolders == [a] && store.route == .project(a) && store.activeReaderID == first.id,
+                   "Expanding the active folder keeps the conversation chosen from the popover")
         store.renameProject(a, name: "  Strings  ")
         store.mergeProject(b, into: a)
-        store.openProject(b)
-        try expect(store.route == .project(a) && store.ensemble.path == a && store.activeReaderID == first.id,
-                   "A merged project must not borrow the workspace of its last active sibling")
-        try expect(store.treeLabel(a) == "Strings" && store.treeLabel(b) == "Strings" &&
+        try expect(store.route == .project(a) && store.treeLabel(a) == "Strings" && store.treeLabel(b) == "Strings" &&
                    store.tree.projects.count == 1 && store.tree.list(a).count == 3 &&
                    store.sessionsByID[second.id]?.roots == [b] && store.activeReaderID == first.id,
                    "Merging presentation must not change source ownership or the current reader")
@@ -147,13 +114,12 @@ import AppKit
         let reloaded = AppStore(defaults: defaults)
         reloaded.library = library
         try expect(reloaded.treeLabel(b) == "Strings" && reloaded.tree.list("").contains(first) &&
-                   reloaded.linked(to: alone).count == 1 && reloaded.ensemble.draft.isEmpty,
-                   "Restore organization and links on relaunch, never a transient brief")
+                   reloaded.linked(to: alone).count == 1, "Restore organization and links on relaunch")
         reloaded.separateProject(b)
         reloaded.moveSession(alone.id, to: b)
         try expect(reloaded.tree.list(b).contains(alone) && !reloaded.tree.list("").contains(alone) &&
                    reloaded.sessionProject(for: alone, route: .project(b)) == nil &&
-                   reloaded.ensembleProject(at: b)?.ready == false, "Moving a chat cannot grant access to its target")
+                   reloaded.sessionsByID[alone.id]?.roots == [], "Moving a chat cannot grant access to its target")
         reloaded.setLinked(false, between: alone, and: second)
         reloaded.undoOrganization()
         try expect(reloaded.tree.list("").contains(alone) && !reloaded.isLinked(alone, second),

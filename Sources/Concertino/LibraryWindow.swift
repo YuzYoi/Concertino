@@ -367,22 +367,11 @@ struct RailButton<Content: View>: View {
     }
 }
 
-struct SidebarFooter: View {
-    struct UpdateBadge {
-        let tint: Color
-        let open: () -> Void
-
-        func colors(in environment: EnvironmentValues) -> (fill: Color, ink: Color) {
-            let fill = tint.chartTint(in: environment)
-            return (fill, fill.glyphInk(in: environment))
-        }
-    }
-
-    let compact: Bool
-    var update: UpdateBadge?
-    let openSettings: () -> Void
+struct SidebarUpdateButton: View {
+    static let fill = Color(red: 0.09, green: 0.388, blue: 0.87)
+    let open: () -> Void
     @Environment(\.appLanguage) private var lang
-    @Environment(\.self) private var environment
+    @ViewState private var hovered = false
 
     private var downloadMark: some View {
         Path { path in
@@ -402,20 +391,30 @@ struct SidebarFooter: View {
         .frame(width: 14, height: 14)
     }
 
-    @ViewBuilder private var updateButton: some View {
-        if let update {
-            let title = lang.text("Update available")
-            let colors = update.colors(in: environment)
-            HeaderIconButton(action: update.open) {
-                downloadMark.foregroundStyle(colors.ink)
-                    .frame(width: 24, height: 24)
-                    .background(colors.fill, in: Circle())
-                    .overlay(Circle().strokeBorder(.primary.opacity(0.12), lineWidth: environment.pixelLength))
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 4) {
+                downloadMark.scaleEffect(0.8).frame(width: 12)
+                Text(lang.text("New")).font(.system(size: 11, weight: .medium))
             }
-            .help(title)
-            .accessibilityLabel(title)
+            .fixedSize()
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background { Capsule().fill(Self.fill).brightness(hovered ? -0.065 : 0) }
+            .contentShape(Capsule())
         }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(lang.text("Update available"))
+        .accessibilityLabel(lang.text("Update available"))
     }
+}
+
+struct SidebarFooter: View {
+    let compact: Bool
+    let openSettings: () -> Void
+    @Environment(\.appLanguage) private var lang
 
     private var quit: some View {
         let title = lang.text("Quit Concertino")
@@ -430,7 +429,6 @@ struct SidebarFooter: View {
         if compact {
             // Keep Settings at its familiar bottom position when the rail collapses.
             VStack(spacing: 8) {
-                updateButton
                 quit
                 HeaderIconButton(action: openSettings) {
                     Image(systemName: "gearshape")
@@ -441,11 +439,9 @@ struct SidebarFooter: View {
             .padding(.bottom, 11)
         } else {
             HStack(spacing: 8) {
-                RailButton(icon: .symbol("gearshape"), fillsRow: false, action: openSettings) {
+                RailButton(icon: .symbol("gearshape"), action: openSettings) {
                     Text(lang.text("Settings"))
                 }
-                Spacer(minLength: 0)
-                updateButton
                 quit
             }
             .padding(.leading, 8)
@@ -455,14 +451,6 @@ struct SidebarFooter: View {
     }
 }
 
-extension SidebarFooter {
-    init(compact: Bool, store: AppStore) {
-        let badge = store.updateChecks.showsBadge
-            ? UpdateBadge(tint: store.combinedActivityColor) { store.openProductPage(.updates) }
-            : nil
-        self.init(compact: compact, update: badge, openSettings: { store.openProductPage(.settings) })
-    }
-}
 
 struct LibraryColumns {
     private let pixel: CGFloat
@@ -581,14 +569,9 @@ struct LibraryView: View {
             }
         }
 
-        func projectTitle(_ project: String, in language: AppLanguage) -> String {
-            if case .root(.ensemble) = self { return language.text("Ensemble") + " · " + project }
-            return project
-        }
-
         var quotaAgents: Set<Agent> {
             switch self {
-            case .root(.ensemble), .root(.groups): Set(Agent.allCases)
+            case .root(.groups): Set(Agent.allCases)
             case .root(.profile(let agent)): [agent]
             default: []
             }
@@ -735,15 +718,22 @@ struct LibraryView: View {
                 .renderingMode(.template)
                 .foregroundStyle(.primary)
                 .accessibilityHidden(true)
-            Text("Concertino").font(.system(size: 16, weight: .medium))
-                .opacity(sizes.showsLabels ? sizes.navigationOpacity : 0)
-                .accessibilityHidden(!sizes.showsLabels)
+            if sizes.showsLabels {
+                Text("Concertino").font(.system(size: 16, weight: .medium))
+                    .fixedSize()
+                    .opacity(sizes.navigationOpacity)
+                if store.updateChecks.showsBadge {
+                    SidebarUpdateButton { store.openProductPage(.updates) }
+                        .padding(.leading, 5)
+                        .opacity(sizes.navigationOpacity)
+                        .allowsHitTesting(sidebar)
+                }
+            }
         }
         .fixedSize()
         .padding(.leading, 17)
         .padding(.top, headerHeight + 12)
         .padding(.bottom, 12)
-        .allowsHitTesting(false)
     }
 
     @ViewBuilder private func toolButton(_ route: Route, symbol: String, compact: Bool) -> some View {
@@ -857,7 +847,7 @@ struct LibraryView: View {
                 }.padding(.horizontal, 8)
             }
             Hairline().padding(.horizontal, 14)
-            SidebarFooter(compact: false, store: store)
+            SidebarFooter(compact: false) { store.openProductPage(.settings) }
         }
         .task(id: search.pending) {
             if let request = search.pending { await store.loadSessionSearch(request) }
@@ -869,11 +859,7 @@ struct LibraryView: View {
     }
 
     private var compactRail: some View {
-        let projectSelected: Bool = {
-            if case .project = store.route { return true }
-            if store.route?.ensemblePath != nil { return true }
-            return false
-        }()
+        let projectSelected = store.route?.folderPath?.isEmpty == false
         return VStack(spacing: 4) {
             ScrollView(.vertical) {
                 VStack(spacing: 4) {
@@ -924,7 +910,7 @@ struct LibraryView: View {
                 .padding(.horizontal, 6)
             }
             .scrollIndicators(.never)
-            SidebarFooter(compact: true, store: store)
+            SidebarFooter(compact: true) { store.openProductPage(.settings) }
         }
         .frame(width: compactRailWidth)
     }
@@ -1019,8 +1005,8 @@ struct LibraryView: View {
                 .help(lang.text("Back") + " ⌘[")
                 .accessibilityLabel(lang.text("Back"))
             }
-            if let folder = store.route?.folderPath ?? store.route?.ensemblePath, !folder.isEmpty {
-                let title = page.projectTitle(store.treeLabel(folder), in: lang)
+            if let folder = store.route?.folderPath, !folder.isEmpty {
+                let title = store.treeLabel(folder)
                 Text(verbatim: title)
                     .lineLimit(1).truncationMode(.middle)
                     .help(title + "\n" + displayPath(folder))
@@ -1237,11 +1223,6 @@ struct LibraryView: View {
         switch route {
         case .groups(let id):
             GroupWorkspace(shelf: store.groups, id: id).id(id).frame(width: sizes.detailWidth)
-        case .ensemble(let path):
-            if store.ensembleDraftProject(at: path) != nil {
-                EnsembleView(coordinator: store.ensemble, path: path, width: layoutWidth)
-                    .frame(width: sizes.detailWidth)
-            }
         case .chats: LibraryReader(route: .chats).frame(width: sizes.detailWidth)
         case .project(let path):
             LibraryReader(route: .project(path)).frame(width: sizes.detailWidth)

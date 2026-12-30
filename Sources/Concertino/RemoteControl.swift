@@ -86,7 +86,7 @@ final class RemoteControl {
     }
 
     private func answer(_ query: RemoteQuery, device: UUID, store: AppStore) async throws -> RemoteReply {
-        guard let peer = host.peers.first(where: { $0.id == device }), !store.ensemble.quitting else {
+        guard let peer = host.peers.first(where: { $0.id == device }), !store.isQuitting else {
             throw RemoteProblem.locked
         }
         let workspace = workspaces[device] ?? Workspace()
@@ -95,7 +95,7 @@ final class RemoteControl {
         let authorized: @MainActor () -> Bool = { [weak self, weak workspace, weak store] in
             guard let self, let store, let workspace else { return false }
             return self.workspaces[device] === workspace && store.sourceGeneration == generation &&
-                !store.ensemble.quitting && self.host.peers.contains { $0.id == device && $0.canSend }
+                !store.isQuitting && self.host.peers.contains { $0.id == device && $0.canSend }
         }
         if case let .status(id) = query {
             guard let receipt = try await receipts.lookup(id, device: device) else { throw RemoteProblem.unknown }
@@ -121,7 +121,7 @@ final class RemoteControl {
             }
             let native = await sessions.spaces(in: store)
             guard !Task.isCancelled, workspaces[device] === workspace, generation == store.sourceGeneration,
-                  store.ready, !store.ensemble.quitting, let current = host.peers.first(where: { $0.id == peer.id }) else {
+                  store.ready, !store.isQuitting, let current = host.peers.first(where: { $0.id == peer.id }) else {
                 throw RemoteProblem.stale
             }
             let design = store.remoteDesign

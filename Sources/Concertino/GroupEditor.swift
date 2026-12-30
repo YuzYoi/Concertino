@@ -49,6 +49,7 @@ struct MotifChoice: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
     private let role: GroupIconRole
+    private let actionTitle: String
     private let size: CGFloat
     private let source: Source
     private let occupied: Set<Int>
@@ -60,9 +61,10 @@ struct MotifChoice: View {
         case saved(group: UUID, member: UUID?, index: Int)
     }
 
-    init(index: Binding<Int>, role: GroupIconRole, occupied: Set<Int> = []) {
+    init(index: Binding<Int>, role: GroupIconRole, occupied: Set<Int> = [], actionTitle: String? = nil) {
         source = .draft(index)
         self.role = role
+        self.actionTitle = actionTitle ?? (role == .room ? "Change group icon" : "Change member icon")
         self.occupied = occupied
         size = 34
     }
@@ -70,6 +72,7 @@ struct MotifChoice: View {
     init(profile: GroupProfile, member: GroupMember? = nil, size: CGFloat) {
         source = .saved(group: profile.id, member: member?.id, index: member?.motif ?? profile.motif)
         role = member == nil ? .room : .member
+        actionTitle = member == nil ? "Change group icon" : "Change member icon"
         occupied = member.map { profile.occupiedMotifs(excluding: $0.id) } ?? []
         self.size = size
     }
@@ -118,8 +121,8 @@ struct MotifChoice: View {
             .frame(minWidth: 28, minHeight: 28)
             .contentShape(Rectangle())
         }
-        .buttonStyle(DetailRowStyle()).help(lang.text(role == .room ? "Change group icon" : "Change member icon"))
-        .accessibilityLabel(lang.text(role == .room ? "Change group icon" : "Change member icon"))
+        .buttonStyle(DetailRowStyle()).help(lang.text(actionTitle))
+        .accessibilityLabel(lang.text(actionTitle))
         .accessibilityValue(lang.text("Icon %@", String(ScoreTheme.slot(index) + 1)))
         .popover(isPresented: $open, arrowEdge: .bottom) {
             MotifGrid(index: Binding(get: { index }, set: choose), role: role, occupied: occupied) { open = false }
@@ -127,7 +130,7 @@ struct MotifChoice: View {
     }
 }
 
-/// The same chooser edits the room and an individual member, never both.
+/// The caller provides a single destination and the artwork collection to show.
 struct MotifGrid: View {
     @Environment(\.appLanguage) private var lang
     @Binding var index: Int
@@ -203,6 +206,7 @@ struct GroupField: View {
     @ViewState private var member: GroupMember?
     @ViewState private var previousChoice: GroupMember?
     @ViewState private var topicName = ""
+    @ViewState private var topicMotif: Int
     @ViewState private var query = ""
     @ViewState private var saving = false
     @ViewState private var removing = false
@@ -236,6 +240,7 @@ struct GroupField: View {
             }
         }
         _profile = ViewState(initialValue: initial)
+        _topicMotif = ViewState(initialValue: editor.isTopic ? initial.nextConversationMotif : 0)
     }
 
     private var removalTitle: String? {
@@ -402,7 +407,7 @@ struct GroupField: View {
                 }
                 var topic: GroupTopic?
                 if case .topic = editor {
-                    let created = GroupTopic(topicTitle)
+                    let created = GroupTopic(topicTitle, motif: topicMotif)
                     next.topics.append(created)
                     topic = created
                 }
@@ -429,7 +434,11 @@ struct GroupField: View {
                 switch editor {
                 case .create, .settings: groupOptions
                 case .join, .edit: memberOptions
-                case .topic: GroupField(prompt: "Conversation name", value: $topicName)
+                case .topic:
+                    HStack(spacing: 12) {
+                        MotifChoice(index: $topicMotif, role: .member, actionTitle: "Change conversation icon")
+                        GroupField(prompt: "Conversation name", value: $topicName)
+                    }
                 }
             }
             .disabled(saving)

@@ -14,14 +14,14 @@ struct LocalCommand: Equatable, Sendable {
 
     enum Scope: String { case local, live, navigate, change, network }
     enum Action: String, CaseIterable, Sendable {
-        case help, projects, sessions, search, read, links, usage, insights, activity, settings, logs, history
-        case status, network, profiles, nodes, rules, vps, progress
+        case help, projects, sessions, search, read, links, usage, insights, activity, settings, logs
+        case status, network, profiles, nodes, rules, vps
         case open, refresh
         case rename = "project.rename", merge = "project.merge", separate = "project.separate"
+        case review = "project.review"
         case move = "session.move", link = "session.link", unlink = "session.unlink"
-        case review = "ensemble.review", role = "ensemble.role"
         case language = "settings.language", appearance = "settings.appearance", color = "settings.color"
-        case chart = "settings.chart", strategy = "ensemble.strategy"
+        case chart = "settings.chart"
         case addRule = "network.rule.add", removeRule = "network.rule.remove"
         case test = "vps.test", measure = "network.measure", use = "network.profile", mode = "network.mode"
         case select = "network.select", system = "network.system", tun = "network.tun", proxy = "network.proxy"
@@ -30,11 +30,11 @@ struct LocalCommand: Equatable, Sendable {
         var scope: Scope {
             switch self {
             case .help, .projects, .sessions, .search, .read, .links, .usage, .insights, .activity,
-                 .settings, .logs, .history: .local
-            case .status, .network, .profiles, .nodes, .rules, .vps, .progress: .live
+                 .settings, .logs: .local
+            case .status, .network, .profiles, .nodes, .rules, .vps: .live
             case .open, .refresh: .navigate
-            case .rename, .merge, .separate, .move, .link, .unlink, .review, .role, .language, .appearance,
-                 .color, .chart, .strategy: .change
+            case .rename, .merge, .separate, .review, .move, .link, .unlink, .language, .appearance,
+                 .color, .chart: .change
             case .test, .measure, .use, .mode, .select, .system, .tun, .proxy, .update, .addRule, .removeRule: .network
             }
         }
@@ -55,19 +55,16 @@ struct LocalCommand: Equatable, Sendable {
             case .usage: ["agent?"]
             case .activity, .logs: ["limit?", "offset?"]
             case .insights: ["agent?", "limit?", "offset?"]
-            case .history: ["project", "limit?", "offset?"]
             case .profiles, .vps, .nodes, .rules: ["query?", "limit?", "offset?"]
-            case .progress: ["project"]
             case .open: ["target", "project?", "session?"]
             case .rename, .review: ["project", "value"]
             case .merge: ["project", "target"]
             case .separate: ["project"]
             case .move, .link, .unlink: ["session", "target"]
-            case .role, .color, .mode, .select: ["target", "value"]
+            case .color, .mode, .select: ["target", "value"]
             case .addRule: ["target", "value", "priority?"]
             case .removeRule: ["target", "value", "rule"]
-            case .chart, .strategy: ["value"]
-            case .language, .appearance, .proxy, .system, .tun: ["value"]
+            case .language, .appearance, .chart, .proxy, .system, .tun: ["value"]
             case .test, .use, .update: ["target"]
             case .measure: ["target?"]
             }
@@ -85,29 +82,25 @@ struct LocalCommand: Equatable, Sendable {
             case .activity: "Recorded foreground time per enabled app, today in local time."
             case .insights: "Work summaries recorded during the last seven local days."
             case .logs: "Saved, anonymous network events only."
-            case .history: "Ensemble history for one original project directory."
-            case .settings: "Appearance, language, accent colors, recording choices and role preferences."
+            case .settings: "Appearance, language, accent colors and recording choices."
             case .status: "Running version, current view and library counts."
             case .network: "Live proxy, system routing and tunnel state."
             case .profiles: "Proxy profiles without addresses, credentials or subscription URLs."
             case .nodes: "Selectable proxy groups, choices and measured latency."
             case .rules: "Filter active routing rules without returning raw profiles."
             case .vps: "Saved server identifiers and latest checks, without host addresses."
-            case .progress: "Current native Ensemble for one original project."
-            case .open: "Target: insights, codex, antigravity, proxy, ip, vps, settings, standalone, project (project), ensemble (project) or session (session)."
+            case .open: "Target: insights, codex, antigravity, proxy, ip, vps, settings, standalone, project (project) or session (session)."
             case .refresh: "Request a local library rescan without requesting model turns."
             case .rename: "Set the Concertino display name. An empty value restores the original name."
             case .merge: "Merge the source project into target in Concertino only."
             case .separate: "Separate an original folder from its Concertino group."
+            case .review: "Set review suggestions on or off for an already authorized project. Does not grant access or send anything."
             case .move: "Place a session in a local project or standalone without changing the original directory."
             case .link, .unlink: "Link or unlink two Concertino session URLs."
-            case .review: "Set review suggestions on or off for an already authorized project. Does not grant access or send anything."
-            case .role: "Target Designer, Planner, Worker, QC or Composer. Value codex, antigravity or a supported role preference."
             case .language: "Value en, zh-Hans, zh-Hant or ja."
             case .appearance: "Value light, dark or system."
             case .color: "Target codex, antigravity or combined. Value #RRGGBB."
             case .chart: "Choose score or heatmap."
-            case .strategy: "Set the role assignment strategy to roles or capacity."
             case .addRule: "Target current profile ID. Value is one rule. Priority on or off (default off)."
             case .removeRule: "Target current profile ID. Value is the exact rule text. Rule is its one-based number from rules."
             case .test: "Run the saved VPS test for the selected server ID."
@@ -184,8 +177,7 @@ struct LocalCommand: Equatable, Sendable {
             throw Failure(action.hint)
         }
         if action == .open {
-            let projectTarget = ["project", "ensemble"].contains(target)
-            guard (project != nil) == projectTarget, (fields["session"] != nil) == (target == "session") else {
+            guard (project != nil) == (target == "project"), (fields["session"] != nil) == (target == "session") else {
                 throw Failure(action.hint)
             }
         }

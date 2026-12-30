@@ -115,7 +115,6 @@ import Security
         let resources = bundle.appendingPathComponent("Contents/Resources")
         try fm.createDirectory(at: resources, withIntermediateDirectories: true)
         try fm.copyItem(at: URL(fileURLWithPath: "Sources/Concertino/Marks"), to: resources.appendingPathComponent("Marks"))
-        try fm.copyItem(at: URL(fileURLWithPath: "Sources/Concertino/EnsembleApp"), to: resources.appendingPathComponent("EnsembleApp"))
         try fm.copyItem(at: URL(fileURLWithPath: "Sources/Concertino/KaTeX"), to: resources.appendingPathComponent("KaTeX"))
         try fm.copyItem(at: URL(fileURLWithPath: "docs/mihomo.json"), to: resources.appendingPathComponent("mihomo.json"))
         try fm.copyItem(at: URL(fileURLWithPath: "Sources/ConcertinoCore/api-prices.json"),
@@ -151,8 +150,6 @@ import Security
             throw CocoaError(.fileReadCorruptFile)
         }
         try icon(at: resources.appendingPathComponent("AppIcon.icns"), mark: mark)
-        guard let refresh = MenuRefreshSymbol.templatePNG() else { throw CocoaError(.fileWriteUnknown) }
-        try refresh.write(to: resources.appendingPathComponent(MenuRefreshSymbol.fileName))
         // Repeated development builds can use the same existing Apple signing
         // identity. Never create a credential or change keychain trust here.
         let identity = ProcessInfo.processInfo.environment["CONCERTINO_SIGN_IDENTITY"] ?? "-"

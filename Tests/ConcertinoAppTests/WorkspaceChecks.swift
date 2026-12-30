@@ -85,21 +85,6 @@ import SystemConfiguration
         ]
         try expect(reference.contains(true) && rows.allSatisfy { $0.starts(with: reference) },
                    "Both client marks should match the sidebar in every settings pane")
-
-        let capacity = VStack(spacing: 0) {
-            ForEach(Agent.allCases, id: \.self) { agent in
-                EnsembleClientRow(agent: agent, budgets: [agent: .init(percent: 100, windowMinutes: 300)]) {
-                    Text("Automatic")
-                }
-                .frame(height: 85)
-            }
-        }
-        .frame(width: 321)
-        let rings = try ink(capacity, width: 45)
-        let middle = rings.count / 2
-        try expect(rings.prefix(60).contains(true) && rings.suffix(60).contains(true) &&
-                   !rings[(middle - 16)..<(middle + 16)].contains(true),
-                   "Use the available height for two distinct quota rows in the paired Ensemble layout")
     }
 
     private static func usageIcons() throws {
@@ -159,10 +144,8 @@ import SystemConfiguration
         var logo: [Bool] = [], lineInk: [Int] = [], lineBounds: [[Int]] = []
         for colored in [false, true] {
             let icons = HStack(spacing: 2) {
-                // Use the score itself as the reference, even if both modes lose the same note.
-                Image(nsImage: ScoreMark.ensembleImage).renderingMode(.template).resizable()
+                Image(nsImage: ScoreMark.sidebarImage).renderingMode(.template).resizable()
                     .frame(width: size, height: size).foregroundStyle(.primary)
-                EnsembleMark(size: size)
                 ForEach(0..<total, id: \.self) { i in
                     ScoreGlyph(index: i % count, size: size, collection: collections[i / count])
                 }
@@ -172,7 +155,7 @@ import SystemConfiguration
             .environment(\.colorGroupAvatars, colored).environment(\.displayScale, 2)
             let renderer = ImageRenderer(content: icons)
             renderer.scale = 2
-            guard let image = renderer.cgImage, image.height == cell, image.width == cell * (2 + total) else {
+            guard let image = renderer.cgImage, image.height == cell, image.width == cell * (1 + total) else {
                 throw AppCheckFailure("Missing identity marks at \(size) pt")
             }
             // Measure coverage, not the count of fully opaque pixels. Fine ink can
@@ -188,7 +171,7 @@ import SystemConfiguration
             bitmap.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
             defer { withExtendedLifetime(bitmap) {} }
             var distinct = Set<[Bool]>()
-            for mark in 0..<(2 + total) {
+            for mark in 0...total {
                 var ink = 0, tint = 0, shape: [Bool] = []
                 var left = cell, right = -1, top = cell, bottom = -1
                 for y in 0..<cell {
@@ -209,13 +192,13 @@ import SystemConfiguration
                 }
                 ink /= 255
                 tint /= 255
-                if mark < 2 {
-                    try expect(ink > (size == 26 ? 70 : 25) && tint == 0, "Keep both Ensemble notes untinted")
-                    if mark == 0 && !colored { logo = shape }
-                    else { try expect(shape == logo, "Preserve the complete Ensemble artwork in both modes") }
+                if mark == 0 {
+                    try expect(ink > (size == 26 ? 70 : 25) && tint == 0, "Keep both Concertino notes untinted")
+                    if !colored { logo = shape }
+                    else { try expect(shape == logo, "Preserve the complete sidebar logo in both modes") }
                     continue
                 }
-                let i = mark - 2
+                let i = mark - 1
                 let label = "\(collections[i / count]) \(i % count), \(size) pt, \(scheme), colored=\(colored)"
                 try expect(distinct.insert(shape).inserted, "Duplicate motif: \(label)")
                 let w = right - left + 1, h = bottom - top + 1

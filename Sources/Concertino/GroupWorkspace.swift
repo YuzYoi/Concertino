@@ -211,7 +211,7 @@ private struct GroupConversationView: View {
                 GroupStream(room: room, topic: topic, jump: $jump, quote: $quote, mention: $mention)
                     .id(topic).frame(maxWidth: .infinity, maxHeight: .infinity)
                 if running { queue }
-                GroupComposer(shelf: shelf, outbox: store.conversationOutbox, ensemble: store.ensemble,
+                GroupComposer(shelf: shelf, outbox: store.conversationOutbox,
                               room: room, topic: topic, mention: $mention, quote: $quote, jump: $jump).id(topic)
                     .padding(.bottom, 18)
             }

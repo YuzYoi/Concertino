@@ -622,6 +622,12 @@ enum UsageChecks {
 
     @MainActor
     static func transcriptRefresh() throws {
+        let answer = "| 阶段 | 文案 |\n|---|---|\n| 原句 | 图片压缩操作已完成 |\n| 初稿 | 图片压缩成功 |\n| 成稿 | **图片压缩成功** |\n\n全部完成。"
+        let blocks = MessageDocuments().document(answer, assistant: false).blocks
+        guard case .table(let table) = blocks.first else { throw AppCheckFailure("Missing summary table") }
+        try expect(blocks.count == 2 && table.columns.count == 2 && table.rows.count == 4 &&
+                   String(table.rows[3][1].characters) == "图片压缩成功", "Transcripts should render tables and emphasis")
+
         let id = UUID().uuidString
         var transcript = SessionTranscriptState(sessionID: id)
         let error = CocoaError(.fileReadNoPermission)
@@ -826,14 +832,13 @@ enum UsageChecks {
                 library.profiles[.codex] = profile
                 measured.library = library
             }
-            let ensemble = measured.ensembleWindows(for: .codex, at: now)
-            try expect(ensemble.count == minutes.count, "Unexpected quota windows for \(minutes)")
+            try expect(measured.readings(for: .codex, at: now).map(\.minutes) == minutes,
+                       "Unexpected quota windows for \(minutes)")
             for quota in profile.quotas {
                 let usage = measured.usageBudget(for: quota, agent: .codex, at: now)
-                let matching = ensemble.first { $0.windowMinutes == quota.minutes }
-                try expect(usage.displayTokens == (quota.minutes == 300 ? 210_000_000 : 1_260_000_000)
-                           && usage.displayTokens == matching?.displayTokens,
-                           "Usage and Ensemble must show the same estimate for \(quota.minutes) minutes")
+                try expect(usage.windowMinutes == quota.minutes &&
+                           usage.displayTokens == (quota.minutes == 300 ? 210_000_000 : 1_260_000_000),
+                           "Usage must keep the matching estimate for \(quota.minutes) minutes")
                 guard case let .projection(forecast) = measured.forecast(quota, for: .codex, at: now),
                       forecast.depletion != nil else { throw AppCheckFailure("Expected a multi-line depletion forecast") }
             }
@@ -1414,13 +1419,6 @@ enum UsageChecks {
                 if scheme == .light ? original <= 0.24 : original >= 0.24 {
                     try expect(label == tint, "An already legible effort must retain the original color")
                 }
-                let badge = SidebarFooter.UpdateBadge(tint: tint) {}
-                let colors = badge.colors(in: environment)
-                let fill = colors.fill.resolve(in: environment)
-                let a = fill.chartLuminance, b = colors.ink.resolve(in: environment).chartLuminance
-                try expect(fill == tint.chartTint(in: environment).resolve(in: environment) &&
-                           (max(a, b) + 0.05) / (min(a, b) + 0.05) >= 3,
-                           "The update glyph must stay legible on the combined activity tint")
             }
         }
         combined.select(.pink)
@@ -1438,19 +1436,15 @@ enum UsageChecks {
             antigravity.setCustom(right)
             reopened.setProfileAccent(codex, for: .agent(.codex))
             reopened.setProfileAccent(antigravity, for: .agent(.antigravity))
-            let result = try EnsembleMCP.result(nil, handle: .init(request: UUID()), preferences: defaults)
-            let payload = result["structuredContent"] as? EnsembleMCP.Object
-            let saved = payload?["colors"] as? [String: String]
-            try expect(saved == ["codex": ProfileAccent.hex(left), "antigravity": ProfileAccent.hex(right)],
-                       "The embedded view must receive both current client colors, independent of combined activity")
-            for scheme in [ColorScheme.light, .dark] {
-                environment.colorScheme = scheme
-                let marks = (payload?[scheme == .dark ? "darkColors" : "lightColors"] as? [String: String]) ?? saved
-                for agent in Agent.allCases {
-                    let native = reopened.profileMark(for: .agent(agent), in: scheme)
-                    let rgb = native.resolve(in: environment).profileRGB
-                    try expect(marks?[agent.rawValue] == ProfileAccent.hex(rgb),
-                               "Embedded and native data marks must agree after each edit and theme change")
+            for (agent, expected) in [(Agent.codex, left), (.antigravity, right)] {
+                let target = ProfileAccent.Target.agent(agent)
+                try expect(ProfileAccent.load(for: target, from: defaults).rgb == expected,
+                           "Each agent saves its own accent independently of combined activity")
+                for scheme in [ColorScheme.light, .dark] {
+                    environment.colorScheme = scheme
+                    let mark = reopened.profileMark(for: target, in: scheme).resolve(in: environment)
+                    try expect(mark.profileRGB == ProfileAccent.markRGB(expected, dark: scheme == .dark),
+                               "Native marks follow each edit and theme change")
                 }
             }
         }

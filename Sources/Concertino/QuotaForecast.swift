@@ -179,12 +179,39 @@ enum QuotaForecast: Equatable {
     }
 }
 
+extension AppLanguage {
+    func estimateLabel(_ value: QuotaBudget) -> String {
+        if let tokens = value.displayTokens {
+            return tokens == 0 ? text("Quota exhausted") : text("About %@", self.tokens(tokens, compact: true))
+        }
+        if value.percent == 100, value.reason == nil || value.reason == .indexing {
+            return text("No usage yet")
+        }
+        switch value.reason {
+        case .unavailable: return text("No quota reported")
+        case .stale: return text("Refresh for current quota")
+        case .expired: return text("Quota reset · Refresh")
+        case .noReset: return text("Reset time unavailable")
+        case .indexing: return text("Checking local usage")
+        case .missingUsage: return text("No matching local usage")
+        case .variable: return text("Usage varies too much to estimate")
+        case .recovering: return text("Quota recovering")
+        case nil: break
+        }
+        guard value.percent != nil else { return text("No quota reported") }
+        if let minutes = value.minutesToEstimate {
+            return text("Estimate in about %@ min", number(minutes))
+        }
+        return text("Not enough usage this period")
+    }
+}
+
 struct QuotaOutlook: View {
     @Environment(\.appLanguage) private var lang
     let quota: Quota
     let now: Date
     let outlook: QuotaForecast
-    let budget: EnsembleBudget
+    let budget: QuotaBudget
 
     private var hasEstimate: Bool { (budget.displayTokens ?? 0) > 0 }
 

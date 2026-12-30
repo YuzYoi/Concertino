@@ -76,14 +76,9 @@ check_artwork("Concertino.svg", "Score", True, "Score.svg")
 if Path(sys.argv[1], "Concertino.svg").read_bytes() != Path("docs/assets/Concertino.svg").read_bytes():
     sys.exit("The app and site must use the complete Concertino artwork")
 END_AGENT_ART
-diff -r Sources/Concertino/EnsembleApp "$resources/EnsembleApp"
-python3 -B - "$resources/MenuRefresh.png" <<'END_MASK'
-import struct, sys
-from pathlib import Path
-image = Path(sys.argv[1]).read_bytes()
-assert image.startswith(b"\x89PNG\r\n\x1a\n")
-assert struct.unpack(">IIBB", image[16:26]) == (56, 56, 8, 6), "Expected a 4x RGBA menu glyph"
-END_MASK
+for retired in "$resources/EnsembleApp" "$resources/MenuRefresh.png"; do
+    [[ ! -e "$retired" && ! -L "$retired" ]]
+done
 diff -r Sources/Concertino/KaTeX "$resources/KaTeX"
 for script in Sources/Concertino/Probe/*.{py,rb}; do
     cmp "$script" "$resources/Probe/${script##*/}"

@@ -103,15 +103,24 @@ import SwiftUI
             try expect(editing.informativeText == language.text("Your unsaved writing edits will be lost.") &&
                        editing.buttons.first?.title == language.text("Discard and quit") &&
                        editing.window.defaultButtonCell === editing.buttons.last?.cell, "Protect unsaved writing")
-            let badge = SidebarFooter.UpdateBadge(tint: AppPalette.iris) {}
-            let expanded = NSHostingView(rootView: SidebarFooter(compact: false, update: badge,
-                openSettings: {}).environment(\.appLanguage, language)).fittingSize
-            let compact = NSHostingView(rootView: SidebarFooter(compact: true, update: badge,
-                openSettings: {}).environment(\.appLanguage, language)).fittingSize
+            let badge = NSHostingView(rootView: SidebarUpdateButton(open: {})
+                .environment(\.appLanguage, language)).fittingSize
+            let title = NSHostingView(rootView: Text("Concertino").font(.system(size: 16, weight: .medium))).fittingSize
+            try expect(17 + 26 + 4 + title.width + 9 + badge.width + 8 <= DesignTokens.railExpandedWidth &&
+                       badge.height <= 26, "New fits beside the wordmark without moving Search in \(language)")
+            for scheme in [ColorScheme.light, .dark] {
+                var environment = EnvironmentValues()
+                environment.colorScheme = scheme
+                let fill = SidebarUpdateButton.fill.resolve(in: environment)
+                try expect(fill.blue > fill.green && 1.05 / (fill.chartLuminance + 0.05) >= 4.5,
+                           "The update button is blue with readable white lettering")
+            }
+            let expanded = NSHostingView(rootView: SidebarFooter(compact: false, openSettings: {}).environment(\.appLanguage, language)).fittingSize
+            let compact = NSHostingView(rootView: SidebarFooter(compact: true, openSettings: {}).environment(\.appLanguage, language)).fittingSize
             let button = DesignTokens.iconButtonSize
             try expect(expanded.width <= DesignTokens.railExpandedWidth && expanded.height <= 50 &&
-                       compact.width == button && compact.height == 3 * button + 2 * 8 + 11,
-                       "The update button must fit beside Quit or stack above it in \(language)")
+                       compact.width == button && compact.height == 2 * button + 8 + 11,
+                       "Only Settings and Quit use the footer in \(language)")
         }
     }
 
@@ -190,12 +199,6 @@ import SwiftUI
                 let compact = header(compactWidth)
                 try expect(header(700) == compact && compact == 26,
                            "Only one stable tab row should be present, even on compact or loading pages")
-                let project = "Example"
-                try expect(LibraryView.Page.root(.ensemble("/sample")).projectTitle(project, in: language)
-                           == language.text("Ensemble") + " · " + project &&
-                           LibraryView.Page.session("sample", depth: 1).projectTitle(project, in: language) == project &&
-                           LibraryView.Page.root(.project("/sample")).projectTitle(project, in: language) == project,
-                           "Only Ensemble prefixes the project name. Sessions keep their project breadcrumb.")
             }
         }
     }
@@ -203,8 +206,8 @@ import SwiftUI
     private static func checkWideLayout() throws {
         let reader = LibraryView.Page.session("s", depth: 1)
         let dashboard = LibraryView.Page.root(.profile(.codex))
-        let collaboration = LibraryView.Page.root(.ensemble("/A"))
-        try expect(!collaboration.isReader && !dashboard.isReader && !LibraryView.Page.root(.insights).isReader &&
+        let groups = LibraryView.Page.root(.groups(nil))
+        try expect(!groups.isReader && !dashboard.isReader && !LibraryView.Page.root(.insights).isReader &&
                    LibraryView.Page.root(.project("/A")).isReader &&
                    LibraryView.Page.root(.chats).isReader && reader.isReader,
                    "The top bar must use the width of its current page")
@@ -214,16 +217,10 @@ import SwiftUI
                     let pane = LibraryColumns(windowWidth: width, rail: rail, pixel: pixel, expanded: 340)
                     let inset = DetailLayout.readerInset(in: pane.detailWidth)
                     let transcript = pane.detailWidth - 2 * inset
-                    let room = DetailLayout(viewport: CGSize(width: pane.detailWidth, height: 1080))
-                    let ensemble = EnsembleLayout(width: pane.dashboardPageWidth, gap: room.gap)
-                    try expect(ensemble.pairedPreferences && !ensemble.stackedControls &&
-                               pane.gutter(for: collaboration) == pane.gutter(for: dashboard) &&
-                               ensemble.contentWidth == pane.dashboardPageWidth - 2 * DetailLayout.pageInset,
-                               "Ensemble should extend as far as the other dashboards, including its toolbar")
                     try expect(inset >= DetailLayout.pageInset && transcript >= pane.detailWidth * 0.8 &&
                                (pane.detailWidth > 900 || inset == DetailLayout.pageInset),
                                "Wide sessions should use the pane while compact sessions keep normal page margins")
-                    for page in [reader, dashboard, collaboration] {
+                    for page in [reader, dashboard, groups] {
                         let used = page.isReader ? transcript + 2 * DetailLayout.pageInset
                             : pane.dashboardPageWidth
                         let margin = pane.gutter(for: page)
@@ -266,17 +263,6 @@ import SwiftUI
                        "A one-point resize must not narrow the reader or make its text jump by a full point")
             previousMeasure = measure
             previousIncrease = increase
-        }
-        for (gap, split): (CGFloat, CGFloat) in [(14, 596), (18, 604)] {
-            for width: CGFloat in [420, 594.5, 595, 686, 694, split - 0.5, split, 749.5, 970, 1024, 1288] {
-                let layout = EnsembleLayout(width: width, gap: gap)
-                let expectedPair = width >= split
-                let used = expectedPair ? 2 * (layout.columnWidth + gap) : layout.contentWidth
-                try expect(used == width - 2 * DetailLayout.pageInset &&
-                           layout.pairedPreferences == expectedPair && (expectedPair ? layout.columnWidth : used) >= 260 &&
-                           layout.stackedControls == (width < 595),
-                           "Roles and models must align with the editor below")
-            }
         }
     }
 
@@ -713,11 +699,10 @@ import SwiftUI
         library.projects = [Project(path: path, agents: [.codex, .antigravity], sessions: library.sessions)]
         for agent in Agent.allCases { library.profiles[agent, default: Profile()].available = true }
         store.library = library
-        store.openProject(path)
-        try expect(store.route == .ensemble(path) && store.ensemble.run == nil,
-                   "The project card opens Ensemble without dispatching or starting a separate handoff")
         store.openHome()
         let route = Route.project(path)
+        try expect(route.folderPath == path && store.treeLabel(path) == "Example" && Route.chats.folderPath == "",
+                   "The project title uses its folder label while Standalone has no project name")
         try expect(store.searchSessions("Peer").rows.map(\.id) == [other.id] && store.searchSessions("Peer").pending == nil
                    && store.searchSessions("Source").rows.map(\.id) == [codex.id] && store.searchSessions("").rows.isEmpty,
                    "Sidebar search must follow the current query")
@@ -728,8 +713,7 @@ import SwiftUI
         try expect(store.searchSessions("Source").rows.isEmpty && store.sessionList(for: route).rows.isEmpty,
                    "A replacement library must invalidate lists and search even at the same timestamp")
         store.library = library
-        try expect(LibraryView.Page.root(.ensemble(path)).quotaAgents == Set(Agent.allCases)
-                   && LibraryView.Page.root(.groups(nil)).quotaAgents == Set(Agent.allCases)
+        try expect(LibraryView.Page.root(.groups(nil)).quotaAgents == Set(Agent.allCases)
                    && LibraryView.Page.root(.profile(.codex)).quotaAgents == [.codex]
                    && LibraryView.Page.root(.profile(.antigravity)).quotaAgents == [.antigravity]
                    && LibraryView.Page.root(route).quotaAgents.isEmpty

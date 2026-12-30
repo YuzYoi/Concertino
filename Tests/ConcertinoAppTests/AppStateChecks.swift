@@ -19,12 +19,13 @@ func expect(_ condition: Bool, _ message: String) throws {
                 try FileHandle.standardOutput.write(contentsOf: bytes)
                 return
             }
-            try StudioChecks.run()
             try GroupDirectionChecks.run()
             try WritingDraftChecks.run()
             try await GroupPlanningChecks.run()
             try await ProjectConversationChecks.run()
             try await GroupTurnChecks.run()
+            try QuotaWorkloadChecks.run()
+            print("Passed: quota window calibration and workload estimates")
             try await GroupQuotaChecks.run()
             try await GroupChecks.run()
             try await RemoteIdentityChecks.run()
@@ -41,8 +42,6 @@ func expect(_ condition: Bool, _ message: String) throws {
             try await checkAPIPrices()
             print("Passed: public release versions, same-tag builds, anonymous requests and invalid responses")
             try await WorkspaceChecks.run()
-            try await EnsembleChecks.run()
-            print("Passed: opt-in ensemble, quota calibration, designer approval, two-session relay and cancellation")
             print("Passed: adaptive layout, source isolation, VPN and opt-in foreground time, switches and active days")
             try await NetworkProxyChecks.run()
             print("Passed: private profiles, refresh, proxy restore, relay isolation and inline menu controls")
@@ -109,7 +108,6 @@ import XCTest
 
 final class AppStateTests: XCTestCase {
     @MainActor func testInsights() throws { try InsightChecks.run() }
-    @MainActor func testEnsemble() async throws { try await EnsembleChecks.run() }
     @MainActor func testLocalControl() async throws { try await LocalControlChecks.run() }
     @MainActor func testRouteAdvisor() async throws { try await RouteChecks.run() }
     @MainActor func testSiteTiming() async throws { try await IPMeasurementChecks.timing() }
@@ -121,6 +119,7 @@ final class AppStateTests: XCTestCase {
     @MainActor func testLibraryWindow() async throws { try await LibraryWindowChecks.run() }
     @MainActor func testMenuPlans() async throws { try await UsageChecks.menuPlans() }
     @MainActor func testTranscriptRefresh() throws { try UsageChecks.transcriptRefresh() }
+    @MainActor func testQuotaCalibration() throws { try QuotaWorkloadChecks.run() }
     @MainActor func testSessionNavigation() throws { try SessionNavigationChecks.run() }
     @MainActor func testConversationReading() async throws { try await ConversationReadingChecks.run() }
     func testReviewElicitation() throws { try ReviewElicitationChecks.run() }

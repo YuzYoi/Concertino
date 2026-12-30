@@ -102,7 +102,7 @@ enum GroupTurnFailure: String, LocalizedError, Sendable {
             ReplyCatalog.DesktopIssue.status(for: session, connection: store.desktopConnections[directory]) != nil {
             throw GroupTurnFailure.connection
         }
-        guard store.movingCodexID != session.id, !store.ensemble.owns(session.id),
+        guard store.movingCodexID != session.id, !store.isQuitting,
               !store.agentLoops.contains(where: { $0.phase.isActive && $0.targetURI == session.link.absoluteString }),
               outbox.reserveGroupTurn(session.id, request: requestID) else { throw GroupTurnFailure.busy }
         defer { outbox.releaseGroupTurn(session.id, request: requestID) }

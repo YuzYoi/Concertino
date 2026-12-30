@@ -27,6 +27,7 @@ private enum RoomArchive {
                 room.append(message)
             }
             room.profile.repairMemberMotifs()
+            room.profile.repairConversationMotifs()
             guard room.valid(in: rooms, restoring: true) else { throw GroupIssue.storage }
             room.revision = book.revision
             if !changes.isEmpty {
@@ -246,6 +247,24 @@ private enum RoomArchive {
         try await persist(next, changes: [], motifsOnly: true) { authorized() && !Task.isCancelled }
     }
 
+    func setConversationMotif(_ motif: Int, at key: GroupDraftKey, replacing expected: Int) async throws {
+        guard (0..<ScoreTheme.count).contains(motif), (0..<ScoreTheme.count).contains(expected)
+        else { throw GroupIssue.invalid }
+        await waitForWrite(key.group)
+        try Task.checkCancellation()
+        guard ready, !loading, issue == nil, var next = room(key.group),
+              let current = next.profile.conversationMotif(key.topic) else { throw GroupIssue.stale }
+        if current == motif { return }
+        guard current == expected else { throw GroupIssue.stale }
+        if let topic = key.topic {
+            guard let index = next.profile.topics.firstIndex(where: { $0.id == topic }) else { throw GroupIssue.stale }
+            next.profile.topics[index].motif = motif
+        } else {
+            next.profile.mainConversationMotif = motif
+        }
+        try await persist(next, changes: [], motifsOnly: true) { !Task.isCancelled }
+    }
+
     func save(_ profile: GroupProfile, revision: Int) async throws {
         guard ready, !loading else { throw GroupIssue.stale }
         let current = room(profile.id)
@@ -272,6 +291,7 @@ private enum RoomArchive {
             } else if member.joinedAfter != next.messages.count { throw GroupIssue.stale }
         }
         next.profile = profile
+        next.profile.repairConversationMotifs()
         if let previous = current?.profile, previous.members.count > ScoreTheme.count,
            profile.members.count < previous.members.count {
             next.profile.repairMemberMotifs()
@@ -347,10 +367,10 @@ private enum RoomArchive {
 
     private func destination(_ member: GroupMember, store: AppStore, options: ReplyOptions,
                              title: String? = nil, source: URL? = nil) throws -> Session {
-        guard let session = session(member, store: store), !store.ensemble.quitting else { throw GroupIssue.missing }
+        guard let session = session(member, store: store), !store.isQuitting else { throw GroupIssue.missing }
         if let source, session.sourceFile != source { throw GroupIssue.missing }
         guard member.participation != .paused, store.conversationOutbox.canReserveGroupTurn(member.sessionID),
-              !store.ensemble.owns(member.sessionID), store.movingCodexID != member.sessionID,
+              store.movingCodexID != member.sessionID,
               !store.agentLoops.contains(where: { $0.phase.isActive && $0.targetURI == session.link.absoluteString })
         else { throw GroupIssue.unavailable }
         if session.isAntigravityDesktop {
@@ -447,7 +467,7 @@ private enum RoomArchive {
     private func run(_ plan: GroupPlan, store: AppStore, generation: Int, authorized: @MainActor () -> Bool) async {
         let id = plan.groupID
         func permitted() -> Bool {
-            authorized() && generation == store.sourceGeneration && !store.ensemble.quitting && !Task.isCancelled && !stopping.contains(id)
+            authorized() && generation == store.sourceGeneration && !store.isQuitting && !Task.isCancelled && !stopping.contains(id)
         }
         var previous: String?
         var replies: [GroupMessage] = []
@@ -491,7 +511,7 @@ private enum RoomArchive {
                             result = .replied
                             if let mode = plan.discussion {
                                 let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                                quiet = body == GroupConversation.quiet || (mode != .round && replies.contains {
+                                quiet = GroupConversation.isQuiet(body) || (mode != .round && replies.contains {
                                     $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == body
                                 })
                             }

@@ -1,5 +1,35 @@
 import Foundation
 
+extension Session {
+    /// Older clients sometimes used an entire generated request as the title.
+    /// Recognize its header for display only. Never rewrite the transcript.
+    static func clientTitle(_ title: String) -> String {
+        if title.hasPrefix("Summarize the outcome for the user in their language. Distinguish completed\nwork from gaps. No further delegation, tools or changes.") {
+            return "Concertino"
+        }
+        guard title.hasPrefix("You are the "), title.utf8.count >= 80 else { return title }
+        let request = "You are the user-facing Designer in Concertino. Respond in the user's language.\nPlan only."
+        let task = [
+            "You are the Worker in Concertino. Only make the changes explicitly requested in this project.",
+            "You are the Planner in Concertino. Read-only. Do not modify any file or setting.\nComplete only",
+            "You are the QC in Concertino. Read-only. Do not modify any file or setting.\nComplete only",
+            "You are the Composer in Concertino. Read-only. Do not modify any file or setting.\nComplete only"
+        ]
+        func matches(_ header: String) -> Bool { title.hasPrefix(header) || header.hasPrefix(title) }
+        let isRequest = matches(request)
+        guard isRequest || task.contains(where: matches) else { return title }
+        guard let marker = title.range(of: isRequest ? "\n\nUser request\n" : "\n\nTask\n") else { return "Concertino" }
+        var content = title[marker.upperBound...]
+        if !isRequest, let previous = content.range(of: "\n\nPrevious results\n") {
+            content = content[..<previous.lowerBound]
+        }
+        let firstLine = content.trimmingCharacters(in: .whitespacesAndNewlines).prefix { !$0.isNewline }
+        let sentence = firstLine.prefix { !"。！？".contains($0) }
+        let name = sentence.isEmpty ? firstLine : sentence
+        return name.isEmpty ? "Concertino" : String(name.prefix(80))
+    }
+}
+
 /// An excerpt identifies its source, never a persisted copy of a conversation.
 /// A completed turn can be a question or a plan. Only explicit results enter the review.
 public struct SessionReply: Identifiable, Sendable {

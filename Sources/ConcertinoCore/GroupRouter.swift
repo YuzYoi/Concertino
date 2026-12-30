@@ -20,8 +20,8 @@ public struct GroupCandidate: Equatable, Sendable {
     }
 }
 
-/// A preview only. The caller must confirm recipients, especially pasted
-/// mentions and broadcasts, and revalidate the frozen IDs before delivery.
+/// Routing is not delivery authorization. Resolve the user's send against
+/// current membership and revalidate the frozen IDs before delivery.
 public enum GroupRoute: Equatable, Sendable {
     case record
     case ask
@@ -267,7 +267,8 @@ public enum GroupRouter {
         // A recognized bare name followed by a pause is a direct address
         // even if automatic selection could not resolve the rest of it.
         if addressedMember(in: conversationClauses(in: prose), candidates: candidates) != nil { return nil }
-        return matches(individualAnswers, in: prose) ? .round : .open
+        let checkIn = prose.utf8.count <= 256 && matches(availabilityQuestion, in: prose)
+        return checkIn || matches(individualAnswers, in: prose) ? .round : .open
     }
 
     public static func isRestricted(_ text: String) -> Bool {
@@ -284,6 +285,14 @@ public enum GroupRouter {
         #"\b(?:only (?:send|share|tell|ask|for|to)|(?:do not|don['’]t|never) (?:share|tell|send|forward)|private(?:ly)?|exclude|except)\b"#,
         #"だけに|以外には|共有しない|転送しない|[传傳]給.+就好"#
     ].joined(separator: "|"))
+
+    // Each person can give the same answer to a roll call. Require a
+    // complete question so “who is free to fix this” still selects one lead.
+    private static let availabilityQuestion = wholeClause([
+        #"(?:大家|你[们們]|各位|[两兩]位)[，,、 ]*(?:[现現]在|[这這][会會][儿兒]?)?都?是?(?:有空|在[吗嗎]|空[闲閒]|忙不忙|忙|在线|在線|在忙|在工作|在做什[么麼]|在干嘛|在幹嘛)(?:[ ]*[还還]是[ ]*在?[ ]*(?:忙|工作|working|空[闲閒]))?[ ]*[呀啊呢吗嗎么麼嘛吧？?~～。！!]*"#,
+        #"(?:are )?(?:you (?:all|both)|all of you|both of you|everyone|everybody) (?:free|available|busy|working|online|around)(?: (?:right )?now)?[?!. ]*"#,
+        #"(?:みんな|皆さん|みなさん|全員)[、, ]*(?:今|いま)?(?:手が空いて|空いて|いる|オンライン|作業中|忙しい)(?:る|います|です)?(?:か|の)?[？?！!。 ]*"#
+    ])
 
     private static let individualAnswers = try! NSRegularExpression(pattern: [
         #"分[别別](?:[来來]|都)?[说說回讲講答提给給表聊列寫写看評评]|各自|每(?:[个個]人|人|位)|一人一|都[来來各]?[说說回讲講答提给給表]|各[说說讲講给給提回答]"#,

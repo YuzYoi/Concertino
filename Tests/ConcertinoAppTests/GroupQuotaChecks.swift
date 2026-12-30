@@ -43,6 +43,7 @@ import SQLite3
             store.acceptAntigravityReport(.init(gemini: gemini, claude: claude), manual: false) { nil }
         }
         let gemini = session(.antigravity), unknown = session(.antigravity)
+        try replySettings(for: gemini)
         let primary = reading("Gemini"), secondary = reading("Claude")
         // The fixture deliberately has no step_payload column. Planner A used
         // Gemini. A newer, unrelated generation B used Claude.
@@ -63,27 +64,16 @@ import SQLite3
         try expect(!GroupQuota.knownBlocked(gemini, store: store), "The synchronous check must not load a database")
         try expect(await GroupQuota.blocked(gemini, store: store), "Match the completed reply by request ID")
         try expect(!(await GroupQuota.blocked(unknown, store: store)), "Never borrow another conversation's model")
-        var selected = gemini
-        selected.antigravityOrigin = .desktop
-        store.ensemble.chooseDesigner(.antigravity, session: selected)
-        try expect(store.resolvingEnsembleModel && store.ensembleAntigravityFamily == nil,
-                   "Do not assume an inherited pool while looking up a conversation")
-        await store.refreshEnsembleModel()
-        try expect(!store.resolvingEnsembleModel && store.ensembleAntigravityFamily == .gemini &&
-                   store.ensembleBudgets()[.antigravity]?.depleted == true, "Use completed replies, not unrelated generations")
+        guard let current = store.readings(for: .antigravity, at: now).first,
+              let claude = store.claudeMenuQuotas.first else {
+            throw AppCheckFailure("Both reported pools should remain available for usage estimates")
+        }
+        try expect(current.group == "Gemini" && store.usageBudget(for: current, agent: .antigravity, at: now).displayTokens == 0,
+                   "The usage page keeps the exhausted Gemini window separate")
         try execute("INSERT INTO steps VALUES (3,15,3,X'4a035a0162')")
         try expect(!(await GroupQuota.blocked(gemini, store: store)), "An in-session model change takes effect immediately")
-        await store.refreshEnsembleModel()
-        try expect(store.ensembleAntigravityFamily == .claude && store.ensembleBudgets()[.antigravity]?.percent == 58,
-                   "An updated conversation switches both the visible family and its budget")
-        var missing = unknown
-        missing.antigravityOrigin = .desktop
-        store.ensemble.chooseDesigner(.antigravity, session: missing)
-        try expect(store.ensembleAntigravityFamily == nil, "Never reuse metadata from the previous conversation")
-        await store.refreshEnsembleModel()
-        try expect(!store.resolvingEnsembleModel && store.ensembleAntigravityFamily == nil,
-                   "An unavailable model is not a Gemini allowance or an endless load")
-        store.ensemble.chooseDesigner(.antigravity)
+        try expect(claude.group == "Claude" && store.usageBudget(for: claude, agent: .antigravity, at: now).percent == 58,
+                   "Claude retains its own percentage when the active conversation switches models")
         report([], [secondary])
         try expect(await GroupQuota.blocked(gemini, store: store), "A Claude-only report applies to Claude")
         try expect(!(await GroupQuota.blocked(unknown, store: store)), "A missing pool is not an exhausted pool")
@@ -97,6 +87,26 @@ import SQLite3
         try expect(GroupQuota.knownBlocked(unknown, store: store), "Both live, exhausted pools block an unknown model")
         store.acceptAntigravityReport(nil, manual: false) { nil }
         try expect(!(await GroupQuota.blocked(gemini, store: store)), "Cached quotas cannot block after a failed refresh")
+    }
+
+    private static func replySettings(for session: Session) throws {
+        for lang in AppLanguage.allCases {
+            try expect(Set(["xhigh", "max", "ultra"].map(lang.replyEffort)).count == 3,
+                       "Extra high, Max and Ultra need distinct menu labels in \(lang)")
+        }
+        var thread = session
+        thread.recordedReply = .init(model: "gemini-4-neon", effort: "high")
+        let previous = ReplyCatalog.Model(id: "gemini-4-neon", title: "Old name", efforts: ["low", "high"], requiredEffort: nil)
+        let refreshed = ReplyCatalog.Model(id: previous.id, title: "New name", efforts: ["low"], requiredEffort: "low")
+        let live = ReplyCatalog(models: [refreshed], modes: [], currentModel: previous.id, currentEffort: nil)
+        var draft = ReplySelection(model: previous)
+        let summary = ReplySummary(session: thread, recorded: nil, catalog: live, selection: draft)
+        try expect(summary.model == refreshed.title && summary.inheritedEffort == nil &&
+                   summary.effectiveModel?.requiredEffort == "low" && draft.options == ReplyOptions(model: previous.id),
+                   "A refreshed model must not advertise an inherited level it dropped or change the draft")
+        draft.chooseEffort("low", for: .antigravity, using: summary.effectiveModel)
+        try expect(draft.options == ReplyOptions(model: previous.id, effort: "low"),
+                   "Picking the refreshed variant must use its current capabilities")
     }
 }
 

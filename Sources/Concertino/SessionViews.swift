@@ -729,7 +729,7 @@ struct SessionDetail: View {
                 // live WebKit content while the window is changing width.
                 conversation(inset: inset).id(transcript.entry != nil)
                 if session.replyDirectory(in: projectPath) != nil {
-                    SessionComposer(outbox: store.conversationOutbox, ensemble: store.ensemble, session: session,
+                    SessionComposer(outbox: store.conversationOutbox, session: session,
                                     recorded: transcript.entry?.snapshot?.replySettings, project: projectPath,
                                     readable: transcript.entry != nil && transcript.readError == nil,
                                     followLatest: latest)

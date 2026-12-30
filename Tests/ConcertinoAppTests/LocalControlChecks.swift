@@ -14,12 +14,14 @@ import AppKit
 
     static func run() async throws {
         for lang in AppLanguage.allCases {
-            let sheet = LocalApproval.alert(language: lang, origin: "codex", action: .rename,
-                                            details: ["a\nb\u{202E}", "new name"])
-            try expect(sheet.messageText.contains("Codex") && sheet.informativeText == "a b \nnew name" &&
-                       sheet.buttons.count == 2 && sheet.buttons[0].keyEquivalent.isEmpty &&
-                       sheet.window.defaultButtonCell === sheet.buttons[1].cell,
-                       "Control approvals preserve the source, isolate labels and never accept on Return")
+            for action in [LocalCommand.Action.rename, .review] {
+                let sheet = LocalApproval.alert(language: lang, origin: "codex", action: action,
+                                                details: ["a\nb\u{202E}", "value"])
+                try expect(sheet.messageText.contains("Codex") && sheet.informativeText == "a b \nvalue" &&
+                           sheet.buttons.count == 2 && sheet.buttons[0].keyEquivalent.isEmpty &&
+                           sheet.window.defaultButtonCell === sheet.buttons[1].cell,
+                           "Control approvals preserve the source, isolate labels and never accept on Return")
+            }
         }
         let id = UUID().uuidString
         let suite = "io.github.idealstarry.local-check." + id
@@ -28,8 +30,15 @@ import AppKit
         let socketDir = "/private/tmp/ConcertinoCheck-" + id
         let scratch = URL(fileURLWithPath: socketDir, isDirectory: true)
         let state = AppStore(defaults: defaults)
-        let path = EnsembleChecks.path, other = path + "-B"
-        let one = EnsembleChecks.session(.codex), two = EnsembleChecks.session(.antigravity)
+        let path = scratch.appendingPathComponent("Project").path, other = path + "-B"
+        func session(_ agent: Agent) -> Session {
+            Session(agent: agent, uuid: UUID().uuidString.lowercased(), title: "Design",
+                    roots: [path], updated: Date(), archived: false, isChild: false,
+                    isSideChat: false, projectID: agent == .antigravity ? id.lowercased() : nil,
+                    sourceFile: URL(fileURLWithPath: path), antigravityOrigin: agent == .antigravity ? .desktop : nil,
+                    codexDirectory: agent == .codex ? path : nil)
+        }
+        let one = session(.codex), two = session(.antigravity)
         var library = Library()
         library.sessions = [one, two]
         library.projects = [Project(path: path, agents: [.codex, .antigravity], sessions: [one, two]),
@@ -73,12 +82,17 @@ import AppKit
             let text = String(decoding: try LocalCommand.encode(catalog), as: UTF8.self)
             try expect(!text.contains(retired) && text.contains("network.select") && text.contains("network.measure"),
                        "CLI and MCP keep manual routing and latency checks without automatic selection")
+            try expect(text.contains("project.review"), "Both control catalogs expose the project review setting")
         }
+        let review = try LocalConsole.parse(["project.review", "--project", path, "--value", "off"])
+        try expect(review.action == .review && review.action.needsApproval && review.request != nil,
+                   "Disabling review suggestions still requires explicit local approval")
         let legacy = ["action": retired, "target": "Main", "value": "on", "request_id": id]
         try expect((try? LocalCommand(legacy)) == nil, "Retired requests must fail before approval or dispatch")
         for bad in [["projects", "--limit", "0"], ["projects", "--limit", "3", "--limit", "4"],
                     ["settings", "--force", "true"], ["project.rename", "--project", path, "--value", "foo\nbar"],
                     ["read", "--session", "file:///etc/hosts"], ["open", "--target", "insights", "--project", path],
+                    ["project.review", "--project", path, "--value", "yes"], ["project.review", "--value", "on"],
                     [retired, "--target", "Main", "--value", "on"], [retired, "--value", "off"],
                     ["session.move", "--target", other], ["network.proxy", "--value", "yes"]] {
             try expect((try? LocalConsole.parse(bad)) == nil, "Unexpected CLI arguments must fail")
@@ -93,7 +107,8 @@ import AppKit
             } catch is LocalCommand.Failure where !succeeds { return }
         }
         try await send(["open", "--target", "project", "--project", path])
-        try expect(state.route == .ensemble(path) && choices.opens == 1, "Project entry must use Ensemble")
+        try expect(state.route == .project(path) && state.expandedFolders.contains(path) && choices.opens == 1,
+                   "A shared project opens its session list")
         try await send(["open", "--target", "insights"])
         try expect(state.route == .insights && choices.opens == 2, "Insights is directly accessible from local control")
         state.workspace.networkEnabled = false
@@ -103,9 +118,9 @@ import AppKit
         try expect(state.route == .insights && choices.opens == 2 && choices.prompts == 0,
                    "Hidden network pages cannot replace the current page or reveal a window")
         state.workspace.networkEnabled = true
-        try await send(["open", "--target", "ensemble", "--project", other], succeeds: false)
+        try await send(["open", "--target", "unknown"], succeeds: false)
         try expect(state.route == .insights && choices.opens == 2,
-                   "An explicit Ensemble command cannot reveal a single-client project")
+                   "Unknown destinations must not change the selected page or reveal a window")
         try await send(["open", "--target", "project", "--project", other])
         try expect(state.route == .project(other) && state.expandedFolders.contains(other) && choices.opens == 3,
                    "A single-client project opens its session list")
@@ -135,19 +150,17 @@ import AppKit
         try await send(["session.link", "--session", one.link.absoluteString, "--target", two.link.absoluteString])
         try await send(["session.unlink", "--session", one.link.absoluteString, "--target", two.link.absoluteString])
         try expect(!state.isLinked(one, two), "Wait for the link write to finish")
-        try await send(["ensemble.role", "--target", "Designer", "--value", "codex"])
-        try await send(["ensemble.strategy", "--value", "roles"])
         try await send(["settings.appearance", "--value", "dark"])
         try await send(["settings.chart", "--value", "heatmap"])
         try await send(["settings.color", "--target", "codex", "--value", "#8364CC"])
         try await send(["settings.language", "--value", "ja"])
         try expect(state.language == .japanese && state.appearance == .dark && state.activityChartStyle == .grid &&
-                   state.profileAccent(for: .agent(.codex)).rgb == 0x8364CC && state.ensemble.rules[.designer] == .codex &&
-                   !state.ensemble.rules.useCapacity, "Edit the real app stores")
+                   state.profileAccent(for: .agent(.codex)).rgb == 0x8364CC, "Edit the real app stores")
         let before = choices.prompts
         for action in ["profiles", "network", "vps", "nodes", "rules"] { try await send([action]) }
         try await send(["network.proxy", "--value", "on"], succeeds: false)
-        try await send(["ensemble.review", "--project", path, "--value", "on"], succeeds: false)
+        try await send(["project.review", "--project", path, "--value", "on"], succeeds: false)
+        try await send(["project.review", "--project", path, "--value", "off"], succeeds: false)
         try await send(["settings.color", "--target", "codex", "--value", "#1122"], succeeds: false)
         try expect(before == choices.prompts, "Invalid actions and reports never request approval")
         let drop = try LocalConsole.parse(["settings.appearance", "--value", "light"])

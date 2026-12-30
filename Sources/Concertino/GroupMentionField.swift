@@ -58,21 +58,22 @@ struct GroupMentionEdit: Equatable {
             replacement = ""
         } else {
             let inserted = GroupMentions.inserting(alias, in: prefix, aliases: aliases, completing: false)
+            var value: String
             if inserted.hasPrefix(prefix) {
                 range = NSRange(location: before, length: caret - before)
-                var value = String(inserted.dropFirst(prefix.count))
+                value = String(inserted.dropFirst(prefix.count))
                 // The user already typed a valid marker here, possibly
                 // immediately after CJK text. Do not invent a leading space.
                 if query != nil && value.first == " " { value.removeFirst() }
                 if suffix.first?.isWhitespace == true && value.last == " " { value.removeLast() }
-                replacement = value
             } else {
                 // A quote or unclosed code fence owns the cursor. Keep the
                 // explicit recipient outside it, just as in the draft router.
                 guard query == nil else { return nil }
                 range = NSRange(location: 0, length: 0)
-                replacement = String(inserted.dropLast(prefix.count))
+                value = String(inserted.dropLast(prefix.count))
             }
+            replacement = alias == "all" ? value.replacingOccurrences(of: "@all", with: "@All") : value
         }
     }
 }
@@ -80,11 +81,15 @@ struct GroupMentionEdit: Equatable {
 struct GroupMentionBadge: Equatable {
     let span: GroupMentionSpan
     let title: String
-    let motif: Int
+    let motif: Int?
 
-    var label: String { span.alias == title ? title : span.alias + " · " + title }
+    var label: String {
+        if span.alias == "all" { return "@All" }
+        return GroupMember.repeatsTitle(span.alias, title) ? title : span.alias + " · " + title
+    }
     var width: CGFloat {
-        min(246, ceil((label as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 14)]).width) + 33)
+        let textWidth = ceil((label as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 14)]).width)
+        return min(246, textWidth + (motif == nil ? 12 : 33))
     }
 }
 
@@ -122,7 +127,7 @@ private struct MentionLabel: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            PlayerFace(badge.motif, size: 19)
+            if let motif = badge.motif { PlayerFace(motif, size: 19) }
             Text(verbatim: badge.label).lineLimit(1).truncationMode(.tail)
         }
         .font(.system(size: 14))
@@ -143,8 +148,10 @@ struct GroupMentionField: NSViewRepresentable {
     @Binding var cursor: Int?
     let handle: Handle
     let label: String
+    var placeholder: String = ""
     let badges: [GroupMentionBadge]
     let aliases: [String]
+    let send: () -> Void
     let command: (UInt16) -> Bool
 
     @MainActor final class Handle {
@@ -206,8 +213,10 @@ struct GroupMentionField: NSViewRepresentable {
             view.string = text
             view.setSelectedRange(NSRange(location: text.utf16.count, length: 0))
             view.history.removeAllActions()
+            view.needsDisplay = true
         }
         view.input = self
+        if previous?.placeholder != placeholder { view.needsDisplay = true }
         if badges != previous?.badges || scheme != previous?.scheme || colored != previous?.colored {
             view.decorate()
         }
@@ -233,6 +242,7 @@ struct GroupMentionField: NSViewRepresentable {
         let history = UndoManager()
         private let glyphs = MentionGlyphs()
         private var tags: [(NSRange, NSView)] = []
+        private var shiftedTags = false
         private(set) var editingAt: Int?
         private var inserted: NSRange?
 
@@ -243,7 +253,8 @@ struct GroupMentionField: NSViewRepresentable {
 
         func complete(_ edit: GroupMentionEdit, markedLength: Int) {
             window?.makeFirstResponder(self)
-            if markedLength > 0 { unmarkText() }
+            // Replace the marked suffix in the same edit. unmarkText() would
+            // commit it to the draft before the chosen alias is inserted.
             let range = NSRange(location: edit.range.location, length: edit.range.length + markedLength)
             guard range.length > 0 || !edit.replacement.isEmpty else { return }
             resetCompletion()
@@ -285,20 +296,73 @@ struct GroupMentionField: NSViewRepresentable {
 
         func undoManager(for view: NSTextView) -> UndoManager? { history }
 
+        override func draw(_ dirtyRect: NSRect) {
+            super.draw(dirtyRect)
+            guard textStorage?.length == 0, !hasMarkedText(),
+                  let placeholder = input?.placeholder, !placeholder.isEmpty else { return }
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: font ?? NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.secondaryLabelColor
+            ]
+            let hint = placeholder as NSString
+            var origin = textContainerOrigin
+            origin.y += (22 - hint.size(withAttributes: attributes).height) / 2
+            hint.draw(at: origin, withAttributes: attributes)
+        }
+
+        override func didChangeText() {
+            // AppKit updates its storage before notifying the delegate. A
+            // marked-text edit can redraw only the first glyph of the hint.
+            if input?.text.isEmpty == true || textStorage?.length == 0 { needsDisplay = true }
+            super.didChangeText()
+            if shiftedTags && !hasMarkedText() { positionTags() }
+        }
+
+        override func setMarkedText(_ text: Any, selectedRange: NSRange, replacementRange: NSRange) {
+            super.setMarkedText(text, selectedRange: selectedRange, replacementRange: replacementRange)
+            if shiftedTags || marksBeforeTag { positionTags() }
+        }
+
+        private var marksBeforeTag: Bool {
+            guard hasMarkedText(), let last = input?.badges.last else { return false }
+            return markedRange().location < NSMaxRange(last.span.range)
+        }
+
         func decorate() {
-            guard let input, let layout = layoutManager else { return }
+            guard let input else { return }
             for (_, tag) in tags { tag.removeFromSuperview() }
             tags.removeAll(keepingCapacity: true)
-            glyphs.widths.removeAll(keepingCapacity: true)
             for badge in input.badges {
-                let range = badge.span.range
-                guard NSMaxRange(range) <= string.utf16.count else { continue }
-                for i in range.location..<NSMaxRange(range) { glyphs.widths[i] = i == range.location ? badge.width : 0 }
                 let tag = NSHostingView(rootView: MentionLabel(badge: badge)
                     .environment(\.colorScheme, input.scheme).environment(\.colorGroupAvatars, input.colored))
                 tag.sizingOptions = []
-                tags.append((range, tag))
+                tags.append((badge.span.range, tag))
                 addSubview(tag)
+            }
+            positionTags()
+        }
+
+        // Draft ranges exclude IME text. Move the existing views with the live
+        // storage, temporarily hiding only a name the user is replacing.
+        private func positionTags() {
+            guard let input, let layout = layoutManager, tags.count == input.badges.count else { return }
+            shiftedTags = marksBeforeTag
+            let marked = markedRange()
+            let delta = shiftedTags ? string.utf16.count - input.text.utf16.count : 0
+            glyphs.widths.removeAll(keepingCapacity: true)
+            for index in tags.indices {
+                let badge = input.badges[index]
+                var range = badge.span.range
+                if shiftedTags && NSMaxRange(range) > marked.location {
+                    if range.location < NSMaxRange(marked) - delta {
+                        tags[index].1.isHidden = true
+                        continue
+                    }
+                    range.location += delta
+                }
+                tags[index].0 = range
+                tags[index].1.isHidden = NSMaxRange(range) > string.utf16.count
+                guard !tags[index].1.isHidden else { continue }
+                for i in range.location..<NSMaxRange(range) { glyphs.widths[i] = i == range.location ? badge.width : 0 }
             }
             let all = NSRange(location: 0, length: string.utf16.count)
             layout.invalidateGlyphs(forCharacterRange: all, changeInLength: 0, actualCharacterRange: nil)
@@ -311,7 +375,7 @@ struct GroupMentionField: NSViewRepresentable {
         override func layout() {
             super.layout()
             guard let layout = layoutManager, let container = textContainer else { return }
-            for (range, tag) in tags where NSMaxRange(range) <= string.utf16.count {
+            for (range, tag) in tags where !tag.isHidden && NSMaxRange(range) <= string.utf16.count {
                 let glyph = NSRange(location: layout.glyphIndexForCharacter(at: range.location), length: 1)
                 let rect = layout.boundingRect(forGlyphRange: glyph, in: container)
                 tag.frame = NSRect(x: textContainerOrigin.x + rect.minX, y: textContainerOrigin.y + rect.midY - 11,
@@ -334,6 +398,7 @@ struct GroupMentionField: NSViewRepresentable {
         }
 
         func textDidChange(_ notification: Notification) {
+            guard !hasMarkedText() else { return }
             inserted = nil
             let end = selectedRange().location
             let source = string as NSString
@@ -352,6 +417,16 @@ struct GroupMentionField: NSViewRepresentable {
             let range = selectedRange()
             let position = range.length == 0 && range.location < string.utf16.count ? range.location : nil
             if input.cursor != position { input.cursor = position }
+        }
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            if window?.firstResponder === self, event.type == .keyDown,
+               event.keyCode == 36 || event.keyCode == 76,
+               event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command {
+                if isEditable, !event.isARepeat, !hasMarkedText() { input?.send() }
+                return true
+            }
+            return super.performKeyEquivalent(with: event)
         }
 
         override func keyDown(with event: NSEvent) {

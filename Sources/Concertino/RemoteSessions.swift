@@ -357,7 +357,7 @@ private actor RemoteTranscript {
         let box = customOutbox ?? store.conversationOutbox
         let source = target.session
         let key = target.creationKey ?? source.id
-        return store.movingCodexID == source.id || store.ensemble.owns(source.id) || box.busy(key) ||
+        return store.movingCodexID == source.id || box.busy(key) ||
             store.agentLoops.contains { $0.phase.isActive && $0.targetURI == source.link.absoluteString }
     }
 
@@ -404,7 +404,7 @@ private actor RemoteTranscript {
             guard !Task.isCancelled else { throw RemoteProblem.interrupted }
             guard authorized(), epoch == start, owner === store else { throw RemoteProblem.locked }
             guard store.sourceGeneration == generation else { throw RemoteProblem.stale }
-            guard !store.ensemble.quitting, store.installation == nil else { throw RemoteProblem.busy }
+            guard !store.isQuitting, store.installation == nil else { throw RemoteProblem.busy }
         }
         try check()
         guard text.utf8.count <= RemoteWire.inputLimit else { throw RemoteProblem.tooLong }

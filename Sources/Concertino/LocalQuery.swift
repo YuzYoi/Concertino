@@ -7,7 +7,7 @@ extension LocalCommand {
     static func timestamp(_ date: Date) -> String { date.ISO8601Format() }
 
     func local(now: Date = Date(), index: LocalIndex? = nil, defaults: UserDefaults = SessionLinks.preferences,
-               archiveRoot: URL = EnsembleHistory.root, usageSnapshot: Library? = nil) async throws -> Data {
+               usageSnapshot: Library? = nil) async throws -> Data {
         defaults.synchronize()
         let workspace = WorkspacePreferences.load(from: defaults)
         let enabled = workspace.enabledAgents
@@ -23,34 +23,17 @@ extension LocalCommand {
         }
         switch action {
         case .help: return try Self.encode(Self.help)
-        case .history:
-            // A chat-initiated run can end before the peer has created its
-            // first transcript. Resolve the original binding independently of
-            // the GUI's eligible reply list, never by a merged display name.
-            guard let project, project.hasPrefix("/"), enabled == Set(Agent.allCases) else {
-                throw Failure("Use an original directory with both clients enabled.")
-            }
-            guard let original = DesktopProjectConnection.original(for: project) else {
-                throw Failure("Select a shared original project directory.")
-            }
-            let archive = EnsembleHistory(path: original.path, projectID: original.id, root: archiveRoot)
-            return try reply(page(try archive.read()) { Self.record($0) })
         case .settings:
-            let saved = defaults.data(forKey: EnsembleStore.rulesKey).flatMap {
-                try? JSONDecoder().decode(EnsembleRules.self, from: $0)
-            } ?? EnsembleRules()
             var colors = Dictionary(uniqueKeysWithValues: Agent.allCases.map {
                 ($0.rawValue, ProfileAccent.hex(ProfileAccent.load(for: $0, from: defaults).rgb))
             })
             colors["combined"] = ProfileAccent.hex(ProfileAccent.load(for: .combinedActivity, from: defaults).rgb)
-            let roles = Dictionary(uniqueKeysWithValues: EnsembleRole.allCases.map { ($0.rawValue, saved[$0].rawValue) })
             let appearance = defaults.string(forKey: "interfaceAppearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
             let style = defaults.string(forKey: "activityChartStyle").flatMap(ActivityChartStyle.init(rawValue:)) ?? .score
             return try reply(["language": defaults.string(forKey: "interfaceLanguage") ?? "en",
                               "appearance": appearance.setting, "chart": style == .score ? "score" : "heatmap",
                               "enabled_agents": enabled.map(\.rawValue).sorted(), "record_all_apps": workspace.recordAllApps,
-                              "selected_app_count": workspace.recordedApps.count, "colors": colors,
-                              "role_preferences": roles, "prefer_capacity": saved.useCapacity])
+                              "selected_app_count": workspace.recordedApps.count, "colors": colors])
         case .read, .links:
             let id = try Self.sessionID(session)
             guard enabled.contains(where: { id.hasPrefix($0.rawValue + "/") }) else { throw Failure("This data source is disabled.") }
@@ -197,18 +180,5 @@ extension LocalCommand {
              "updated": Self.timestamp(chat.updated), "archived": chat.archived, "folders": chat.roots,
              "project": placements[chat.id].flatMap { $0.isEmpty ? nil : $0 } ?? "standalone"]
         })
-    }
-
-    static func record(_ value: EnsembleRecord) -> Object {
-        let steps: [Object] = value.flow.steps.map { step in
-            ["role": step.role.rawValue, "agent": step.client.rawValue, "state": step.state.rawValue,
-             "task": String((value.steps[step.role] ?? "").prefix(256)),
-             "result": String((value.results[step.role] ?? "").prefix(256)), "after": step.after.map(\.rawValue)]
-        }
-        var item: Object = ["started": timestamp(value.started), "stage": value.flow.stage.rawValue, "tasks": steps,
-                            "designer": value.flow.designer?.rawValue ?? "", "result": String(value.final.prefix(512))]
-        if let issue = value.flow.confirmationIssue { item["confirmation_issue"] = issue.rawValue }
-        if value.flow.writerBusy == true { item["delivery_issue"] = "codex_writer_busy" }
-        return item
     }
 }

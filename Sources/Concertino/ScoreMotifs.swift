@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Only rooms and members have motif slots. Theme and color are display choices.
+/// Rooms, conversations and members store slots. Theme and color are display choices.
 enum ScoreTheme: String, CaseIterable, Sendable {
     case music, mystery
 

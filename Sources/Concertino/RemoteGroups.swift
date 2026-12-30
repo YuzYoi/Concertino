@@ -308,7 +308,7 @@ private func remoteMotif(_ value: Int) -> Int? { (0..<12).contains(value) ? valu
     func prepare(room id: String, text: String?, proposal: String?, store: AppStore) async throws -> (RemoteReview, GroupPlan) {
         let (shelf, room, topic) = try resolve(id, store: store)
         guard !shelf.running.contains(room.id), !shelf.workLocked(room.id),
-              !store.ensemble.quitting, store.installation == nil else { throw RemoteProblem.busy }
+              !store.isQuitting, store.installation == nil else { throw RemoteProblem.busy }
         let audience = Audience(room, shelf: shelf, store: store)
         guard seen[id]?.matches(audience.roster) == true else { throw RemoteProblem.stale }
         let start = epoch
@@ -374,7 +374,7 @@ private func remoteMotif(_ value: Int) -> Int? { (0..<12).contains(value) ? valu
         guard room.id == plan.groupID, topic == plan.message.topic, !plan.targets.isEmpty,
               plan.generation == generation, room.workRevision == plan.revision,
               seen[id]?.matches(Audience(room, shelf: shelf, store: store).roster) == true else { throw RemoteProblem.stale }
-        guard active[requestID] == nil, store.installation == nil, !store.ensemble.quitting else { throw RemoteProblem.busy }
+        guard active[requestID] == nil, store.installation == nil, !store.isQuitting else { throw RemoteProblem.busy }
         guard authorized(), !Task.isCancelled else { throw RemoteProblem.locked }
         let request = Request(room: id, plan: plan)
         active[requestID] = request
@@ -388,7 +388,7 @@ private func remoteMotif(_ value: Int) -> Int? { (0..<12).contains(value) ? valu
         let permitted: @MainActor () -> Bool = { [weak self, weak store] in
             guard !request.revoked, let self, let store, self.active[requestID] === request,
                   self.owner === store, self.generation == store.sourceGeneration,
-                  !Task.isCancelled, store.installation == nil, !store.ensemble.quitting, authorized() else {
+                  !Task.isCancelled, store.installation == nil, !store.isQuitting, authorized() else {
                 request.revoked = true
                 return false
             }

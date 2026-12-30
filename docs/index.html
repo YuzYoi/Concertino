@@ -9,18 +9,17 @@
   <link rel="canonical" href="https://yuzyoi.github.io/Concertino/">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Concertino — Codex and Antigravity on Mac">
-  <meta property="og:description" content="Plan, implement and review in one project. Track tasks across Codex and Antigravity with Ensemble.">
+  <meta property="og:description" content="Coordinate Codex and Antigravity, reply in the original conversation, and track project activity and usage in a native Mac app.">
   <meta property="og:image" content="https://yuzyoi.github.io/Concertino/assets/overview.webp">
   <meta property="og:url" content="https://yuzyoi.github.io/Concertino/">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="assets/concertino.png">
   <script src="appearance.js?v=020"></script>
   <link rel="stylesheet" href="style.css?v=020.2">
-  <link rel="stylesheet" href="desktop.css?v=020">
-  <link rel="stylesheet" href="dialogs.css?v=020">
+  <link rel="stylesheet" href="desktop.css?v=022.1">
+  <link rel="stylesheet" href="dialogs.css?v=022.1">
   <link rel="stylesheet" href="overview.css?v=020">
-  <link rel="stylesheet" href="projects.css?v=021">
-  <link rel="stylesheet" href="ensemble.css?v=021">
+  <link rel="stylesheet" href="projects.css?v=022.1">
   <link rel="stylesheet" href="panels.css?v=021">
   <script src="tour.js?v=020.1" defer></script>
   <script src="releases.js?v=020" defer></script>
@@ -28,11 +27,10 @@
   <script src="project-samples.js?v=020" defer></script>
   <script src="samples.js?v=020" defer></script>
   <script src="overview.js?v=020" defer></script>
-  <script src="ensemble.js?v=020" defer></script>
-  <script src="projects.js?v=020" defer></script>
+  <script src="projects.js?v=022.1" defer></script>
   <script src="panels.js?v=020" defer></script>
   <script src="dialogs.js?v=020" defer></script>
-  <script src="desktop.js?v=020.2" defer></script>
+  <script src="desktop.js?v=022.1" defer></script>
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -60,17 +58,9 @@
     <symbol id="folder" viewBox="0 0 18 18"><path stroke-width="1.25" d="M1.5 8.75V5Q1.5 3 3.5 3H6C7.8 3 7.7 4.75 9.5 4.75H14.5Q16.5 4.75 16.5 7V8.75M1.5 13Q1.5 15 3.5 15H14.5Q16.5 15 16.5 13.2V8.75H1.5Z"/></symbol>
     <symbol id="folder-open" viewBox="0 0 18 18"><path stroke-width="1.25" d="M1.5 13V5Q1.5 3 3.5 3H6C7.8 3 7.7 4.75 9.5 4.75H12.7Q14.7 4.75 14.7 7V7.5M1.5 13Q1.5 15 3.5 15H12.7Q14.2 15 14.7 13.2L16.5 9Q16.5 7.5 15.2 7.5H5.2Q3.85 7.5 3.286 8.82Z"/></symbol>
     <symbol id="flight" viewBox="0 0 20 20"><path d="M10 17V3m-6 6 6-6 6 6"/></symbol>
-    <symbol id="result" viewBox="0 0 18 18"><rect x="2.5" y="1.5" width="13" height="15" rx="2.5"/><path d="m5.2 6 1 1 2-2m1.9 1.1H13M5.2 11l1 1 2-2m1.9 1.1H13"/></symbol>
     <symbol id="move-chat" viewBox="0 0 20 20"><path d="M2 5Q2 3 4 3h3L9 5h7q2 0 2 2v8q0 2-2 2H4q-2 0-2-2ZM7 11h6m-3-3 3 3-3 3"/></symbol>
     <symbol id="branch" viewBox="0 0 20 20"><path d="M5 6v8m0-2c0-6 10-2 10-6"/><circle cx="5" cy="4" r="2"/><circle cx="5" cy="16" r="2"/><circle cx="15" cy="4" r="2"/></symbol>
     <symbol id="open-window" viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="m7 13 6-6M8 7h5v5"/></symbol>
-    <!-- Ensemble icons from the app. The activity note uses Bravura (SIL OFL 1.1). -->
-    <symbol id="note" viewBox="0 0 64 100" fill="currentColor"><path d="M44.617 28.441C39.675 20.785 35.605 12.839 34.055 3.537C33.764 1.986 32.989 1.405 31.148 1.405C30.663 1.405 30.275 1.599 30.179 2.277L30.179 74.566C28.337 72.918 25.624 72.046 22.426 72.046C10.508 72.046 0.914 80.864 0.914 90.264C0.914 95.981 5.566 99.372 11.477 99.372C21.167 99.372 33.086 90.361 33.086 81.155L33.086 26.793C39.094 30.475 46.264 41.135 49.268 48.208C50.722 51.503 51.594 57.026 51.594 62.744C51.594 67.104 50.915 71.659 49.268 76.019C49.074 76.601 48.977 77.085 48.977 77.473C48.977 79.023 49.946 79.895 50.528 80.283L50.722 80.38C51.594 80.477 52.757 80.089 53.241 78.442C53.241 78.442 55.761 69.236 55.761 61.678C55.761 49.565 50.722 38.131 44.617 28.441Z"/></symbol>
-    <symbol id="Planner" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M1.6 3L2.8 3M5.9 3L14.4 3M1.6 8L2.8 8M5.9 8L14.4 8M1.6 13L2.8 13M5.9 13L14.4 13"/></symbol>
-    <symbol id="Worker" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M14.75 8L14.75 10.025C14.75 11.17 14.75 11.742 14.555 12.358C14.31 13.031 13.781 13.56 13.108 13.805C12.492 14 11.92 14 10.775 14L5.225 14C4.08 14 3.508 14 2.892 13.805C2.219 13.56 1.69 13.031 1.445 12.358C1.25 11.742 1.25 11.17 1.25 10.025L1.25 5.975C1.25 4.83 1.25 4.258 1.445 3.642C1.69 2.969 2.219 2.44 2.892 2.195C3.508 2 4.08 2 5.225 2L10.775 2C11.92 2 12.492 2 13.108 2.195C13.781 2.44 14.31 2.969 14.555 3.642C14.75 4.258 14.75 4.83 14.75 5.975ZM4.25 5.75L6.5 8L4.25 10.25M8.25 10.25L11.5 10.25"/></symbol>
-    <symbol id="Designer" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.25C-0.8 1.25 -1.25 14.75 8 14.75C9.4 14.75 10 13.65 9.4 12.45C8.7 11.1 9.45 9.8 11.05 9.8L12.2 9.8C13.85 9.8 14.75 8.85 14.75 7.25C14.75 3.9 11.55 1.25 8 1.25ZM4.66 8.3C4.66 8.554 4.454 8.76 4.2 8.76C3.946 8.76 3.74 8.554 3.74 8.3C3.74 8.046 3.946 7.84 4.2 7.84C4.454 7.84 4.66 8.046 4.66 8.3ZM6.91 4.9C6.91 5.154 6.704 5.36 6.45 5.36C6.196 5.36 5.99 5.154 5.99 4.9C5.99 4.646 6.196 4.44 6.45 4.44C6.704 4.44 6.91 4.646 6.91 4.9ZM11.06 5.4C11.06 5.654 10.854 5.86 10.6 5.86C10.346 5.86 10.14 5.654 10.14 5.4C10.14 5.146 10.346 4.94 10.6 4.94C10.854 4.94 11.06 5.146 11.06 5.4Z"/></symbol>
-    <symbol id="QC" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1L14 3.5L14 7.45Q14 12.4 8 15Q2 12.4 2 7.45L2 3.5ZM5.35 7.85L7.15 9.65L10.85 5.95"/></symbol>
-    <symbol id="Composer" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 14.5L2.5 10.35L10.85 2Q12.15 0.75 13.4 2L14 2.6Q15.25 3.85 14 5.15L5.65 13.5ZM9.55 3.3L12.7 6.45M9.25 14.5L14.5 14.5"/></symbol>
     <symbol id="bubbles" viewBox="0 0 24 24"><path d="M8.6 16H8l-3.6 3.3V16H3.3C1.8 16 1 15 1 13.5V6.4C1 4.8 1.9 4 3.5 4h10C15 4 16 5 16 6.4v2"/><path d="M12 8.4h8.3c1.5 0 2.3.9 2.3 2.4v5.3c0 1.6-.8 2.4-2.3 2.4h-1v2.8l-3.4-2.8H12c-1.7 0-2.5-.8-2.5-2.4v-5.3c0-1.5.8-2.4 2.5-2.4Z"/></symbol>
     <symbol id="link" viewBox="0 0 24 24">
       <path d="M11.3 14.9a4.4 4.4 0 0 1-1.2-7.1L13 4.9a4.4 4.4 0 0 1 6.2 6.2l-1.5 1.5"/>
@@ -141,7 +131,7 @@
     <section class="wrap intro" aria-labelledby="headline">
       <div>
         <h1 id="headline" data-zh="让 Codex 和 Antigravity 在 Mac 上协作" data-ja="Mac で Codex と Antigravity を連携">Bring Codex and Antigravity together on your Mac</h1>
-        <p data-zh="把需求告诉 Designer，指定谁执行、谁复核，在同一页跟进结果。点下方的 Atlas 项目，用示例数据体验协奏。" data-ja="Designer に依頼を伝え、実装と検証の担当を選びます。下の Atlas を開くと、サンプルデータでアンサンブルを試せます。">Give the Designer a task, choose who implements it and who checks it, then follow the work in one place. Open Atlas below to try Ensemble with sample data.</p>
+        <p data-zh="点开会话，接着上次聊。截图和在线演示使用示例数据。" data-ja="会話を続けるときはセッションを選びます。スクリーンショットとデモにはサンプルデータを使用しています。">Pick a session to continue where you left off. The screenshots and interactive demo use sample data.</p>
       </div>
       <div class="get">
         <a class="pill primary" href="https://github.com/YuzYoi/Concertino/releases/download/0.2.2/Concertino-0.2.2-arm64.dmg" download><span data-zh="下载 Mac 版" data-ja="Mac 版をダウンロード">Download for Mac</span><svg><use href="#download"/></svg></a>
@@ -169,25 +159,6 @@
     </section>
 
     <section id="features" class="wrap features" aria-label="Features" data-zh-label="功能" data-ja-label="機能">
-      <article data-feature="ensemble">
-        <div class="feature-art">
-          <template>
-            <picture>
-              <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/ensemble-dark.png?v=020.2">
-              <img loading="lazy" decoding="async" width="1240" height="948" src="assets/features/en/ensemble.png?v=020.2"
-                alt="The Designer assigns the map update to Codex and the review to Antigravity" data-zh-alt="协奏进度图中，Codex 执行地图更新，Antigravity 负责复核" data-ja-alt="地図の更新を Codex が実装し、Antigravity が検証する様子">
-            </picture>
-          </template>
-          <noscript>
-            <picture>
-              <source media="(prefers-color-scheme: dark)" srcset="assets/features/en/ensemble-dark.png?v=020.2">
-              <img loading="lazy" decoding="async" width="1240" height="948" src="assets/features/en/ensemble.png?v=020.2" alt="The Designer assigns the map update to Codex and the review to Antigravity">
-            </picture>
-          </noscript>
-        </div>
-        <h2 data-zh="协奏" data-ja="アンサンブル">Ensemble</h2>
-        <p data-zh="让 Codex 实现功能，Antigravity 复核。进度图上能看到分工、每一步的结果和最终答复。" data-ja="Codex に実装を、Antigravity に検証を依頼。分担から各作業の進捗、最終回答まで一画面で確認できます。">Have Codex build a feature and Antigravity review it. Follow each step and read the final result in one place.</p>
-      </article>
       <article data-feature="session">
         <div class="feature-art">
           <template>
@@ -294,15 +265,11 @@
         </details>
         <details>
           <summary><span data-zh="目前支持哪些智能体？" data-ja="どの AI エージェントに対応していますか？">Which agents are supported?</span><svg><use href="#plus"/></svg></summary>
-          <p data-zh="可以单独使用 Codex 或 Antigravity。要用协奏，请在两个客户端打开同一文件夹，按使用说明配置 Concertino MCP、提示词钩子和随附技能。" data-ja="Codex と Antigravity は片方だけでも使えます。アンサンブルを使うには、両方で同じフォルダを開き、ガイドに従って Concertino MCP、フック、同梱のスキルを設定してください。">You can use Codex or Antigravity on its own. For Ensemble, open the same folder in both clients and configure Concertino MCP, the prompt hooks and the bundled skill as described in the guide.</p>
-        </details>
-        <details>
-          <summary><span data-zh="怎样从对话中发起协奏？" data-ja="会話からアンサンブルを始めるには？">How do I start Ensemble from a chat?</span><svg><use href="#plus"/></svg></summary>
-          <p data-zh="配置好后，在 Codex 输入 @concertino 并选择 Concertino 技能，或在 Antigravity 输入 /concertino。当前会话会负责分工和汇总，你可以留在对话中查看结果。" data-ja="設定後、Codex では @concertino と入力して Concertino スキルを選びます。Antigravity では /concertino と入力します。今の会話で作業を割り振り、結果をまとめて確認できます。">After setup, type @concertino in Codex and select the Concertino skill, or enter /concertino in Antigravity. Your current conversation coordinates the work and brings the results back to you.</p>
+          <p data-zh="可以单独使用 Codex 或 Antigravity。" data-ja="Codex と Antigravity は片方だけでも使えます。">You can use Codex or Antigravity on its own.</p>
         </details>
         <details>
           <summary><span data-zh="哪些数据保存在本机？" data-ja="Mac に保存されるデータは何ですか？">What stays on my Mac?</span><svg><use href="#plus"/></svg></summary>
-          <p data-zh="会话搜索和使用时长记录都在本机完成。时长记录默认关闭。回复和协奏会使用已登录的客户端，可能消耗对应额度。查询额度和检测网络时会访问相关服务。" data-ja="履歴の検索と利用時間の記録は Mac 上で行います。利用時間の記録は初期設定ではオフです。返信とアンサンブルにはログイン中のクライアントを使い、利用枠を消費する場合があります。残量の取得や通信の検査では各サービスに接続します。">Search and app time history stay on your Mac. App time recording is off by default. Replies and Ensemble use your signed-in clients and can consume quota. Live quota and network checks contact their respective services.</p>
+          <p data-zh="会话搜索和使用时长记录都在本机完成。时长记录默认关闭。回复会使用已登录的客户端，可能消耗对应额度。查询额度和检测网络时会访问相关服务。" data-ja="履歴の検索と利用時間の記録は Mac 上で行います。利用時間の記録は初期設定ではオフです。返信にはログイン中のクライアントを使い、利用枠を消費する場合があります。残量の取得や通信の検査では各サービスに接続します。">Search and app time history stay on your Mac. App time recording is off by default. Replies use your signed-in clients and can consume quota. Live quota and network checks contact their respective services.</p>
         </details>
         <details>
           <summary><span data-zh="必须安装 Mihomo 吗？" data-ja="Mihomo は必要ですか？">Is Mihomo required?</span><svg><use href="#plus"/></svg></summary>

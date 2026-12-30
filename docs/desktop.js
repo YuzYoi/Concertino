@@ -115,12 +115,10 @@
   const ui = {
     box, button, icon, named, tool, toggle, timestamp, copy, announce, chatURL, main, standalone, projects, names, enter,
     navigate, openChat, setHeader, drawSidebar, searchField, showPopup, dialog, closePopup, redraw,
-    inProject: name => chats.filter(chat => chat.project === name),
     chats: () => chats.filter(normal),
     page: 'overview', hit: null, scale: 1,
-    expanded: new Set(['Atlas']), selected: null, filter: '', runs: new Map(), links: new Map(),
-    session: { pairs: new Map(), drafts: new Map() }, insights: {}, network: {}, stats: {},
-    sessionDemo: null, ensembleDemo: null
+    expanded: new Set(['Atlas']), selected: null, filter: '', links: new Map(),
+    session: { pairs: new Map(), drafts: new Map() }, insights: {}, network: {}, stats: {}
   }
   for (const [a, b] of [[chats[0], chats[1]], [chats[3], chats[8]], [chats[4], chats[10]], [chats[11], chats[12]]]) {
     ui.links.set(a, b).set(b, a)
@@ -277,14 +275,15 @@
       ui.cleanup()
       ui.cleanup = null
     }
-    ui.sessionDemo = null
-    ui.ensembleDemo = null
     if (changing) {
       clearTimeout(feedback)
       status.textContent = ''
     }
     if (chat) page = chat.project
-    if (page === standalone && !chat) chat = ui.chats().find(c => c.project === standalone)
+    if (!chat && (projects.includes(page) || page === standalone)) {
+      chat = ui.chats().find(c => c.project === page)
+      if (!chat) page = 'overview'
+    }
     ui.selected = chat || null
     if ((projects.includes(page) || page === standalone) && !folded) ui.expanded.add(page)
     closePopup()
@@ -299,9 +298,8 @@
     if (page === 'insights') renderInsights(ui, tab)
     else if (page === 'network') renderNetwork(ui, tab)
     else if (agents.includes(page)) renderUsage(ui, quotas.find(q => q.agent === page))
-    else if (page === 'overview') renderOverview(ui)
     else if (chat) renderProject(ui, chat)
-    else renderEnsemble(ui)
+    else renderOverview(ui)
     main.scrollTop = y
     if (changing) enter(main.firstElementChild)
   }
@@ -438,7 +436,6 @@
       if (!items.length && ui.filter) continue
       if (!(floating && isSolo)) {
         // Match ProjectTree.swift: clicking the folder row toggles expand/collapse only.
-        // Hovering/focusing reveals the official Concertino.svg Ensemble mark beside ⋯.
         const toggleRow = () => {
           if (open) expanded.delete(name)
           else expanded.add(name)
@@ -456,28 +453,13 @@
         row.dataset.project = name
         row.setAttribute('aria-expanded', String(open))
         if (ui.page === name && (!ui.selected || !open)) row.setAttribute('aria-current', 'page')
-        const wrap = box('desk-folder-wrap' + (isSolo ? '' : ' has-ensemble'), row)
+        const wrap = box('desk-folder-wrap', row)
         const actions = box('desk-row-actions')
-        if (!isSolo) {
-          const logo = node('img')
-          logo.src = 'assets/Concertino.svg'
-          logo.alt = ''
-          const launch = named(button('desk-tool desk-ensemble', e => {
-            e.stopPropagation()
-            go(name)
-          }, logo), tr('Open Ensemble', '打开协奏', 'アンサンブルを開く') + ' · ' + name)
-          actions.append(launch)
-        }
         const more = tool('dots', tr('More options', '更多选项', 'その他のオプション'), e => {
           e.stopPropagation()
-          const entries = []
-          if (!isSolo) {
-            entries.push(button('desk-menu-item', () => { closeMenu(); go(name) },
-              tr('Open Ensemble', '打开协奏', 'アンサンブルを開く')))
-          }
-          entries.push(button('desk-menu-item', () => { closeMenu(); showPopup('search', '', isSolo ? standalone : name) },
-            names.search + '…'))
-          popover(more, entries)
+          const search = button('desk-menu-item', () => { closeMenu(); showPopup('search', '', name) },
+            names.search + '…')
+          popover(more, [search])
         })
         more.setAttribute('aria-expanded', 'false')
         actions.append(more)
@@ -612,7 +594,7 @@
     } else if (key === 'search') {
       go('overview')
       showPopup('search', tr('offline', '离线', 'オフライン'))
-    } else go(key === 'ensemble' ? 'Atlas' : 'overview')
+    } else go('overview')
     if (enlarged) {
       preview.scrollLeft = overlay.hidden ? main.offsetLeft : (preview.scrollWidth - preview.clientWidth) / 2
       preview.scrollTop = key === 'network' ? preview.scrollHeight : 0
@@ -689,9 +671,8 @@
 
   function openHash() {
     const id = location.hash.slice(1)
-    if (id === 'demo' || id === 'ensemble') go('Atlas')
-    else if (id === 'conversation') openChat(chats[0])
-    else if (id === 'product') go('overview')
+    if (id === 'conversation') openChat(chats[0])
+    else if (id === 'product' || id === 'demo') go('overview')
     else if (id.startsWith('session-')) {
       const chat = chats.find(c => c.id === id.slice(8))
       if (chat) {

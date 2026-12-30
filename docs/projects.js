@@ -1,5 +1,28 @@
 'use strict'
 
+const SESSION_MODELS = {
+  Codex: ['GPT-6.3 Astra', 'GPT-6.2 Sol', 'GPT-6.2 Astra', 'GPT-6.1 Terra'],
+  Antigravity: ['Gemini Neon', 'Gemini Carbon', 'Gemini Hydrogen', 'Gemini Helium', 'Claude Opus 5.5', 'Claude Sonnet 5.5']
+}
+
+function sessionModelMenu(ui, agent, state) {
+  const automatic = tr('Automatic', '自动', '自動')
+  const effort = [tr('Low', '低', '低'), tr('Medium', '中', '中'), tr('High', '高', '高')]
+  const models = [automatic, ...(SESSION_MODELS[agent] || ['GPT-6.3 Astra'])]
+  const options = models.flatMap((model, i) => effort.map((label, j) => [i + '-' + j, model + ' · ' + label]))
+  const current = state.model && options.some(([k]) => k === state.model) ? state.model : '0-2'
+  state.model = current
+  const menu = valueMenu(ui, agent + ' · ' + tr('Models & effort', '模型与推理强度', 'モデルと推論の強度'),
+    options, current, v => { state.model = v; update() })
+  menu.dataset.agent = agent
+  const update = () => {
+    const [i, j] = (state.model || '0-2').split('-').map(Number)
+    menu.querySelector('span').replaceChildren((models[i] || automatic) + ' ', node('span', effort[j] || effort[2], 'pj-effort'))
+  }
+  update()
+  return menu
+}
+
 // All edits in the tour stay in this page's sample library.
 function renderProject(ui, chat) {
   const { box, button, icon, tool, named, names, main, session } = ui
@@ -468,7 +491,7 @@ function renderProject(ui, chat) {
         submit()
       }
     })
-    const models = ensembleModelMenu(ui, chat.agent, state)
+    const models = sessionModelMenu(ui, chat.agent, state)
     page.append(box('pj-composer-wrap', statusRow, box('pj-composer', input, box('pj-line pj-controls', box('desk-spacer'), models, send))))
   }
 

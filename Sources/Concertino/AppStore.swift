@@ -4,7 +4,6 @@ import ConcertinoCore
 
 enum Route: Hashable {
     case insights
-    case ensemble(String)
     case groups(UUID?)
     case profile(Agent)
     case project(String)
@@ -14,7 +13,6 @@ enum Route: Hashable {
     var sectionTitle: String {
         switch self {
         case .insights: "Insights"
-        case .ensemble: "Ensemble"
         case .groups: "Groups"
         case .profile: "Usage"
         case .project: "Projects"
@@ -59,10 +57,8 @@ final class AppStore: ObservableObject {
     let groups: GroupShelf
     @Published var groupEditor: GroupEditor?
     let conversationOutbox = ConversationOutbox()
-    let ensemble: EnsembleStore
-    private var calibration: EnsembleCalibration
-    private var cachedEnsembleProject: EnsembleProject?
-    @Published private var designerMetadata: (session: Session, settings: RecordedReplySettings?)?
+    var isQuitting = false
+    private var calibration: QuotaCalibration
     @Published private(set) var organization: ProjectOrganization
     private(set) var tree = ProjectTreeIndex()
     @Published var libraryEditor: LibraryEditor?
@@ -103,17 +99,9 @@ final class AppStore: ObservableObject {
     var homeRoute: Route { detectedAgents.first.map(Route.profile) ?? .insights }
     var route: Route? {
         get { selectedRoute ?? homeRoute }
-        set {
-            guard permitsEnsemble(newValue) else { return }
-            selectedRoute = newValue
-            if case .ensemble(let path) = newValue { ensemble.chooseProject(path) }
-        }
+        set { selectedRoute = newValue }
     }
 
-    private func permitsEnsemble(_ route: Route?) -> Bool {
-        guard case .ensemble(let path) = route else { return true }
-        return ensembleDraftProject(at: path) != nil
-    }
     @Published var networkTab: NetworkTab = .proxy
     @Published private var selectedInsightTab: InsightTab?
     var insightTabs: [InsightTab] {
@@ -304,15 +292,13 @@ final class AppStore: ObservableObject {
 
     init(defaults: UserDefaults = SessionLinks.preferences, localIndex: LocalIndex? = nil,
          priceUpdates: APIPriceUpdates? = nil, groupShelf: GroupShelf? = nil,
-         ensembleDelivery: EnsembleDelivery = EnsembleDelivery(),
          appInstallations: [PersonalApp: URL] = [:],
          fetchAntigravityQuota: (@Sendable () -> AntigravityCLI.QuotaReport?)? = nil,
          fetchCodexQuota: (@Sendable () -> CodexQuotaReport?)? = nil) {
         self.defaults = defaults
-        calibration = EnsembleCalibration(defaults: defaults)
+        calibration = QuotaCalibration(defaults: defaults)
         organization = ProjectOrganization.load(defaults)
         expandedFolders = Set(defaults.stringArray(forKey: "library.expanded.v1") ?? [])
-        ensemble = EnsembleStore(defaults: defaults, delivery: ensembleDelivery)
         updateChecks = DailyUpdateCheck(defaults: defaults)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent("io.github.idealstarry.concertino", isDirectory: true)
@@ -366,7 +352,6 @@ final class AppStore: ObservableObject {
             .receive(on: RunLoop.main).sink { [weak self] _ in
                 self?.readSessionLinks()
             }
-        ensemble.recheckConfirmation = { [weak self] in self?.reconcileEnsembleConfirmation() ?? false }
         rebuildLibraryCaches()
         readSessionLinks()
     }
@@ -536,7 +521,8 @@ final class AppStore: ObservableObject {
         treeFilter = SessionFilter()
         libraryEditor = nil
         conversationOutbox.reset()
-        clearEnsemble()
+        defaults.removeObject(forKey: QuotaCalibration.historyKey)
+        calibration = QuotaCalibration(defaults: defaults)
         insightProject = nil
         insightFilter = .all
         insightDay = nil
@@ -571,7 +557,7 @@ final class AppStore: ObservableObject {
             geminiRequest = .idle
             geminiRefresh = QuotaRefresh()
         }
-        if !trail.isEmpty || route == .chats || route?.folderPath != nil || route?.ensemblePath != nil {
+        if !trail.isEmpty || route == .chats || route?.folderPath != nil {
             setRoute(nil)
         }
         routeHistory.removeAll()
@@ -583,7 +569,6 @@ final class AppStore: ObservableObject {
     private func rebuildLibraryCaches() {
         // A rescan can replace transcripts without changing session IDs or timestamps.
         libraryRevision &+= 1
-        cachedEnsembleProject = nil
         recordCapacity()
         recentInsights = nil
         lists.removeAll(keepingCapacity: true)
@@ -653,22 +638,6 @@ final class AppStore: ObservableObject {
         projectLinks[path] == .connected && desktopConnections[path]?.isConnected == true && pendingConnections[path] == nil
     }
 
-    private func clearEnsemble() {
-        ensemble.reset()
-        designerMetadata = nil
-        cachedEnsembleProject = nil
-        defaults.removeObject(forKey: EnsembleCalibration.historyKey)
-        calibration = EnsembleCalibration(defaults: defaults)
-    }
-
-    // Eligibility involves validating desktop IDs and working directories.
-    // Keep only this project and discard it on every library replacement.
-    func ensembleProject(at path: String) -> EnsembleProject? {
-        if let cachedEnsembleProject, cachedEnsembleProject.path == path { return cachedEnsembleProject }
-        cachedEnsembleProject = projectsByPath[path].map(EnsembleProject.init)
-        return cachedEnsembleProject
-    }
-
     private func recordCapacity() {
         let now = Date()
         for agent in workspace.enabledAgents where !usesCachedQuota(for: agent) {
@@ -676,152 +645,19 @@ final class AppStore: ObservableObject {
             if agent == .antigravity { readings += claudeMenuQuotas }
             calibration.record(readings, for: agent, in: library, at: now)
         }
-        for agent in Agent.allCases {
-            for claude in (agent == .antigravity ? [false, true] : [false]) {
-                let live = workspace.enabledAgents.contains(agent) && !usesCachedQuota(for: agent)
-                let values = live ? (claude ? claudeMenuQuotas : readings(for: agent, at: now)) : []
-                let budget = ensembleBudget(values, for: agent, at: now)
-                EnsembleBalance.store(budget, agent: agent, claude: claude, readings: values, defaults: defaults)
-            }
-        }
     }
 
-    func ensembleBudgets(at now: Date = Date()) -> EnsembleStore.Budgets {
-        return Dictionary(uniqueKeysWithValues: workspace.enabledAgents.map { agent in
-            if agent == .antigravity, ensemble.rules.models?[agent] == nil,
-               ensemble.resumedAntigravity == nil || ensembleAntigravityFamily == nil {
-                let primary = ensembleBudget(readings(for: agent, at: now), for: agent, at: now)
-                let other = claudeMenuQuotas.contains { !$0.hasEnded(at: now) }
-                    ? ensembleBudget(claudeMenuQuotas, for: agent, at: now) : nil
-                let model = EnsembleBudget.automaticAntigravity(gemini: primary, other: other,
-                                                                selectsGemini: ensembleAntigravityFamily == .gemini)
-                return (agent, model ?? .init(reason: .unavailable))
-            }
-            return (agent, ensembleBudget(ensembleReadings(for: agent, at: now), for: agent, at: now))
-        })
-    }
-
-    private func ensembleBudget(_ readings: [Quota], for agent: Agent, at now: Date,
-                                pairedWith peers: [Quota] = []) -> EnsembleBudget {
-        var value = calibration.budget(readings, for: agent, cached: usesCachedQuota(for: agent), at: now,
+    func usageBudget(for quota: Quota, agent: Agent, at now: Date) -> QuotaBudget {
+        guard workspace.enabledAgents.contains(agent) else { return .init(reason: .unavailable) }
+        let peers = agent == .antigravity && !Quota.isGeminiGroup(quota.group)
+            ? claudeMenuQuotas : readings(for: agent, at: now)
+        var value = calibration.budget(quota, for: agent, cached: usesCachedQuota(for: agent), at: now,
                                        pairedWith: peers)
         if ready, library.profiles[agent]?.available != true, let percent = value.percent, percent > 0 {
             value = .init(percent: percent, windowMinutes: value.windowMinutes, reason: .missingUsage)
         }
-        return value
-    }
-
-    // Usage follows the displayed pool, even when Ensemble is set to Claude.
-    func usageBudget(for quota: Quota, agent: Agent, at now: Date) -> EnsembleBudget {
-        guard workspace.enabledAgents.contains(agent) else { return .init(reason: .unavailable) }
-        let peers = agent == .antigravity && !Quota.isGeminiGroup(quota.group)
-            ? claudeMenuQuotas : readings(for: agent, at: now)
-        var value = ensembleBudget([quota], for: agent, at: now, pairedWith: peers)
         value.windowMinutes = quota.minutes
         return value
-    }
-
-    var ensembleMetadataSource: Session? {
-        guard workspace.enabledAgents.contains(.antigravity),
-              ensemble.rules.models?[.antigravity] == nil, let saved = ensemble.resumedAntigravity else { return nil }
-        let current = sessionsByID[saved.id] ?? saved
-        guard current.isAntigravityDesktop, saved.projectID == current.projectID,
-              saved.sourceFile == current.sourceFile else { return nil }
-        return current
-    }
-
-    var resolvingEnsembleModel: Bool {
-        guard let source = ensembleMetadataSource else { return false }
-        return designerMetadata?.session != source && source.recordedReply.model == nil && source.recordedReply.title == nil
-    }
-
-    // The Antigravity index has no model column. Read only the selected
-    // conversation's completed reply metadata and drop obsolete results.
-    func refreshEnsembleModel() async {
-        guard let source = ensembleMetadataSource else {
-            if designerMetadata != nil { designerMetadata = nil }
-            return
-        }
-        let generation = sourceGeneration
-        let settings = await Task.detached(priority: .userInitiated) {
-            source.lastAntigravityReplySettings()
-        }.value
-        guard !Task.isCancelled, generation == sourceGeneration, source == ensembleMetadataSource else { return }
-        if designerMetadata?.session != source || designerMetadata?.settings != settings {
-            designerMetadata = (source, settings)
-        }
-    }
-
-    func ensembleSettings(for session: Session?) -> RecordedReplySettings? {
-        guard let session, let metadata = designerMetadata, metadata.session == session,
-              session == ensembleMetadataSource else { return nil }
-        return metadata.settings
-    }
-
-    var ensembleAntigravityFamily: AntigravityModelFamily? {
-        if ensemble.rules.models?[.antigravity] != nil || ensemble.resumedAntigravity == nil {
-            return ensemble.rules.antigravityFamily()
-        }
-        guard let source = ensembleMetadataSource else { return nil }
-        return ensemble.rules.antigravityFamily(resuming: ensembleSettings(for: source) ?? source.recordedReply)
-    }
-
-    private func ensembleReadings(for agent: Agent, at now: Date) -> [Quota] {
-        guard agent == .antigravity else { return readings(for: agent, at: now) }
-        switch ensembleAntigravityFamily {
-        case .gemini: return readings(for: agent, at: now)
-        case .claude: return claudeMenuQuotas
-        case .gpt: return claudeMenuQuotas.filter { $0.group == "Claude + GPT" }
-        case nil: return []
-        }
-    }
-
-    func ensembleWindows(for agent: Agent, at now: Date = Date()) -> [EnsembleBudget] {
-        guard workspace.enabledAgents.contains(agent) else { return [] }
-        return ensembleReadings(for: agent, at: now).filter {
-            [300, 10_080].contains($0.minutes) && !$0.hasEnded(at: now)
-        }.map { usageBudget(for: $0, agent: agent, at: now) }
-    }
-
-    func ensembleAccess() -> EnsembleStore.Access {
-        let generation = sourceGeneration
-        return EnsembleStore.Access(refresh: { [weak self] in
-            guard let self, generation == sourceGeneration else { throw CancellationError() }
-            await refreshEnsembleModel()
-            try Task.checkCancellation()
-            guard generation == sourceGeneration else { throw CancellationError() }
-            // The periodic read may supersede a send-time check. Never use
-            // the previous connection snapshot to authorize a new wave.
-            for _ in 0..<2 {
-                try Task.checkCancellation()
-                if await refreshDesktopConnections(recheckHooks: true) { return }
-            }
-            throw EnsembleIssue("Connect both desktop clients before handing off.")
-        }, validate: { [weak self] project, session in
-            guard let self, generation == sourceGeneration,
-                  canCollaborate, isProjectConnected(project.path),
-                  let indexed = projectsByPath[project.path],
-                  case .connected(let id) = desktopConnections[project.path],
-                  project.reference(for: .antigravity)?.projectID == id else {
-                throw EnsembleIssue("Connect both desktop clients before handing off.")
-            }
-            for agent in Agent.allCases {
-                guard let original = project.reference(for: agent),
-                      let source = indexed.sessions.first(where: { $0.id == original.id }),
-                      source.hasSameDesktopSource(as: original, in: project.path) else {
-                    throw EnsembleIssue("The calling project or session link has changed.")
-                }
-            }
-            if let session, let latest = sessionsByID[session.id],
-               !latest.hasSameDesktopSource(as: session, in: project.path) {
-                throw EnsembleIssue("The calling project or session link has changed.")
-            }
-            if let session, movingCodexID == session.id || conversationOutbox.busy(session.id) ||
-                conversationOutbox.deliveries[session.id]?.phase.retryable == true || agentLoops.contains(where: {
-                $0.phase.isActive && $0.targetURI == session.link.absoluteString
-            }) { throw EnsembleIssue("Check the previous delivery first.") }
-            return ensembleBudgets()
-        }, received: { [weak self] in self?.refreshLocalRecords() })
     }
 
     // Short names are sufficient unless several current projects share one.
@@ -972,11 +808,7 @@ final class AppStore: ObservableObject {
 
     func refreshInBackground(ifOlderThan age: TimeInterval = 0) {
         refreshLocalRecords(ifOlderThan: age)
-        if contentVisible && route?.ensemblePath != nil {
-            // Reuse the coalesced quota check while viewing Ensemble. A timer
-            // repaint alone can't recover an expired or failed Codex reading.
-            refreshMenuIfNeeded()
-        } else if contentVisible && route == .profile(.codex) {
+        if contentVisible && route == .profile(.codex) {
             refreshCodexQuotaIfStale()
         }
         refreshGeminiQuotaIfStale(maxAge: contentVisible && route == .profile(.antigravity) ? 60 : 300)
@@ -1029,7 +861,6 @@ final class AppStore: ObservableObject {
             }
             ready = true
             loading = false
-            if !rescanPending { reconcileEnsembleConfirmation() }
             if let id = pendingID, !rescanPending || library.sessions.contains(where: { $0.id == id }) {
                 pendingID = nil
                 openInLibrary(id)
@@ -1051,7 +882,7 @@ final class AppStore: ObservableObject {
             selectedSessions[route] = reading.id
         }
         let history = routeHistory.filter {
-            if let path = $0.ensemblePath ?? $0.folderPath, !path.isEmpty { return tree.group[path] != nil }
+            if let path = $0.folderPath, !path.isEmpty { return tree.group[path] != nil }
             return true
         }
         if history != routeHistory { routeHistory = history }
@@ -1064,7 +895,7 @@ final class AppStore: ObservableObject {
             }
             followOpenSession()
         }
-        if trail.isEmpty, let path = route?.folderPath ?? route?.ensemblePath, !path.isEmpty, tree.group[path] == nil, !ensemble.phase.locked {
+        if trail.isEmpty, let path = route?.folderPath, !path.isEmpty, tree.group[path] == nil {
             route = routeHistory.popLast()
         }
     }
@@ -1212,34 +1043,13 @@ final class AppStore: ObservableObject {
         keepRoutes(layout.hasEntry(for:))
     }
 
-    @discardableResult
-    private func reconcileEnsembleConfirmation() -> Bool {
-        guard ensemble.phase == .confirming, let owner = ensemble.run?.request.project.path else { return false }
-        if ensembleDraftProject(at: owner) != nil {
-            return selectedRoute == .ensemble(owner) && trail.isEmpty && productPage == nil
-        }
-        // Only a settled scan can invalidate the plan. Never stop an already
-        // approved run or let this project's pending request follow the reader.
-        guard !loading, !rescanPending else { return false }
-        ensemble.stop()
-        if let current = selectedRoute?.ensemblePath, current != owner, ensembleDraftProject(at: current) != nil {
-            ensemble.chooseProject(current)
-        }
-        return false
-    }
-
     private func keepRoutes(_ hasEntry: (Route?) -> Bool) {
-        reconcileEnsembleConfirmation()
-        if let path = selectedRoute?.ensemblePath, !permitsEnsemble(selectedRoute) {
-            route = tree.group[path].map(Route.project)
-            if routeHistory.last == route, !routeHistory.isEmpty { routeHistory.removeLast() }
-        }
-        let visibleHistory = routeHistory.filter { hasEntry($0) && permitsEnsemble($0) }
+        let visibleHistory = routeHistory.filter { hasEntry($0) }
         if visibleHistory != routeHistory { routeHistory = visibleHistory }
         if let first = trail.first {
             // Let the reader finish the current conversation before leaving its hidden origin.
             let origin = trailOwners[first] ?? route
-            if !hasEntry(origin) || !permitsEnsemble(origin) { returnToRouteAfterTrail = true }
+            if !hasEntry(origin) { returnToRouteAfterTrail = true }
         } else if !hasEntry(route) {
             // A pending session URL still needs to resolve when the scan completes.
             routeHistory.removeAll()
@@ -1250,7 +1060,7 @@ final class AppStore: ObservableObject {
 
     func openDetail(_ destination: Route, prepare: @escaping @MainActor (AppStore) -> Void = { _ in }) {
         navigate { store in
-            guard destination != .network || store.workspace.networkEnabled, store.permitsEnsemble(destination) else { return }
+            guard destination != .network || store.workspace.networkEnabled else { return }
             prepare(store)
             if store.usesHomeRoute || store.route != destination || !store.trail.isEmpty {
                 store.setRoute(destination, recordHistory: true)
@@ -1269,7 +1079,7 @@ final class AppStore: ObservableObject {
     }
 
     private func setRoute(_ requested: Route?, recordHistory: Bool = false, revealInSidebar: Bool = true) {
-        guard requested != .network || workspace.networkEnabled, permitsEnsemble(requested) else { return }
+        guard requested != .network || workspace.networkEnabled else { return }
         let new = requested.map(treeRoute)
         if revealInSidebar, let path = new?.folderPath { revealFolder(path) }
         pendingInsightReply = nil
@@ -1360,27 +1170,21 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func setDesktopConnection(_ enabled: Bool, path: String, id: String?, automatic: Bool = false) async {
-        if automatic {
-            guard enabled, let id, isShowing(.ensemble(path)), !ensemble.phase.locked,
-                  !ensemble.quitting, desktopConnections[path]?.automaticTarget == id,
-                  let project = ensembleDraftProject(at: path),
-                  project.reference(for: .antigravity)?.projectID == id else { return }
-        }
+    func setDesktopConnection(_ enabled: Bool, path: String, id: String?) async {
         guard pendingConnections[path] == nil else { return }
         pendingConnections[path] = enabled ? .connect : .disconnect
         connectionErrors.removeValue(forKey: path)
         do {
             guard let helper = Self.desktopHelper else { throw CocoaError(.fileNoSuchFile) }
             let newProject = try await Task.detached(priority: .userInitiated) {
-                try DesktopProjectConnection.changeAuthorization(enabled, path: path, id: id, helper: helper, automatic: automatic)
+                try DesktopProjectConnection.changeAuthorization(enabled, path: path, id: id, helper: helper)
             }.value
             if let newProject { reviewDefaults.register(path: path, project: newProject) }
             if !enabled, let id { setAutoHandoffs(false, path: path, project: id) }
         } catch {
             let summary = language.text(enabled ? "Could not connect %@." : "Could not disconnect %@.", displayPath(path))
             connectionErrors[path] = error.localizedDescription
-            if !automatic { alert = summary + "\n\n" + language.text(error.localizedDescription) }
+            alert = summary + "\n\n" + language.text(error.localizedDescription)
         }
         // Keep the project unavailable through the read-back. A stale status
         // must never authorize a task while a grant is being changed.
@@ -1900,7 +1704,7 @@ extension AppStore {
         if !expandedFolders.contains(id) { expandedFolders.insert(id) }
     }
 
-    /// Folder disclosure is independent of the reader and the Ensemble workspace.
+    /// Folder disclosure is independent of the reader.
     func toggleFolder(_ path: String) {
         let id = tree.group[path] ?? path
         expandedFolders.formSymmetricDifference([id])
@@ -1908,26 +1712,13 @@ extension AppStore {
 
     /// Only the Projects popover has folders. Standalone opens directly to its sessions.
     func initialProjectPopoverFolders() -> Set<String> {
-        guard let path = route?.folderPath ?? route?.ensemblePath, !path.isEmpty else { return [] }
+        guard let path = route?.folderPath, !path.isEmpty else { return [] }
         return [tree.group[path] ?? path]
     }
 
     var activeReaderID: String? {
         if let id = trail.last { return id }
         return currentSplitSession?.id
-    }
-
-    func openProject(_ path: String, designer: Session? = nil) {
-        // A merged sidebar row never borrows the last open project's path.
-        guard ensembleDraftProject(at: path, designer: designer) != nil else { return }
-        navigate { store in
-            guard store.ensembleDraftProject(at: path, designer: designer) != nil else { return }
-            if designer != nil, store.ensemble.phase.locked || store.ensemble.quitting { return }
-            store.setRoute(.ensemble(path))
-            if let designer, store.ensemble.path == path, store.ensemble.run == nil {
-                store.ensemble.chooseDesigner(designer.agent, session: designer)
-            }
-        }
     }
 
     func readFromTree(_ session: Session, in route: Route, revealInSidebar: Bool = true) {
@@ -2019,7 +1810,7 @@ extension AppStore {
 
     func codexMove(_ session: Session, to destination: String) -> CodexProjectMove? {
         guard movingCodexID == nil, sessionsByID[session.id] == session,
-              workspace.enabledAgents.contains(.codex), !ensemble.owns(session.id),
+              workspace.enabledAgents.contains(.codex), !isQuitting,
               !conversationOutbox.busy(session.id),
               conversationOutbox.deliveries[session.id]?.phase.retryable != true,
               !agentLoops.contains(where: { $0.phase.isActive && $0.targetURI == session.link.absoluteString }),

@@ -2,7 +2,7 @@ import Foundation
 import ConcertinoCore
 
 /// Only presentation preferences belong here. Never rewrite Session.roots,
-/// Project.agents, client registrations or the MCP link database to file a chat.
+/// Project.agents, client registrations or session links to file a chat.
 struct ProjectOrganization: Codable, Equatable, Sendable {
     static let key = "library.organization.v1"
     var aliases: [String: String] = [:]
@@ -148,10 +148,6 @@ enum LibraryEditor: Identifiable {
 }
 
 extension Route {
-    var ensemblePath: String? {
-        if case .ensemble(let path) = self { return path }
-        return nil
-    }
     var folderPath: String? {
         switch self {
         case .project(let path): path

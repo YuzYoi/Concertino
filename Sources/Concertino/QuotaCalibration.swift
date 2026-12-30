@@ -2,47 +2,26 @@ import ConcertinoCore
 import CryptoKit
 import Foundation
 
-enum EnsembleRole: String, CaseIterable, Codable, Identifiable, Sendable {
-    case worker = "Worker", designer = "Designer", qc = "QC", planner = "Planner", composer = "Composer"
-    var id: Self { self }
-
-    var usesDesignEffort: Bool { self == .designer || self == .planner }
-
-    var choices: [EnsembleRules.Choice] {
-        var options: [EnsembleRules.Choice] = [.codex, .antigravity]
-        if self != .composer { options.insert(.automatic, at: 0) }
-        if self == .qc { options.append(.crossCheck) }
-        if self == .worker || self == .planner || self == .qc { options.append(.followDesigner) }
-        return options
-    }
-
-    var fallback: Agent { usesDesignEffort || self == .composer ? .antigravity : .codex }
-}
-
 enum AntigravityModelFamily: String, Sendable {
     case gemini = "Gemini", claude = "Claude", gpt = "GPT"
 
-    // Opaque model IDs can have a usable catalog title. Never choose a
-    // family when the provider identifies multiple candidates.
-    static func resolve(_ model: String?, title: String?) -> Self? {
+    private static func resolve(_ model: String) -> Self? {
         var family: Self?
-        for name in [model, title].compactMap({ $0 }) {
-            for part in name.lowercased().split(whereSeparator: { !$0.isLetter }) {
-                let next: Self
-                switch part {
-                case "gemini": next = .gemini
-                case "claude": next = .claude
-                case "gpt": next = .gpt
-                default: continue
-                }
-                if let family, family != next { return nil }
-                family = next
+        for part in model.lowercased().split(whereSeparator: { !$0.isLetter }) {
+            let next: Self
+            switch part {
+            case "gemini": next = .gemini
+            case "claude": next = .claude
+            case "gpt": next = .gpt
+            default: continue
             }
+            if let family, family != next { return nil }
+            family = next
         }
         return family
     }
 
-    func belongs(to group: String) -> Bool {
+    private func belongs(to group: String) -> Bool {
         switch self {
         case .gemini: Quota.isGeminiGroup(group)
         case .claude: group == "Claude" || group == "Claude + GPT"
@@ -57,186 +36,21 @@ enum AntigravityModelFamily: String, Sendable {
         return { model in
             guard let model, !model.isEmpty else { return nil }
             if let cached = matches[model] { return cached }
-            let result = resolve(model, title: nil)?.belongs(to: group)
+            let result = resolve(model)?.belongs(to: group)
             matches.updateValue(result, forKey: model)
             return result
         }
     }
 }
 
-struct EnsembleRules: Codable, Equatable, Sendable {
-    enum Choice: String, Codable, Sendable {
-        case automatic, codex, antigravity, crossCheck, followDesigner
-    }
-
-    /// Keep the original single-string representation, including the legacy
-    /// "maximum" preference. New choices use the exact client capability ID.
-    struct Effort: RawRepresentable, Codable, Hashable, Sendable {
-        let rawValue: String
-
-        private init(_ value: String) { rawValue = value }
-        init?(rawValue: String) {
-            guard !rawValue.isEmpty, rawValue.utf8.count <= 128, !rawValue.hasPrefix("-"),
-                  !rawValue.contains(where: \.isWhitespace), rawValue.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
-            self.init(rawValue)
-        }
-
-        static let inherited = Effort("inherited")
-        static let high = Effort("high")
-        static let maximum = Effort("maximum")
-
-        func resolve(in levels: [String]) -> String? {
-            if self == .inherited { return nil }
-            if self == .maximum { return ["max", "xhigh", "high"].first(where: levels.contains) }
-            return levels.contains(rawValue) ? rawValue : nil
-        }
-    }
-
-    /// A selection belongs to a client. Never carry a model ID over to its
-    /// peer on a quota handoff. Optional to preserve saved alpha.7 rules.
-    struct ModelSetting: Codable, Equatable, Sendable {
-        let id: String
-        let title: String
-        var effort: String?
-
-        init(_ model: ReplyCatalog.Model, preferred: String? = nil) {
-            id = model.id
-            title = model.title
-            effort = preferred.flatMap { model.efforts.contains($0) ? $0 : nil } ?? model.requiredEffort
-        }
-
-        func options(in catalog: ReplyCatalog) throws -> ReplyOptions {
-            guard let current = catalog.models.first(where: { $0.id == id }),
-                  effort.map(current.efforts.contains) ?? (current.requiredEffort == nil) else {
-                throw EnsembleIssue("The selected model or effort is no longer available. Check Models & effort.")
-            }
-            return ReplyOptions(model: current.id, effort: effort)
-        }
-    }
-
-    private(set) var models: [Agent: ModelSetting]?
-
-    mutating func select(_ setting: ModelSetting?, for agent: Agent) {
-        var choices = models ?? [:]
-        choices[agent] = setting
-        models = choices.isEmpty ? nil : choices
-    }
-
-    func antigravityFamily(resuming recorded: RecordedReplySettings? = nil) -> AntigravityModelFamily? {
-        if let selected = models?[.antigravity] {
-            return .resolve(selected.id, title: selected.title)
-        }
-        if let recorded { return .resolve(recorded.model, title: recorded.title) }
-        // The automatic effort selector explicitly chooses a Gemini model.
-        // Leaving that choice to the client supplies no model identity.
-        return defaultEffort(for: .antigravity) == .inherited ? nil : .gemini
-    }
-
-    private var effortByAgent: [Agent: Effort]?
-
-    func defaultEffort(for agent: Agent) -> Effort {
-        effortByAgent?[agent] ?? effort
-    }
-
-    mutating func setEffort(_ level: Effort, for agent: Agent) {
-        var values = effortByAgent ?? [:]
-        values[agent] = level
-        effortByAgent = values
-    }
-
-    var useCapacity = true
-    var effort: Effort = .high
-    private var overrides: [EnsembleRole: Choice] = [:]
-
-    subscript(role: EnsembleRole) -> Choice {
-        get {
-            if let value = overrides[role], role.choices.contains(value) { return value }
-            return role == .composer ? .antigravity : .automatic
-        }
-        set { if role.choices.contains(newValue) { overrides[role] = newValue } }
-    }
-
-    /// The explanation in Preferences and the two dispatch paths must use
-    /// the same decision. Percentages alone aren't comparable across clients.
-    enum Allocation: Equatable {
-        case roles, awaitingEstimates, equal, moreTokens(Agent)
-    }
-
-    func allocation(in budgets: [Agent: EnsembleBudget]) -> Allocation {
-        guard useCapacity else { return .roles }
-        guard let left = budgets[.codex], let right = budgets[.antigravity],
-              !left.depleted, !right.depleted,
-              let a = left.tokens ?? left.projection?.tokens, a > 0,
-              let b = right.tokens ?? right.projection?.tokens, b > 0 else { return .awaitingEstimates }
-        // A missing window can only lower a client's usable capacity. Its
-        // known limit can rule it out, but cannot make it the winner.
-        guard (a >= b ? left : right).projection?.partial != true else { return .awaitingEstimates }
-        // Avoid moving roles on small fluctuations in a projected balance.
-        if left.projection != nil || right.projection != nil {
-            guard Double(max(a, b)) >= Double(min(a, b)) * 1.25 else { return .equal }
-        }
-        guard a != b else { return .equal }
-        return .moreTokens(a > b ? .codex : .antigravity)
-    }
-
-    /// Keep preferences separate from the assignment for a specific run. A
-    /// confirmed outage may move pending work but never an in-flight message.
-    func assignments(_ budgets: [Agent: EnsembleBudget], designer: Agent? = nil,
-                     transferIfEmpty: Bool = true) -> [EnsembleRole: Agent] {
-        var result: [EnsembleRole: Agent] = [:]
-        for role in [EnsembleRole.designer, .worker, .planner, .qc, .composer] {
-            let eligible = Self.balances(budgets, selectingGemini: role.usesDesignEffort)
-            if role == .designer, let designer {
-                result[role] = transferIfEmpty ? Self.available(designer, in: eligible) : designer
-                continue
-            }
-            switch self[role] {
-            case .codex: result[role] = .codex
-            case .antigravity: result[role] = .antigravity
-            case .followDesigner: result[role] = result[.designer]
-            case .crossCheck: result[role] = result[.worker] == .codex ? .antigravity : .codex
-            case .automatic:
-                if case .moreTokens(let larger) = allocation(in: eligible) {
-                    result[role] = role.usesDesignEffort ? (larger == .codex ? .antigravity : .codex) : larger
-                } else {
-                    result[role] = role.fallback
-                }
-            }
-            if transferIfEmpty, let agent = result[role] { result[role] = Self.available(agent, in: eligible) }
-        }
-        return result
-    }
-
-    // With multiple model pools, a new client-default turn cannot rely on
-    // the Gemini measurement used by an explicit automatic design effort.
-    static func balances(_ readings: [Agent: EnsembleBudget], selectingGemini: Bool) -> [Agent: EnsembleBudget] {
-        guard !selectingGemini, readings[.antigravity]?.requiresGemini == true else { return readings }
-        return readings.filter { $0.key != .antigravity }
-    }
-
-    static func available(_ preferred: Agent, in budgets: [Agent: EnsembleBudget]) -> Agent {
-        let other: Agent = preferred == .codex ? .antigravity : .codex
-        guard budgets[preferred]?.depleted == true, let spare = budgets[other], !spare.depleted,
-              let left = spare.percent, left > 0 else { return preferred }
-        return other
-    }
-}
-
-/// Estimates are local observations, never a conversion supplied by either
-/// provider. Never route by comparing raw percentages across subscriptions.
-struct EnsembleBudget: Equatable, Codable, Sendable {
+/// Local estimates are derived from observed usage, never a provider conversion.
+struct QuotaBudget: Equatable, Sendable {
     var percent: Double?
     var tokens: Int?
     static let minimumSamples = 3
     var samples = 0
     var windowMinutes: Int?
     var minutesToEstimate: Int?
-    // Keep measured balances distinct from projections in both clients.
-    struct Projection: Equatable, Codable, Sendable {
-        let tokens: Int
-        let partial: Bool
-    }
-    var projection: Projection?
     enum Reason: Equatable, Sendable {
         case unavailable, stale, expired, noReset, indexing, missingUsage, variable, recovering
     }
@@ -248,27 +62,12 @@ struct EnsembleBudget: Equatable, Codable, Sendable {
     // An unchanged provider counter can arrive before its matching index scan.
     // Its previous reference stays local to the display.
     var awaitingIndex = false
-    var requiresGemini = false
     var displayTokens: Int? { tokens ?? referenceTokens }
-    var pendingWindow: Int?
-    private enum CodingKeys: CodingKey { case percent, tokens, samples, windowMinutes, minutesToEstimate, projection }
     var stillNeeded: Int { max(0, Self.minimumSamples - samples) }
-    var depleted: Bool { percent == 0 || tokens == 0 }
-
-    /// An unspecified model has no positive balance of its own. If both
-    /// live pools are empty, the model choice cannot change that outcome.
-    static func automaticAntigravity(gemini: Self, other: Self?, selectsGemini: Bool) -> Self? {
-        if gemini.depleted, other?.depleted == true {
-            return selectsGemini ? gemini : Self(percent: 0, tokens: 0)
-        }
-        guard selectsGemini else { return nil }
-        var result = gemini
-        result.requiresGemini = other != nil
-        return result
-    }
 }
 
-struct EnsembleCalibration {
+struct QuotaCalibration {
+    // Reuse the original key so existing local measurements survive the upgrade.
     static let historyKey = "ensemble.calibration.v1"
     private static let lifetime: TimeInterval = 7 * 86_400
 
@@ -285,7 +84,7 @@ struct EnsembleCalibration {
         var start: Date { end.addingTimeInterval(-seconds) }
 
         func valid(at now: Date) -> Bool {
-            (0...EnsembleCalibration.lifetime).contains(now.timeIntervalSince(end)) &&
+            (0...QuotaCalibration.lifetime).contains(now.timeIntervalSince(end)) &&
                 rate > 0 && rate.isFinite && seconds > 0 && seconds <= 3600
         }
     }
@@ -378,7 +177,7 @@ struct EnsembleCalibration {
         init(profile: Profile, agent: Agent, group: String, refreshed: Date, series: [String: [Sample]]) {
             self.refreshed = refreshed
             self.series = series
-            let start = refreshed.addingTimeInterval(-EnsembleCalibration.lifetime)
+            let start = refreshed.addingTimeInterval(-QuotaCalibration.lifetime)
             let shortDuration: TimeInterval = 5 * 3600
             // Both lists are in time order. Slide the open left edge of the
             // five-hour window across actual events, independent of scan time.
@@ -445,7 +244,7 @@ struct EnsembleCalibration {
         var baseline: Quota
         var latest: Quota
         var samples: [Sample] = []
-        var reason: EnsembleBudget.Reason?
+        var reason: QuotaBudget.Reason?
         var periodRate: Double?
         var periodIndex: Date?
         var periodInterrupted = false
@@ -472,9 +271,9 @@ struct EnsembleCalibration {
                 sameReset(q) && !latest.hasEnded(at: now) && !latest.isLastKnown(at: now, cached: false)
         }
 
-        func estimate(for q: Quota, at now: Date) -> EnsembleBudget {
+        func estimate(for q: Quota, at now: Date) -> QuotaBudget {
             let pct = q.remainingPercent
-            var budget = EnsembleBudget(percent: pct, windowMinutes: q.minutes)
+            var budget = QuotaBudget(percent: pct, windowMinutes: q.minutes)
             guard q.source == latest.source, q.planName == latest.planName,
                   q.observed >= latest.observed, q.usedPercent >= latest.usedPercent,
                   sameReset(q) else {
@@ -492,12 +291,12 @@ struct EnsembleCalibration {
                 let consistent = rates.filter { (median / 2...median * 2).contains($0) }
                 guard consistent.count * 4 >= 3 * n,
                       let low = consistent.first, let high = consistent.last,
-                      high <= low * 2 || n > EnsembleBudget.minimumSamples,
+                      high <= low * 2 || n > QuotaBudget.minimumSamples,
                       let tokens = Int(exactly: (median * pct).rounded()) else {
                     budget.reason = .variable
                     return budget
                 }
-                if n >= EnsembleBudget.minimumSamples {
+                if n >= QuotaBudget.minimumSamples {
                     budget.tokens = max(1, tokens)
                     budget.reason = nil
                     return budget
@@ -528,7 +327,7 @@ struct EnsembleCalibration {
         static func start(_ q: Quota, for agent: Agent, profile: Profile, saved: [Sample]) -> Window {
             let empty = Window(baseline: q, latest: q, samples: saved)
             guard agent == .codex, q.planName != nil, let reset = q.resets,
-                  saved.count < EnsembleBudget.minimumSamples else { return empty }
+                  saved.count < QuotaBudget.minimumSamples else { return empty }
             let start = max(saved.last?.end ?? .distantPast, reset.addingTimeInterval(-Double(q.minutes) * 60))
             let changes = profile.quotaChanges.filter {
                 $0.minutes == q.minutes && $0.observed >= start && $0.observed < q.observed &&
@@ -845,7 +644,7 @@ struct EnsembleCalibration {
         if history != previous { persist() }
     }
 
-    private func direct(_ q: Quota, for agent: Agent, at now: Date) -> EnsembleBudget {
+    private func direct(_ q: Quota, for agent: Agent, at now: Date) -> QuotaBudget {
         let value = sampled(q, for: agent, at: now)
         // A fully indexed period is tied to this reset. Unrelated usage
         // before it can veto a short sample, not the measured period itself.
@@ -893,11 +692,11 @@ struct EnsembleCalibration {
     // A live, newly reset counter is often newer than the local index.
     // Recent measured rates can still inform the display. Never promote
     // these estimates to a balance until the index covers the observation.
-    private func sampled(_ q: Quota, for agent: Agent, at now: Date) -> EnsembleBudget {
+    private func sampled(_ q: Quota, for agent: Agent, at now: Date) -> QuotaBudget {
         let key = Key(agent, q)
         let current = windows[key]
         var value = current?.estimate(for: q, at: now) ??
-            EnsembleBudget(percent: q.remainingPercent, windowMinutes: q.minutes,
+            QuotaBudget(percent: q.remainingPercent, windowMinutes: q.minutes,
                            reason: q.resets == nil ? .noReset : .indexing)
         guard value.reason == .indexing, pending[key] == q, q.usedPercent == 0 else { return value }
         if let current {
@@ -945,7 +744,7 @@ struct EnsembleCalibration {
         return ratio
     }
 
-    private func estimate(_ q: Quota, for agent: Agent, peers: [Quota], at now: Date) -> EnsembleBudget {
+    private func estimate(_ q: Quota, for agent: Agent, peers: [Quota], at now: Date) -> QuotaBudget {
         var value = direct(q, for: agent, at: now)
         guard value.displayTokens == nil, value.reason == nil || value.reason == .variable,
               windows[Key(agent, q)]?.periodInterrupted != true,
@@ -968,59 +767,15 @@ struct EnsembleCalibration {
         return value
     }
 
-    func budget(_ readings: [Quota], for agent: Agent, cached: Bool, at now: Date,
-                pairedWith peers: [Quota] = []) -> EnsembleBudget {
-        let supported = readings.filter { eligible($0, for: agent) }
-        guard !supported.isEmpty else { return .init(reason: .unavailable) }
-        let relevant = supported.filter { !$0.hasEnded(at: now) }
-        guard !relevant.isEmpty else { return .init(reason: .expired) }
-        guard !cached else { return .init(reason: .stale) }
-        let fresh = relevant.filter { valid($0, for: agent, at: now) }
-        if let empty = fresh.first(where: { $0.remainingPercent == 0 }) {
-            return .init(percent: 0, tokens: 0, windowMinutes: empty.minutes)
+    func budget(_ quota: Quota, for agent: Agent, cached: Bool, at now: Date,
+                pairedWith peers: [Quota] = []) -> QuotaBudget {
+        guard eligible(quota, for: agent) else { return .init(reason: .unavailable) }
+        guard !quota.hasEnded(at: now) else { return .init(reason: .expired) }
+        guard !cached, valid(quota, for: agent, at: now) else { return .init(reason: .stale) }
+        if quota.remainingPercent == 0 {
+            return .init(percent: 0, tokens: 0, windowMinutes: quota.minutes)
         }
-        guard fresh.count == relevant.count else { return .init(reason: .stale) }
-        guard Set(fresh.map(\.displayGroup)).count == 1 else { return .init(reason: .unavailable) }
-        let estimates = fresh.map { estimate($0, for: agent, peers: peers.isEmpty ? fresh : peers, at: now) }
-        let pending = estimates.filter { $0.tokens == nil }
-        guard let waiting = pending.min(by: { $0.samples < $1.samples }) else {
-            return estimates.min { ($0.tokens ?? .max) < ($1.tokens ?? .max) } ?? .init()
-        }
-        // If every window has a figure, show the token bottleneck. Otherwise
-        // scope the reference to the ring's own window, never its neighbour.
-        let allEstimated = estimates.allSatisfy { $0.displayTokens != nil }
-        let limiting = estimates.min {
-            if allEstimated { return ($0.displayTokens ?? .max) < ($1.displayTokens ?? .max) }
-            return ($0.percent ?? 100) < ($1.percent ?? 100)
-        } ?? waiting
-        var result = waiting
-        // An unverified pending reading must not become a measured balance.
-        // Only compare supported estimates, using the tightest active window.
-        let limits = estimates.compactMap { estimate -> Int? in
-            guard estimate.reason == nil, !estimate.awaitingIndex,
-                  estimate.tokens != nil || estimate.basedOnPeriod || estimate.basedOnWorkload ||
-                  estimate.basedOnRatio || estimate.samples >= 2 else { return nil }
-            return estimate.displayTokens
-        }
-        if let limit = limits.min(), limit > 0 {
-            result.projection = .init(tokens: limit, partial: limits.count < estimates.count)
-        }
-        result.percent = limiting.percent
-        result.windowMinutes = limiting.windowMinutes
-        result.referenceTokens = limiting.displayTokens
-        result.basedOnPeriod = limiting.basedOnPeriod
-        result.basedOnRatio = limiting.basedOnRatio
-        result.basedOnWorkload = limiting.basedOnWorkload
-        result.awaitingIndex = limiting.awaitingIndex
-        if limiting.displayTokens != nil {
-            result.reason = nil
-            result.pendingWindow = nil
-        } else {
-            result.pendingWindow = pending.count == 1 ? waiting.windowMinutes : nil
-            let times = pending.compactMap(\.minutesToEstimate)
-            result.minutesToEstimate = times.count == pending.count ? times.max() : nil
-        }
-        return result
+        return estimate(quota, for: agent, peers: peers, at: now)
     }
 
     private func eligible(_ q: Quota, for agent: Agent) -> Bool {
@@ -1031,102 +786,5 @@ struct EnsembleCalibration {
     private func valid(_ q: Quota, for agent: Agent, at now: Date) -> Bool {
         eligible(q, for: agent) && (0...100).contains(q.usedPercent) &&
             !q.isLastKnown(at: now, cached: false) && !q.hasEnded(at: now)
-    }
-}
-
-/// The headless MCP server has no app timer. Share only short-lived numeric
-/// estimates, never plan names, account data, or expired provider readings.
-struct EnsembleBalance: Equatable, Codable {
-    let observed: Date
-    let reset: Date?
-    let budget: EnsembleBudget
-    // Old Claude-only snapshots cannot establish a shared GPT allowance.
-    var sharedWithGPT: Bool?
-    // Keep the v1 fields for single-window snapshots. Never combine a later
-    // reset from one window with a newer observation from the other.
-    private struct ExhaustedWindow: Equatable, Codable {
-        let minutes: Int
-        let observed: Date
-        let reset: Date?
-    }
-    private var otherZero: ExhaustedWindow?
-
-    private static func isLive(_ observed: Date, until reset: Date?, at now: Date) -> Bool {
-        (0...300).contains(now.timeIntervalSince(observed)) && (reset ?? .distantFuture) > now
-    }
-
-    static func key(_ agent: Agent, claude: Bool) -> String {
-        "ensemble.liveBalance.v1." + agent.rawValue + (claude ? ".claude" : "")
-    }
-
-    static func store(_ budget: EnsembleBudget, agent: Agent, claude: Bool, readings: [Quota], defaults: UserDefaults,
-                      now: Date = Date()) {
-        let key = key(agent, claude: claude)
-        guard let next = snapshot(budget, agent: agent, claude: claude, readings: readings, at: now) else {
-            if defaults.data(forKey: key) != nil { defaults.removeObject(forKey: key) }
-            return
-        }
-        if let bytes = defaults.data(forKey: key), (try? JSONDecoder().decode(Self.self, from: bytes)) == next { return }
-        defaults.set(try? JSONEncoder().encode(next), forKey: key)
-    }
-
-    private static func snapshot(_ budget: EnsembleBudget, agent: Agent, claude: Bool, readings: [Quota],
-                                 at now: Date) -> Self? {
-        guard budget.percent != nil else { return nil }
-        if budget.percent == 0 {
-            let zeros = readings.filter { q in
-                guard q.remainingPercent == 0, [300, 10_080].contains(q.minutes),
-                      isLive(q.observed, until: q.resets, at: now) else { return false }
-                if agent == .codex { return true }
-                return claude ? ["Claude", "Claude + GPT"].contains(q.group) : Quota.isGeminiGroup(q.group)
-            }
-            guard let first = zeros.first(where: { $0.minutes == budget.windowMinutes }) ?? zeros.first else { return nil }
-            let other = zeros.first {
-                $0.minutes != first.minutes && $0.displayGroup == first.displayGroup &&
-                    $0.source == first.source && $0.planName == first.planName
-            }
-            return Self(observed: first.observed, reset: first.resets,
-                        budget: .init(percent: 0, tokens: 0, windowMinutes: first.minutes),
-                        sharedWithGPT: claude && first.group == "Claude + GPT" ? true : nil,
-                        otherZero: other.map { .init(minutes: $0.minutes, observed: $0.observed, reset: $0.resets) })
-        }
-        guard let observed = readings.map(\.observed).min() else { return nil }
-        // Compare like for like. Local diagnostics are intentionally absent
-        // when the shared balance is decoded, even if its values are unchanged.
-        let shared = EnsembleBudget(percent: budget.percent, tokens: budget.tokens, samples: budget.samples,
-                                    windowMinutes: budget.windowMinutes, minutesToEstimate: budget.minutesToEstimate,
-                                    projection: budget.projection)
-        let sharedWithGPT = claude && readings.allSatisfy { $0.group == "Claude + GPT" }
-        return Self(observed: observed, reset: readings.compactMap(\.resets).min(), budget: shared,
-                    sharedWithGPT: sharedWithGPT ? true : nil)
-    }
-
-    static func read(_ rules: EnsembleRules, defaults: UserDefaults, now: Date = Date()) -> [Agent: EnsembleBudget] {
-        var balances: [Agent: EnsembleBudget] = [:]
-        func live(_ agent: Agent, claude: Bool) -> EnsembleBalance? {
-            guard let raw = defaults.data(forKey: key(agent, claude: claude)),
-                  let value = try? JSONDecoder().decode(Self.self, from: raw) else { return nil }
-            if isLive(value.observed, until: value.reset, at: now) { return value }
-            guard value.budget.percent == 0, let other = value.otherZero,
-                  [300, 10_080].contains(other.minutes), other.minutes != value.budget.windowMinutes,
-                  isLive(other.observed, until: other.reset, at: now) else { return nil }
-            return Self(observed: other.observed, reset: other.reset,
-                        budget: .init(percent: 0, tokens: 0, windowMinutes: other.minutes), sharedWithGPT: value.sharedWithGPT)
-        }
-        for agent in Agent.allCases {
-            let family = agent == .antigravity ? rules.antigravityFamily() : nil
-            if agent == .antigravity, rules.models?[agent] == nil {
-                if let gemini = live(agent, claude: false) {
-                    balances[agent] = .automaticAntigravity(gemini: gemini.budget,
-                        other: live(agent, claude: true)?.budget, selectsGemini: family == .gemini)
-                }
-                continue
-            }
-            if agent == .antigravity && family == nil { continue }
-            guard let value = live(agent, claude: family == .claude || family == .gpt),
-                  family != .gpt || value.sharedWithGPT == true else { continue }
-            balances[agent] = value.budget
-        }
-        return balances
     }
 }

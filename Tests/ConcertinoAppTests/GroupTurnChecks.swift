@@ -164,6 +164,21 @@ import Foundation
         var limited = base
         limited.profile.members[1].participation = .paused
         try expect(select("你好", in: limited).ids == [ui.id], "A single eligible participant is enough")
+        var solo = base
+        solo.profile.members = [ui]
+        for room in [base, limited, solo] {
+            for text in ["你们现在是空闲还是在 working 呀", "大家分别回答，可以吗？"] {
+                let draft = GroupDraft(text: text)
+                let choice = GroupChoice.choose(draft, in: room, available: [ui.id], topic: topic.id, discussion: true)
+                let plan = try await GroupPlan.prepare(room: room, draft: draft, choice: choice, topic: topic.id,
+                                                       language: "zh-Hans", store: store)
+                try expect(plan.discussion == .round && plan.targets.map(\.member.id) == [ui.id] &&
+                           plan.targets[0].prompt.contains("不得执行"),
+                           "One available participant still receives a read-only roll call")
+            }
+        }
+        try expect(select("明天下午三点开会，可以吗？", in: solo).discussion == nil,
+                   "Keep ordinary questions to a single member on the direct path")
         limited.profile.smart = false
         try expect(select("你好", in: limited).ids.isEmpty, "Never override mentions-only groups")
         let long = GroupDraft(text: String(repeating: "普通消息。", count: 320))
@@ -235,10 +250,26 @@ import Foundation
                    "A listener can answer but does not inherit an execution request when the lead passes")
         let same = try await send("会议室定了吗？", replies: ["在三楼。", "在三楼。"])
         try expect(same.count == 2 && same.first?.receipts.last?.quiet == true, "Suppress identical echoes")
+        for text in ["你们现在是空闲还是在 working 呀", "你們現在有空嗎？", "Are you all available right now?", "みんな、今手が空いてる？"] {
+            try expect(select(text, in: base).discussion == .round, "Each member can answer an availability question")
+        }
+        let status = try await send("你们现在是空闲还是在 working 呀", replies: ["我现在有空。", "我现在有空。"])
+        try expect(status.count == 3 && calls.allSatisfy { $0.1.contains("不得执行") },
+                   "A check-in is a question for everyone. Identical statuses still belong to distinct people")
+        let acted = select("大家有空帮我修一下按钮吗？", in: base)
+        try expect(acted.discussion == .open, "An assignment with an availability preamble still has one lead")
+        let silent = try await send("大家有什么要补充的吗？", replies: ["没有新问题。", "`NO_REPLY`"])
+        try expect(silent.count == 2 && silent[0].receipts.last?.quiet == true &&
+                   !GroupConversation.isQuiet("Explain NO_REPLY.") && GroupConversation.isQuiet("NO_REPLY。"),
+                   "Do not leak a formatted silence marker into the thread or suppress real text")
         let every = try await send("大家分别回答，可以吗？", replies: ["可以", "可以"])
         try expect(every.count == 3 && every.first?.receipts.allSatisfy { $0.quiet != true } == true &&
                    calls.allSatisfy { $0.1.contains("不得执行") },
                    "A request for individual answers keeps independent votes")
+        let all = try await send("@All 你们试过新版了吗？", replies: ["试过了", "试过了"])
+        try expect(all.count == 3 && calls.allSatisfy { $0.1.contains("不得执行") } &&
+                   all.first?.receipts.last?.context == [all[1].id],
+                   "All can answer the shared question without duplicating executable work")
         let closing = try await send("谢谢大家", replies: ["NO_REPLY", "NO_REPLY"])
         try expect(closing.count == 1 && closing[0].receipts.allSatisfy { $0.quiet == true },
                    "The group can listen without producing a stream of acknowledgments")

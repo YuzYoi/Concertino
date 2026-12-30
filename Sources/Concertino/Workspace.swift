@@ -132,7 +132,7 @@ struct WorkspaceLayout {
         case nil, .insights: true
         case .profile(let agent): shows(.agent(agent), on: .sidebar)
         case .groups: shows(.groups, on: .sidebar)
-        case .project, .ensemble: shows(.projects, on: .sidebar)
+        case .project: shows(.projects, on: .sidebar)
         case .chats: shows(.chats, on: .sidebar)
         case .network: preferences.networkEnabled
         }

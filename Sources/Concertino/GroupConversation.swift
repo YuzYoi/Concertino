@@ -4,7 +4,14 @@ import Foundation
 /// One pass through the confirmed members, using their existing conversations.
 /// A model can contribute or listen. It cannot change who receives the post.
 enum GroupConversation {
-    static let quiet = "NO_REPLY"
+    // Some clients wrap control replies in inline Markdown. Only recognize
+    // the entire marker, never an explanation or a directed literal reply.
+    static func isQuiet(_ body: String) -> Bool {
+        if body == "NO_REPLY" { return true }
+        guard body.utf8.count <= 24 else { return false }
+        let token = body.trimmingCharacters(in: CharacterSet(charactersIn: ".。"))
+        return token == "NO_REPLY" || token == "`NO_REPLY`" || token == "**NO_REPLY**"
+    }
 
     private static func quote(_ value: some Encodable) throws -> String {
         let encoder = JSONEncoder()

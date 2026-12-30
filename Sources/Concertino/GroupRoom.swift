@@ -65,6 +65,19 @@ struct GroupMember: Identifiable, Codable, Equatable, Sendable {
                      locale: Locale(identifier: "en_US_POSIX"))
     }
 
+    // Some clients convert word separators to spaces when deriving an alias.
+    // This is presentation-only. It must never participate in routing or IDs.
+    static func repeatsTitle(_ alias: String, _ title: String) -> Bool {
+        if alias == title { return true }
+        func words(_ value: String) -> [Substring] {
+            value.lowercased().split {
+                $0.isWhitespace || $0 == "_" || $0.unicodeScalars.first?.properties.generalCategory == .dashPunctuation
+            }
+        }
+        let name = words(alias)
+        return !name.isEmpty && name == words(title)
+    }
+
     static func valid(_ name: String) -> Bool {
         !name.isEmpty && name.count <= 32 && name.utf8.count <= 200 &&
         !["all", "所有人", "全员", "全員", "みんな", "everyone"].contains(key(name)) &&
@@ -94,7 +107,12 @@ struct GroupMember: Identifiable, Codable, Equatable, Sendable {
 struct GroupTopic: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     var title: String
-    init(_ title: String) { id = UUID(); self.title = title }
+    var motif: Int?
+    init(_ title: String, motif: Int? = nil) {
+        id = UUID()
+        self.title = title
+        self.motif = motif
+    }
 }
 
 /// The header and the affected entries are one SQLite transaction. No raw
@@ -111,7 +129,35 @@ struct GroupProfile: Identifiable, Codable, Equatable, Sendable {
     var topics: [GroupTopic] = []
     // Older journals use nil as the ID of the original conversation.
     var mainHidden: Bool?
+    var mainConversationMotif: Int?
     var hasMainConversation: Bool { mainHidden != true || topics.isEmpty }
+
+    func conversationMotif(_ topic: UUID?) -> Int? {
+        guard let topic else { return hasMainConversation ? mainConversationMotif ?? 0 : nil }
+        guard let i = topics.firstIndex(where: { $0.id == topic }) else { return nil }
+        return topics[i].motif ?? ScoreTheme.slot(i + (hasMainConversation ? 1 : 0))
+    }
+
+    var nextConversationMotif: Int {
+        ScoreTheme.nextSlot(in: topics.compactMap(\.motif) + [conversationMotif(nil)].compactMap { $0 })
+    }
+
+    // Old archives have no conversation icons. Assign once in creation order,
+    // preserving explicit choices and allowing more conversations than faces.
+    mutating func repairConversationMotifs() {
+        guard topics.contains(where: { $0.motif == nil }) else { return }
+        var counts = [Int](repeating: 0, count: ScoreTheme.count)
+        if let main = conversationMotif(nil) { counts[ScoreTheme.slot(main)] += 1 }
+        for topic in topics {
+            if let slot = topic.motif { counts[ScoreTheme.slot(slot)] += 1 }
+        }
+        for i in topics.indices where topics[i].motif == nil {
+            let slot = counts.indices.min { counts[$0] < counts[$1] } ?? 0
+            topics[i].motif = slot
+            counts[slot] += 1
+        }
+    }
+
     func mainConversationTitle(in language: AppLanguage) -> String {
         let title = language.text("Main conversation")
         guard !topics.isEmpty else { return title }
@@ -153,7 +199,10 @@ struct GroupProfile: Identifiable, Codable, Equatable, Sendable {
         var copy = self
         copy.motif = other.motif
         copy.members = other.members
-        return copy == other && members.elementsEqual(other.members) { $0.sameAssignment(as: $1) }
+        copy.mainConversationMotif = other.mainConversationMotif
+        copy.topics = other.topics
+        return copy == other && topics.elementsEqual(other.topics) { $0.id == $1.id && $0.title == $1.title }
+            && members.elementsEqual(other.members) { $0.sameAssignment(as: $1) }
     }
 
     @discardableResult
@@ -178,6 +227,10 @@ struct GroupProfile: Identifiable, Codable, Equatable, Sendable {
         guard directory == member.directory else { return true }
         guard let key = projectKeys[member.agent.rawValue] else { return false }
         return key != member.projectKey
+    }
+
+    var discussionMembers: [GroupMember] {
+        members.filter { $0.participation == .smart && !usesAnotherProject($0) }
     }
 }
 
@@ -302,7 +355,10 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
         next.revision = revision
         next.workRevision = workRevision
         next.profile.topics.removeAll { $0.id == topic }
-        if topic == nil { next.profile.mainHidden = true }
+        if topic == nil, !next.profile.topics.isEmpty {
+            next.profile.mainHidden = true
+            next.profile.mainConversationMotif = nil
+        }
         if next.profile.topics.isEmpty { next.profile.mainHidden = nil }
         // joinedAfter is an offset into the shared journal, not a per-topic
         // count. Map each original boundary to the same surviving history.
@@ -357,7 +413,9 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
               Set(members.map(\.sessionID)).count == members.count,
               Set(members.map { GroupMember.key($0.alias) }).count == members.count,
               Set(profile.topics.map(\.id)).count == profile.topics.count,
-              profile.topics.allSatisfy({ !$0.title.isEmpty && $0.title.count <= 80 }) else { return false }
+              (0..<ScoreTheme.count).contains(profile.mainConversationMotif ?? 0),
+              profile.topics.allSatisfy({ !$0.title.isEmpty && $0.title.count <= 80 &&
+                  (0..<ScoreTheme.count).contains($0.motif ?? 0) }) else { return false }
         let excluded = Set(others.filter { $0.id != id }.flatMap { $0.profile.members.map(\.sessionID) })
         return members.allSatisfy { member in
             departedMotifs[member.id] == nil && GroupMember.valid(member.alias) && member.role.count <= 120 &&
@@ -423,6 +481,10 @@ struct GroupDraft: Equatable, Sendable {
         return namedMembers != Dictionary(uniqueKeysWithValues: profile.members.map { (GroupMember.key($0.alias), $0.id) })
     }
 
+    func addressesAll(in profile: GroupProfile) -> Bool {
+        GroupMentions.matches(in: text, aliases: profile.members.map(\.alias)).contains { $0.alias == "all" }
+    }
+
     mutating func replaceText(_ value: String, members: [GroupMember]) {
         text = value
         if !text.contains("@") && !text.contains("＠") { namedMembers = nil }
@@ -483,8 +545,13 @@ struct GroupPlan: Identifiable, Sendable {
         guard draft.quoting == nil || (shared != nil && shared?.topic == topic && shared?.departure == nil)
         else { throw GroupIssue.invalid }
         let proposal = executing?.proposal
-        if discussion != nil {
-            guard room.profile.smart, draft.quoting == nil, planning.isEmpty, executing == nil, !recipientIDs.isEmpty,
+        if let discussion {
+            // @All is an explicit discussion, even with a quote or when
+            // unaddressed messages are off. Its audience must be exact.
+            let all = draft.addressesAll(in: room.profile)
+            guard all ? (discussion == .round && Set(recipientIDs) == Set(room.profile.discussionMembers.map(\.id)))
+                      : (room.profile.smart && draft.quoting == nil),
+                  planning.isEmpty, executing == nil, !recipientIDs.isEmpty,
                   recipientIDs.allSatisfy({ id in
                       guard let member = room.profile.member(id) else { return false }
                       return member.participation == .smart && !room.profile.usesAnotherProject(member)

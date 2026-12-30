@@ -114,6 +114,7 @@ import Foundation
         let second = reviewer(joined: 0), topic = GroupTopic("Release")
         var group = GroupProfile(title: "Team", motif: 0)
         group.topics = [topic, GroupTopic("Design")]
+        group.repairConversationMotifs()
         group.set(first)
         func room() throws -> GroupRoom {
             guard let room = shelf.room(group.id) else { throw AppCheckFailure("Lost the group after a scan") }
@@ -404,6 +405,20 @@ import Foundation
             return (text as NSString).replacingCharacters(in: change.range, with: change.replacement)
         }
         let body = "明天发版吗？"
+        let alias = "Gemini alpha dev"
+        let span = GroupMentionSpan(alias: alias, range: NSRange(location: 0, length: alias.utf16.count + 1))
+        let badge = GroupMentionBadge(span: span, title: "Gemini-alpha-dev", motif: 2)
+        try expect(badge.label == "Gemini-alpha-dev" && badge.span.alias == alias &&
+                   !GroupMember.repeatsTitle("QA", "QA mobile") && !GroupMember.repeatsTitle("A B", "AB"),
+                   "Display the original session title once without changing the member selected by its alias")
+        let everyone = try edit("＠Al" + body, at: "＠Al", query: "Al", name: "all")
+        try expect(everyone == "@All " + body, "Complete a broadcast at the cursor without consuming the body")
+        let repeated = try edit("@All 你好 @", at: "@All 你好 @", query: "", name: "all")
+        try expect(repeated == "@All 你好 ", "Selecting All twice keeps exactly one broadcast address")
+        let all = GroupMentionSpan(alias: "all", range: NSRange(location: 0, length: 4))
+        try expect(all.deletion(in: everyone, at: 5, aliases: aliases) == NSRange(location: 0, length: 5) &&
+                   GroupMentionBadge(span: all, title: "@All", motif: nil).label == "@All",
+                   "All is a single address and never has a person's avatar")
         let inserted = try edit("@" + body, at: "@", query: "", name: "Alpha Dev")
         try expect(inserted == "@Alpha Dev " + body, "Insert at the caret without replacing the following text")
         let prefix = "🎹 ＠UI R"
@@ -459,6 +474,18 @@ import Foundation
                    "A user quotation stays literal")
         try expect(select("@Ann Lee test").ids == [second.id], "Use the whole member name")
         try expect(select("@all verify").ids == [first.id, second.id], "Named members cannot be broadcast targets")
+        let choices = GroupAddress.suggestions(matching: "", in: group, available: active, titles: [:])
+        try expect(choices.first == .all && GroupAddress.selection(in: choices, query: "", highlighted: nil) == 1,
+                   "Show All alongside people, without making it the default keyboard selection")
+        let aliases = [first.id: "Allen"]
+        let completeAll = GroupAddress.suggestions(matching: "All", in: group, available: active, titles: aliases)
+        let unavailable = GroupAddress.suggestions(matching: "All", in: group, available: [first.id], titles: aliases)
+        try expect(completeAll.first == .all &&
+                   GroupAddress.selection(in: completeAll, query: "All", highlighted: nil) == 0 && unavailable.isEmpty,
+                   "Never redirect a complete @All to someone with a similar session title")
+        let partial = GroupAddress.suggestions(matching: "Al", in: group, available: active, titles: [:])
+        try expect(partial == [.all] && GroupAddress.selection(in: partial, query: "Al", highlighted: nil) == nil,
+                   "An incomplete name cannot silently broadcast on Return")
         try expect(select("@Sam 你好").ids == [visitor.id], "Explicitly name a visitor")
         let complete = GroupChoice.completions(matching: "ann", members: [second, first], available: active)
         try expect(complete.map(\.id) == [first.id, second.id], "An exact @name takes precedence over its prefix match")
@@ -546,6 +573,35 @@ import Foundation
             GroupChoice.choose(.init(text: text, quoting: quote), in: history, available: available, discussion: true)
         }
         let remaining = discussion("继续")
+        let plain = discussion("你们现在方便吗？", available: active)
+        let everyone = discussion("@All 你们现在方便吗？", available: active)
+        let single = discussion("@Ann 你现在方便吗？", available: active)
+        try expect(plain.discussion == .open && plain.ids == [first.id, second.id] &&
+                   everyone.kind == .named && everyone.ids == plain.ids && everyone.discussion == .round &&
+                   single.kind == .named && single.ids == [first.id],
+                   "Open chat, a request to everyone and a direct mention have different reply audiences")
+        for address in ["@Ann ", "@Ann, ", "@Ann Lee \n", "＠All", "@All ", "@All，", "@All,",
+                        "@Ann, @Ann Lee ", "@Ann Lee、@Ann", "@Ann Lee，@Ann"] {
+            try expect(!discussion(address, available: active).ready, "An address without text must not start a turn")
+        }
+        for text in ["@Ann Lee @All 进度如何？", "@All @Ann Lee 进度如何？", "＠ALL 进度如何？"] {
+            let turn = discussion(text, available: active, quote: decision.id)
+            try expect(turn.ready && turn.discussion == .round && Set(turn.ids) == [first.id, second.id],
+                       "A quote or an earlier mention cannot turn All into duplicate execution requests")
+            var explicit = history
+            explicit.profile.smart = false
+            let ask = GroupDraft(text: text, quoting: decision.id)
+            let selected = GroupChoice.choose(ask, in: explicit, available: active, discussion: true)
+            let shared = try GroupPlan(room: explicit, draft: ask, topic: nil, recipientIDs: selected.ids,
+                                       language: "en", store: store, discussion: selected.discussion)
+            try expect(shared.discussion == .round && shared.targets.count == 2 &&
+                       shared.targets.allSatisfy { $0.prompt.contains("25 MB") && $0.prompt.localizedCaseInsensitiveContains("do not") },
+                       "Explicit broadcasts retain the selected quote and read-only role when smart replies are off")
+        }
+        try expect(!discussion("@Sam @All 进度如何？", available: active).ready,
+                   "An explicitly named visitor may not receive a discussion shared by another project")
+        try expect(GroupAddress.suggestions(matching: "Ann", in: group, available: [second.id], titles: [:]).isEmpty,
+                   "An exact but unavailable name must not silently become a longer alias")
         try expect(remaining.ready && remaining.ids == [second.id] && remaining.discussion != nil,
                    "An unavailable last speaker cannot block the remaining discussion or supply an implicit quote")
         for text in ["@Ann 继续", "@Ann @Ann Lee 继续", "@all 继续", "@Nobody 继续", "只告诉 Ann 结果"] {
@@ -598,6 +654,7 @@ import Foundation
         }
         await shelf.load()
         var empty = GroupProfile(title: "Empty", motif: 0)
+        empty.repairConversationMotifs()
         try await shelf.save(empty, revision: 0)
         let original = try room(empty.id)
         try await shelf.setMotif(11, in: empty.id, member: nil, replacing: 0)
@@ -616,6 +673,7 @@ import Foundation
         let work = try GroupPlan.execution(for: reply, in: proposed, language: "en", store: store)
         try await shelf.setMotif(0, in: id, member: first.id, replacing: first.motif)
         var expected = group
+        expected.repairConversationMotifs()
         expected.members[0].motif = 0
         let updated = try room(id)
         try expect(updated.profile == expected && updated.messages == proposed.messages &&
@@ -624,6 +682,9 @@ import Foundation
         try await rejects(.stale) { try await shelf.setMotif(8, in: id, member: first.id, replacing: first.motif) }
         try await rejects(.stale) { try await shelf.setMotif(3, in: empty.id, member: nil, replacing: 0) }
         try await rejects(.stale) { try await shelf.setMotif(4, in: empty.id, member: first.id, replacing: 0) }
+        try await rejects(.stale) {
+            try await shelf.setConversationMotif(4, at: .init(group: empty.id, topic: topic), replacing: 1)
+        }
         try await rejects(.invalid) { try await shelf.setMotif(-1, in: id, member: nil, replacing: group.motif) }
         try await rejects(.invalid) { try await shelf.setMotif(12, in: id, member: first.id, replacing: 0) }
         try await rejects(.invalid) { try await shelf.setMotif(5, in: id, member: first.id, replacing: -1) }
@@ -681,6 +742,15 @@ import Foundation
                    room(empty.id).revision == changed.revision && restored.profile == expected &&
                    restored.revision == edited.revision + 1 && restored.messages == finished.messages && calls.count == 3,
                    "Reopening SQLite preserves both avatars, completed turns and the durable revisions without replay")
+
+        empty.topics = (0...ScoreTheme.count).map { GroupTopic("Topic \($0)") }
+        try await shelf.save(empty, revision: changed.revision)
+        await shelf.load(retry: true)
+        let many = try room(empty.id).profile
+        try expect(many.topics.map(\.id) == empty.topics.map(\.id) && many.topics.allSatisfy {
+            guard let motif = many.conversationMotif($0.id) else { return false }
+            return (0..<ScoreTheme.count).contains(motif)
+        }, "Conversations may outnumber the available avatars")
     }
 
     private static func send(_ group: GroupProfile, store: AppStore, home: URL) async throws {
@@ -831,6 +901,10 @@ import Foundation
         shelf.edit(.init(text: "Main"), at: primary)
         shelf.lastTopic[id] = remove.id
         let original = try room()
+        profile.repairConversationMotifs()
+        try expect(original.profile == profile && original.profile.conversationMotif(nil) == 0 &&
+                   original.profile.conversationMotif(remove.id) == 1 && original.profile.conversationMotif(keep.id) == 2,
+                   "An older archive assigns the main and named conversations avatars in their original order")
         var forged = profile
         forged.topics.removeFirst()
         try await rejects(.invalid) { try await shelf.save(forged, revision: original.revision) }
@@ -844,19 +918,36 @@ import Foundation
         try await clear(remove.id, at: original.revision)
         let left = try room()
         shelf.edit(.init(text: "Late editor callback"), at: a)
-        profile.topics = [keep]
+        profile.topics.removeFirst()
+        profile.repairConversationMotifs()
         profile.members[1].joinedAfter -= 1
         try expect(left.profile == profile && left.messages == [main, ask, reply, event] &&
                    profile.contains(topic: shelf.selectedTopic(in: left)) && shelf.draft(a).isVacant &&
                    shelf.draft(b).text == "Keep" && shelf.draft(primary).text == "Main",
                    "Delete only this topic, its draft and its pre-join positions, then choose a remaining conversation")
         try await rejects(.stale) { try await clear(nil, at: original.revision) }
+        try expect(left.profile.conversationMotif(remove.id) == nil && left.profile.conversationMotif(keep.id) == 2,
+                   "Deleting an earlier conversation cannot renumber a surviving avatar")
+        try await rejects(.stale) { try await shelf.setConversationMotif(5, at: a, replacing: 1) }
+        try await shelf.setConversationMotif(6, at: b, replacing: 2)
+        try await rejects(.stale) { try await shelf.setConversationMotif(5, at: b, replacing: 2) }
+        let changed = try room()
+        try expect(changed.profile.conversationMotif(nil) == 0 && changed.profile.conversationMotif(keep.id) == 6 &&
+                   changed.profile.motif == left.profile.motif && changed.profile.members == left.profile.members &&
+                   changed.messages == left.messages && changed.workRevision == left.workRevision &&
+                   changed.revision == left.revision + 1, "Only the targeted conversation artwork changes")
+        try await shelf.setConversationMotif(6, at: primary, replacing: 0)
+        await shelf.load(retry: true)
+        let shared = try room()
+        try expect(shared.profile.conversationMotif(nil) == 6 && shared.profile.conversationMotif(keep.id) == 6,
+                   "The main and named conversations can share an avatar across restarts")
         shelf.lastTopic[id] = nil
-        try await clear(nil, at: left.revision)
+        try await clear(nil, at: shared.revision)
         await shelf.load(retry: true)
         let only = try room()
         let remoteRooms = remote.spaces(in: store).flatMap(\.rooms)
         try expect(!only.profile.hasMainConversation && only.timeline(topic: nil).isEmpty &&
+                   only.profile.conversationMotif(nil) == nil && only.profile.conversationMotif(keep.id) == 6 &&
                    only.messages == [ask, reply, event] && only.timeline(topic: keep.id) == only.messages &&
                    only.lastReply(topic: keep.id) == reply && only.profile.member(profile.members[1].id)?.joinedAfter == 3 &&
                    shelf.selectedTopic(in: only) == keep.id && shelf.draft(primary).isVacant && shelf.draft(b).text == "Keep" &&

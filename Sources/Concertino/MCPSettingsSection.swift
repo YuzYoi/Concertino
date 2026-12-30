@@ -82,7 +82,7 @@ private struct MCPClientRow: View {
             return nil
         }
         if projectActivity == .current && (activity == .otherBuild || activity == .mixed) {
-            return ("Reconnect for new tools", "Projects are connected. Reconnect %@ to use Ensemble and local commands in a chat.", .orange)
+            return ("Reconnect for new tools", "Projects are connected. Reconnect %@ to refresh available tools.", .orange)
         }
         switch activity {
         case .inactive:

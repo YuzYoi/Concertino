@@ -255,7 +255,6 @@
   .desk-folder-wrap:has(.desk-folder[aria-current]):hover { background-color: var(--ui-selected) }
 }
 .desk-folder-wrap .desk-row { background-color: transparent !important; width: 100%; justify-content: start; padding: 0 32px 0 10px; min-height: 32px; height: 32px; font-size: 13px; gap: 8px }
-.desk-folder-wrap.has-ensemble .desk-row { padding-right: 60px }
 .desk-folder[aria-expanded=true], .desk-folder[aria-current] { font-weight: 500 }
 .desk-folder-wrap:hover .desk-project-icon svg, .desk-folder[aria-expanded=true] .desk-project-icon svg { color: var(--ui-ink) }
 .desk-row-actions {
@@ -268,11 +267,10 @@
 .desk-row-actions:has([aria-expanded=true]) { opacity: 1; pointer-events: auto }
 #desktop .desk-row-actions .desk-tool { width: 26px; height: 26px; color: var(--ui-dim) }
 #desktop .desk-row-actions .desk-tool:hover { color: var(--ui-ink) }
-#desktop .desk-row-actions .desk-ensemble img { width: 19px; height: 19px }
 #desktop .desk-row-actions .desk-tool svg { width: 13px; height: 13px }
 .desk-fly-list .desk-row { width: 100%; justify-content: start }
-.desk-fly-list .desk-folder-wrap.has-ensemble .desk-row-actions { opacity: 1; pointer-events: auto }
+.desk-fly-list .desk-folder-wrap .desk-row-actions { opacity: 1; pointer-events: auto }
 @media (hover: none) {
-  .desk-folder-wrap.has-ensemble .desk-row-actions { opacity: .9; pointer-events: auto }
+  .desk-folder-wrap .desk-row-actions { opacity: .9; pointer-events: auto }
 }
 .desk-fly-list .desk-chat:not(.flat) { padding-left: 28px }

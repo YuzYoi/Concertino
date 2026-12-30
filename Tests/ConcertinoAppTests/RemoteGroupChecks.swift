@@ -98,10 +98,11 @@ import XCTest
                    empty.participants?.allSatisfy { $0.agent == "Codex" } == true,
                    "The identity list follows the authorized mention list in order, including named guests")
         guard let writerKey = empty.participants?.first?.avatarKey else { throw AppCheckFailure("Missing member key") }
+        guard let saved = shelf.room(profile.id) else { throw AppCheckFailure("Missing saved group") }
         for occupied in [11, 3] {
             let result = await remote.changeMotif(room: main, member: writerKey, from: 0, to: occupied,
                                                    store: store, authorized: { true })
-            try expect(result == .error(.invalid) && shelf.room(profile.id)?.profile == profile,
+            try expect(result == .error(.invalid) && shelf.room(profile.id) == saved,
                        "Remote edits cannot use another member's icon, even for a paused member")
         }
         store.library.sessions.remove(at: 2)

@@ -20,19 +20,6 @@ public enum DesktopProjectConnection: Equatable, Sendable {
         }
     }
 
-    /// An automatic connection never restores a deleted project or guesses between matches.
-    public var automaticTarget: String? {
-        switch self {
-        case .available(let id), .offline(let id), .update(let id): return id
-        case .connected, .conflict, .missing, .recoverable: return nil
-        }
-    }
-
-    func permitsAutomaticConnection(id: String, config: URL) -> Bool {
-        guard automaticTarget == id else { return false }
-        return self != .available(id) || Self.isFirstAuthorization(id: id, config: config)
-    }
-
     public var isConnected: Bool {
         if case .connected = self { return true }
         return false
@@ -134,8 +121,7 @@ public enum DesktopProjectConnection: Equatable, Sendable {
 
     /// Returns the newly granted project ID only after both installation and
     /// the explicit project grant succeeded. Reconnects never change preferences.
-    public static func changeAuthorization(_ enabled: Bool, path: String, id expected: String?, helper: URL,
-                                           automatic: Bool = false) throws -> String? {
+    public static func changeAuthorization(_ enabled: Bool, path: String, id expected: String?, helper: URL) throws -> String? {
         let id = try expected ?? status(path: path, revision: nil).connectionTarget()
         guard UUID(uuidString: id) != nil else { throw SourceError.unavailable("Invalid project ID.") }
         // Installation can keep reconciling the binding for several seconds. Finish it
@@ -148,11 +134,7 @@ public enum DesktopProjectConnection: Equatable, Sendable {
             }
             let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/config")
             if enabled {
-                // Check under the connection lock. An explicit disconnect always wins.
-                if automatic && !current.permitsAutomaticConnection(id: id, config: config) {
-                    throw SourceError.unavailable("Disconnected")
-                }
-                let first = !automatic && current == .available(id) && isFirstAuthorization(id: id, config: config)
+                let first = current == .available(id) && isFirstAuthorization(id: id, config: config)
                 try install(path: path, id: id, helper: helper, restoreProject: current == .recoverable(id))
                 try ProjectMCPGrants.set(true, project: id, config: config)
                 return first ? id : nil

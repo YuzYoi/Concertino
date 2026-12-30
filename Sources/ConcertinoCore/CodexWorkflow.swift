@@ -99,7 +99,7 @@ public enum CodexWorkflow {
         return session
     }
 
-    static func fromApp(_ turn: ConversationTurn, waitSeconds: Int, session: EnsembleCodexSession? = nil) throws -> AgentTurnStatus {
+    static func fromApp(_ turn: ConversationTurn, waitSeconds: Int) throws -> AgentTurnStatus {
         let original = turn.source
         let chat: Session
         if turn.singleSubmission && original.isProjectless {
@@ -125,7 +125,7 @@ public enum CodexWorkflow {
                               prompt: turn.preview, target: turn.target?.uuid, model: turn.options.model, effort: turn.options.effort,
                               replyMode: turn.options.mode, replySpeed: turn.options.speed,
                               independentReview: turn.review, approval: nil, waitSeconds: waitSeconds, onProgress: nil,
-                              session: session, firstOnly: turn.singleSubmission)
+                              firstOnly: turn.singleSubmission)
         } catch SourceError.unavailable(let reason) {
             // Worker errors cross a process boundary. Never classify a free-form
             // RPC error, a changed chat or a partially recorded send as unsent.
@@ -166,7 +166,7 @@ public enum CodexWorkflow {
                                model: String?, effort: String?, replyMode: ReplyOptions.Mode? = nil,
                                replySpeed: ReplyOptions.Speed? = nil, independentReview: Bool,
                                approval: AutoHandoffs.Approval?, waitSeconds: Int,
-                               onProgress: ((Int, Int) -> Void)?, session: EnsembleCodexSession? = nil,
+                               onProgress: ((Int, Int) -> Void)?,
                                firstOnly: Bool = false) throws -> AgentTurnStatus {
         let reply = chat.agent == .codex
         var ticket = Ticket(prompt: prompt, root: root, target: target, model: model, effort: effort,
@@ -193,16 +193,9 @@ public enum CodexWorkflow {
                 try AutoHandoffs.authorize(approval, caller: chat, path: root, request: key, job: job)
                 try hash.write(to: input, options: .atomic)
             }
-            let local: ((FileHandle) -> Void)? = reply ? session.map { owner in
-                { lock in
-                    owner.enqueue(lock: lock) {
-                        work(owner: chat.uuid, request: key, reply: true, session: owner)
-                    }
-                }
-            } : nil
             try AgentTurnWorker.start(ticket: ticket, job: job, owner: chat.uuid, request: key,
                                       command: reply ? "--codex-reply-worker" : "--codex-turn-worker",
-                                      review: independentReview, local: local)
+                                      review: independentReview)
         }
         let started = ProcessInfo.processInfo.systemUptime
         let deadline = started + Double(waitSeconds)
@@ -287,10 +280,6 @@ public enum CodexWorkflow {
     }
 
     public static func work(owner: String, request: String, reply: Bool = false) {
-        work(owner: owner, request: request, reply: reply, session: nil)
-    }
-
-    private static func work(owner: String, request: String, reply: Bool, session: EnsembleCodexSession?) {
         guard let id = UUID(uuidString: owner), id.uuidString.lowercased() == owner, UUID(uuidString: request)?.uuidString.lowercased() == request else { return }
         let job = storage.appendingPathComponent(reply ? "Replies" : "Requests").appendingPathComponent("\(owner)/\(request)")
         let file = job.appendingPathComponent("ticket.json")
@@ -338,7 +327,7 @@ public enum CodexWorkflow {
                 }
                 var progress = try load(job)
                 if progress.answer == nil {
-                    try dispatch(ticket, chat: chat, request: request, job: job, progress: &progress, session: session)
+                    try dispatch(ticket, chat: chat, request: request, job: job, progress: &progress)
                 }
                 guard let target = progress.thread, let turn = progress.turn, let answer = progress.answer else {
                     try Data().write(to: job.appendingPathComponent("syncing"), options: .atomic)
@@ -477,8 +466,7 @@ public enum CodexWorkflow {
         }
     }
 
-    private static func dispatch(_ ticket: Ticket, chat: Session, request: String, job: URL, progress: inout Progress,
-                                 session: EnsembleCodexSession?) throws {
+    private static func dispatch(_ ticket: Ticket, chat: Session, request: String, job: URL, progress: inout Progress) throws {
         guard let executable = CodexAppServer.executable(home: fm.homeDirectoryForCurrentUser) else { throw MCPRegistration.Problem.noCodex }
         func openServer() throws -> CodexAppServer {
             let server = try CodexAppServer(command: executable, home: URL(fileURLWithPath: ticket.root), codexHome: codexHome)
@@ -490,6 +478,8 @@ public enum CodexWorkflow {
                 throw error
             }
         }
+        let rpc = try openServer()
+        defer { rpc.close() }
         var native: Session?
         func unconfirmedInterruption(_ record: Object, thread: String, turn: String) throws -> Bool {
             guard record["status"] as? String == "interrupted" else { return false }
@@ -498,9 +488,6 @@ public enum CodexWorkflow {
             guard let native else { return true }
             return try !CodexSource.recordedInterruption(in: native, turn: turn)
         }
-        let rpc = try session?.connection(directory: ticket.root, target: progress.thread ?? ticket.target,
-                                          open: openServer) ?? openServer()
-        defer { if session == nil { rpc.close() } }
         let file = job.appendingPathComponent("progress.json")
         func save(_ value: Progress) throws { try JSONEncoder().encode(value).write(to: file, options: .atomic) }
         func start(_ method: String, _ params: Object, marking flag: WritableKeyPath<Progress, Bool>) throws -> Object {
@@ -585,31 +572,24 @@ public enum CodexWorkflow {
                       return try !unconfirmedInterruption(row, thread: target, turn: id)
                   }) ?? true,
                   (info?["status"] as? Object)?["type"] as? String != "active" else { throw ReplyBlock.runningTurn }
-            // Only our own live writer can skip resume. The project, directory,
-            // target and absence of running work were verified again above.
-            if let session, session.thread == target, let model = session.model,
-               (info?["status"] as? Object)?["type"] as? String == "idle", ticket.replyMode == nil {
-                progress.model = model
-            } else {
-                params["excludeTurns"] = true
-                params["threadId"] = target
-                let response: Object
-                do {
-                    response = try rpc.request("thread/resume", params, timeout: 45)
-                } catch let refusal as CodexAppServer.RequestError
-                    where refusal.code == -32600 && refusal.message == "Codex thread/resume: thread \(target) already has an active writer" {
-                    throw ReplyBlock.activeWriter
-                }
-                guard let resumed = response["thread"] as? Object, resumed["id"] as? String == target,
-                      !reply || ((resumed["cwd"] as? String).flatMap(canonicalRoot) == ticket.root &&
-                          resumed["projectId"] as? String == project) else { throw SourceError.unavailable("Codex resumed a different chat.") }
-                if selectedReply, let current = resumed["modelProvider"] as? String {
-                    guard provider == nil || provider == current else { throw ConversationTurn.OriginalIssue.settings }
-                    provider = current
-                }
-                progress.model = response["model"] as? String
-                resumedEffort = response["reasoningEffort"] as? String
+            params["excludeTurns"] = true
+            params["threadId"] = target
+            let response: Object
+            do {
+                response = try rpc.request("thread/resume", params, timeout: 45)
+            } catch let refusal as CodexAppServer.RequestError
+                where refusal.code == -32600 && refusal.message == "Codex thread/resume: thread \(target) already has an active writer" {
+                throw ReplyBlock.activeWriter
             }
+            guard let resumed = response["thread"] as? Object, resumed["id"] as? String == target,
+                  !reply || ((resumed["cwd"] as? String).flatMap(canonicalRoot) == ticket.root &&
+                      resumed["projectId"] as? String == project) else { throw SourceError.unavailable("Codex resumed a different chat.") }
+            if selectedReply, let current = resumed["modelProvider"] as? String {
+                guard provider == nil || provider == current else { throw ConversationTurn.OriginalIssue.settings }
+                provider = current
+            }
+            progress.model = response["model"] as? String
+            resumedEffort = response["reasoningEffort"] as? String
             progress.thread = target
         } else {
             guard !progress.creating else { throw SourceError.unavailable("Codex creation was interrupted before its ID was recorded. Check the project before starting another request.") }
@@ -638,7 +618,6 @@ public enum CodexWorkflow {
             }
         }
         guard let target = progress.thread else { throw SourceError.unavailable("Missing Codex thread ID.") }
-        session?.bind(thread: target, model: progress.model)
         if selectedReply {
             guard let effective = ticket.model ?? progress.model else { throw ConversationTurn.OriginalIssue.settings }
             do {

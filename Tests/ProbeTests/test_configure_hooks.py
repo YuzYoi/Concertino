@@ -14,47 +14,54 @@ app = Path("/tmp/With Space/Concertino.app/Contents/MacOS/Concertino")
 
 
 class ConfigureHooksTests(unittest.TestCase):
-    def test_skill_is_opt_in_and_follows_bundle_updates_without_touching_the_hooks(self):
+    def test_hook_update_retires_only_the_obsolete_link_and_never_reinstalls_it(self):
         with TemporaryDirectory() as tmp:
             home = Path(tmp).resolve()
             bundle = home / "Test 用户/Concertino.app"
             executable = bundle / "Contents/MacOS/Concertino"
             executable.parent.mkdir(parents=True)
             executable.touch(mode=0o700)
-            source = bundle / "Contents/Resources/EnsembleApp/concertino"
-            (source / "agents").mkdir(parents=True)
-            (source / "SKILL.md").write_text("first")
-            (source / "agents/openai.yaml").write_text("interface: {}")
             target = home / ".agents/skills/concertino"
+            target.parent.mkdir(parents=True)
+            target.symlink_to(bundle / "Contents/Resources/EnsembleApp/concertino")
             with patch.dict(os.environ, HOME=str(home), CODEX_HOME=""), patch("builtins.print"), \
-                    patch.object(hooks, "update") as update, patch("sys.argv", ["configure", str(bundle), "--skill"]):
+                    patch("sys.argv", ["configure", str(bundle)]):
                 hooks.main()
                 hooks.main()
-                self.assertTrue(target.is_symlink())
-                (source / "SKILL.md").write_text("second")
-                self.assertEqual((target / "SKILL.md").read_text(), "second")
-                with patch("sys.argv", ["configure", str(bundle), "--skill", "--remove"]):
+                self.assertFalse(os.path.lexists(target))
+                codex, antigravity = home / ".codex/hooks.json", home / ".gemini/config/hooks.json"
+                self.assertEqual(codex.read_text().count("--session-hook codex"), 1)
+                self.assertEqual(antigravity.read_text().count("--session-hook antigravity"), 1)
+                with patch("sys.argv", ["configure", str(bundle), "--remove"]):
                     hooks.main()
-                self.assertFalse(target.is_symlink())
-                self.assertTrue(source.is_dir())
-                update.assert_not_called()
+                for config in (codex, antigravity):
+                    self.assertNotIn("--session-hook", config.read_text())
 
-    def test_skill_setup_preserves_user_files_and_refuses_duplicate_discovery(self):
+    def test_retirement_preserves_user_content_other_links_and_live_bundles(self):
         with TemporaryDirectory() as tmp:
             home = Path(tmp)
-            codex = home / "custom codex"
-            package = path.parents[1] / "Sources/Concertino/EnsembleApp/concertino"
             bundle = home / "Concertino.app"
             source = bundle / "Contents/Resources/EnsembleApp/concertino"
-            source.parent.mkdir(parents=True)
-            source.symlink_to(package)
-            for existing in (codex / "skills/concertino", home / ".agents/skills/concertino"):
-                existing.mkdir(parents=True)
-                (existing / "SKILL.md").write_text("personal")
-                with self.assertRaisesRegex(ValueError, "left unchanged"):
-                    hooks.configure_skill(bundle, home, codex, False)
-                hooks.configure_skill(bundle, home, codex, True)
-                self.assertEqual((existing / "SKILL.md").read_text(), "personal")
+            target = home / ".agents/skills/concertino"
+            target.mkdir(parents=True)
+            (target / "SKILL.md").write_text("personal")
+            hooks.retire_bundled_link(bundle, home)
+            other = target.rename(home / "personal")
+            self.assertEqual((other / "SKILL.md").read_text(), "personal")
+            for destination in (other, home / "missing"):
+                target.symlink_to(destination)
+                hooks.retire_bundled_link(bundle, home)
+                self.assertEqual(os.readlink(target), str(destination))
+                target.unlink()
+            target.symlink_to(source)
+            source.mkdir(parents=True)
+            hooks.retire_bundled_link(bundle, home)
+            self.assertTrue(target.is_symlink())
+            source.rmdir()
+            moved = target.parent.rename(home / "shared")
+            target.parent.symlink_to(moved)
+            hooks.retire_bundled_link(bundle, home)
+            self.assertTrue(target.is_symlink())
 
     def test_codex_home_matches_the_app_and_mcp(self):
         home = Path("/tmp/Fixture 用户")
@@ -62,6 +69,7 @@ class ConfigureHooksTests(unittest.TestCase):
                                    ("/private/tmp/Custom", Path("/private/tmp/Custom"))]:
             with self.subTest(override=override), patch.dict(os.environ, HOME=str(home), CODEX_HOME=override), \
                     patch("sys.argv", ["configure", "/tmp/Concertino.app", "--remove"]), \
+                    patch.object(hooks, "retire_bundled_link"), \
                     patch("builtins.print"), patch.object(hooks, "update") as update:
                 hooks.main()
                 self.assertEqual(update.call_args_list[0].args[0], expected / "hooks.json")

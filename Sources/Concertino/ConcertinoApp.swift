@@ -60,7 +60,6 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        EnsembleHistory.io.async { EnsembleBridge.live.prune() }
         store.refreshAppInstallations()
         store.makeProxySettings = { [network = vps.network] in ProxySettingsDraft(proxy: network) }
         vps.network.confirmCoreDownload = { [weak store] in
@@ -333,15 +332,15 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     private func beginShutdown() {
         // Only after any settings save succeeds. Network cleanup can take long
-        // enough for another wave to start if we wait for willTerminate.
-        store.ensemble.suspendForQuit()
+        // enough for another message to arrive before willTerminate.
+        store.isQuitting = true
     }
 
     private func finishTerminating(_ sender: NSApplication) async {
         let ready = await vps.network.shutdown()
         if ready { lifecycle.terminate() }
         else {
-            store.ensemble.resumeAfterCancelledQuit()
+            store.isQuitting = false
         }
         sender.reply(toApplicationShouldTerminate: ready)
         if !ready {
