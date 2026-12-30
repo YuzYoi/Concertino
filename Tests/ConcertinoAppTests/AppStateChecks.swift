@@ -10,6 +10,8 @@ func expect(_ condition: Bool, _ message: String) throws {
 }
 
 #if CONCERTINO_PORTABLE_TEST
+import AppKit
+
 @main enum AppStateChecks {
     @MainActor static func main() async {
         do {
@@ -19,11 +21,17 @@ func expect(_ condition: Bool, _ message: String) throws {
                 try FileHandle.standardOutput.write(contentsOf: bytes)
                 return
             }
+            // This runner must never take focus from the user's input method.
+            let app = NSApplication.shared
+            if app.activationPolicy() != .prohibited { app.setActivationPolicy(.prohibited) }
+            try expect(app.activationPolicy() == .prohibited && !app.isActive, "Offscreen checks need a background-only app")
             try GroupDirectionChecks.run()
             try WritingDraftChecks.run()
             try await GroupPlanningChecks.run()
             try await ProjectConversationChecks.run()
             try await GroupTurnChecks.run()
+            try await GroupQueueChecks.run()
+            try await GroupHostChecks.run()
             try QuotaWorkloadChecks.run()
             print("Passed: quota window calibration and workload estimates")
             try await GroupQuotaChecks.run()

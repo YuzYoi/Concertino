@@ -70,7 +70,6 @@
 "Some usage records are incomplete" = "Some usage records are incomplete";
 "%@ tokens have no timestamp." = "%@ tokens have no timestamp.";
 "Token activity calendar" = "Token activity calendar";
-"Combined activity" = "Combined activity";
 "Earlier weeks" = "Earlier weeks";
 "Later weeks" = "Later weeks";
 "Sheet music" = "Sheet music";
@@ -1244,7 +1243,10 @@
 "This Codex model doesn’t support the selected speed." = "This Codex model doesn’t support the selected speed.";
 "Codex and Antigravity" = "Codex and Antigravity";
 "Reply settings" = "Reply settings";
+"Group host" = "Host";
+"Effort" = "Effort";
 "Reasoning effort" = "Reasoning effort";
+"Choose a model" = "Choose a model";
 "Choose a model first" = "Choose a model first";
 "Use session settings" = "Use session settings";
 "Couldn’t load models from the original client." = "Couldn’t load the model list from the original app.";
@@ -1281,6 +1283,7 @@
 "New conversation" = "New conversation";
 "Working folder" = "Working folder";
 "Open the original conversation to check the full reply." = "Open the original conversation to check the full reply.";
+"Stop combined reply" = "Stop combined reply";
 "Stop next steps" = "Stop next steps";
 "Each client uses one conversation. Steps and results are shared as needed." = "Each client uses one conversation. Steps and results are shared as needed.";
 "Result" = "Result";
@@ -1571,6 +1574,20 @@
 "WhatsNew.RemotePaused.detail" = "iPhone access is paused in this build. Your saved pairings are preserved.";
 "WhatsNew.UsageHome.title" = "Usage at launch";
 "WhatsNew.UsageHome.detail" = "Concertino opens on Usage. Enable Network in Settings to show its controls, Tools entry and menu bar panel.";
+"WhatsNew.GroupHost.title" = "One host per group";
+"WhatsNew.GroupHost.detail" = "Choose a Codex or Antigravity model and reasoning effort in one menu. The same host manages each conversation separately.";
+"WhatsNew.GroupFollowUps.title" = "Keep chatting";
+"WhatsNew.GroupFollowUps.detail" = "Send a correction while waiting for a reply. The host can answer several messages together. Use @ or @All to reach members directly.";
+"WhatsNew.GroupLiveChecks.title" = "Ask who’s busy";
+"WhatsNew.GroupLiveChecks.detail" = "The host checks the original sessions of members in the discussion and can look up usage and network status. You approve assignments before work starts.";
+"WhatsNew.GroupReferences.title" = "Choose what to share";
+"WhatsNew.GroupReferences.detail" = "Ask the host to look up public information online. For private chats and files, name the exact conversation or file you want it to read.";
+"WhatsNew.GroupRoster.title" = "Members and conversations";
+"WhatsNew.GroupRoster.detail" = "New groups have room for one host and 11 members, each with a different portrait. Conversation titles line up with the group name in the sidebar.";
+"WhatsNew.AgentPalette.title" = "Settings stay in place";
+"WhatsNew.AgentPalette.detail" = "The window keeps its width when you switch languages. Only detected agents appear under Colors.";
+"WhatsNew.CompactMenu.title" = "A more compact menu";
+"WhatsNew.CompactMenu.detail" = "The menu is narrower. Direct, latency and upload speed line up on the right. The ivory sidebar has a softer search field.";
 "WhatsNew.GroupDiscussion.title" = "Smart replies in groups";
 "WhatsNew.GroupDiscussion.detail" = "Send a message and let the right people reply. Use @All to ask everyone or @ to name specific members.";
 "WhatsNew.GroupCheckIns.title" = "Faster group check-ins";
@@ -1642,7 +1659,7 @@
 "Clear" = "Clear";
 "Main conversation" = "Main conversation";
 "Change group icon" = "Change group icon";
-"Change conversation icon" = "Change conversation icon";
+"Change host icon" = "Change host icon";
 "Change member icon" = "Change member icon";
 "Choose at least two available members from the same project." = "Choose at least two available members from the same project.";
 "Discard and quit" = "Discard and quit";

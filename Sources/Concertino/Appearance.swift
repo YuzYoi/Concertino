@@ -47,7 +47,10 @@ extension NSWindow {
 // Keep one form layout from the minimum window through full screen.
 // Expanded editors and extra rows scroll without moving the sidebar.
 struct SettingsMetrics {
-    // The tallest standard form has six appearance controls and three color rows.
+    // Keep the panel and its divider still when the language changes.
+    // The widest translations need 376 pt of content and two 22 pt insets.
+    static let sidebarWidth: CGFloat = 176
+    static let panelWidth: CGFloat = sidebarWidth + 376 + 44
     static let panelHeight: CGFloat = 442
     static let controlHeight: CGFloat = 32
     let controlSpacing: CGFloat
@@ -91,19 +94,7 @@ struct SettingsHeading<Accessory: View>: View {
 struct SettingsView: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
-    @ViewState private var editingPalette: ProfileAccent.Target?
-
-    private static func sidebarWidth(for language: AppLanguage) -> CGFloat {
-        switch language {
-        case .simplifiedChinese, .traditionalChinese: 136
-        case .english, .japanese: 176
-        }
-    }
-
-    static func idealWidth(for language: AppLanguage) -> CGFloat {
-        let content: CGFloat = language == .english || language == .japanese ? 376 : 342
-        return sidebarWidth(for: language) + content + 44
-    }
+    @ViewState private var editingPalette: Agent?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -126,7 +117,7 @@ struct SettingsView: View {
                 }
                 .accessibilityElement(children: .contain)
                 .padding(.horizontal, 10)
-                .frame(width: Self.sidebarWidth(for: lang))
+                .frame(width: SettingsMetrics.sidebarWidth)
                 .frame(maxHeight: .infinity, alignment: .top)
                 .overlay(alignment: .trailing) { Hairline(axis: .vertical) }
 
@@ -254,20 +245,15 @@ struct SettingsView: View {
             if !store.detectedAgents.isEmpty {
                 metrics.divider
                 SettingsHeading(lang.text("Colors"))
-                ForEach(ProfileAccent.Target.allCases.filter(isDisplayed), id: \.self) { target in
-                    ProfileAccentRow(target: target, accent: Binding(
-                        get: { store.profileAccent(for: target) },
-                        set: { store.setProfileAccent($0, for: target) }
+                ForEach(store.detectedAgents, id: \.self) { agent in
+                    ProfileAccentRow(agent: agent, accent: Binding(
+                        get: { store.profileAccent(for: .agent(agent)) },
+                        set: { store.setProfileAccent($0, for: .agent(agent)) }
                     ), editingPalette: $editingPalette)
                     .frame(minHeight: metrics.rowHeight)
                 }
             }
         }
-    }
-
-    private func isDisplayed(_ target: ProfileAccent.Target) -> Bool {
-        if case .agent(let agent) = target { return store.detectedAgents.contains(agent) }
-        return true
     }
 }
 
@@ -395,23 +381,21 @@ struct SettingsModePicker<Mode: Hashable>: View {
     let symbol: ((Mode) -> SettingsPickerIcon)?
     var presentation: Presentation = .segmented
     var locked = false
-    var onLastLabelInset: ((CGFloat) -> Void)?
     let title: (Mode) -> String
-    @Namespace private var pickerBounds
     @FocusState private var focused: Mode?
     @ViewState private var hovered: Mode?
     private var canSelect: Bool { enabled && !locked }
     private var mini: Bool { controlSize == .mini && presentation == .plain }
     private var labeledIcons: Bool { presentation == .plain && symbol != nil }
     private var height: CGFloat {
-        if mini { return 21 }
+        if mini { return labeledIcons ? 24 : 21 }
         return controlSize == .small && (presentation == .plain || symbol == nil) ? 26 : SettingsMetrics.controlHeight
     }
 
     var body: some View {
         Group {
             if presentation != .segmented {
-                options.frame(height: height).coordinateSpace(name: pickerBounds)
+                options.frame(height: height)
             } else {
                 options
                     .background { selectionTrack }
@@ -438,14 +422,7 @@ struct SettingsModePicker<Mode: Hashable>: View {
                                 symbol(mode).accessibilityHidden(true)
                                 Text(name).font(mini ? inheritedFont : .body).lineLimit(1)
                             }
-                            .background {
-                                if mini, mode == modes.last, let onLastLabelInset {
-                                    Color.clear.onGeometryChange(for: CGFloat.self) { frame in
-                                        (frame.bounds(of: .named(pickerBounds))?.maxX ?? frame.size.width) - frame.size.width
-                                    } action: { onLastLabelInset($0) }
-                                }
-                            }
-                            .padding(.trailing, mode == modes.last ? 0 : 14)
+                            .padding(.trailing, mini || mode == modes.last ? 0 : 14)
                             .fixedSize(horizontal: true, vertical: false)
                         } else if let symbol {
                             symbol(mode).accessibilityHidden(true)
@@ -457,7 +434,7 @@ struct SettingsModePicker<Mode: Hashable>: View {
                         }
                     }
                     .foregroundStyle(selection == mode || (canSelect && hovered == mode) ? Color.primary : .secondary)
-                    .frame(maxWidth: presentation == .plain && !mini ? nil : .infinity,
+                    .frame(maxWidth: presentation == .plain && (!mini || labeledIcons) ? nil : .infinity,
                            maxHeight: .infinity,
                            alignment: labeledIcons ? .leading : .center)
                     .contentShape(Rectangle())
@@ -478,9 +455,10 @@ struct SettingsModePicker<Mode: Hashable>: View {
                 .focused($focused, equals: mode)
                 .help(name).accessibilityLabel(name)
                 .accessibilityAddTraits(selection == mode ? .isSelected : [])
-                if labeledIcons, !mini, mode != modes.last {
-                    // Extend the 14 pt label inset equally when the dashboard has room.
-                    Spacer(minLength: 0).frame(maxWidth: 22)
+                if labeledIcons, mode != modes.last {
+                    // Keep the menu's outer labels flush to the value column.
+                    // The dashboard already includes a 14 pt inset on each option.
+                    Spacer(minLength: mini ? 5 : 0).frame(maxWidth: mini ? .infinity : 22)
                 }
             }
         }

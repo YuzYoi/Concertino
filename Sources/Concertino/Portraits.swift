@@ -102,7 +102,7 @@ struct PortraitSheet: Sendable {
     }
 }
 
-/// Group badges are objects. Members and conversations use portraits.
+/// Group badges are objects. Members and the group host use portraits.
 enum GroupIconRole {
     case room, member
 

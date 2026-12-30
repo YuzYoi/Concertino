@@ -116,6 +116,11 @@ extension Session {
         guard agent == .codex else { return }
         try CodexSource.validate(CodexSource.metadata(in: sourceFile), for: self)
     }
+
+    /// For an explicitly selected original conversation only. IDs are local to this excerpt.
+    public func codexMessageSlice() throws -> (messages: [Message], incomplete: Bool) {
+        try CodexSource.messageSlice(in: self)
+    }
 }
 
 enum CodexSource {
@@ -704,6 +709,124 @@ enum CodexSource {
         try transcript(in: session, turn: nil, answer: nil).messages
     }
 
+    /// Check the header and read only a bounded tail on the same descriptor. Never follow a
+    /// replacement file, search sibling sessions, decompress an archive, or fetch attachments.
+    fileprivate static func messageSlice(in session: Session) throws -> (messages: [Message], incomplete: Bool) {
+        try Task.checkCancellation()
+        let unavailable = SourceError.unavailable("The original session could not be verified.")
+        guard session.agent == .codex, !session.isCodexCLI, SessionFilter().matches(session),
+              UUID(uuidString: session.uuid)?.uuidString.lowercased() == session.uuid,
+              session.sourceFile.isFileURL, session.sourceFile.host?.isEmpty != false,
+              session.sourceFile.pathExtension == "jsonl" else { throw unavailable }
+        let fd = open(session.sourceFile.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW)
+        guard fd >= 0 else { throw unavailable }
+        defer { close(fd) }
+        var initial = stat()
+        guard fstat(fd, &initial) == 0, initial.st_mode & S_IFMT == S_IFREG, initial.st_size > 0,
+              initial.st_nlink == 1, initial.st_uid == geteuid(), initial.st_flags & UInt32(SF_DATALESS) == 0
+        else { throw unavailable }
+        let size = Int(initial.st_size)
+        let recordLimit = 1 << 20, window = 8 << 20
+        func bytes(at offset: Int, count: Int) throws -> Data {
+            var data = Data(count: count)
+            try data.withUnsafeMutableBytes { buffer in
+                var position = 0
+                while position < count {
+                    try Task.checkCancellation()
+                    let n = pread(fd, buffer.baseAddress!.advanced(by: position), min(262_144, count - position),
+                                  off_t(offset + position))
+                    if n < 0 && errno == EINTR { continue }
+                    guard n > 0 else { throw unavailable }
+                    position += n
+                }
+            }
+            return data
+        }
+        let head = try bytes(at: 0, count: min(size, recordLimit))
+        let first = head.drop { $0 == 9 || $0 == 10 || $0 == 13 || $0 == 32 }.prefix { $0 != 10 }
+        guard first.endIndex < head.endIndex || head.count == size,
+              let meta = metadata(from: first), meta["id"] is String,
+              meta["attached_thread"] as? Bool != true, !(meta["source"] is [String: Any]),
+              !["cli", "exec"].contains(meta["source"] as? String ?? ""),
+              !["subagent", "guardian_review", "voice_chat"].contains(meta["thread_source"] as? String ?? "")
+        else { throw unavailable }
+        try validate(meta, for: session)
+
+        // Include the preceding byte to distinguish a full line starting exactly at the boundary.
+        let offset = max(0, size - window - 1)
+        let tail = size == head.count ? head : try bytes(at: offset, count: size - offset)
+        let newline = Data([10])
+        var end = tail.endIndex, records: [Data] = []
+        var incomplete = offset > 0
+        // Bound work even when a damaged file contains millions of empty lines or tiny records.
+        for _ in 0..<8192 {
+            try Task.checkCancellation()
+            guard end > 0, records.count < 512 else { break }
+            let before = tail[end - 1] == 10 ? end - 1 : end
+            let start = tail.range(of: newline, options: .backwards, in: 0..<before)?.upperBound ?? 0
+            if start == 0 && offset > 0 { break }
+            let line = tail[start..<end]
+            end = start
+            guard line.count <= recordLimit else { incomplete = true; continue }
+            if isLargeNonChatRecord(line) { continue }
+            // Release each decoded tool result before advancing to another record.
+            try autoreleasepool {
+                guard let record = try? JSONSerialization.jsonObject(with: line) as? NSDictionary else {
+                    if !blank(line) { incomplete = true }
+                    return
+                }
+                if record["type"] as? String == "session_meta" {
+                    guard let metadata = record["payload"] as? [String: Any], metadata["id"] is String else { throw unavailable }
+                    try validate(metadata, for: session)
+                    return
+                }
+                if let kind = (record["payload"] as? NSDictionary)?["type"] as? String,
+                   kind == "message" || kind == "user_message" || kind == "agent_message" { records.append(line) }
+            }
+        }
+        let decoded = try transcript(in: session, turn: nil, answer: nil, forSearch: true, tailRecords: records)
+        var current = stat()
+        guard lstat(session.sourceFile.path, &current) == 0,
+              current.st_dev == initial.st_dev, current.st_ino == initial.st_ino, current.st_nlink == 1,
+              current.st_size >= initial.st_size else { throw unavailable }
+        incomplete = incomplete || end > 0 || current.st_size != initial.st_size
+
+        var remaining = 512 * 1024, selected: [Message] = []
+        for message in decoded.messages.reversed() {
+            try Task.checkCancellation()
+            guard selected.count < 128, remaining > 0 else { incomplete = true; break }
+            let body = message.bodyText
+            if message.isUser {
+                let prefix = body.prefix(96).trimmingCharacters(in: .whitespacesAndNewlines)
+                if prefix.hasPrefix("<environment_context>") || prefix.hasPrefix("# AGENTS.md instructions") ||
+                    prefix.hasPrefix("<subagent_notification>") { continue }
+                // Malformed wrappers can still contain a local path or selected source text.
+                if prefix.hasPrefix("# Files mentioned by the user:") || prefix.hasPrefix("# Response annotations:") ||
+                    prefix.hasPrefix("<response-annotations>") { incomplete = true; continue }
+            } else if body.hasPrefix("〔"), body.hasSuffix("〕"), body.utf8.count <= 10,
+                      message.text.contains(":codex-annotation{") {
+                // Citation-only responses have no new text to display in an excerpt.
+                incomplete = true
+                continue
+            }
+            let comments = message.annotations?.selections.compactMap(\.comment) ?? []
+            var text = (comments + [body]).filter { !$0.isEmpty }.joined(separator: "\n\n")
+            guard !text.isEmpty else { incomplete = true; continue }
+            if text.utf8.count > remaining {
+                incomplete = true
+                let suffix = text.utf8.suffix(remaining).drop { $0 & 0xc0 == 0x80 }
+                text = String(decoding: suffix, as: UTF8.self)
+                if text.isEmpty { break }
+            }
+            remaining -= text.utf8.count
+            selected.append(Message(id: 0, isUser: message.isUser, text: text, timestamp: message.timestamp))
+        }
+        let messages = selected.reversed().enumerated().map { index, item in
+            Message(id: index, isUser: item.isUser, text: item.text, timestamp: item.timestamp)
+        }
+        return (messages, incomplete)
+    }
+
     /// Live JSONL files support a direct seek. For an archived transcript
     /// the same offsets refer to the stream after decompression.
     static func record(in file: URL, at offset: Int64) throws -> Data? {
@@ -837,7 +960,8 @@ enum CodexSource {
     }
 
     static func transcript(in session: Session, turn: String?, answer: String?, forSearch: Bool = false,
-                           includeSettings: Bool = false) throws -> (messages: [Message], reply: Message?, settings: RecordedReplySettings) {
+                           includeSettings: Bool = false, tailRecords: [Data]? = nil) throws
+        -> (messages: [Message], reply: Message?, settings: RecordedReplySettings) {
         let clock = forSearch ? TimestampReader() : nil
         var settings = TurnSettings()
         var annotations = ResponseAnnotations.Reader()
@@ -849,7 +973,7 @@ enum CodexSource {
         let readingSettings = includeSettings && turn == nil
         var replySettings: RecordedReplySettings?
         var awaitingHeader = true
-        try readLines(session.sourceFile) { line in
+        func consume(_ line: Data) throws -> Bool {
             defer { offset += Int64(line.count) }
             if (forSearch || includeSettings) && Task.isCancelled { return false }
             if awaitingHeader && !blank(line) {
@@ -917,7 +1041,17 @@ enum CodexSource {
             lastWasItem = fromItem
             return true
         }
-        if includeSettings { try Task.checkCancellation() }
+        if let tailRecords {
+            for line in tailRecords.reversed() {
+                // A slice never needs to expand prior quotes. Keeping the resolver local to
+                // each record prevents short citation-only replies multiplying previous text.
+                annotations = ResponseAnnotations.Reader()
+                if try !autoreleasepool(invoking: { try consume(line) }) { break }
+            }
+        } else {
+            try readLines(session.sourceFile, consume)
+        }
+        if includeSettings || tailRecords != nil { try Task.checkCancellation() }
         return (messages, reply, replySettings ?? settings.resolve())
     }
 }

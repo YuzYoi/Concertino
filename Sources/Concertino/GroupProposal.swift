@@ -13,6 +13,8 @@ struct GroupProposal: Codable, Equatable, Sendable {
 
     let parts: [Part]
 
+    init(parts: [Part]) { self.parts = parts }
+
     init?(answer: String, roster: [GroupMember]) {
         guard let steps = GroupArrangement.steps(in: answer, memberCount: roster.count) else { return nil }
         parts = steps.map { step in
@@ -43,7 +45,8 @@ extension GroupPlan {
     // Read only on explicit per-turn directives. A catalog is never needed
     // for plain text. Do not reuse a catalog across accounts or sessions.
     @MainActor static func prepare(room: GroupRoom, draft: GroupDraft, choice: GroupChoice,
-                                   topic: UUID?, language: String, store: AppStore) async throws -> GroupPlan {
+                                   topic: UUID?, language: String, store: AppStore,
+                                   suggestQuote: Bool = true) async throws -> GroupPlan {
         // A conversational acknowledgement only locates the visible proposal.
         // Only its explicit action can prepare work for dispatch.
         guard choice.kind != .review else { throw GroupIssue.invalid }
@@ -69,12 +72,14 @@ extension GroupPlan {
             }
         }
         var payload = draft
-        if choice.discussion == nil, choice.kind != .arrange, choice.ids.count == 1, let id = choice.ids.first,
+        if suggestQuote, choice.discussion == nil, choice.kind != .arrange, choice.ids.count == 1, let id = choice.ids.first,
            let suggestion = room.suggestedQuote(for: id, topic: topic, draft: draft) {
             payload.quoting = suggestion.id
         }
+        let host = choice.kind == .host ? room.profile.host(in: topic) : nil
+        guard choice.kind != .host || host != nil else { throw GroupIssue.stale }
         return try GroupPlan(room: room, draft: payload, topic: topic, recipientIDs: choice.ids, language: language,
-                             store: store, settings: settings, planning: choice.roster, discussion: choice.discussion)
+                             store: store, settings: settings, planning: choice.roster, discussion: choice.discussion, host: host)
     }
 
     @MainActor static func execution(for response: GroupMessage, in room: GroupRoom, language: String,

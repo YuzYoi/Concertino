@@ -1,0 +1,229 @@
+import ConcertinoCore
+import Foundation
+
+/// A separate, single-use client for an already posted follow-up. It can sign
+/// in while its predecessor is answering, but cannot read the conversation
+/// until that answer is committed. A discarded client never receives a post.
+@MainActor final class GroupHostOpening {
+    typealias Reply = Task<String, Error>
+    private let open: @MainActor (@escaping GroupShelf.PrepareHostInput) -> Reply
+    private let prepare: GroupShelf.PrepareHostInput
+    private var client: Reply?
+    private var expiration: Task<Void, Never>?
+    private var waiting: CheckedContinuation<Void, Error>?
+    private var admitted = false
+    private var discarded = false
+    private var requested = false
+
+    init(prepare: @escaping GroupShelf.PrepareHostInput,
+         open: @escaping @MainActor (@escaping GroupShelf.PrepareHostInput) -> Reply) {
+        self.prepare = prepare
+        self.open = open
+    }
+
+    @discardableResult func begin(limit: Duration = .seconds(8)) -> Bool {
+        guard client == nil, !admitted, !discarded else { return false }
+        client = open { [self] in
+            try await waitForTurn(limit: limit)
+            return try await prepare()
+        }
+        return true
+    }
+
+    private func waitForTurn(limit: Duration) async throws {
+        guard !requested, !discarded, !Task.isCancelled else { throw CancellationError() }
+        requested = true
+        guard !admitted else { return }
+        // Start the idle limit only once the client actually asks for input.
+        // Slow login is already bounded by the native client's own deadline.
+        expiration = Task { [weak self] in
+            do { try await Task.sleep(for: limit) } catch { return }
+            self?.discard()
+        }
+        try await withCheckedThrowingContinuation { waiting = $0 }
+        try Task.checkCancellation()
+    }
+
+    @discardableResult func discard() -> Reply? {
+        guard !admitted, let client else { return nil }
+        discarded = true
+        expiration?.cancel()
+        client.cancel()
+        waiting?.resume(throwing: CancellationError())
+        waiting = nil
+        return client
+    }
+
+    func start() -> Reply {
+        admitted = true
+        expiration?.cancel()
+        guard let client else { return open(prepare) }
+        if !discarded {
+            waiting?.resume()
+            waiting = nil
+        }
+        return Task {
+            let result = await withTaskCancellationHandler {
+                await client.result
+            } onCancel: { client.cancel() }
+            try Task.checkCancellation()
+            // The speculative login can fail while its predecessor is still
+            // using the native client. Give this post its own checked login
+            // on admission, only if the first client never requested input.
+            if !discarded {
+                guard !requested, !client.isCancelled, case .failure(let error) = result,
+                      error is AntigravityGroupHost.LoginCheckFailed else { return try result.get() }
+            }
+            let fresh = open(prepare)
+            return try await withTaskCancellationHandler {
+                try await fresh.value
+            } onCancel: { fresh.cancel() }
+        }
+    }
+}
+
+/// Register every recipient when the post is journaled. Task scheduling and
+/// the order of native replies must never decide which post a session sees first.
+@MainActor final class GroupTurnQueue {
+    private struct Slot {
+        let plan: UUID
+        let request: UUID
+        enum Lane: Hashable { case session(String), host(UUID, UUID?) }
+        let lane: Lane
+        var waiting: CheckedContinuation<Bool, Never>?
+        var started = false
+        var opening: GroupHostOpening?
+        var submittedPosts: Set<UUID>?
+        var notify: (() -> Void)?
+    }
+
+    private var slots = [Slot]()
+    private var exclusive: UUID?
+    private var preparing: GroupHostOpening?
+    private var retiring = 0
+
+    func register(_ plan: GroupPlan) {
+        if plan.sequence != nil { exclusive = plan.id }
+        if let host = plan.host, let receipt = plan.message.receipts.first {
+            slots.append(Slot(plan: plan.id, request: receipt.id, lane: .host(host.id, plan.message.topic)))
+        }
+        for target in plan.targets {
+            slots.append(Slot(plan: plan.id, request: target.id, lane: .session(target.member.sessionID)))
+        }
+    }
+
+    func owns(_ session: String, in outbox: ConversationOutbox) -> Bool {
+        slots.contains { $0.started && $0.lane == .session(session) && outbox.ownsGroupTurn(session, request: $0.request) }
+    }
+
+    func acquire(_ id: UUID, opening: GroupHostOpening? = nil) async -> Bool {
+        guard let i = slots.firstIndex(where: { $0.request == id }) else { return false }
+        return await withCheckedContinuation { continuation in
+            slots[i].opening = opening
+            slots[i].waiting = continuation
+            advance()
+        }
+    }
+
+    func submitted(_ id: UUID, posts: [UUID], notify: (() -> Void)? = nil) {
+        guard let i = slots.firstIndex(where: { $0.request == id && $0.started }) else { return }
+        slots[i].submittedPosts = Set(posts)
+        slots[i].notify = notify
+        advance()
+    }
+
+    func finish(_ id: UUID) {
+        let slot = slots.first { $0.request == id }
+        if slot?.started == true, let client = slot?.opening?.discard() { waitForExit(client) }
+        let batch = slot?.submittedPosts ?? []
+        let joined = slots.filter { !$0.started && batch.contains($0.plan) }
+        slots.removeAll { $0.request == id || batch.contains($0.plan) }
+        for slot in joined { slot.waiting?.resume(returning: false) }
+        advance()
+    }
+
+    func stop(_ plan: UUID) {
+        let cancelled = slots.filter { $0.plan == plan && !$0.started }
+        slots.removeAll { $0.plan == plan && !$0.started }
+        for slot in cancelled {
+            if let preparing, slot.opening === preparing { retireOpening() }
+            slot.waiting?.resume(returning: false)
+        }
+        advance()
+    }
+
+    func retire(_ plan: UUID) {
+        if exclusive == plan { exclusive = nil }
+        stop(plan)
+    }
+
+    private func retireOpening() {
+        defer { preparing = nil }
+        if let client = preparing?.discard() { waitForExit(client) }
+    }
+
+    private func waitForExit(_ client: GroupHostOpening.Reply) {
+        retiring += 1
+        Task { [self] in
+            _ = await client.result
+            retiring -= 1
+            advance()
+        }
+    }
+
+    private func advance() {
+        // A conversation can still be consulted while all four member turns
+        // are occupied. It never opens one of their native sessions.
+        var remaining = 4
+        var hosts = 2 - retiring
+        for slot in slots where slot.started {
+            switch slot.lane {
+            case .session: remaining -= 1
+            case .host: hosts -= 1
+            }
+        }
+        var seen = Set<Slot.Lane>()
+        for i in slots.indices {
+            // Even before a later step of a discussion is ready, its place in
+            // the original session is reserved. Unrelated sessions can proceed.
+            guard seen.insert(slots[i].lane).inserted,
+                  let waiting = slots[i].waiting else { continue }
+            switch slots[i].lane {
+            case .session:
+                guard remaining > 0, exclusive == nil || slots[i].plan == exclusive else { continue }
+                remaining -= 1
+            case .host:
+                guard hosts > 0 else { continue }
+                if let preparing {
+                    if preparing === slots[i].opening {
+                        self.preparing = nil
+                    } else {
+                        retireOpening()
+                        hosts -= 1
+                        guard hosts > 0 else { continue }
+                    }
+                }
+                hosts -= 1
+            }
+            slots[i].started = true
+            slots[i].waiting = nil
+            waiting.resume(returning: true)
+        }
+        // A client that can accept a correction mid-turn needs no second
+        // process. This only signals availability. The journal decides which
+        // adjacent messages are eligible, and whether they are still allowed.
+        for slot in slots where slot.notify != nil {
+            if let included = slot.submittedPosts, slots.contains(where: {
+                $0.lane == slot.lane && !included.contains($0.plan) && $0.waiting != nil
+            }) { slot.notify?() }
+        }
+        // Prefer an independent conversation to an early sign-in. Only the
+        // first post outside the sealed batch may use the second host slot.
+        guard hosts == 1, preparing == nil,
+              let current = slots.first(where: { $0.submittedPosts != nil && $0.notify == nil }),
+              let included = current.submittedPosts,
+              let next = slots.first(where: { $0.lane == current.lane && !included.contains($0.plan) }),
+              let opening = next.opening else { return }
+        if opening.begin() { preparing = opening }
+    }
+}

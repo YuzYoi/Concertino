@@ -159,6 +159,39 @@ enum AntigravitySource {
         index(at: root, conversation: conversation, reusing: nil).0
     }
 
+    /// The host has permission for one already selected file. Revalidate its
+    /// matching summary without selecting a transcript or opening a mirror.
+    static func currentGroupSource(_ original: Session, at root: URL) throws -> Session {
+        let changed = SourceError.unavailable("The source changed.")
+        guard original.agent == .antigravity, original.sourceFile.isFileURL,
+              let id = UUID(uuidString: original.uuid), id.uuidString.lowercased() == original.uuid,
+              let origin = original.antigravityOrigin, original.parentSessionID == nil,
+              SessionFilter(includesAntigravityCLI: true).matches(original) else { throw changed }
+
+        let directory = original.sourceFile.deletingLastPathComponent().deletingLastPathComponent()
+        guard directory.path == root.path || directory.path == root.deletingLastPathComponent().path + "/antigravity-cli",
+              original.sourceFile.path == directory.path + "/conversations/" + original.uuid + ".db" else { throw changed }
+        let database = directory.appendingPathComponent("conversation_summaries.db")
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            var info = stat()
+            if lstat(database.path + suffix, &info) != 0 {
+                guard !suffix.isEmpty, errno == ENOENT else { throw changed }
+                continue
+            }
+            guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1, info.st_uid == geteuid(),
+                  info.st_flags & UInt32(SF_DATALESS) == 0 else { throw changed }
+        }
+        let paths = original.projectID.map { [$0: original.roots] } ?? [:]
+        let index = summaries(at: directory, conversation: id, projectPaths: paths,
+                              forDispatch: true, groupIdentityOnly: true)
+        guard index.issues.isEmpty, index.sessions.count == 1, let current = index.sessions.first,
+              current.id == original.id, current.sourceFile == original.sourceFile,
+              current.antigravityOrigin == origin, current.projectID == original.projectID,
+              current.isProjectless == original.isProjectless, Set(current.roots) == Set(original.roots),
+              !current.archived, !current.isChild, current.title == original.title else { throw changed }
+        return current
+    }
+
     // The dispatch lock protects a single queue write. Check both native
     // summaries once, without choosing a transcript or waiting for a sync.
     static func canSendToDesktop(_ uuid: String, at root: URL, project: String, directory: String) -> Bool {
@@ -333,7 +366,7 @@ enum AntigravitySource {
     }
 
     private static func summaries(at root: URL, conversation: UUID?, projectPaths: [String: [String]],
-                                  forDispatch: Bool = false) -> SourceIndex {
+                                  forDispatch: Bool = false, groupIdentityOnly: Bool = false) -> SourceIndex {
         var index = SourceIndex()
         let fm = FileManager.default
         let database = root.appendingPathComponent("conversation_summaries.db")
@@ -351,27 +384,32 @@ enum AntigravitySource {
             let columns = try db.columns("conversation_summaries")
             let parent = columns.contains("parent_conversation_id") ? "parent_conversation_id" : "''"
             let project = columns.contains("project_id") ? "project_id" : "''"
-            let archiveFlag = columns.contains("archived") ? "archived" : "0"
+            let archived = groupIdentityOnly ? "COALESCE(CAST(archived AS TEXT), '') != '0'" : "archived"
+            let archiveFlag = columns.contains("archived") ? archived : "0"
             let source = columns.contains("source") ? "source" : "''"
             let directory = columns.contains("app_data_dir") ? "app_data_dir" : "''"
             let filter = conversation.map { " WHERE conversation_id = '\($0.uuidString.lowercased())' COLLATE NOCASE" } ?? ""
             var archivedIDs: Set<String> = []
             // Antigravity 2.x stores the archive flag on the conversation's search chunks.
             // Older local indexes can lack the search table entirely.
-            if !columns.contains("archived"), (try? db.columns("conversations_fts"))?.contains("archived") == true {
+            if !columns.contains("archived") {
                 do {
-                    let archived = filter.isEmpty ? " WHERE archived = 1" : filter + " AND archived = 1"
-                    try db.rows("SELECT DISTINCT conversation_id FROM conversations_fts" + archived) {
-                        archivedIDs.insert($0.string(0).lowercased())
+                    let fts = groupIdentityOnly ? try db.columns("conversations_fts") : try? db.columns("conversations_fts")
+                    if fts?.contains("archived") == true {
+                        let flag = groupIdentityOnly ? archived : "archived = 1"
+                        let clause = filter.isEmpty ? " WHERE " + flag : filter + " AND " + flag
+                        try db.rows("SELECT DISTINCT conversation_id FROM conversations_fts" + clause) {
+                            archivedIDs.insert($0.string(0).lowercased())
+                        }
                     }
                 } catch { index.issues.append("The Antigravity archive index could not be read.") }
             }
             let workspace = columns.contains("workspace_uris") ? "workspace_uris" : "''"
             let title = columns.contains("title") ? "title" : "''"
-            let nickname = columns.contains("agent_name") ? "agent_name" : "''"
+            let nickname = !groupIdentityOnly && columns.contains("agent_name") ? "agent_name" : "''"
             // Desktop stores a short task name in the native summary, independently
             // of the agent's role. Don't scan each child's transcript at startup.
-            let summary = columns.contains("raw_summary") && columns.contains("parent_conversation_id")
+            let summary = !groupIdentityOnly && columns.contains("raw_summary") && columns.contains("parent_conversation_id")
                 ? "CASE WHEN parent_conversation_id <> '' AND length(raw_summary) BETWEEN 1 AND 65536 THEN raw_summary END"
                 : "NULL"
             // Some local databases use epoch seconds or milliseconds instead of ISO 8601.
@@ -389,7 +427,10 @@ enum AntigravitySource {
                 guard let uuid = UUID(uuidString: row.string(0))?.uuidString.lowercased() else { return }
                 let raw = row.string(2)
                 let uris = (try? JSONDecoder().decode([String].self, from: Data(raw.utf8))) ?? [raw]
-                let direct = uris.compactMap(IndexedPath.root)
+                let direct = uris.compactMap(groupIdentityOnly ? IndexedPath.absolute : IndexedPath.root)
+                if groupIdentityOnly && !raw.isEmpty && direct.count != uris.count {
+                    throw SourceError.unavailable("The source changed.")
+                }
                 let pid = row.string(4)
                 let isProjectless = pid == "outside-of-project"
                 let roots = isProjectless ? [] : (direct.isEmpty ? projectPaths[pid] ?? [] : direct)

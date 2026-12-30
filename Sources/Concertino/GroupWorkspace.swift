@@ -139,7 +139,8 @@ private struct GroupLanding: View {
                                 Text(verbatim: selected.title).lineLimit(1)
                                 Text("·")
                             }
-                            Text(verbatim: latest.author?.alias ?? lang.text("You")).lineLimit(1)
+                            Text(verbatim: latest.author?.alias ?? lang.text(latest.host == nil ? "You" : "Group host"))
+                                .lineLimit(1)
                             Text("·")
                             Text(verbatim: lang.timestamp(latest.date)).lineLimit(1)
                         }.font(.system(size: 12)).foregroundStyle(.secondary)

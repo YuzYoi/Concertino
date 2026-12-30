@@ -111,12 +111,6 @@ struct GroupRail: View {
     @ViewState private var expanded = Set<UUID>()
     @ViewState private var reveal: GroupDraftKey?
     @ViewState private var removal: Removal?
-    @ViewState private var iconEdit: ConversationIcon?
-
-    private struct ConversationIcon: Identifiable {
-        let id: GroupDraftKey
-        let expected: Int
-    }
 
     private struct Removal {
         let key: GroupDraftKey
@@ -184,7 +178,7 @@ struct GroupRail: View {
             if shelf.rooms.isEmpty || shelf.issue != nil {
                 Button { close(); store.select(.groups(nil)) } label: {
                     HStack(spacing: 8) {
-                        RailGlyph(icon: .symbol("person.2")).frame(width: 18)
+                        RailGlyph(icon: .groups).frame(width: 18)
                         Text(lang.text(shelf.issue == nil ? "Start a group" : "Open groups"))
                             .font(.system(size: 12.5)).lineLimit(1)
                         Spacer(minLength: 0)
@@ -237,44 +231,23 @@ struct GroupRail: View {
     @ViewBuilder private func conversation(_ room: GroupRoom, topic: GroupTopic?, selected: GroupDraftKey?, editable: Bool) -> some View {
         let key = GroupDraftKey(group: room.id, topic: topic?.id)
         let title = topic?.title ?? room.profile.mainConversationTitle(in: lang)
-        if let motif = topic?.motif ?? room.profile.conversationMotif(key.topic) {
-            GroupRailRow(selected: selected == key, title: title) {
-                guard shelf.room(key.group)?.profile.contains(topic: key.topic) == true else { return }
-                shelf.lastTopic[key.group] = key.topic
-                store.select(.groups(key.group))
-                close()
-            } label: {
-                HStack(spacing: 7) {
-                    PlayerFace(motif, size: 18).accessibilityHidden(true)
-                    Text(verbatim: title).font(.system(size: 12.5)).lineLimit(1)
-                }.padding(.leading, 29)
-            } options: {
-                Button(lang.text("Change conversation icon")) {
-                    guard shelf.room(key.group)?.profile.conversationMotif(key.topic) == motif else { return }
-                    iconEdit = ConversationIcon(id: key, expected: motif)
-                }.disabled(!shelf.ready || shelf.issue != nil)
-                let clearing = topic == nil && room.profile.topics.isEmpty
-                let empty = clearing && shelf.draft(key).isVacant && !room.messages.contains { $0.departure == nil }
-                Button(lang.text(clearing ? "Clear conversation…" : "Delete conversation…"), role: .destructive) {
-                    removal = Removal(key: key, title: title, revision: room.revision, clearing: clearing)
-                }.disabled(!editable || empty)
-            }
-            .popover(item: Binding(
-                get: { iconEdit?.id == key ? iconEdit : nil },
-                set: { if iconEdit?.id == key { iconEdit = $0 } }
-            ), arrowEdge: .trailing) { target in
-                MotifGrid(index: Binding(get: { target.expected }, set: { slot in
-                    guard slot != target.expected else { return }
-                    Task {
-                        do { try await shelf.setConversationMotif(slot, at: target.id, replacing: target.expected) }
-                        catch { store.alert = error.localizedDescription }
-                    }
-                }), role: .member) {
-                    if iconEdit?.id == target.id { iconEdit = nil }
-                }
-            }
-            .id(key)
+        GroupRailRow(selected: selected == key, title: title) {
+            guard shelf.room(key.group)?.profile.contains(topic: key.topic) == true else { return }
+            shelf.lastTopic[key.group] = key.topic
+            store.select(.groups(key.group))
+            close()
+        } label: {
+            // Match RailEntryLabel's inset, artwork width and gap.
+            Text(verbatim: title).font(.system(size: 12.5)).lineLimit(1)
+                .padding(.leading, 10 + RailGlyph.side + 10)
+        } options: {
+            let clearing = topic == nil && room.profile.topics.isEmpty
+            let empty = clearing && shelf.draft(key).isVacant && !room.messages.contains { $0.departure == nil }
+            Button(lang.text(clearing ? "Clear conversation…" : "Delete conversation…"), role: .destructive) {
+                removal = Removal(key: key, title: title, revision: room.revision, clearing: clearing)
+            }.disabled(!editable || empty)
         }
+        .id(key)
     }
 
     private func list(scroll: ScrollViewProxy?) -> some View {

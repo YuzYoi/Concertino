@@ -152,6 +152,7 @@ struct MenuProxyAccess: Equatable {
 /// The dashboard and status menu share the same choices, including
 /// simultaneous system proxy + TUN and the pending restore state.
 struct ProxyAccessControl: View {
+    static let labelInset: CGFloat = 8
     let proxy: NetworkProxy
     let lang: AppLanguage
     var ink = MenuInk()
@@ -163,7 +164,7 @@ struct ProxyAccessControl: View {
         let status = MenuProxyAccess.current(proxy)
         let profileID = proxy.library.currentID
         let label = status.summary
-        NetworkPullDown(ink: ink, trailing: true, labelInset: 8, menu: {
+        NetworkPullDown(ink: ink, trailing: true, labelInset: Self.labelInset, menu: {
             status.menu(in: lang) { action in
                 guard networkEnabled(), !proxy.locked, status == .current(proxy), profileID == proxy.library.currentID else { return }
                 choose(action)
@@ -212,14 +213,13 @@ struct ProxyModeControl: View {
     let proxy: NetworkProxy
     let profile: ProxyProfile
     let lang: AppLanguage
-    var onLastLabelInset: ((CGFloat) -> Void)?
 
     var body: some View {
         SettingsModePicker(selection: Binding(get: { profile.mode }, set: {
             if $0 != profile.mode { proxy.change(mode: $0, profileID: profile.id) }
         }), modes: ProxyMode.allCases, label: lang.text("Routing mode"),
            symbol: SettingsPickerIcon.routing,
-           presentation: .plain, locked: proxy.locked, onLastLabelInset: onLastLabelInset) { lang.text($0.title) }
+           presentation: .plain, locked: proxy.locked) { lang.text($0.title) }
             .help(lang.text("Choose how Mihomo routes the traffic it receives."))
     }
 }
@@ -238,7 +238,7 @@ private struct MenuTrafficRow: View {
             TransferSpeed(direction: .download, value: value?.download)
                 .frame(maxWidth: .infinity, alignment: .leading)
             TransferSpeed(direction: .upload, value: value?.upload)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .task(id: shared ? nil : controller) {
             rate = nil
@@ -259,6 +259,7 @@ private struct MenuTrafficRow: View {
 
 struct MenuNetworkCard: View {
     private static let rowFont = Font.system(size: 12, weight: .regular)
+    private static let rowHeight: CGFloat = 26
     private static let latencyPadding: CGFloat = 8
     @Environment(\.colorScheme) private var scheme
     @Environment(\.pageIvory) private var pageIvory
@@ -276,13 +277,12 @@ struct MenuNetworkCard: View {
 
     @ViewState var screen: Screen = .controls
     @ViewState private var groupName = ""
-    @ViewState private var modeLabelInset = Self.latencyPadding
 
     private var group: ProxyGroup? {
         proxy.selector(named: groupName)
     }
 
-    private var labelWidth: CGFloat { lang == .japanese ? 78 : 54 }
+    private var labelWidth: CGFloat { lang == .japanese ? 76 : 50 }
     private var ivory: Bool { presentation?.ivory ?? pageIvory }
     private var ink: MenuInk { MenuInk(ivory: ivory, scheme: scheme) }
 
@@ -291,7 +291,7 @@ struct MenuNetworkCard: View {
         if proxy.current?.subscription != nil { rows += 1 }
         if proxy.current != nil && proxy.api != nil { rows += 1 }
         return 2 * MenuQuotaGroup.padding + MenuQuotaGroup.headerHeight + MenuQuotaGroup.spacing +
-            rows * MenuQuotaGroup.rowHeight
+            rows * Self.rowHeight
     }
 
     var body: some View {
@@ -309,7 +309,7 @@ struct MenuNetworkCard: View {
                     HStack {
                         Text(lang.text(proxy.failure?.message ?? "Add profile")).foregroundStyle(ink.secondary)
                         chevron
-                    }.frame(height: MenuQuotaGroup.rowHeight)
+                    }.frame(height: Self.rowHeight)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -350,15 +350,16 @@ struct MenuNetworkCard: View {
             ProxyAccessControl(proxy: proxy, lang: lang, ink: ink, command: command, networkEnabled: networkEnabled) {
                 show(.confirm($0))
             }
+            .padding(.trailing, -ProxyAccessControl.labelInset)
         }.frame(height: MenuQuotaGroup.headerHeight)
 
         VStack(spacing: 0) {
             profileField(profile)
             HStack(spacing: 0) {
                 label("Mode")
-                ProxyModeControl(proxy: proxy, profile: profile, lang: lang, onLastLabelInset: { modeLabelInset = $0 })
+                ProxyModeControl(proxy: proxy, profile: profile, lang: lang)
                     .controlSize(.mini)
-            }.frame(height: MenuQuotaGroup.rowHeight)
+            }.frame(height: Self.rowHeight)
 
             HStack(spacing: 0) {
                 label("Node")
@@ -368,7 +369,7 @@ struct MenuNetworkCard: View {
                     Text(lang.text(profile.mode == .direct ? "Direct" : "Automatic"))
                         .foregroundStyle(ink.secondary).frame(maxWidth: .infinity, alignment: .leading)
                 }
-            }.frame(height: MenuQuotaGroup.rowHeight)
+            }.frame(height: Self.rowHeight)
             if profile.subscription != nil {
                 let phase = proxy.usagePhase(for: profile.id)
                 HStack(spacing: 0) {
@@ -388,7 +389,7 @@ struct MenuNetworkCard: View {
                             .accessibilityLabel(lang.text(phase.label)).help(lang.text(phase.label))
                     }
                 }
-                .frame(height: MenuQuotaGroup.rowHeight)
+                .frame(height: Self.rowHeight)
             }
             if let api = proxy.api {
                 HStack(spacing: 0) {
@@ -396,7 +397,7 @@ struct MenuNetworkCard: View {
                     MenuTrafficRow(controller: presentation?.isOpen == true ? api : nil, monitor: proxy.trafficMonitor)
                         .id(profile.id)
                 }
-                .frame(height: MenuQuotaGroup.rowHeight)
+                .frame(height: Self.rowHeight)
             }
         }
     }
@@ -408,7 +409,7 @@ struct MenuNetworkCard: View {
                 .font(.system(size: 8.5, weight: .semibold)).foregroundStyle(ink.secondary)
                 .fixedSize()
         }
-        .frame(minHeight: MenuQuotaGroup.rowHeight)
+        .frame(minHeight: Self.rowHeight)
     }
 
     private func profileField(_ profile: ProxyProfile) -> some View {
@@ -436,7 +437,7 @@ struct MenuNetworkCard: View {
                 ProgressView().controlSize(.small).frame(width: 24, height: MenuQuotaGroup.headerHeight)
             }
         }
-        .frame(height: MenuQuotaGroup.rowHeight)
+        .frame(height: Self.rowHeight)
     }
 
     private var access: MenuProxyAccess {
@@ -459,12 +460,12 @@ struct MenuNetworkCard: View {
         Button(action: action) {
             label()
                 .padding(.horizontal, Self.latencyPadding)
-                .frame(minWidth: 42, minHeight: MenuQuotaGroup.rowHeight, alignment: hasResult ? .trailing : .center)
+                .frame(minWidth: 42, minHeight: Self.rowHeight, alignment: hasResult ? .trailing : .center)
         }
         .buttonStyle(TextActionStyle(color: ink.primary, labelInset: 6))
         .fixedSize()
-        // Align the text, not the padded hit target, with the localized Direct label.
-        .padding(.trailing, hasResult ? modeLabelInset - Self.latencyPadding : 0)
+        // Let the hit target extend into the margin without moving the value column.
+        .padding(.trailing, hasResult ? -Self.latencyPadding : 0)
     }
 
     private func nodeField(_ group: ProxyGroup) -> some View {

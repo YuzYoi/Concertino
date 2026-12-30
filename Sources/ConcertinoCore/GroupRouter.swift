@@ -41,6 +41,22 @@ public enum GroupRouter {
         return visible.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// A host handles ordinary conversation itself. Only a deliberate address
+    /// can bypass it. Never guess a recipient from names or task keywords.
+    public static func hostRoute(_ text: String, candidates: [GroupCandidate]) -> GroupRoute {
+        guard let prose = visibleProse(text) else { return .invalid }
+        if matches(note, in: prose) { return .record }
+        if prose.unicodeScalars.contains("@") {
+            var broadcast = false
+            let route = mentions(in: prose, candidates: candidates) { _, _, all in broadcast = broadcast || all }
+            guard case .explicit(let ids) = route,
+                  !matches(restrictedAudience, in: prose) || (ids.count == 1 && !broadcast)
+            else { return .invalid }
+            return .explicit(ids)
+        }
+        return matches(restrictedAudience, in: prose) ? .invalid : .ask
+    }
+
     public static func route(_ text: String, candidates: [GroupCandidate], topicOwner: String? = nil) -> GroupRoute {
         guard let prose = visibleProse(text) else { return .invalid }
         guard !prose.isEmpty else { return .ask }

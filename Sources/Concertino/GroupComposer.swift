@@ -4,19 +4,37 @@ import SwiftUI
 // Large pastes can take a few frames to tokenize. Keep their recommendation
 // off the main actor and discard it on any edit or change in availability.
 struct GroupLongRequest: Equatable, Sendable {
+    static let threshold = 768
     let group: UUID
     let revision: Int
     let draft: GroupDraft
     let available: Set<UUID>
     let topic: UUID?
+    private let audience: GroupProfile
+    private let lastReply: UUID?
+    private let latestProposal: UUID?
+    private let quoteExists: Bool
 
     init?(_ draft: GroupDraft, in room: GroupRoom, available: Set<UUID>, topic: UUID? = nil) {
-        guard (4096...64_000).contains(draft.text.utf8.count) else { return nil }
+        guard (Self.threshold...64_000).contains(draft.text.utf8.count) else { return nil }
         group = room.id
         revision = room.workRevision
+        audience = room.profile
+        lastReply = room.lastReply(topic: topic)?.id
+        latestProposal = room.latestProposal(in: topic)?.id
+        quoteExists = draft.quoting.flatMap(room.message).map { $0.topic == topic && $0.departure == nil } == true
         self.draft = draft
         self.available = available
         self.topic = topic
+    }
+
+    // Receipt-only changes and replies in another topic don't affect these
+    // routing inputs. A fresh submit still validates the actual plan.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.group == rhs.group && lhs.topic == rhs.topic && lhs.draft == rhs.draft &&
+            lhs.available == rhs.available && lhs.lastReply == rhs.lastReply &&
+            lhs.latestProposal == rhs.latestProposal && lhs.quoteExists == rhs.quoteExists &&
+            lhs.audience.sameWork(as: rhs.audience)
     }
 
     nonisolated func resolve(in room: GroupRoom, discussion: Bool = false) async -> GroupChoice? {
@@ -44,12 +62,12 @@ private struct GroupMentionPreview: Sendable {
 }
 
 struct GroupChoice: Equatable, Sendable {
-    enum Kind: Equatable, Sendable { case ask, invalid, note, named, smart, arrange, review }
+    enum Kind: Equatable, Sendable { case ask, invalid, note, named, smart, arrange, review, host }
     var kind: Kind
     var ids: [UUID] = []
     var roster: [GroupMember] = []
     var discussion: GroupRouter.Discussion?
-    var ready: Bool { kind == .note || (!ids.isEmpty && (kind != .arrange || roster.count >= 2)) }
+    var ready: Bool { kind == .host || kind == .note || (!ids.isEmpty && (kind != .arrange || roster.count >= 2)) }
 
     // The address tokens belong to the editor. Selecting a person (or All)
     // alone must not start a turn, even if a shortcut predates the last edit.
@@ -70,9 +88,11 @@ struct GroupChoice: Equatable, Sendable {
                        discussion: Bool = false) -> Self {
         let members = room.profile.members
         guard draft.text.utf8.count <= 64_000, !draft.namesChanged(in: room.profile) else { return .init(kind: .invalid) }
-        guard !members.isEmpty else { return .init(kind: .invalid) }
+        let host = room.profile.host(in: topic)
+        let hosted = host != nil || room.profile.needsHost(in: topic)
+        guard !members.isEmpty || host != nil else { return .init(kind: .invalid) }
         if discussion, !hasBody(draft.trimmed, members: members) { return .init(kind: .ask) }
-        if draft.reviewsPlan, let reply = room.latestProposal(in: topic), let proposal = reply.proposal {
+        if !hosted, draft.reviewsPlan, let reply = room.latestProposal(in: topic), let proposal = reply.proposal {
             guard room.lastReply(topic: topic)?.id == reply.id, proposal.matches(room.profile) else {
                 return .init(kind: .review)
             }
@@ -86,6 +106,24 @@ struct GroupChoice: Equatable, Sendable {
         // Resolve names and @all against the configured roster. A busy
         // member can be skipped in an open discussion, never in an address.
         let people = candidates(room, discussion ? nil : available)
+        if hosted {
+            switch GroupRouter.hostRoute(draft.text, candidates: people) {
+            case .ask:
+                return .init(kind: discussion && host != nil ? .host : .ask)
+            case .record: return .init(kind: .note)
+            case .explicit(let ids):
+                let resolved = ids.compactMap(UUID.init(uuidString:))
+                guard resolved.count == ids.count, resolved.allSatisfy(available.contains) else { return .init(kind: .invalid) }
+                if draft.addressesAll(in: room.profile) {
+                    guard discussion, Set(resolved) == Set(room.profile.discussionMembers.map(\.id)) else {
+                        return .init(kind: .invalid)
+                    }
+                    return .init(kind: .named, ids: resolved, discussion: .round)
+                }
+                return .init(kind: .named, ids: resolved)
+            case .nominated, .invalid: return .init(kind: .invalid)
+            }
+        }
         let route = GroupRouter.route(draft.text, candidates: people, topicOwner: original?.id.uuidString)
         if case .explicit(let ids) = route {
             guard ids.allSatisfy({ UUID(uuidString: $0).map(available.contains) == true }) else {
@@ -242,12 +280,12 @@ struct GroupComposer: View {
     @Binding var quote: UUID?
     @Binding var jump: UUID?
     @ViewState private var draft = GroupDraft()
-    @ViewState private var handoff: (plan: GroupPlan, draft: GroupDraft)?
+    @ViewState private var handoff: (plan: GroupPlan, draft: GroupDraft, id: UUID)?
     @ViewState private var resolved: (request: GroupLongRequest, choice: GroupChoice, preview: GroupMentionPreview?, model: String?)?
     @ViewState private var showingMembers = false
     @ViewState private var field = GroupMentionField.Handle()
     @ViewState private var cursor: Int?
-    @ViewState private var sending = false
+    @ViewState private var reviewing: UUID?
     @ViewState private var errorKey: String?
     @ViewState private var cancelledHint: String?
     @ViewState private var highlighted: GroupAddress.ID?
@@ -257,6 +295,7 @@ struct GroupComposer: View {
     private var key: GroupDraftKey { GroupDraftKey(group: room.id, topic: topic) }
     private var message: Binding<String> {
         Binding(get: { draft.text }, set: {
+            errorKey = nil
             draft.replaceText($0, members: room.profile.members)
             // AppKit can deliver Return before SwiftUI publishes onChange.
             shelf.edit(draft, at: key)
@@ -264,13 +303,15 @@ struct GroupComposer: View {
     }
     private var overLimit: Bool { draft.text.utf8.count > 64_000 }
 
-    private func available(in room: GroupRoom) -> Set<UUID> {
-        // Antigravity can switch quota pools on this turn. Long directives
-        // are parsed along with the rest of the paste off the main actor.
+    private func available(in room: GroupRoom, submitting: Bool = false) -> Set<UUID> {
+        // While typing, long directives are parsed with the preview. A send
+        // before that preview must snapshot availability for the chosen pool.
         var model: String?
         if room.profile.members.contains(where: { $0.agent == .antigravity }) {
-            if draft.text.utf8.count < 4096 { model = GroupDirection.parse(draft.text)?.requestedModel }
-            else if resolved?.request.draft == draft { model = resolved?.model }
+            if resolved?.request.draft == draft { model = resolved?.model }
+            else if submitting || draft.text.utf8.count < GroupLongRequest.threshold {
+                model = GroupDirection.parse(draft.text)?.requestedModel
+            }
         }
         return shelf.available(in: room, store: store, model: model)
     }
@@ -331,8 +372,8 @@ struct GroupComposer: View {
     }
 
     private func address(_ option: GroupAddress, query: String?) {
-        guard let editor = field.view, !sending, let current = shelf.room(room.id),
-              current.workRevision == room.workRevision else { return }
+        guard let editor = field.view, let current = shelf.room(room.id),
+              current.profile.sameWork(as: room.profile) else { return }
         if case .member(let member) = option, current.profile.member(member.id)?.alias != member.alias { return }
         let marked = editor.markedRange()
         let caret: Int
@@ -368,11 +409,13 @@ struct GroupComposer: View {
         let query = showingMembers ? nil : GroupMentionQuery(suffix, in: preview?.ranges ?? [],
             caret: cursor ?? length, length: length, editingAt: field.view?.editingAt)
         let matches = completions(eligible, term: query?.term)
-        let enabled = choice.ready && !room.profile.members.isEmpty && !pending && !overLimit && !draft.trimmed.isEmpty && !sending && shelf.ready &&
-            shelf.issue == nil && !shelf.workLocked(room.id) && !shelf.running.contains(room.id)
+        let enabled = (choice.ready || pending) && !overLimit && !draft.trimmed.isEmpty && shelf.ready &&
+            shelf.issue == nil
         let suggestion = choice.discussion == nil && choice.kind != .arrange && choice.ids.count == 1 ? choice.ids.first.flatMap {
             room.suggestedQuote(for: $0, topic: topic, draft: draft)
         } : nil
+        let rendered = draft
+        let send = { submit(suggestedQuote: rendered == draft ? suggestion?.id : nil) }
         return VStack(alignment: .leading, spacing: 7) {
             if let problem = overLimit ? "Enter a message of up to 64 KB." : errorKey {
                 Text(lang.text(problem)).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
@@ -389,11 +432,11 @@ struct GroupComposer: View {
                     }.font(.callout).foregroundStyle(.secondary).padding(7)
                         .background(Surface.rule, in: RoundedRectangle(cornerRadius: 8))
                 }
-                input(matches: matches, query: query, ranges: preview?.ranges ?? []).disabled(sending || handoff != nil)
+                input(matches: matches, query: query, ranges: preview?.ranges ?? [], send: send).disabled(handoff != nil)
                 if let handoff {
                     confirmHandoff(handoff.plan)
                 } else {
-                    actions(enabled: enabled, hasMembers: !eligible.isEmpty, matchesEmpty: matches.isEmpty)
+                    actions(enabled: enabled, hasMembers: !eligible.isEmpty, matchesEmpty: matches.isEmpty, send: send)
                 }
             }
             .padding(9)
@@ -405,17 +448,33 @@ struct GroupComposer: View {
             }
         }
         .background { GroupMentionField.Bounds(handle: field).allowsHitTesting(false).accessibilityHidden(true) }
-        .onAppear { draft = shelf.draft(key) }
+        .onAppear {
+            shelf.recoverDraft(key)
+            draft = shelf.draft(key)
+        }
+        .onReceive(shelf.draftChanged) { destination in
+            guard destination == key, field.view?.hasMarkedText() != true else { return }
+            draft = shelf.draft(key)
+        }
+        .onReceive(shelf.recoveryRequested) { destination in
+            guard destination == key, isCurrentConversation, draft.isVacant, let editor = field.view else { return }
+            if editor.hasMarkedText() {
+                editor.recoverAfterComposition = { [weak owner = shelf] in owner?.recoveryRequested.send(destination) }
+            } else if !field.defersRecovery && editor.string.isEmpty {
+                shelf.recoverDraft(key)
+            }
+        }
         .onReceive(shelf.inserted) { destination in
             guard destination == key else { return }
             handoff = nil
+            errorKey = nil
             draft = shelf.draft(key)
             focused = true
         }
         .task(id: request) {
             guard let request else { resolved = nil; return }
             guard request != resolved?.request else { return }
-            do { try await Task.sleep(for: .milliseconds(35)) } catch { return }
+            await Task.yield()
             let model = await GroupDirection.read(request.draft.text)?.requestedModel
             guard !Task.isCancelled else { return }
             let eligible = shelf.available(in: room, store: store, model: model)
@@ -425,7 +484,12 @@ struct GroupComposer: View {
             guard !Task.isCancelled else { return }
             resolved = (current, result, preview, model)
         }
-        .onChange(of: draft) { _, value in shelf.edit(value, at: key); errorKey = nil; handoff = nil }
+        .onChange(of: draft) { _, value in
+            guard value == draft else { return }
+            shelf.edit(value, at: key)
+            if handoff?.id != shelf.draftID(key) { handoff = nil }
+            if value.isVacant { shelf.recoverDraft(key, composing: field.defersRecovery) }
+        }
         .onChange(of: draft.text) { _, _ in
             highlighted = nil; hoveredAddress = nil; cancelledHint = nil; showingMembers = false
         }
@@ -469,7 +533,7 @@ struct GroupComposer: View {
         }.font(.system(size: 13))
     }
 
-    private func actions(enabled: Bool, hasMembers: Bool, matchesEmpty: Bool) -> some View {
+    private func actions(enabled: Bool, hasMembers: Bool, matchesEmpty: Bool, send: @escaping () -> Void) -> some View {
         HStack(spacing: 6) {
             Button {
                 cancelledHint = matchesEmpty ? nil : draft.text
@@ -479,11 +543,11 @@ struct GroupComposer: View {
                 Image(systemName: "at").font(.system(size: 14))
             }
             .buttonStyle(InlineActionStyle(inset: 7, minimumHeight: 27))
-            .disabled(!hasMembers || sending)
+            .disabled(!hasMembers)
             .help(lang.text("Choose a member")).accessibilityLabel(lang.text("Choose a member"))
             Spacer(minLength: 4)
             let action = lang.text("Send")
-            Button { submit() } label: {
+            Button(action: send) {
                 SendGlyph(agent: nil)
             }
             .buttonStyle(.plain).disabled(!enabled).keyboardShortcut(.return, modifiers: .command)
@@ -491,7 +555,8 @@ struct GroupComposer: View {
         }
     }
 
-    private func input(matches: [GroupAddress], query: GroupMentionQuery?, ranges: [GroupMentionSpan]) -> some View {
+    private func input(matches: [GroupAddress], query: GroupMentionQuery?, ranges: [GroupMentionSpan],
+                       send: @escaping () -> Void) -> some View {
         let renderedText = draft.text
         let members = room.profile.members
         var seen = Set<String>()
@@ -503,11 +568,11 @@ struct GroupComposer: View {
         }
         return GroupMentionField(text: message, focused: $focused, cursor: $cursor, handle: field,
                                  label: lang.text("Group message"), placeholder: lang.text("Write a message or @mention a member"),
-                                 badges: badges, aliases: members.map(\.alias), send: submit) { code in
+                                 badges: badges, aliases: members.map(\.alias), send: send) { code in
             let enter = code == 36 || code == 76
             guard renderedText == draft.text, !matches.isEmpty, field.view?.selectedRange().length == 0,
                   !(enter && query?.hasBody == true) else {
-                if enter { submit() }
+                if enter { send() }
                 return enter
             }
             let index = GroupAddress.selection(in: matches, query: query?.term, highlighted: hoveredAddress ?? highlighted)
@@ -529,69 +594,148 @@ struct GroupComposer: View {
         store.route == .groups(room.id) && store.trail.isEmpty && topic == shelf.lastTopic[room.id]
     }
 
-    private func submit() {
+    private func submit(suggestedQuote: UUID?) {
         // AppKit can retain the shortcut action from an earlier edit.
         // Resolve recipients against the live draft and roster on every send.
-        guard !sending, handoff == nil, !overLimit, !draft.trimmed.isEmpty, isCurrentConversation,
+        guard handoff == nil, !overLimit, !draft.trimmed.isEmpty, isCurrentConversation,
               let editor = field.view, !editor.hasMarkedText(), editor.string == draft.text,
-              let room = shelf.room(self.room.id), room.workRevision == self.room.workRevision,
-              room.profile.contains(topic: topic), !room.profile.members.isEmpty,
-              shelf.ready, shelf.issue == nil, !shelf.workLocked(room.id), !shelf.running.contains(room.id) else { return }
-        let eligible = available(in: room)
-        let choice: GroupChoice
-        if let request = GroupLongRequest(draft, in: room, available: eligible, topic: topic) {
-            guard let resolved, resolved.request == request else { return }
-            choice = resolved.choice
+              let draftID = shelf.draftID(key), shelf.draft(key) == draft, reviewing != draftID,
+              let room = shelf.room(self.room.id), room.profile.sameWork(as: self.room.profile),
+              room.profile.contains(topic: topic),
+              shelf.ready, shelf.issue == nil else { return }
+        let eligible = available(in: room, submitting: true)
+        let request = GroupLongRequest(draft, in: room, available: eligible, topic: topic)
+        let choice: GroupChoice?
+        if let request {
+            choice = resolved?.request == request ? resolved?.choice : nil
         } else {
             choice = GroupChoice.choose(draft, in: room, available: eligible, topic: topic, discussion: true)
         }
-        guard choice.ready else { return }
-        if choice.kind == .review {
+        guard choice?.ready != false else { return }
+        if choice?.kind == .review {
             guard let proposal = room.latestProposal(in: topic) else { return }
             jump = proposal.id
+            editor.clearSubmittedText(draft.text)
+            cursor = nil
             draft = .init()
+            shelf.edit(draft, at: key)
             return
         }
+
         let original = draft
-        sending = true
-        Task {
-            defer { sending = false }
-            do {
-                let plan = try await GroupPlan.prepare(room: room, draft: original, choice: choice, topic: topic,
-                                                       language: lang.rawValue, store: store)
-                guard draft == original, isCurrentConversation, shelf.draft(key) == original else { return }
-                try shelf.validate(plan, store: store)
-                // Asking for a proposal only posts a message. Starting work
-                // remains a separate action on the proposal in the timeline.
-                if plan.targets.contains(where: { room.profile.usesAnotherProject($0.member) }) {
-                    handoff = (plan, original)
-                } else {
-                    try await deliver(plan, original: original)
-                }
-            } catch is GroupRouter.PromptError {
-                errorKey = choice.kind == .arrange ? GroupIssue.workSize.rawValue : GroupIssue.context.rawValue
-            }
-            catch { errorKey = error.localizedDescription }
+        let generation = store.sourceGeneration
+        let language = lang.rawValue
+        let sources = Dictionary(uniqueKeysWithValues: room.profile.members.compactMap { member in
+            store.sessionsByID[member.sessionID].map { (member.id, $0.sourceFile) }
+        })
+        // An already identified handoff stays visible until it is approved.
+        // If an earlier post is still saving, prepare this review in order.
+        let review = !shelf.isPosting(key) && choice?.ids.compactMap(room.profile.member)
+            .contains(where: room.profile.usesAnotherProject) == true
+        if review {
+            reviewing = draftID
+        } else {
+            guard take(draftID, editor: editor) != nil else { return }
         }
+        errorKey = nil
+        Task {
+            if !review {
+                guard await shelf.waitForDraftTurn(key, id: draftID) else { return }
+            }
+            var unsaved = review ? nil : original
+            defer {
+                if !review {
+                    shelf.finishDraft(key, id: draftID, failed: unsaved, composing: field.defersRecovery)
+                } else if reviewing == draftID { reviewing = nil }
+            }
+            var selection = choice
+            do {
+                try Task.checkCancellation()
+                if review && (!isCurrentConversation || shelf.draftID(key) != draftID) { return }
+                if selection == nil { selection = await request?.resolve(in: room, discussion: true) }
+                guard let selection, selection.ready else { throw GroupIssue.invalid }
+
+                // Earlier accepted turns may have advanced the journal. Use
+                // its current revision, never a new audience or a new quote.
+                guard let current = shelf.room(room.id), room.profile.sameWork(as: current.profile),
+                      current.profile.contains(topic: topic), generation == store.sourceGeneration,
+                      selection.ids.allSatisfy({ id in
+                          guard let member = current.profile.member(id), let source = sources[id] else { return false }
+                          return shelf.session(member, store: store)?.sourceFile == source
+                      }) else { throw GroupIssue.stale }
+                var payload = original
+                if let suggestedQuote, selection.discussion == nil, selection.kind != .arrange, selection.ids.count == 1,
+                   let id = selection.ids.first, room.suggestedQuote(for: id, topic: topic, draft: original)?.id == suggestedQuote {
+                    payload.quoting = suggestedQuote
+                }
+                let plan = try await GroupPlan.prepare(room: current, draft: payload, choice: selection, topic: topic,
+                                                       language: language, store: store, suggestQuote: false)
+                try Task.checkCancellation()
+                guard generation == plan.generation, plan.targets.allSatisfy({ sources[$0.member.id] == $0.source })
+                else { throw GroupIssue.stale }
+                if plan.targets.contains(where: { room.profile.usesAnotherProject($0.member) }) {
+                    try shelf.validate(plan, store: store)
+                    guard isCurrentConversation, !field.defersRecovery, let editor = field.view else { return }
+                    if review {
+                        guard draft == original, editor.string == original.text, shelf.draftID(key) == draftID else { return }
+                    } else {
+                        // A long paste can reveal an external recipient after
+                        // Return. Never overwrite the next draft to show it.
+                        guard draft.isVacant, editor.string.isEmpty, shelf.draftID(key) == nil else { return }
+                        shelf.edit(original, at: key)
+                        draft = original
+                    }
+                    guard let id = shelf.draftID(key) else { return }
+                    handoff = (plan, original, id)
+                } else {
+                    guard !review else { throw GroupIssue.stale }
+                    try await deliver(plan)
+                }
+                unsaved = nil
+            } catch {
+                guard isCurrentConversation else { return }
+                if review && shelf.draftID(key) != draftID { return }
+                if error is GroupRouter.PromptError {
+                    errorKey = selection?.kind == .arrange ? GroupIssue.workSize.rawValue : GroupIssue.context.rawValue
+                } else { errorKey = error.localizedDescription }
+            }
+        }
+    }
+
+    // Take ownership synchronously, including while a previous save or
+    // large-paste preview is pending. The next edit gets its own identity.
+    private func take(_ id: UUID, editor: GroupMentionField.Editor) -> GroupDraft? {
+        guard let original = shelf.takeDraft(key, id: id, enqueue: true) else { return nil }
+        draft = .init()
+        editor.clearSubmittedText(original.text)
+        cursor = nil
+        return original
     }
 
     private func launch(_ plan: GroupPlan) {
-        guard !sending, plan.sequence == nil, isCurrentConversation, let review = handoff,
-              review.plan.id == plan.id, review.draft == draft, shelf.draft(key) == draft else { return }
-        let original = draft
-        sending = true
+        guard plan.sequence == nil, isCurrentConversation, let review = handoff,
+              review.plan.id == plan.id, review.draft == draft, shelf.draft(key) == draft,
+              shelf.draftID(key) == review.id, let editor = field.view, !editor.hasMarkedText(),
+              editor.string == draft.text, let original = take(review.id, editor: editor) else { return }
+        errorKey = nil
         handoff = nil
         Task {
-            defer { sending = false }
-            do { try await deliver(plan, original: original) }
-            catch { errorKey = error.localizedDescription }
+            guard await shelf.waitForDraftTurn(key, id: review.id) else { return }
+            var unsaved: GroupDraft? = original
+            defer {
+                shelf.finishDraft(key, id: review.id, failed: unsaved, composing: field.defersRecovery)
+            }
+            do {
+                try await deliver(plan)
+                unsaved = nil
+            } catch {
+                if isCurrentConversation { errorKey = error.localizedDescription }
+            }
         }
     }
 
-    private func deliver(_ plan: GroupPlan, original: GroupDraft) async throws {
+    private func deliver(_ plan: GroupPlan) async throws {
         try await shelf.submit(plan, store: store)
-        if shelf.draft(key) == original { shelf.edit(.init(), at: key) }
-        if draft == original { draft = .init() }
         if isCurrentConversation { jump = plan.id }
     }
 }

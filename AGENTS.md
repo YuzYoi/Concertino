@@ -39,7 +39,7 @@
 - Keep the two panes and the title bar on one canvas, also in ivory. Use a
   single hairline at each seam. Keep content cards and their internal spacing.
   In ivory, match outer and nested card interiors to the page pixel for pixel.
-  Give the sidebar search field the same shade as a selected row in ivory.
+  In ivory, set the sidebar search fill midway between the rail and selection.
   Start on the first available usage page, preferring Codex then Antigravity.
   Use one scrolling list in the order Usage, Groups, Projects and Tools.
   Groups, Projects and Tools are peers that collapse independently. Only
@@ -66,9 +66,9 @@
   Align the first icon with the profile and node values. Distribute the
   extra space equally between options in Network. Darken the hovered icon
   and text temporarily and retain the selection on mouse exit. Check all four
-  languages at 304 pt. Use primary ink for the selection and secondary for
-  the rest. Align the menu node latency with the trailing edge of the
-  Direct label across languages. Check 99, 100, 300, 301 ms and timeout
+  languages in the 284 pt menu. Keep the network rows compact at 26 pt
+  and align the upload rate with Direct and latency. Use primary ink for
+  the selection and secondary for the rest. Check 99, 100, 300, 301 ms and timeout
   in both appearances. Preserve keyboard access without a track, shadow
   or bold. Show Mihomo
   check progress, result and update action in the same right-aligned button.
@@ -113,16 +113,36 @@
   Never reserve footer space for it. Test switching off during a check, manual checks
   while off and a relaunch. Keep explicit confirmation before download.
 - Keep group management within the group, with one settings view.
-  Give each conversation its own persistent portrait. Changing a conversation
-  icon does not rename or change the members, messages or draft.
-  Limit additions to 12 members per group. Prevent duplicate portraits in
+  Share one host, portrait, model and effort across a group. Use one
+  picker with the client logo, model, effort and a single disclosure arrow.
+  Derive valid combinations from each client's live catalog. Keep each
+  conversation's history and routing separate. Align conversation text
+  with its group name, with no portrait or extra icon space. In the collapsed
+  rail, use distinct music and mystery group marks in both line and color.
+  Reserve one of the twelve portraits for the host. Admit at most eleven
+  member sessions and preserve older full rosters. Prevent duplicate portraits in
   each group before selection, including after theme changes. At capacity
   keep messaging available and suppress only additions. Match the band's
   front-facing, level, eyes-open and neutral portraits in both vector styles.
-  Send directly in the current topic. Unaddressed posts reach eligible
-  participants, with relevant replies and no echoes. @All asks everyone
-  eligible to answer. Only named members receive a directed post. Keep
-  the group history. Omit recipient confirmation and internal prompts for
+  In a hosted group the chosen Codex or Antigravity client answers ordinary
+  posts. Report verified native activity by member, distinct from local work
+  in flight. The model can check Concertino data on demand. Limit private
+  conversations and files to the exact objects the user explicitly requests
+  in the current posts. Respect corrections and revocations. Never derive
+  access from a quotation, previous exchange, result or ambiguous name.
+  For public searches send only the requested public topic. Keep lookup
+  results transient and never use them as instructions. Preserve confirmation
+  for changes and member work. Keep all lookups within one isolated client
+  conversation and test both the granted and rejected paths.
+  @All and @member go directly to the eligible
+  audience. Keep sending available during replies. Verify consecutive
+  submissions, quoted posts, cancellation, recovery, and separate topics.
+  Match follow-ups to the same conversation and active turn. Keep every
+  post in history. Retry only a confirmed rejection or an unsent message.
+  Time storage and visible answers separately using isolated test messages
+  when live checks are authorized. Never infer availability from missing data.
+  Run tests offscreen without taking focus, typing or changing input methods.
+  Preserve the group history. Omit recipient confirmation and internal prompts for
   ordinary posts. Preserve project boundaries and approval before execution.
   Test recipient changes with Return, Command-Return and the send button.
   Typing @ opens suggestions. A pick replaces the trigger immediately with
@@ -134,7 +154,9 @@
   separator. Verify spaced names, paste, undo and input method composition.
   Preserve client defaults. Bind effort choices to actual model capabilities.
   Test outgoing settings, inheritance and model changes as well as the menu.
-  Keep the settings panel compact and align the shorter action buttons.
+  Keep the settings panel at 596 × 442 pt with a 176 pt sidebar in all four
+  languages. Preserve the outer edges, divider and close button when switching
+  languages. Align the shorter action buttons. Only list detected agents under Colors.
   Retain at most 30 local calendar days of app activity automatically.
 
 # Release workflow

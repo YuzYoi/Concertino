@@ -140,14 +140,136 @@ public enum GroupArrangement {
 
     // Codable alone accepts unknown or duplicate keys and numbers such as
     // 1.0. Require exactly one of each key, then let JSONDecoder check escapes.
-    private static let shape: NSRegularExpression = {
+    private static let item: String = {
         let member = #""member"\s*:\s*[1-9][0-9]{0,18}"#
         let task = #""task"\s*:\s*"(?:[^"\\]++|\\.)*+""#
         let comma = #"\s*,\s*"#
         let pair = member + comma + task + "|" + task + comma + member
-        let item = #"\{\s*(?:"# + pair + #")\s*\}"#
-        return try! NSRegularExpression(pattern: #"\A\[\s*"# + item + "(?:" + comma + item + #"){1,3}\s*\]\z"#)
+        return #"\{\s*(?:"# + pair + #")\s*\}"#
     }()
+
+    private static let shape = try! NSRegularExpression(pattern:
+        #"\A\[\s*"# + item + #"(?:\s*,\s*"# + item + #"){1,3}\s*\]\z"#)
+
+    public struct HostCall: Codable, Equatable, Sendable {
+        public let action: String
+        public let arguments: String
+
+        public init(action: String, arguments: String) {
+            self.action = action
+            self.arguments = arguments
+        }
+    }
+
+    public struct HostAnswer: Decodable, Sendable {
+        public let reply: String
+        public let assignments: [Step]
+        public let calls: [HostCall]
+
+        fileprivate init(reply: String, assignments: [Step], calls: [HostCall]) {
+            self.reply = reply
+            self.assignments = assignments
+            self.calls = calls
+        }
+
+        private enum CodingKeys: String, CodingKey { case reply, assignments, calls }
+
+        public init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            reply = try values.decode(String.self, forKey: .reply)
+            assignments = try values.decode([Step].self, forKey: .assignments)
+            calls = values.contains(.calls) ? try values.decode([HostCall].self, forKey: .calls) : []
+        }
+    }
+
+    private typealias Object = [String: Any]
+
+    private static func schema(calls: Bool) -> Data {
+        func items(_ keys: [String], firstType: String) -> Object {
+            let fields = [keys[0]: ["type": firstType], keys[1]: ["type": "string"]]
+            let item: Object = ["type": "object", "additionalProperties": false, "required": keys, "properties": fields]
+            return ["type": "array", "items": item]
+        }
+        var required = ["reply", "assignments"]
+        var fields: Object = ["reply": ["type": "string"], "assignments": items(["member", "task"], firstType: "integer")]
+        if calls {
+            required.append("calls")
+            fields["calls"] = items(["action", "arguments"], firstType: "string")
+        }
+        let schema: Object = ["type": "object", "additionalProperties": false, "required": required, "properties": fields]
+        return try! JSONSerialization.data(withJSONObject: schema, options: .sortedKeys)
+    }
+
+    public static let hostSchema = schema(calls: true)
+    private static let legacyHostSchema = schema(calls: false)
+
+    // Foundation collapses duplicate keys, even escaped equivalents, and
+    // accepts trailing commas. Both lose separators on a round trip. Count
+    // only structural punctuation, never the contents of a JSON string.
+    static func hostObject(_ data: Data) -> [String: Any]? {
+        func separators(_ bytes: Data) -> Int {
+            var count = 0, quoted = false, escaped = false
+            for byte in bytes {
+                if escaped { escaped = false }
+                else if quoted && byte == 92 { escaped = true }
+                else if byte == 34 { quoted.toggle() }
+                else if !quoted && (byte == 44 || byte == 58) { count += 1 }
+            }
+            return count
+        }
+        guard !data.contains(0), let object = try? JSONSerialization.jsonObject(with: data) as? Object,
+              let encoded = try? JSONSerialization.data(withJSONObject: object),
+              separators(data) == separators(encoded) else { return nil }
+        return object
+    }
+
+    static func checkedHostSchema(_ schema: Data) -> Data? {
+        guard schema.count <= 8192, let object = hostObject(schema),
+              let encoded = try? JSONSerialization.data(withJSONObject: object, options: .sortedKeys),
+              encoded == hostSchema || encoded == legacyHostSchema else { return nil }
+        return encoded
+    }
+
+    private static func integer(_ value: Any?) -> Int? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              !CFNumberIsFloatType(number) else { return nil }
+        return Int(number.stringValue)
+    }
+
+    public static func hostAnswer(_ output: String, memberCount: Int) -> HostAnswer? {
+        guard output.utf8.count <= 16_384, let object = hostObject(Data(output.utf8)) else { return nil }
+        return hostAnswer(object, memberCount: memberCount)
+    }
+
+    // Validate before re-encoding a client's structured output: formatting
+    // a floating-point 1.0 as 1 must not turn it into a valid member index.
+    static func hostAnswer(_ object: [String: Any], memberCount: Int) -> HostAnswer? {
+        guard let reply = object["reply"] as? String, let assignments = object["assignments"] as? [Object],
+              let requests = (object["calls"] ?? []) as? [Object],
+              object.count == (object["calls"] == nil ? 2 : 3),
+              assignments.count <= 4, requests.count <= 4, requests.isEmpty || assignments.isEmpty else { return nil }
+        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty || !requests.isEmpty, text != "NO_REPLY", text.utf8.count <= 8_192,
+              !text.utf8.contains(0) else { return nil }
+        var steps = [Step]()
+        for step in assignments {
+            guard step.count == 2, let index = integer(step["member"]), index > 0, index <= memberCount,
+                  !steps.contains(where: { $0.member == index - 1 }),
+                  let task = step["task"] as? String, validTask(task) else { return nil }
+            steps.append(Step(member: index - 1, task: task))
+        }
+        var calls = [HostCall]()
+        for request in requests {
+            guard request.count == 2, let action = request["action"] as? String,
+                  !action.isEmpty, action == action.trimmingCharacters(in: .whitespacesAndNewlines),
+                  action.rangeOfCharacter(from: .controlCharacters) == nil,
+                  let arguments = request["arguments"] as? String, arguments.utf8.count <= 4096,
+                  let parameters = hostObject(Data(arguments.utf8)),
+                  parameters.values.allSatisfy({ $0 is String || integer($0) != nil }) else { return nil }
+            calls.append(HostCall(action: action, arguments: arguments))
+        }
+        return HostAnswer(reply: text, assignments: steps, calls: calls)
+    }
 
     private static func validTask(_ task: String) -> Bool {
         task.utf8.count <= 512 && !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
@@ -174,7 +296,7 @@ public enum GroupArrangement {
 
     public static func workPrompt(_ request: String, step: Step, number: Int, total: Int,
                                   previous: String?, language: String) throws -> String {
-        guard (2...4).contains(total), (1...total).contains(number), step.member >= 0, validTask(step.task),
+        guard (1...4).contains(total), (1...total).contains(number), step.member >= 0, validTask(step.task),
               number > 1 || previous == nil else { throw Failure.invalidMessage }
         let data = try quote(["goal": checked(request), "task": step.task])
         let direction: String

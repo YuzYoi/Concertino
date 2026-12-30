@@ -1,6 +1,30 @@
 import ConcertinoCore
 import SwiftUI
 
+private extension GroupRoom {
+    // Read one extra row to determine whether the previous page exists.
+    // Departure notices are shared by every conversation in the group.
+    func recentTimeline(topic: UUID?, limit: Int) -> ArraySlice<GroupMessage> {
+        guard profile.contains(topic: topic) else { return [] }
+        if profile.topics.isEmpty { return messages.suffix(limit + 1) }
+        var rows: [GroupMessage] = []
+        rows.reserveCapacity(min(limit + 1, messages.count, 256))
+        for message in messages.reversed() where message.topic == topic || message.departure != nil {
+            rows.append(message)
+            if rows.count > limit { break }
+        }
+        rows.reverse()
+        return rows[...]
+    }
+
+    func rowsThrough(_ id: UUID, topic: UUID?) -> Int? {
+        guard profile.contains(topic: topic), let index = position(id) else { return nil }
+        if profile.topics.isEmpty { return messages.count - index }
+        guard messages[index].topic == topic || messages[index].departure != nil else { return nil }
+        return messages[index...].lazy.filter { $0.topic == topic || $0.departure != nil }.count
+    }
+}
+
 struct GroupStream: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
@@ -26,12 +50,9 @@ struct GroupStream: View {
         let language: AppLanguage
     }
 
-    private var timeline: [GroupMessage] {
-        room.timeline(topic: topic)
-    }
-
     var body: some View {
-        let messages = timeline
+        let page = room.recentTimeline(topic: topic, limit: limit)
+        let messages = page.suffix(limit)
         let proposed = room.latestProposal(in: topic)
         let key = proposed.map {
             PlanKey(proposal: $0.id, revision: room.workRevision, library: store.libraryRevision, language: lang)
@@ -42,9 +63,8 @@ struct GroupStream: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 16) {
-                        if messages.count > limit {
+                        if page.count > limit, let first = messages.first?.id {
                             Button(lang.text("Show earlier messages")) {
-                                let first = messages[messages.count - limit].id
                                 bottomHeight = nil
                                 limit += 120
                                 Task { @MainActor in
@@ -53,7 +73,7 @@ struct GroupStream: View {
                                 }
                             }.buttonStyle(InlineActionStyle(inset: 8))
                         }
-                        ForEach(messages.suffix(limit)) { message in
+                        ForEach(messages) { message in
                             GroupLine(message: message, room: room,
                                       parent: message.replyTo.flatMap(room.message), documents: documents,
                                       quote: { quote = message.id }, forward: { quote = message.id; mention = $0 },
@@ -105,7 +125,7 @@ struct GroupStream: View {
                     }
                 }
                 .onChange(of: messages.last?.id) { _, _ in
-                    if atEnd || (messages.last?.author == nil && messages.last?.departure == nil) {
+                    if atEnd || (messages.last?.isAnswer == false && messages.last?.departure == nil) {
                         proxy.scrollTo("group-end", anchor: .bottom)
                     } else { unread = true }
                 }
@@ -118,11 +138,14 @@ struct GroupStream: View {
                     }
                 }
                 .task(id: jump) {
-                    guard let target = jump, let index = messages.firstIndex(where: { $0.id == target }) else { return }
-                    if index < messages.count - limit { limit = messages.count - index }
+                    guard let target = jump else { return }
+                    if target != messages.last?.id {
+                        guard let needed = room.rowsThrough(target, topic: topic) else { return }
+                        if needed > limit { limit = needed }
+                    }
                     await Task.yield()
                     guard !Task.isCancelled else { return }
-                    if target == messages.last?.id, messages.last?.author == nil {
+                    if target == messages.last?.id, messages.last?.isAnswer == false {
                         proxy.scrollTo("group-end", anchor: .bottom)
                     } else {
                         proxy.scrollTo(target, anchor: .center)
@@ -158,18 +181,21 @@ struct GroupStream: View {
 
     private var rest: some View {
         let hasRoster = !room.profile.members.isEmpty
+        let needsMember = !hasRoster && room.profile.host(in: topic) == nil
         return ViewThatFits(in: .vertical) {
             VStack(spacing: 16) {
                 if hasRoster {
                     GroupOverture(icons: room.profile.members.prefix(3).map(\.motif), role: .member)
-                } else {
+                } else if needsMember {
                     GroupOverture(icons: [room.profile.motif])
+                } else {
+                    GroupOverture(icons: [room.profile.hostMotif ?? 0], role: .member)
                 }
-                Text(lang.text(hasRoster ? "What shall we work on?" : "Who’s joining you?"))
+                Text(lang.text(needsMember ? "Who’s joining you?" : "What shall we work on?"))
                     .font(.system(size: 21))
-                if !hasRoster { addMember }
+                if needsMember { addMember }
             }.padding(.vertical, 18)
-            if !hasRoster { addMember }
+            if needsMember { addMember }
             Color.clear.frame(height: 1)
         }
     }
@@ -202,7 +228,7 @@ private struct GroupLine: View {
     private enum Action { case quote, edit, more, receipts }
     @FocusState private var focused: Action?
     private var showTools: Bool { hovering || voiceOver || focused != nil }
-    private var isMine: Bool { message.author == nil }
+    private var isMine: Bool { !message.isAnswer }
 
     var body: some View {
         if let departure = message.departure {
@@ -217,7 +243,7 @@ private struct GroupLine: View {
 
     private var conversation: some View {
         VStack(alignment: isMine ? .trailing : .leading, spacing: 4) {
-            if let author = message.author { response(author) }
+            if let agent = message.author?.agent ?? message.host?.agent { response(agent) }
             else { question }
             if details && !message.receipts.isEmpty { receipts }
             if canStop && (details || parent?.proposal != nil) { stopButton }
@@ -228,20 +254,25 @@ private struct GroupLine: View {
         .contextMenu { actions }
     }
 
-    private func response(_ member: GroupMember) -> some View {
-        let tint = MessageBubbleTint(color: store.profileColor(for: member.agent))
+    private func response(_ agent: Agent) -> some View {
+        let tint = MessageBubbleTint(color: store.profileColor(for: agent))
+        let name = message.author?.alias ?? lang.text("Group host")
+        let motif = message.author.map(room.motif(for:)) ?? profile.hostMotif ?? 0
         return HStack(alignment: .top, spacing: 9) {
-            PlayerFace(room.motif(for: member), size: 36).help(member.agent.name)
+            PlayerFace(motif, size: 36).help(agent.name)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
-                    Text(verbatim: member.alias).font(.system(size: 13)).lineLimit(1)
-                        .accessibilityLabel(Text(verbatim: member.alias + " · " + member.agent.name))
-                    AgentIcon(agent: member.agent, size: .inline)
+                    Text(verbatim: name).font(.system(size: 13)).lineLimit(1)
+                        .accessibilityLabel(Text(verbatim: name + " · " + agent.name))
+                    AgentIcon(agent: agent, size: .inline)
                         .opacity(0.62)
                     tools
                 }
                 if let proposal = message.proposal {
                     VStack(alignment: .leading, spacing: 12) {
+                        if message.host != nil && !message.text.isEmpty {
+                            answerText
+                        }
                         Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
                             ForEach(proposal.parts, id: \.memberID) { part in
                                 GridRow(alignment: .firstTextBaseline) {
@@ -259,14 +290,17 @@ private struct GroupLine: View {
                         }
                     }.chatBubble(fill: tint)
                 } else {
-                    MessageBody(text: message.text, terms: [], documents: documents,
-                                typography: layout.readerTypography, assistantSession: member.sessionID,
-                                canPreviewHTML: false)
-                        .bubbleContent()
-                        .chatBubble(fill: tint)
+                    answerText.chatBubble(fill: tint)
                 }
             }
         }
+    }
+
+    private var answerText: some View {
+        MessageBody(text: message.text, terms: [], documents: documents,
+                    typography: layout.readerTypography, assistantSession: message.author?.sessionID,
+                    canPreviewHTML: false)
+            .bubbleContent()
     }
 
     private var time: some View {
@@ -300,6 +334,10 @@ private struct GroupLine: View {
         .frame(maxWidth: 780, alignment: .trailing)
     }
 
+    private func recipient(_ receipt: GroupReceipt) -> String {
+        message.addressedHost == nil ? receipt.alias : lang.text("Group host")
+    }
+
     // Keep the feedback attached to the post in its own conversation.
     // A busy member is not a failure of the other members' replies.
     private var deliveryControl: some View {
@@ -307,6 +345,7 @@ private struct GroupLine: View {
         let replied = message.receipts.contains { $0.phase == .replied && $0.quiet != true }
         let warning = message.receipts.contains {
             guard !$0.phase.inProgress, $0.phase != .replied else { return false }
+            if message.addressedHost != nil && ($0.phase == .skipped || $0.phase == .ended) { return false }
             if $0.phase == .busy && message.isGroupCheckIn { return !pending && !replied }
             return true
         }
@@ -324,7 +363,7 @@ private struct GroupLine: View {
         }
         .buttonStyle(actionStyle).font(.system(size: 11)).foregroundStyle(.secondary)
         .accessibilityLabel(lang.text("Delivery details"))
-        .accessibilityValue(message.receipts.map { $0.alias + " " + lang.text($0.title) }.joined(separator: ", "))
+        .accessibilityValue(message.receipts.map { recipient($0) + " " + lang.text($0.title) }.joined(separator: ", "))
         .help(lang.text("Delivery details"))
         .focused($focused, equals: .receipts)
         .opacity(visible ? 1 : 0)
@@ -332,14 +371,17 @@ private struct GroupLine: View {
     }
 
     private var canStop: Bool {
-        store.groups.activePlans[room.id] == message.id && !store.groups.stopping.contains(room.id)
-            && message.receipts.contains { $0.phase == .queued }
+        store.groups.activePlans[room.id]?.contains(message.id) == true && !store.groups.stopping.contains(message.id)
+            && message.receipts.contains { $0.phase == .queued || (message.addressedHost != nil && $0.phase == .sending) }
     }
 
     private var stopButton: some View {
-        Button(lang.text("Stop next steps")) {
-            guard store.groups.activePlans[room.id] == message.id else { return }
-            store.groups.stopAfterCurrent(room.id)
+        let shared = store.groups.sharesHostReply(message.id)
+        let label = message.addressedHost == nil ? "Stop next steps" : (shared ? "Stop combined reply" : "Stop")
+        return Button(lang.text(label)) {
+            guard store.groups.activePlans[room.id]?.contains(message.id) == true,
+                  shared == store.groups.sharesHostReply(message.id) else { return }
+            store.groups.stopAfterCurrent(room.id, plan: message.id)
         }
     }
 
@@ -347,9 +389,10 @@ private struct GroupLine: View {
         VStack(alignment: .trailing, spacing: 4) {
             ForEach(message.receipts) { receipt in
                 HStack {
-                    Text(verbatim: receipt.alias + " · " + lang.text(receipt.title))
+                    Text(verbatim: recipient(receipt) + " · " + lang.text(receipt.title))
                     if !receipt.context.isEmpty { Text(lang.text("%@ included", String(receipt.context.count))) }
-                    if let member = profile.member(receipt.memberID), let actual = store.groups.session(member, store: store) {
+                    if message.addressedHost == nil, let member = profile.member(receipt.memberID),
+                       let actual = store.groups.session(member, store: store) {
                         Button { store.openInLibrary(actual.id, rememberRoute: true) } label: {
                             Image(systemName: "arrow.up.right")
                         }.buttonStyle(.plain).accessibilityLabel(lang.text("Open original session"))

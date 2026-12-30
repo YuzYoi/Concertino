@@ -133,9 +133,9 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             return await LocalApproval.request(in: window, language: lang, origin: client,
                                                action: command.action, details: details)
         })
+        control = commands
         do {
             try commands.listen()
-            control = commands
         } catch {
             NSLog("Concertino local control unavailable")
         }
@@ -334,6 +334,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // Only after any settings save succeeds. Network cleanup can take long
         // enough for another message to arrive before willTerminate.
         store.isQuitting = true
+        store.groups.cancelHostRequests()
     }
 
     private func finishTerminating(_ sender: NSApplication) async {

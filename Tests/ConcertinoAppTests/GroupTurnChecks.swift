@@ -311,7 +311,8 @@ import Foundation
         var release = false, holdAll = false
         var failure = GroupTurnFailure.busy
         var inFlight = 0, peak = 0
-        let shelf = GroupShelf(file: home.appendingPathComponent("check-in.sqlite3")) { session, _, text, request, _ in
+        let file = home.appendingPathComponent("CheckIn/archive.sqlite3")
+        let shelf = GroupShelf(file: file) { session, _, text, request, _ in
             calls.append(request)
             prompts.append(text)
             inFlight += 1
@@ -327,6 +328,7 @@ import Foundation
         let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home), groupShelf: shelf)
         store.library = library
         await shelf.load()
+        try expect(shelf.ready && shelf.issue == nil, "Open the check-in journal in its own private directory")
         try await shelf.save(profile, revision: 0)
         func send() async throws -> GroupPlan {
             guard let room = shelf.room(id) else { throw GroupIssue.storage }

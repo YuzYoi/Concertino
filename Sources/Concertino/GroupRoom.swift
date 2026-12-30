@@ -107,11 +107,11 @@ struct GroupMember: Identifiable, Codable, Equatable, Sendable {
 struct GroupTopic: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     var title: String
-    var motif: Int?
-    init(_ title: String, motif: Int? = nil) {
+    // Read once when migrating an archive with per-conversation portraits.
+    fileprivate var motif: Int?
+    init(_ title: String) {
         id = UUID()
         self.title = title
-        self.motif = motif
     }
 }
 
@@ -129,33 +129,44 @@ struct GroupProfile: Identifiable, Codable, Equatable, Sendable {
     var topics: [GroupTopic] = []
     // Older journals use nil as the ID of the original conversation.
     var mainHidden: Bool?
-    var mainConversationMotif: Int?
+    private var mainConversationMotif: Int?
+    private(set) var groupHost: GroupHost?
+    private var hostRequired: Bool?
+    var hostMotif: Int?
+    var awaitsHost: Bool { hostRequired == true }
     var hasMainConversation: Bool { mainHidden != true || topics.isEmpty }
 
-    func conversationMotif(_ topic: UUID?) -> Int? {
-        guard let topic else { return hasMainConversation ? mainConversationMotif ?? 0 : nil }
-        guard let i = topics.firstIndex(where: { $0.id == topic }) else { return nil }
-        return topics[i].motif ?? ScoreTheme.slot(i + (hasMainConversation ? 1 : 0))
+    func host(in topic: UUID?) -> GroupHost? {
+        contains(topic: topic) ? groupHost : nil
     }
 
-    var nextConversationMotif: Int {
-        ScoreTheme.nextSlot(in: topics.compactMap(\.motif) + [conversationMotif(nil)].compactMap { $0 })
+    // Do not silently turn an offline setup into permission to broadcast.
+    // Pre-host archives keep their existing group discussion preference.
+    func needsHost(in topic: UUID?) -> Bool {
+        awaitsHost && contains(topic: topic)
     }
 
-    // Old archives have no conversation icons. Assign once in creation order,
-    // preserving explicit choices and allowing more conversations than faces.
-    mutating func repairConversationMotifs() {
-        guard topics.contains(where: { $0.motif == nil }) else { return }
-        var counts = [Int](repeating: 0, count: ScoreTheme.count)
-        if let main = conversationMotif(nil) { counts[ScoreTheme.slot(main)] += 1 }
-        for topic in topics {
-            if let slot = topic.motif { counts[ScoreTheme.slot(slot)] += 1 }
+    mutating func setHost(_ host: GroupHost?) {
+        guard host == nil || canAssignHost else { return }
+        repairHostMotif()
+        groupHost = host
+        hostRequired = host == nil ? true : nil
+    }
+
+    // Existing members keep their portraits. A legacy roster using every
+    // portrait stays intact until a member leaves and one slot becomes free.
+    mutating func repairHostMotif() {
+        let occupied = occupiedMotifs()
+        let slots = 0..<ScoreTheme.count
+        func available(_ index: Int) -> Bool { slots.contains(index) && !occupied.contains(index) }
+        if canAssignHost {
+            hostMotif = [hostMotif, mainConversationMotif].compactMap { $0 }.first(where: available)
+                ?? topics.lazy.compactMap(\.motif).first(where: available) ?? slots.first(where: available)
+        } else {
+            hostMotif = nil
         }
-        for i in topics.indices where topics[i].motif == nil {
-            let slot = counts.indices.min { counts[$0] < counts[$1] } ?? 0
-            topics[i].motif = slot
-            counts[slot] += 1
-        }
+        mainConversationMotif = nil
+        for index in topics.indices where topics[index].motif != nil { topics[index].motif = nil }
     }
 
     func mainConversationTitle(in language: AppLanguage) -> String {
@@ -180,10 +191,25 @@ struct GroupProfile: Identifiable, Codable, Equatable, Sendable {
         guard let topic else { return hasMainConversation }
         return topics.contains { $0.id == topic }
     }
-    var isFull: Bool { members.count >= ScoreTheme.count }
+    static let memberLimit = ScoreTheme.count - 1
+    var isFull: Bool { members.count >= Self.memberLimit }
+    var canAssignHost: Bool { members.count <= Self.memberLimit }
 
     func occupiedMotifs(excluding id: UUID? = nil) -> Set<Int> {
         Set(members.compactMap { $0.id == id ? nil : ScoreTheme.slot($0.motif) })
+    }
+
+    func unavailableMemberMotifs(excluding id: UUID? = nil) -> Set<Int> {
+        var occupied = occupiedMotifs(excluding: id)
+        if let hostMotif { occupied.insert(hostMotif) }
+        return occupied
+    }
+
+    // Reject conflicting edits before migration/fill can mask the conflict.
+    func acceptsMotifChanges(from previous: GroupProfile?) -> Bool {
+        if !canAssignHost { return groupHost == nil && hostMotif == nil && previous?.canAssignHost == false }
+        guard let hostMotif else { return previous?.hostMotif == nil }
+        return (0..<ScoreTheme.count).contains(hostMotif) && !occupiedMotifs().contains(hostMotif)
     }
 
     // Reserve every first choice before filling gaps. Older groups can have
@@ -199,16 +225,14 @@ struct GroupProfile: Identifiable, Codable, Equatable, Sendable {
         var copy = self
         copy.motif = other.motif
         copy.members = other.members
-        copy.mainConversationMotif = other.mainConversationMotif
-        copy.topics = other.topics
-        return copy == other && topics.elementsEqual(other.topics) { $0.id == $1.id && $0.title == $1.title }
-            && members.elementsEqual(other.members) { $0.sameAssignment(as: $1) }
+        copy.hostMotif = other.hostMotif
+        return copy == other && members.elementsEqual(other.members) { $0.sameAssignment(as: $1) }
     }
 
     @discardableResult
     mutating func set(_ member: GroupMember) -> Bool {
         guard self.member(member.id)?.motif == member.motif ||
-              !occupiedMotifs(excluding: member.id).contains(ScoreTheme.slot(member.motif)) else { return false }
+              !unavailableMemberMotifs(excluding: member.id).contains(ScoreTheme.slot(member.motif)) else { return false }
         if let index = members.firstIndex(where: { $0.id == member.id }) {
             members[index] = member
         } else {
@@ -285,8 +309,15 @@ struct GroupMessage: Identifiable, Codable, Equatable, Sendable {
     var receipts: [GroupReceipt]
     var proposal: GroupProposal?
     let departure: Departure?
-    var isNote: Bool { departure == nil && author == nil && receipts.isEmpty }
-    var isExchange: Bool { author != nil || !receipts.isEmpty }
+    // The group host has a reserved portrait, not a native session.
+    var host: GroupHost?
+    var addressedHost: UUID?
+    // A single reply may address consecutive posts typed during sign-in.
+    // Preserve the exact preceding IDs so context never crosses a mention.
+    var precedingPosts: [UUID]?
+    var isAnswer: Bool { author != nil || host != nil }
+    var isNote: Bool { departure == nil && !isAnswer && receipts.isEmpty }
+    var isExchange: Bool { isAnswer || !receipts.isEmpty }
     var isGroupCheckIn: Bool {
         receipts.count > 1 && replyTo == nil && GroupRouter.isAvailabilityQuestion(text)
     }
@@ -299,7 +330,7 @@ struct GroupMessage: Identifiable, Codable, Equatable, Sendable {
         let count = min(5, max(1, lines))
         let prefix = text.prefix(192 * count)
         let plain = prefix.split(whereSeparator: \.isNewline).prefix(count).joined(separator: "\n")
-        guard author != nil, let formatted = try? AttributedString(
+        guard isAnswer, let formatted = try? AttributedString(
             markdown: plain, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         ) else { return plain }
         return String(formatted.characters)
@@ -344,6 +375,24 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
     init(_ profile: GroupProfile) { self.profile = profile }
     func message(_ id: UUID) -> GroupMessage? { index[id].map { messages[$0] } }
     func position(_ id: UUID) -> Int? { index[id] }
+
+    func hostRequest(for answer: GroupMessage) -> String? {
+        guard let host = answer.host, let last = answer.replyTo else { return nil }
+        let previous = answer.precedingPosts ?? []
+        guard previous.count < GroupHostTurn.batchLimit else { return nil }
+        var boundary = -1
+        var texts = [String]()
+        for id in previous + [last] {
+            guard let offset = position(id), offset > boundary else { return nil }
+            let post = messages[offset]
+            guard post.topic == answer.topic, post.addressedHost == host.id, !post.isAnswer,
+                  post.receipts.count == 1, post.receipts[0].memberID == host.id,
+                  post.receipts[0].phase == .replied, previous.isEmpty || post.replyTo == nil else { return nil }
+            texts.append(post.text)
+            boundary = offset
+        }
+        return texts.joined(separator: "\n")
+    }
     func motif(for member: GroupMember) -> Int {
         profile.member(member.id)?.motif ?? departedMotifs[member.id] ?? member.motif
     }
@@ -360,7 +409,6 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
         next.profile.topics.removeAll { $0.id == topic }
         if topic == nil, !next.profile.topics.isEmpty {
             next.profile.mainHidden = true
-            next.profile.mainConversationMotif = nil
         }
         if next.profile.topics.isEmpty { next.profile.mainHidden = nil }
         // joinedAfter is an offset into the shared journal, not a per-topic
@@ -380,10 +428,24 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
         return messages[offset]
     }
 
+    func latestPost(in topic: UUID?) -> UUID? {
+        guard let offset = latest[topic] else { return nil }
+        let previous = messages[offset]
+        // A user may be quoting an older message. Their own ID starts the turn.
+        return previous.isAnswer ? previous.replyTo : previous.id
+    }
+
+    // Replies arrive in completion order. Only the newest user turn in this
+    // topic can supply a follow-up, even if it is still pending or failed.
+    private func advancesTurn(_ message: GroupMessage) -> Bool {
+        guard message.isAnswer, let parent = message.replyTo else { return true }
+        return parent == latestPost(in: message.topic)
+    }
+
     mutating func append(_ message: GroupMessage) {
         if let departure = message.departure {
             departedMotifs[departure.memberID] = departure.motif
-        } else {
+        } else if advancesTurn(message) {
             latest[message.topic] = messages.count
         }
         index[message.id] = messages.count
@@ -403,11 +465,18 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
 
     func valid(in others: [GroupRoom], restoring: Bool = false) -> Bool {
         let members = profile.members
+        if let host = profile.groupHost {
+            guard profile.canAssignHost, host.valid, profile.member(host.id) == nil else { return false }
+        }
+        if profile.canAssignHost {
+            guard let slot = profile.hostMotif, (0..<ScoreTheme.count).contains(slot),
+                  !profile.occupiedMotifs().contains(slot) else { return false }
+        } else if profile.hostMotif != nil { return false }
         if !restoring {
             // A pre-limit roster can shrink without replacing or losing people.
             if let previous = others.first(where: { $0.id == id })?.profile, previous.isFull {
                 guard members.allSatisfy({ previous.member($0.id)?.sessionID == $0.sessionID }) else { return false }
-            } else if members.count > ScoreTheme.count { return false }
+            } else if members.count > GroupProfile.memberLimit { return false }
         }
         guard !profile.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               profile.title.count <= 80, members.count <= 24,
@@ -416,9 +485,7 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
               Set(members.map(\.sessionID)).count == members.count,
               Set(members.map { GroupMember.key($0.alias) }).count == members.count,
               Set(profile.topics.map(\.id)).count == profile.topics.count,
-              (0..<ScoreTheme.count).contains(profile.mainConversationMotif ?? 0),
-              profile.topics.allSatisfy({ !$0.title.isEmpty && $0.title.count <= 80 &&
-                  (0..<ScoreTheme.count).contains($0.motif ?? 0) }) else { return false }
+              profile.topics.allSatisfy({ !$0.title.isEmpty && $0.title.count <= 80 }) else { return false }
         let excluded = Set(others.filter { $0.id != id }.flatMap { $0.profile.members.map(\.sessionID) })
         return members.allSatisfy { member in
             departedMotifs[member.id] == nil && GroupMember.valid(member.alias) && member.role.count <= 120 &&
@@ -432,7 +499,15 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
     // Only the latest public exchange can carry a conversation forward.
     // A local note, a failed next turn or a change of membership breaks continuity.
     func lastReply(topic: UUID?) -> GroupMessage? {
-        guard let offset = latest[topic], let author = messages[offset].author,
+        guard let offset = latest[topic] else { return nil }
+        if let host = messages[offset].host {
+            guard profile.host(in: topic) == host,
+                  let parent = messages[offset].replyTo.flatMap(message), parent.topic == topic,
+                  parent.addressedHost == host.id, parent.receipts.count == 1,
+                  parent.receipts[0].memberID == host.id, parent.receipts[0].phase == .replied else { return nil }
+            return messages[offset]
+        }
+        guard let author = messages[offset].author,
               let member = profile.member(author.id), member.sessionID == author.sessionID,
               member.participation != .paused, offset >= member.joinedAfter, !profile.usesAnotherProject(member),
               let parent = messages[offset].replyTo.flatMap(message), parent.topic == topic,
@@ -445,7 +520,7 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
     }
 
     func suggestedQuote(for id: UUID, topic: UUID?, draft: GroupDraft) -> GroupMessage? {
-        guard draft.quoting == nil, let last = lastReply(topic: topic), last.id != draft.declinedQuote,
+        guard draft.quoting == nil, let last = lastReply(topic: topic), last.host == nil, last.id != draft.declinedQuote,
               let member = profile.member(id), last.author?.id != id, !profile.usesAnotherProject(member),
               let position = index[last.id], position >= member.joinedAfter,
               !last.text.isEmpty, last.text.utf8.count <= 5_800,
@@ -529,27 +604,48 @@ struct GroupPlan: Identifiable, Sendable {
     }
     let groupID: UUID
     let revision: Int
+    private let audience: GroupProfile
+    private let previousPost: UUID?
     let generation: Int
     let message: GroupMessage
     let targets: [Target]
     let language: String
     let planning: [GroupMember]
     let sequence: GroupProposal?
+    let host: GroupHost?
     let discussion: GroupRouter.Discussion?
     let goal: String
     var id: UUID { message.id }
+    var parallelDiscussion: Bool {
+        discussion == .round && (message.isGroupCheckIn || audience.host(in: message.topic) != nil ||
+                                  audience.needsHost(in: message.topic))
+    }
+
+    // Receipt and reply writes may race a local send. Never re-resolve a
+    // recipient, quote or model against a different roster or user message.
+    func stillApplies(to room: GroupRoom, posting: Bool) -> Bool {
+        if room.workRevision == revision { return true }
+        return posting && audience.sameWork(as: room.profile)
+            && previousPost == room.latestPost(in: message.topic)
+            && message.replyTo.map { room.message($0)?.topic == message.topic && room.message($0) != nil } != false
+    }
 
     @MainActor init(room: GroupRoom, draft: GroupDraft, topic: UUID?, recipientIDs: [UUID],
                     language: String, store: AppStore, settings: [UUID: Settings] = [:],
                     planning: [GroupMember] = [], executing: GroupMessage? = nil,
-                    discussion: GroupRouter.Discussion? = nil) throws {
-        guard !room.profile.members.isEmpty, !draft.namesChanged(in: room.profile),
+                    discussion: GroupRouter.Discussion? = nil, host: GroupHost? = nil) throws {
+        guard (!room.profile.members.isEmpty || host != nil), !draft.namesChanged(in: room.profile),
               room.profile.contains(topic: topic), !draft.trimmed.isEmpty, draft.text.utf8.count <= 64_000,
               !draft.text.utf8.contains(0), Set(recipientIDs).count == recipientIDs.count else { throw GroupIssue.invalid }
         let shared = draft.quoting.flatMap(room.message)
         guard draft.quoting == nil || (shared != nil && shared?.topic == topic && shared?.departure == nil)
         else { throw GroupIssue.invalid }
         let proposal = executing?.proposal
+        if let host {
+            guard host == room.profile.host(in: topic), host.valid, recipientIDs.isEmpty,
+                  discussion == nil, planning.isEmpty, executing == nil, settings.isEmpty,
+                  GroupRouter.hostRoute(draft.text, candidates: []) == .ask else { throw GroupIssue.invalid }
+        }
         if let discussion {
             // @All is an explicit discussion, even with a quote or when
             // unaddressed messages are off. Its audience must be exact.
@@ -566,10 +662,15 @@ struct GroupPlan: Identifiable, Sendable {
         if let executing {
             guard let proposal, planning.isEmpty, shared == nil, room.lastReply(topic: topic)?.id == executing.id,
                   room.message(executing.id) == executing, proposal.parts.map(\.memberID) == recipientIDs,
-                  (2...4).contains(recipientIDs.count), proposal.matches(room.profile),
+                  ((executing.host == nil ? 2 : 1)...4).contains(recipientIDs.count), proposal.matches(room.profile),
                   let parent = executing.replyTo.flatMap(room.message), parent.text == draft.trimmed,
                   parent.topic == topic else { throw GroupIssue.stale }
-            if let quote = parent.replyTo.flatMap(room.message) {
+            if executing.host != nil {
+                // Only the visible, approved brief goes to members. Neither
+                // adjacent posts nor quoted conversation history are consent.
+                guard room.hostRequest(for: executing) != nil else { throw GroupIssue.stale }
+                goal = proposal.summary
+            } else if let quote = parent.replyTo.flatMap(room.message) {
                 guard quote.topic == topic else { throw GroupIssue.stale }
                 goal = try GroupRouter.prompt(goal, context: [quote.text], language: language)
             }
@@ -582,8 +683,8 @@ struct GroupPlan: Identifiable, Sendable {
             guard let member = room.profile.member(id), member.participation != .paused,
                   let session = store.groupCandidate(member.sessionID), member.matches(session) else { throw GroupIssue.stale }
             let context = shared.map { [$0] } ?? []
-            // A native conversation can't infer its name from the group UI.
-            // Only disclose this recipient's alias, never the rest of the roster.
+            // A direct multi-recipient post identifies just its recipient.
+            // For a confirmed plan, each participant sees the approved brief.
             var request = draft.trimmed
             if !planning.isEmpty {
                 request = try GroupArrangement.planningPrompt(request, roster: planning.map {
@@ -606,17 +707,27 @@ struct GroupPlan: Identifiable, Sendable {
                           member: member, source: session.sourceFile, prompt: prompt, receipt: receipt)
         }
         self.revision = room.workRevision
+        self.audience = room.profile
+        self.previousPost = room.latestPost(in: topic)
         self.generation = store.sourceGeneration
         self.groupID = room.id
         self.targets = targets
         self.language = language
         self.planning = planning
         self.sequence = proposal
+        self.host = host
         self.discussion = discussion
         self.goal = goal
         let text = proposal == nil ? draft.trimmed : (AppLanguage(rawValue: language) ?? .english).text("Start work")
-        self.message = GroupMessage(topic: topic, text: text, replyTo: executing?.id ?? draft.quoting,
-                                    receipts: targets.map(\.receipt))
+        var post = GroupMessage(topic: topic, text: text, replyTo: executing?.id ?? draft.quoting,
+                                receipts: targets.map(\.receipt))
+        if let host {
+            let lang = AppLanguage(rawValue: language) ?? .english
+            post.addressedHost = host.id
+            post.receipts = [GroupReceipt(id: UUID(), memberID: host.id, alias: lang.text("Group host"),
+                                          context: shared.map { [$0.id] } ?? [], phase: .queued)]
+        }
+        self.message = post
     }
 }
 

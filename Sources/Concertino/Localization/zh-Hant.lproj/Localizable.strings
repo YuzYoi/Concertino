@@ -70,7 +70,6 @@
 "Some usage records are incomplete" = "部分用量紀錄不完整";
 "%@ tokens have no timestamp." = "%@ token 缺少時間紀錄。";
 "Token activity calendar" = "Token 活動日曆";
-"Combined activity" = "合計活動";
 "Earlier weeks" = "更早的幾週";
 "Later weeks" = "更近的幾週";
 "Sheet music" = "五線譜";
@@ -1244,7 +1243,10 @@
 "This Codex model doesn’t support the selected speed." = "此 Codex 模型不支援所選的回覆速度。";
 "Codex and Antigravity" = "Codex 與 Antigravity";
 "Reply settings" = "回覆設定";
+"Group host" = "管家";
+"Effort" = "強度";
 "Reasoning effort" = "推理強度";
+"Choose a model" = "選擇模型";
 "Choose a model first" = "請先選擇模型";
 "Use session settings" = "沿用對話設定";
 "Couldn’t load models from the original client." = "無法從原應用程式取得模型清單。";
@@ -1281,6 +1283,7 @@
 "New conversation" = "新增對話";
 "Working folder" = "工作目錄";
 "Open the original conversation to check the full reply." = "請開啟原對話查看完整回覆。";
+"Stop combined reply" = "停止合併回覆";
 "Stop next steps" = "停止後續步驟";
 "Each client uses one conversation. Steps and results are shared as needed." = "每個用戶端使用一個對話，依需要分享任務和結果。";
 "Result" = "結果";
@@ -1571,6 +1574,20 @@
 "WhatsNew.RemotePaused.detail" = "此版本暫不支援 iPhone 遠端存取，已配對的裝置記錄會保留。";
 "WhatsNew.UsageHome.title" = "啟動時查看用量";
 "WhatsNew.UsageHome.detail" = "啟動時顯示用量。在設定中啟用網路功能後，網路選項、工具中的網路入口及選單列網路面板會一併顯示。";
+"WhatsNew.GroupHost.title" = "每個群組一位管家";
+"WhatsNew.GroupHost.detail" = "在同一個選單中選擇 Codex 或 Antigravity 的模型和推理強度。管家負責整個群組，各段對話的內容彼此獨立。";
+"WhatsNew.GroupFollowUps.title" = "隨時補充訊息";
+"WhatsNew.GroupFollowUps.detail" = "等候回覆時可以繼續傳訊息，管家能一次回答多則訊息。用 @ 指名成員或用 @All 詢問所有參與討論的成員。";
+"WhatsNew.GroupLiveChecks.title" = "查詢誰在忙";
+"WhatsNew.GroupLiveChecks.detail" = "管家會核對成員的原始工作階段，也能查詢用量和網路狀態。安排成員工作前，先由你確認。";
+"WhatsNew.GroupReferences.title" = "指定查閱範圍";
+"WhatsNew.GroupReferences.detail" = "可以請管家上網查公開資料。私人對話和檔案只會讀取你明確指定的項目。";
+"WhatsNew.GroupRoster.title" = "成員與對話";
+"WhatsNew.GroupRoster.detail" = "新群組可容納一位管家和 11 位成員，每人都有不同的頭像。側邊欄的對話名稱與群組名稱靠左對齊。";
+"WhatsNew.AgentPalette.title" = "設定視窗固定寬度";
+"WhatsNew.AgentPalette.detail" = "切換語言時，視窗和分欄保持原位。配色只列出已偵測到的 Agent。";
+"WhatsNew.CompactMenu.title" = "選單列視窗更精簡";
+"WhatsNew.CompactMenu.detail" = "網路區的「直連」、延遲與上傳速度靠右對齊。米白側邊欄的搜尋框底色更淡。";
 "WhatsNew.GroupDiscussion.title" = "群組智慧回覆";
 "WhatsNew.GroupDiscussion.detail" = "直接傳訊息，讓適合的群組成員回覆。用 @All 請大家回答，或用 @ 指定成員。";
 "WhatsNew.GroupCheckIns.title" = "群組回覆更即時";
@@ -1642,7 +1659,7 @@
 "Clear" = "清空";
 "Main conversation" = "主要對話";
 "Change group icon" = "更換群組圖示";
-"Change conversation icon" = "更換對話頭像";
+"Change host icon" = "更換管家頭像";
 "Change member icon" = "更換成員頭像";
 "Choose at least two available members from the same project." = "請從同一個專案選擇至少兩位可用成員。";
 "Discard and quit" = "捨棄修改並結束";

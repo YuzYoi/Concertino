@@ -13,6 +13,8 @@ final class CodexAppServer {
         let message: String
         var errorDescription: String? { message }
     }
+    /// A correlated rejection known to precede input submission. Other errors are ambiguous.
+    struct SteerRejected: Error {}
     struct RequestTimeout: LocalizedError {
         let method: String
         var unsent = false
@@ -35,6 +37,8 @@ final class CodexAppServer {
     private var buffered = Data()
     private var id = 0
     private var canWrite = true
+    var checkIO: (() throws -> Void)?
+    var onNotification: ((_ method: String, _ params: Object) throws -> Void)?
 
     static func executable(home: URL) -> URL? {
         var paths: [String] = []
@@ -53,11 +57,11 @@ final class CodexAppServer {
         return installed.map { URL(fileURLWithPath: $0) }
     }
 
-    init(command: URL, home: URL, codexHome: URL) throws {
+    init(command: URL, home: URL, codexHome: URL, arguments: [String] = [], environment: [String: String]? = nil) throws {
         process.executableURL = command
-        process.arguments = ["app-server"]
+        process.arguments = ["app-server"] + arguments
         process.currentDirectoryURL = home
-        var env = ProcessInfo.processInfo.environment
+        var env = environment ?? ProcessInfo.processInfo.environment
         env.removeValue(forKey: "CODEX_THREAD_ID")
         env["CODEX_HOME"] = codexHome.path
         process.environment = env
@@ -97,6 +101,7 @@ final class CodexAppServer {
         try frame.withUnsafeBytes { bytes in
             guard let start = bytes.baseAddress else { return }
             while sent < bytes.count {
+                try checkIO?()
                 guard let wait = Self.pollWait(until: deadline) else {
                     if sent > 0 { closeInput() }
                     throw RequestTimeout(method: method, unsent: sent == 0)
@@ -145,7 +150,21 @@ final class CodexAppServer {
                 throw RequestTimeout(method: method)
             }
             if try handleEvent(message, until: deadline) { continue }
-            guard message["id"] as? Int == id else { continue }
+            guard message["id"] as? Int == id else {
+                if method == "turn/steer" { throw ConnectionLost() }
+                continue
+            }
+            if method == "turn/steer", let error = message["error"] {
+                guard message["result"] == nil, let refusal = error as? Object,
+                      let code = refusal["code"] as? Int, let detail = refusal["message"] as? String else {
+                    throw ConnectionLost()
+                }
+                // Codex app-server turn_processor.rs reports these NotSubmittedReason cases as -32600.
+                if code == -32001 || (code == -32600 && [
+                    "no active turn to steer", "cannot steer a review turn", "cannot steer a compact turn",
+                    "active turn uses a different output schema"
+                ].contains(detail)) { throw SteerRejected() }
+            }
             guard let result = message["result"] as? Object else {
                 let error = message["error"] as? Object
                 let details = error?["message"] as? String ?? "Request failed."
@@ -157,16 +176,43 @@ final class CodexAppServer {
         }
     }
 
-    func waitForTurn(thread: String, turn: String, readTurn: () throws -> Object?) throws -> Object {
+    /// Before adding input, process events which already arrived on this same connection.
+    func drainNotifications(thread: String, turn: String) throws {
+        let key = thread + "/" + turn
+        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        var fd = pollfd(fd: output.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        while completed[key] == nil {
+            try checkIO?()
+            if buffered.isEmpty {
+                let ready = poll(&fd, 1, 0)
+                if ready == 0 { return }
+                if ready < 0 && errno == EINTR { continue }
+                guard ready > 0 else { throw ConnectionLost() }
+            }
+            guard let message = try receive(until: deadline), try handleEvent(message, until: deadline) else {
+                throw ConnectionLost()
+            }
+        }
+    }
+
+    func waitForTurn(thread: String, turn: String, whileWaiting: (() throws -> Void)? = nil,
+                     readTurn: () throws -> Object?) throws -> Object {
         let key = thread + "/" + turn
         var interval: TimeInterval = 3
         var deadline = ProcessInfo.processInfo.systemUptime + interval
         while true {
             if let result = completed.removeValue(forKey: key) { return result }
-            if let message = try receive(until: deadline) {
+            if let whileWaiting {
+                try whileWaiting()
+                if let result = completed.removeValue(forKey: key) { return result }
+            }
+            // A group follow-up can be pending even when the model is silent. Keep the existing poll cadence.
+            let wake = whileWaiting == nil ? deadline : min(deadline, ProcessInfo.processInfo.systemUptime + 0.25)
+            if let message = try receive(until: wake) {
                 _ = try handleEvent(message, until: deadline)
                 continue
             }
+            if wake < deadline { continue }
             // The turn may already be durable even if its completion event never arrived.
             let record: Object?
             do { record = try readTurn() }
@@ -189,6 +235,7 @@ final class CodexAppServer {
                       method: method, until: deadline)
             throw SourceError.unavailable("Codex requested user interaction (" + method + "). Open the linked Codex chat to continue.")
         }
+        try onNotification?(method, message["params"] as? Object ?? [:])
         if method == "turn/completed", let params = message["params"] as? Object,
            let thread = params["threadId"] as? String, let turn = params["turn"] as? Object, let id = turn["id"] as? String {
             completed[thread + "/" + id] = turn
@@ -200,6 +247,7 @@ final class CodexAppServer {
         let fd = output.fileHandleForReading.fileDescriptor
         var bytes = [UInt8](repeating: 0, count: 16_384)
         while true {
+            try checkIO?()
             if let end = buffered.firstIndex(of: 10) {
                 let line = buffered.prefix(upTo: end)
                 buffered.removeSubrange(...end)

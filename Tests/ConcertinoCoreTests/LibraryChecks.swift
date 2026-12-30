@@ -984,6 +984,10 @@ private enum LibraryChecks {
         try WorkSummaryChecks.run()
         #if CONCERTINO_PORTABLE_TEST
         try GroupRouterTests.run()
+        try await CodexGroupHostChecks.run()
+        try AntigravityGroupHostChecks.run()
+        try CodexGroupActivityChecks.run()
+        try AntigravityGroupActivityChecks.run()
         try GroupArrangementChecks.run()
         try GroupTurnOptionsChecks.run()
         try await GroupArchiveChecks.run()

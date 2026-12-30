@@ -876,7 +876,7 @@ struct LibraryView: View {
                         }
                     }
                     if layout.shows(.groups, on: .sidebar) {
-                        RailIconButton(icon: .symbol("person.2"), label: lang.text("Groups"),
+                        RailIconButton(icon: .groups, label: lang.text("Groups"),
                                        selected: store.route?.isGroup == true && store.trail.isEmpty,
                                        presented: showGroupsPopover) { showGroupsPopover.toggle() }
                             .popover(isPresented: $showGroupsPopover, arrowEdge: .trailing) {

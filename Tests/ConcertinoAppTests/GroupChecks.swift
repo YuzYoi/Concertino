@@ -53,6 +53,7 @@ import Foundation
         let suite = "GroupChecks." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
+        try hostPortraits(in: home)
         try await archiving(in: home, defaults: defaults)
         let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home))
         let a = conversation(.codex, in: home), b = conversation(.antigravity, in: home)
@@ -64,6 +65,7 @@ import Foundation
         visitor.motif = 3
         visitor.participation = .named
         var group = GroupProfile(title: "Trail", motif: 0)
+        group.hostMotif = 10
         group.set(editor)
         group.set(qa)
         group.set(visitor)
@@ -74,6 +76,7 @@ import Foundation
         store.library = library
         try portraits(in: home, profile: group)
         try routing(group, store: store)
+        try await lateReplies(group, file: home.appendingPathComponent("Late/archive.sqlite3"))
         try await longDraft(group)
         try await motifs(group, store: store, file: home.appendingPathComponent("Motifs/archive.sqlite3"))
         try await deletion(group, store: store, file: home.appendingPathComponent("Topics/archive.sqlite3"))
@@ -83,12 +86,73 @@ import Foundation
         try await modelAvailability(group, store: store)
     }
 
+    private static func hostPortraits(in home: URL) throws {
+        var profile = GroupProfile(title: "Team", motif: 0)
+        profile.topics = (0..<20).map { GroupTopic("Topic \($0)") }
+        profile.setHost(nil)
+        let topic = profile.topics[0].id
+        try expect(profile.hostMotif == 0 && profile.needsHost(in: nil) && profile.needsHost(in: topic) &&
+                   !profile.needsHost(in: UUID()), "One reserved portrait and one offline policy across all conversations")
+        var extra = member(conversation(.codex, in: home), "Extra", "")
+        extra.motif = 0
+        try expect(!profile.set(extra), "A group without an assigned model still reserves its host portrait")
+        for i in 1...11 {
+            var next = member(conversation(.codex, in: home), "Member \(i)", "")
+            next.motif = i
+            try expect(profile.set(next), "Every member place must remain usable with many conversations")
+        }
+        try expect(profile.isFull && profile.canAssignHost && profile.members.count == 11 &&
+                   profile.unavailableMemberMotifs().count == ScoreTheme.count && !profile.set(extra),
+                   "No conversation can consume or extend the eleven session places")
+        let roster = profile.members
+        let host = GroupHost(agent: .codex, model: "test", effort: "medium")
+        profile.setHost(host)
+        try expect(profile.host(in: nil) == host && profile.host(in: topic) == host && profile.host(in: UUID()) == nil &&
+                   !profile.needsHost(in: topic) && profile.members == roster, "Assigning one shared host preserves all members")
+        let named = GroupRoom(profile).deletingConversation(nil).room
+        try expect(named.profile.host(in: nil) == nil && named.profile.host(in: topic) == host &&
+                   named.profile.hostMotif == profile.hostMotif, "Deleting the main conversation keeps the host")
+        let previous = profile
+        profile.hostMotif = 1
+        try expect(!profile.acceptsMotifChanges(from: previous) && !GroupRoom(profile).valid(in: []),
+                   "The host cannot take a member's portrait")
+        profile = previous
+        var collision = roster[0]
+        collision.motif = 0
+        try expect(!profile.set(collision) && profile == previous, "A member cannot take the host portrait")
+        profile.members.removeLast()
+        let current = profile
+        profile.hostMotif = 11
+        try expect(profile.acceptsMotifChanges(from: current) && profile.sameWork(as: current) &&
+                   profile.groupHost == host && profile.members == current.members,
+                   "Changing artwork never replaces a host or membership identity")
+        guard var old = try JSONSerialization.jsonObject(with: JSONEncoder().encode(profile)) as? [String: Any] else {
+            throw AppCheckFailure("Missing group header")
+        }
+        old.removeValue(forKey: "hostMotif")
+        old["mainConversationMotif"] = 0
+        old["topics"] = [["id": topic.uuidString, "title": "Original", "motif": 11]]
+        var preferred = try JSONDecoder().decode(GroupProfile.self, from: JSONSerialization.data(withJSONObject: old))
+        preferred.repairHostMotif()
+        try expect(preferred.hostMotif == 0, "Prefer a usable original main conversation portrait")
+        old["mainConversationMotif"] = 1
+        var migrated = try JSONDecoder().decode(GroupProfile.self, from: JSONSerialization.data(withJSONObject: old))
+        migrated.repairHostMotif()
+        guard let clean = try JSONSerialization.jsonObject(with: JSONEncoder().encode(migrated)) as? [String: Any] else {
+            throw AppCheckFailure("Missing migrated group header")
+        }
+        let saved = clean["topics"] as? [[String: Any]]
+        try expect(migrated.hostMotif == 11 && migrated.members == current.members && clean["mainConversationMotif"] == nil &&
+                   saved?.count == 1 && saved?.first?["motif"] == nil,
+                   "Migrate a free portrait once without keeping per-conversation artwork")
+    }
+
     private static func archiving(in home: URL, defaults: UserDefaults) async throws {
         let project = conversation(.codex, in: home), orphan = conversation(.codex, in: home)
         let solo = Session(agent: .codex, uuid: UUID().uuidString.lowercased(), title: "Review", roots: [],
                            updated: .now, archived: false, isChild: false, isSideChat: false, projectID: nil,
                            sourceFile: home.appendingPathComponent("review"), isProjectless: true, codexDirectory: home.path)
-        let others = (2..<ScoreTheme.count).map { _ in conversation(.codex, in: home) }
+        let others = (2..<GroupProfile.memberLimit).map { _ in conversation(.codex, in: home) }
         var library = Library()
         library.sessions = [project, solo, orphan] + others
         library.projects = [Project(path: home.path, agents: [.codex], sessions: [project] + others)]
@@ -114,7 +178,7 @@ import Foundation
         let second = reviewer(joined: 0), topic = GroupTopic("Release")
         var group = GroupProfile(title: "Team", motif: 0)
         group.topics = [topic, GroupTopic("Design")]
-        group.repairConversationMotifs()
+        group.hostMotif = 10
         group.set(first)
         func room() throws -> GroupRoom {
             guard let room = shelf.room(group.id) else { throw AppCheckFailure("Lost the group after a scan") }
@@ -146,7 +210,7 @@ import Foundation
                    "Replies from a standalone thread stay in the chosen topic")
         try await shelf.setMotif(2, in: group.id, member: second.id, replacing: second.motif)
         var full = try room().profile
-        let free = (0..<ScoreTheme.count).filter { !full.occupiedMotifs().contains($0) }
+        let free = (0..<ScoreTheme.count).filter { !full.unavailableMemberMotifs().contains($0) }
         for (slot, source) in zip(free, others) {
             var next = member(source, "Agent\(slot)", "", joined: history.count)
             next.motif = slot
@@ -165,7 +229,7 @@ import Foundation
         let phases = left.message(queue.id)?.receipts.map(\.phase)
         try expect(calls == [solo.id, project.id] && (phases == [.replied, .skipped] || phases == [.replied, .unavailable]),
                    "Archiving a queued recipient prevents delivery without losing the first answer")
-        try expect(left.profile.members.count == ScoreTheme.count - 1 && !left.profile.isFull &&
+        try expect(left.profile.members.count == GroupProfile.memberLimit - 1 && !left.profile.isFull &&
                    !left.profile.occupiedMotifs().contains(2) && shelf.owner(of: solo.id) == nil,
                    "Release the archived membership, slot and icon")
         let events = left.messages.filter { $0.departure != nil }
@@ -297,6 +361,9 @@ import Foundation
         }
         try expect(listing()?.writable == true, "A full group remains writable")
         var full = room.profile
+        full.setHost(GroupHost(agent: .codex, model: "test", effort: "medium"))
+        try expect(!full.canAssignHost && full.hostMotif == nil && full == room.profile,
+                   "A legacy group must not take an existing member's portrait to assign a host")
         let extra = person(30, slot: 0, joined: 1)
         try expect(full.isFull && !full.set(extra) && full == room.profile, "A thirteenth member cannot join")
         full.members.append(extra)
@@ -313,9 +380,16 @@ import Foundation
         var reopened = room.profile
         reopened.members.removeFirst()
         try await shelf.save(reopened, revision: room.revision)
-        let replacement = person(31, slot: first.motif, joined: 1)
-        try expect(!reopened.isFull && reopened.set(replacement) && reopened.isFull, "A freed icon can be reused")
-        try await shelf.save(reopened, revision: room.revision + 1)
+        guard let eleven = shelf.room(room.id) else { throw AppCheckFailure("Lost a reduced legacy group") }
+        reopened = eleven.profile
+        try expect(reopened.members.count == 11 && reopened.canAssignHost && reopened.isFull &&
+                   reopened.hostMotif == first.motif && !reopened.set(person(31, slot: first.motif, joined: 1)),
+                   "The first freed portrait goes to the host and the group remains at its new limit")
+        let released = reopened.members.removeFirst()
+        try await shelf.save(reopened, revision: eleven.revision)
+        let replacement = person(31, slot: released.motif, joined: 1)
+        try expect(!reopened.isFull && reopened.set(replacement) && reopened.isFull, "Only a member place can be reused")
+        try await shelf.save(reopened, revision: eleven.revision + 1)
         await shelf.load(retry: true)
         try expect(shelf.room(room.id)?.profile == reopened && shelf.room(room.id)?.messages == [reply],
                    "Reopening preserves the reduced roster and original messages")
@@ -632,6 +706,68 @@ import Foundation
             "A visitor sees only the explicitly quoted text. Shared items are not duplicated")
     }
 
+    private static func lateReplies(_ group: GroupProfile, file: URL) async throws {
+        let first = group.members[0], second = group.members[1], other = group.topics[0].id
+        func receipt(_ member: GroupMember, _ phase: GroupReceipt.Phase = .replied) -> GroupReceipt {
+            GroupReceipt(id: UUID(), memberID: member.id, alias: member.alias, context: [], phase: phase)
+        }
+        let a = GroupMessage(topic: nil, text: "First", receipts: [receipt(first)])
+        let b = GroupMessage(topic: nil, text: "Second", replyTo: a.id, receipts: [receipt(second)])
+        var late = GroupMessage(topic: nil, text: "Old plan", author: first, replyTo: a.id)
+        late.proposal = GroupProposal(answer: #"[{"member":1,"task":"Write"},{"member":2,"task":"Review"}]"#,
+                                      roster: [first, second])
+        guard late.proposal != nil else { throw AppCheckFailure("Invalid plan fixture") }
+        let refine = GroupDraft(text: "润色上面这段")
+        for next in [GroupMessage(topic: nil, text: "Note"), b,
+                     GroupMessage(topic: nil, text: "Waiting", receipts: [receipt(second, .sending)]),
+                     GroupMessage(topic: nil, text: "Failed", receipts: [receipt(second, .failed)])] {
+            var waiting = GroupRoom(group)
+            for message in [a, next, late] { waiting.append(message) }
+            try expect(waiting.lastReply(topic: nil) == nil && waiting.latestProposal(in: nil) == nil &&
+                       waiting.suggestedQuote(for: second.id, topic: nil, draft: refine) == nil &&
+                       waiting.message(late.id) == late, "A late answer cannot revive a superseded turn")
+        }
+
+        var plan = GroupMessage(topic: nil, text: "Current plan", author: second, replyTo: b.id)
+        plan.proposal = late.proposal
+        var planned = GroupRoom(group)
+        for message in [a, b, plan, late] { planned.append(message) }
+        try expect(planned.latestProposal(in: nil) == plan && planned.lastReply(topic: nil) == plan,
+                   "A late proposal cannot displace the current plan")
+
+        let current = GroupMessage(topic: nil, text: "Second answer", author: second, replyTo: b.id)
+        let side = GroupMessage(topic: other, text: "Separate", receipts: [receipt(first), receipt(second)])
+        let start = GroupMessage(topic: other, text: "First part", author: first, replyTo: side.id)
+        let end = GroupMessage(topic: other, text: "Second part", author: second, replyTo: side.id)
+        let entries = [a, side, b, start, current, end, late]
+        func check(_ room: GroupRoom) throws {
+            let active: Set<UUID> = [first.id, second.id]
+            let follow = GroupChoice.choose(.init(text: "继续"), in: room, available: active)
+            let explicit = GroupChoice.choose(.init(text: "继续", quoting: late.id), in: room, available: active)
+            try expect(room.messages == entries && room.message(late.id)?.replyTo == a.id &&
+                       room.lastReply(topic: other) == end && room.latestProposal(in: other) == nil,
+                       "Keep arrival order, reply IDs and same-turn replies in a different topic")
+            try expect(room.lastReply(topic: nil) == current && room.latestProposal(in: nil) == nil &&
+                       room.suggestedQuote(for: first.id, topic: nil, draft: refine) == current && follow.ids == [second.id],
+                       "Only the latest user turn can supply a suggested quote or follow-up")
+            try expect(explicit.ids == [first.id], "The user can still explicitly quote and continue the late answer")
+            let rebuilt = room.deletingConversation(other).room
+            try expect(rebuilt.lastReply(topic: nil) == current && rebuilt.latestProposal(in: nil) == nil &&
+                       rebuilt.messages == [a, b, current, late], "Rebuilding the surviving topic must keep its active turn")
+        }
+        var room = GroupRoom(group)
+        for message in entries { room.append(message) }
+        try check(room)
+        let archive = GroupArchive(file: file, exclusive: true), encoder = JSONEncoder()
+        let rows = try entries.map { GroupArchive.Entry(id: $0.id, data: try encoder.encode($0)) }
+        _ = try await archive.commit(id: group.id, expectedRevision: 0, header: encoder.encode(group), entries: rows)
+        await archive.close()
+        let shelf = GroupShelf(file: file) { _, _, _, _, _ in throw AppCheckFailure("Reopening triggered a send") }
+        await shelf.load()
+        guard let restored = shelf.room(group.id) else { throw AppCheckFailure("Missing reopened group") }
+        try check(restored)
+    }
+
     private static func motifs(_ group: GroupProfile, store: AppStore, file: URL) async throws {
         let id = group.id, first = group.members[0], second = group.members[1], topic = group.topics[0].id
         let (replies, release) = AsyncStream<Void>.makeStream()
@@ -654,7 +790,7 @@ import Foundation
         }
         await shelf.load()
         var empty = GroupProfile(title: "Empty", motif: 0)
-        empty.repairConversationMotifs()
+        empty.repairHostMotif()
         try await shelf.save(empty, revision: 0)
         let original = try room(empty.id)
         try await shelf.setMotif(11, in: empty.id, member: nil, replacing: 0)
@@ -673,7 +809,7 @@ import Foundation
         let work = try GroupPlan.execution(for: reply, in: proposed, language: "en", store: store)
         try await shelf.setMotif(0, in: id, member: first.id, replacing: first.motif)
         var expected = group
-        expected.repairConversationMotifs()
+        expected.repairHostMotif()
         expected.members[0].motif = 0
         let updated = try room(id)
         try expect(updated.profile == expected && updated.messages == proposed.messages &&
@@ -682,9 +818,10 @@ import Foundation
         try await rejects(.stale) { try await shelf.setMotif(8, in: id, member: first.id, replacing: first.motif) }
         try await rejects(.stale) { try await shelf.setMotif(3, in: empty.id, member: nil, replacing: 0) }
         try await rejects(.stale) { try await shelf.setMotif(4, in: empty.id, member: first.id, replacing: 0) }
-        try await rejects(.stale) {
-            try await shelf.setConversationMotif(4, at: .init(group: empty.id, topic: topic), replacing: 1)
-        }
+        try await rejects(.invalid) { try await shelf.setMotif(10, in: id, member: first.id, replacing: 0) }
+        var conflict = expected
+        conflict.hostMotif = expected.members[0].motif
+        try await rejects(.invalid) { try await shelf.save(conflict, revision: updated.revision) }
         try await rejects(.invalid) { try await shelf.setMotif(-1, in: id, member: nil, replacing: group.motif) }
         try await rejects(.invalid) { try await shelf.setMotif(12, in: id, member: first.id, replacing: 0) }
         try await rejects(.invalid) { try await shelf.setMotif(5, in: id, member: first.id, replacing: -1) }
@@ -747,10 +884,8 @@ import Foundation
         try await shelf.save(empty, revision: changed.revision)
         await shelf.load(retry: true)
         let many = try room(empty.id).profile
-        try expect(many.topics.map(\.id) == empty.topics.map(\.id) && many.topics.allSatisfy {
-            guard let motif = many.conversationMotif($0.id) else { return false }
-            return (0..<ScoreTheme.count).contains(motif)
-        }, "Conversations may outnumber the available avatars")
+        try expect(many.topics == empty.topics && many.hostMotif == empty.hostMotif &&
+                   many.unavailableMemberMotifs().count == 1, "Conversation count never consumes member portraits")
     }
 
     private static func send(_ group: GroupProfile, store: AppStore, home: URL) async throws {
@@ -901,10 +1036,9 @@ import Foundation
         shelf.edit(.init(text: "Main"), at: primary)
         shelf.lastTopic[id] = remove.id
         let original = try room()
-        profile.repairConversationMotifs()
-        try expect(original.profile == profile && original.profile.conversationMotif(nil) == 0 &&
-                   original.profile.conversationMotif(remove.id) == 1 && original.profile.conversationMotif(keep.id) == 2,
-                   "An older archive assigns the main and named conversations avatars in their original order")
+        profile.repairHostMotif()
+        try expect(original.profile == profile && original.profile.hostMotif == 10,
+                   "The archive stores a single host portrait")
         var forged = profile
         forged.topics.removeFirst()
         try await rejects(.invalid) { try await shelf.save(forged, revision: original.revision) }
@@ -919,35 +1053,33 @@ import Foundation
         let left = try room()
         shelf.edit(.init(text: "Late editor callback"), at: a)
         profile.topics.removeFirst()
-        profile.repairConversationMotifs()
         profile.members[1].joinedAfter -= 1
         try expect(left.profile == profile && left.messages == [main, ask, reply, event] &&
                    profile.contains(topic: shelf.selectedTopic(in: left)) && shelf.draft(a).isVacant &&
                    shelf.draft(b).text == "Keep" && shelf.draft(primary).text == "Main",
                    "Delete only this topic, its draft and its pre-join positions, then choose a remaining conversation")
         try await rejects(.stale) { try await clear(nil, at: original.revision) }
-        try expect(left.profile.conversationMotif(remove.id) == nil && left.profile.conversationMotif(keep.id) == 2,
-                   "Deleting an earlier conversation cannot renumber a surviving avatar")
-        try await rejects(.stale) { try await shelf.setConversationMotif(5, at: a, replacing: 1) }
-        try await shelf.setConversationMotif(6, at: b, replacing: 2)
-        try await rejects(.stale) { try await shelf.setConversationMotif(5, at: b, replacing: 2) }
+        try expect(left.profile.hostMotif == original.profile.hostMotif,
+                   "Deleting an earlier conversation cannot change the group host portrait")
+        var edited = left.profile
+        edited.hostMotif = 6
+        try await shelf.save(edited, revision: left.revision)
+        try await rejects(.stale) { try await shelf.save(left.profile, revision: left.revision) }
         let changed = try room()
-        try expect(changed.profile.conversationMotif(nil) == 0 && changed.profile.conversationMotif(keep.id) == 6 &&
+        try expect(changed.profile.hostMotif == 6 &&
                    changed.profile.motif == left.profile.motif && changed.profile.members == left.profile.members &&
                    changed.messages == left.messages && changed.workRevision == left.workRevision &&
-                   changed.revision == left.revision + 1, "Only the targeted conversation artwork changes")
-        try await shelf.setConversationMotif(6, at: primary, replacing: 0)
+                   changed.revision == left.revision + 1, "Only the shared host artwork changes")
         await shelf.load(retry: true)
         let shared = try room()
-        try expect(shared.profile.conversationMotif(nil) == 6 && shared.profile.conversationMotif(keep.id) == 6,
-                   "The main and named conversations can share an avatar across restarts")
+        try expect(shared.profile == edited, "The host portrait survives restarts")
         shelf.lastTopic[id] = nil
         try await clear(nil, at: shared.revision)
         await shelf.load(retry: true)
         let only = try room()
         let remoteRooms = remote.spaces(in: store).flatMap(\.rooms)
         try expect(!only.profile.hasMainConversation && only.timeline(topic: nil).isEmpty &&
-                   only.profile.conversationMotif(nil) == nil && only.profile.conversationMotif(keep.id) == 6 &&
+                   only.profile.hostMotif == 6 &&
                    only.messages == [ask, reply, event] && only.timeline(topic: keep.id) == only.messages &&
                    only.lastReply(topic: keep.id) == reply && only.profile.member(profile.members[1].id)?.joinedAfter == 3 &&
                    shelf.selectedTopic(in: only) == keep.id && shelf.draft(primary).isVacant && shelf.draft(b).text == "Keep" &&

@@ -7,7 +7,7 @@ extension LocalCommand {
     static func timestamp(_ date: Date) -> String { date.ISO8601Format() }
 
     func local(now: Date = Date(), index: LocalIndex? = nil, defaults: UserDefaults = SessionLinks.preferences,
-               usageSnapshot: Library? = nil) async throws -> Data {
+               usageSnapshot: Library? = nil, catalogSnapshot: Library? = nil) async throws -> Data {
         defaults.synchronize()
         let workspace = WorkspacePreferences.load(from: defaults)
         let enabled = workspace.enabledAgents
@@ -16,7 +16,7 @@ extension LocalCommand {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: now)
         let week = TokenActivity.lastSevenDays(through: now, calendar: calendar)[0]
-        let base = Self.timestamp(now)
+        let base = Self.timestamp(catalogSnapshot?.refreshed ?? now)
         let zone = calendar.timeZone.identifier
         func reply(_ value: Object) throws -> Data {
             try Self.encode(value.merging(["as_of": base, "time_zone": zone]) { old, _ in old })
@@ -132,7 +132,9 @@ extension LocalCommand {
         }
         // Resolve merges and placements before filtering by client, just like
         // the sidebar. A group's anchor may only exist on the other client.
-        let library = await source.catalog(now: now, agents: enabled)
+        let library: Library
+        if let catalogSnapshot { library = catalogSnapshot }
+        else { library = await source.catalog(now: now, agents: enabled) }
         try Task.checkCancellation()
         let tree = ProjectTreeIndex(library, organization: ProjectOrganization.load(defaults))
         if action == .projects {

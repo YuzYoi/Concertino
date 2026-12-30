@@ -1,0 +1,434 @@
+import Foundation
+@testable import ConcertinoCore
+#if !CONCERTINO_PORTABLE_TEST
+@testable import Concertino
+#endif
+
+@MainActor enum GroupHostBatchChecks {
+    private static func until(_ reason: String, _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while !condition() {
+            guard ContinuousClock.now < deadline else { throw AppCheckFailure(reason) }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    private struct Input: Decodable {
+        struct Exchange: Decodable {
+            let user: String
+            let host: String
+        }
+        let recent: [Exchange]
+        let quote: String?
+        let preceding: [String]?
+        let message: String
+    }
+
+    @MainActor private final class Call {
+        var ready = false
+        var requestingInput = false
+        var followUp: CodexGroupFollowUp?
+        var input: Input?
+        var response: CheckedContinuation<String, Never>?
+
+        @discardableResult func prepare(_ posts: [GroupMessage], quote: String? = nil) async throws -> Input {
+            ready = true
+            try await until("The client did not receive its input") { self.response != nil }
+            guard let input else { throw AppCheckFailure("Missing host input") }
+            try expect((input.preceding ?? []) + [input.message] == posts.map(\.text) && input.quote == quote,
+                       "Only the expected messages, in submission order, may reach this host call")
+            return input
+        }
+
+        func answer(_ result: String = #"{"reply":"收到。","assignments":[]}"#) {
+            response?.resume(returning: result)
+            response = nil
+        }
+
+        func supplement() async throws -> String? {
+            guard let followUp else { throw AppCheckFailure("Missing live-turn input") }
+            try await until("The active client did not hear about the next message") { followUp.takeNotification() }
+            return try await followUp.prepare()
+        }
+    }
+
+    @MainActor private final class Client {
+        var calls: [Call] = []
+        var inspected = 0
+        var active = 0
+        var peak = 0
+        var deliveries: [(String, String)] = []
+        private var closed = false
+
+        func invoke(_ prepare: GroupShelf.PrepareHostInput, followUp: CodexGroupFollowUp?) async throws -> String {
+            active += 1
+            peak = max(peak, active)
+            defer { active -= 1 }
+            let call = Call()
+            call.followUp = followUp
+            calls.append(call)
+            try await until("Client initialization was never released") { call.ready || self.closed }
+            guard !closed else { throw CancellationError() }
+            call.requestingInput = true
+            let prompt = try await prepare()
+            guard !closed, let payload = prompt.split(separator: "\n").last else { throw CancellationError() }
+            call.input = try JSONDecoder().decode(Input.self, from: Data(payload.utf8))
+            // A native client may finish even after cancellation. Let the test
+            // explicitly return a valid answer and check that it is discarded.
+            return await withCheckedContinuation { call.response = $0 }
+        }
+
+        func next() async throws -> Call {
+            try await until("A host call never started") { self.calls.count > self.inspected }
+            defer { inspected += 1 }
+            return calls[inspected]
+        }
+
+        func close() {
+            closed = true
+            for call in calls { call.answer() }
+        }
+    }
+
+    @MainActor private final class Admissions {
+        var attempts = 0
+        var closed = 0
+        var inputs = 0
+        func input() -> String {
+            inputs += 1
+            return "approved"
+        }
+    }
+
+    private static func expiryCheck() async throws {
+        let admission = Admissions()
+        let opening = GroupHostOpening(prepare: { await admission.input() }) { input in
+            admission.attempts += 1
+            return Task {
+                defer { admission.closed += 1 }
+                return try await input()
+            }
+        }
+        opening.begin(limit: .zero)
+        try await until("An unneeded client remained open") { admission.closed == 1 }
+        try expect(admission.inputs == 0 && !opening.begin(), "An expired client has never received the message")
+        let answer = try await opening.start().value
+        try expect(answer == "approved" && admission.attempts == 2 && admission.inputs == 1,
+                   "Only the new client receives input after the previous one expired")
+    }
+
+    private static func loginCheck() async throws {
+        for mode in ["recover", "still-out", "after-input", "cold", "cancel"] {
+            let admission = Admissions()
+            let opening = GroupHostOpening(prepare: { await admission.input() }) { input in
+                admission.attempts += 1
+                let first = admission.attempts == 1
+                return Task {
+                    defer { admission.closed += 1 }
+                    if first || mode == "still-out" {
+                        if mode == "after-input" { _ = try await input() }
+                        throw AntigravityGroupHost.LoginCheckFailed()
+                    }
+                    return try await input()
+                }
+            }
+            if mode != "cold" {
+                opening.begin()
+                if mode != "after-input" {
+                    try await until("Speculative login did not finish") { admission.closed == 1 }
+                    try expect(admission.attempts == 1 && admission.inputs == 0, "Never recover ahead of the turn")
+                }
+            }
+            let result = opening.start()
+            if mode == "cancel" { result.cancel() }
+            do {
+                let answer = try await result.value
+                try expect(mode == "recover" && answer == "approved", "A real login is still required")
+            } catch is AntigravityGroupHost.LoginCheckFailed where ["cold", "still-out", "after-input"].contains(mode) {
+            } catch is CancellationError where mode == "cancel" {}
+            try expect(admission.attempts == (["recover", "still-out"].contains(mode) ? 2 : 1) &&
+                       admission.inputs == (["recover", "after-input"].contains(mode) ? 1 : 0),
+                       "Check a speculative failure once at admission, never replay data: \(mode)")
+        }
+    }
+
+    static func run() async throws {
+        try await expiryCheck()
+        try await loginCheck()
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let suite = "GroupHostBatchChecks." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let client = Client()
+        defer { client.close() }
+        let shelf = GroupShelf(file: home.appendingPathComponent("Archive/Groups.sqlite3"), hostClient: { _, prepare, followUp, _ in
+            try await client.invoke(prepare, followUp: followUp)
+        }, deliver: { session, _, prompt, _, _, _ in
+            client.deliveries.append((session.id, prompt))
+            return "已完成校对。"
+        })
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home), groupShelf: shelf,
+                             fetchAntigravityQuota: { nil }, fetchCodexQuota: { nil })
+        let uuid = UUID().uuidString.lowercased()
+        let session = Session(agent: .codex, uuid: uuid, title: "校对", roots: [home.path], updated: .now,
+                              archived: false, isChild: false, isSideChat: false, projectID: nil,
+                              sourceFile: home.appendingPathComponent(".codex/sessions/\(uuid).jsonl"),
+                              codexDirectory: home.path, codexProjectID: "project")
+        var library = Library()
+        library.sessions = [session]
+        library.projects = [Project(path: home.path, agents: [.codex], sessions: [session])]
+        store.library = library
+        var profile = GroupProfile(title: "编辑部", motif: 0)
+        let side = GroupTopic("排期")
+        profile.topics = [side]
+        profile.set(GroupMember(session: session, directory: home.path, alias: "校对", role: "",
+                                motif: 0, participation: .smart, joinedAfter: 0))
+        let host = GroupHost(agent: .antigravity, model: "batch-test", effort: "medium")
+        profile.setHost(host)
+        let id = profile.id
+        await shelf.load()
+        try await shelf.save(profile, revision: 0)
+
+        func room() throws -> GroupRoom {
+            guard let room = shelf.room(id) else { throw GroupIssue.storage }
+            return room
+        }
+        func post(_ text: String, topic: UUID? = nil, quote: UUID? = nil) async throws -> GroupMessage {
+            let snapshot = try room()
+            var draft = GroupDraft(quoting: quote)
+            draft.replaceText(text, members: snapshot.profile.members)
+            let choice = GroupChoice.choose(draft, in: snapshot, available: shelf.available(in: snapshot, store: store),
+                                            topic: topic, discussion: true)
+            try expect(choice.ready, "Unroutable batch fixture: " + text)
+            let plan = try await GroupPlan.prepare(room: snapshot, draft: draft, choice: choice, topic: topic,
+                                                   language: "zh-Hans", store: store)
+            try await shelf.submit(plan, store: store)
+            try expect(try room().message(plan.id)?.text == text, "Every post is durable before the host answers")
+            return plan.message
+        }
+        func drain() async throws {
+            try await until("Unexpected extra client call or blocked delivery") { !shelf.running.contains(id) }
+            try expect(shelf.issue == nil && client.inspected == client.calls.count, "No duplicate host calls")
+        }
+
+        let a = try await post("周五的编辑会几点？")
+        let first = try await client.next()
+        let b = try await post("会在哪里开？")
+        let outside = try await post("下期周刊的截稿日？", topic: side.id)
+        let parallel = try await client.next()
+        let c = try await post("需要带什么资料？")
+        let pending = try room()
+        try expect(pending.messages.map(\.id) == [a.id, b.id, outside.id, c.id] &&
+                   pending.messages.allSatisfy { $0.receipts.first?.phase == .queued },
+                   "Distinct queued posts survive while both clients initialize")
+        let otherInput = try await parallel.prepare([outside])
+        try expect(otherInput.recent.isEmpty, "The other conversation must not inherit this conversation's posts")
+        parallel.answer()
+        try await until("Independent conversation blocked during initialization") {
+            shelf.room(id)?.lastReply(topic: side.id)?.replyTo == outside.id
+        }
+        let combined = try await first.prepare([a, b, c])
+        try expect(combined.recent.isEmpty, "The other conversation's answer is private")
+        let follow = try await post("那就照这个时间。")
+        let subsequent = try await client.next()
+        subsequent.ready = true
+        try await until("Client never requested its follow-up") { subsequent.requestingInput }
+        try expect(subsequent.input == nil && client.calls.count == 3,
+                   "A follow-up may sign in, but cannot read the conversation before the first answer commits")
+        first.answer(#"{"reply":"周五三点，二楼，带样稿。","assignments":[]}"#)
+        let later = try await subsequent.prepare([follow])
+        let originals = [a, b, c].map(\.text).joined(separator: "\n")
+        try expect(later.recent.map(\.user) == [originals] && later.recent.map(\.host) == ["周五三点，二楼，带样稿。"],
+                   "The next turn sees the complete exchange exactly once")
+        subsequent.answer()
+        try await drain()
+        let saved = try room()
+        let answers = saved.timeline(topic: nil).filter { $0.host == host }
+        try expect(answers.map(\.replyTo) == [c.id, follow.id] && answers.first?.precedingPosts == [a.id, b.id] &&
+                   [a, b, c, follow].allSatisfy { saved.message($0.id)?.receipts.first?.phase == .replied },
+                   "One shared answer and one later answer settle all four individual receipts")
+
+        let active = try await post("请确认下一次会议。")
+        let busy = try await client.next()
+        try await busy.prepare([active])
+        let correction = try await post("改到下周。")
+        let early = try await client.next()
+        early.ready = true
+        try await until("Early login did not reach the input gate") { early.requestingInput }
+        let separate = try await post("这一期印多少本？", topic: side.id)
+        let urgent = try await client.next()
+        let sideInput = try await urgent.prepare([separate])
+        try expect(early.input == nil && sideInput.recent.map(\.user) == [outside.text] && client.peak == 2,
+                   "Another conversation gets the spare client without taking any private follow-up")
+        urgent.answer()
+        busy.answer()
+        let resumed = try await client.next()
+        let resumedInput = try await resumed.prepare([correction])
+        try expect(resumedInput.recent.last?.user == active.text && !resumedInput.recent.contains { $0.user == separate.text },
+                   "Resuming a preempted follow-up retains only its own history")
+        resumed.answer()
+        try await drain()
+        try expect(client.active == 0 && client.peak == 2, "Preparing a following turn never creates a third client")
+
+        let proposal = #"{"reply":"我建议请校对处理。","assignments":[{"member":1,"task":"检查页码"}]}"#
+        func approve(excluding privatePosts: [GroupMessage], previousCalls: Int) async throws {
+            try await drain()
+            let snapshot = try room()
+            guard let answer = snapshot.lastReply(topic: nil), let summary = answer.proposal?.summary else {
+                throw AppCheckFailure("Missing reviewable host proposal")
+            }
+            let approved = try GroupPlan.execution(for: answer, in: snapshot, language: "zh-Hans", store: store)
+            try expect(client.deliveries.count == previousCalls && approved.targets.count == 1,
+                       "Neither the proposal nor its preview authorizes delivery")
+            let target = approved.targets[0]
+            try expect(approved.goal == summary && target.prompt.contains("检查页码") &&
+                       (privatePosts + [answer]).allSatisfy { !target.prompt.contains($0.text) } &&
+                       target.receipt.context.isEmpty, "The member receives only the reviewed work, never the host's chat")
+            try await shelf.submit(approved, store: store)
+            try await drain()
+            try expect(client.deliveries.count == previousCalls + 1 && client.deliveries.last?.0 == session.id &&
+                       client.deliveries.last?.1 == target.prompt, "Approval delivers exactly the reviewed request once")
+        }
+        let primary = try await post("可以核对一下内审编号 731 的原稿吗？")
+        let planning = try await client.next()
+        let supplement = try await post("备注编号 948 的那份呢？")
+        try await planning.prepare([primary, supplement])
+        planning.answer(proposal)
+        try await approve(excluding: [primary, supplement], previousCalls: 0)
+
+        let before = try await post("还有一件事。")
+        let opening = try await client.next()
+        let named = try await post("@校对 只查第 628 页。")
+        let after = try await post("另外，封面谁负责？")
+        let quoted = try await post("按照这个编号检查。", quote: primary.id)
+        let beforeInput = try await opening.prepare([before])
+        try expect(beforeInput.recent.last?.user == primary.text + "\n" + supplement.text,
+                   "The host retains the original questions after approval")
+        opening.answer()
+        let intervening = try await client.next()
+        let afterInput = try await intervening.prepare([after])
+        try expect(!afterInput.recent.contains { $0.user.contains("628") }, "Directed posts stay outside host history")
+        intervening.answer()
+        let quoting = try await client.next()
+        try await quoting.prepare([quoted], quote: primary.text)
+        quoting.answer(proposal)
+        try await approve(excluding: [quoted, primary, supplement, named], previousCalls: 2)
+        try expect(client.deliveries[1].1.contains("628") && named.addressedHost == nil,
+                   "A direct mention reaches the selected member outside the host batch")
+
+        let pendingA = try await post("先检查附录。")
+        let cancelled = try await client.next()
+        let pendingB = try await post("也看一下目录。")
+        try await cancelled.prepare([pendingA, pendingB])
+        let queued = try await post("稍后处理封底。")
+        let queuedClient = try await client.next()
+        try expect(shelf.sharesHostReply(pendingA.id) && shelf.sharesHostReply(pendingB.id) &&
+                   !shelf.sharesHostReply(queued.id), "Only the two posts already sent share a stop action")
+        shelf.stopAfterCurrent(id, plan: queued.id)
+        shelf.stopAfterCurrent(id, plan: pendingB.id)
+        cancelled.answer(proposal)
+        try await drain()
+        let final = try room()
+        let stopped = [pendingA, pendingB, queued].map(\.id)
+        try expect([pendingA, pendingB].allSatisfy { final.message($0.id)?.receipts.first?.phase == .ended } &&
+                   queuedClient.input == nil && final.message(queued.id)?.receipts.first?.phase == .skipped &&
+                   !final.messages.contains { $0.replyTo.map(stopped.contains) == true } && client.deliveries.count == 3,
+                   "Stopping a shared request or a queued post discards late answers without launching work")
+        let calls = client.calls.count
+        await shelf.load(retry: true)
+        try expect(try room() == final && shelf.running.isEmpty && client.calls.count == calls &&
+                   client.deliveries.count == 3, "Reopening preserves batch links and never replays requests")
+
+        let neverSent = try await post("暂时不发给管家。")
+        let openingClient = try await client.next()
+        shelf.cancelHostRequests()
+        try await drain()
+        let cancelledRoom = try room()
+        try expect(openingClient.input == nil && cancelledRoom.message(neverSent.id)?.receipts.first?.phase == .skipped,
+                   "Stopping before client initialization must keep the message local")
+
+        var codex = cancelledRoom.profile
+        codex.setHost(GroupHost(agent: .codex, model: "amendments", effort: "medium"))
+        try await shelf.save(codex, revision: cancelledRoom.revision)
+        let meeting = try await post("编辑会下午三点开始。")
+        let activeTurn = try await client.next()
+        try await activeTurn.prepare([meeting])
+        let time = try await post("往后推半小时。")
+        let location = try await post("地点改在三楼。")
+        guard let extra = try await activeTurn.supplement() else { throw AppCheckFailure("Missing correction") }
+        try expect(extra.contains(time.text) && extra.contains(location.text) && !extra.contains(meeting.text) &&
+                   !extra.contains(outside.text) && shelf.sharesHostReply(time.id),
+                   "An amendment contains only newly posted text, in the same conversation")
+        activeTurn.answer(#"{"reply":"三点半，三楼。","assignments":[]}"#)
+        try await drain()
+        let corrected = try room()
+        let correctedAnswer = corrected.lastReply(topic: nil)
+        try expect(correctedAnswer?.replyTo == location.id && correctedAnswer?.precedingPosts == [meeting.id, time.id] &&
+                   [meeting, time, location].allSatisfy { corrected.message($0.id)?.receipts.first?.phase == .replied },
+                   "On acceptance, one answer covers the complete corrected turn")
+
+        let earlier = try await post("请确认排期。")
+        let rejecting = try await client.next()
+        try await rejecting.prepare([earlier])
+        let following = try await post("确认好了吗？")
+        try expect(try await rejecting.supplement()?.contains(following.text) == true, "The follow-up should be offered")
+        try await rejecting.followUp?.rejected()
+        try expect(try room().message(following.id)?.receipts.first?.phase == .queued && !shelf.sharesHostReply(earlier.id),
+                   "An explicit refusal restores only the follow-up")
+        rejecting.answer()
+        let resumedTurn = try await client.next()
+        let restored = try await resumedTurn.prepare([following])
+        try expect(restored.recent.last?.user == earlier.text, "The earlier answer survives a rejected follow-up")
+        resumedTurn.answer()
+        try await drain()
+
+        let uncertainPost = try await post("讨论一下装帧。")
+        let unconfirmed = try await client.next()
+        try await unconfirmed.prepare([uncertainPost])
+        let amendment = try await post("还有纸张。")
+        _ = try await unconfirmed.supplement()
+        unconfirmed.answer("malformed")
+        try await drain()
+        let ambiguous = try room()
+        try expect([uncertainPost, amendment].allSatisfy { ambiguous.message($0.id)?.receipts.first?.phase == .uncertain },
+                   "An ambiguous outcome may never cause automatic resubmission")
+
+        let separatePost = try await post("新一轮讨论。")
+        let plain = try await client.next()
+        try await plain.prepare([separatePost])
+        let citation = try await post("回到原文。", quote: meeting.id)
+        try expect(try await plain.supplement() == nil, "Quoted posts must not enter the previous live turn")
+        plain.answer()
+        let citing = try await client.next()
+        try await citing.prepare([citation], quote: meeting.text)
+        try expect(citing.followUp == nil, "A quoted turn cannot take more ordinary statements")
+        citing.answer()
+        try await drain()
+        let beforeReload = try room()
+        await shelf.load(retry: true)
+        try expect(try room() == beforeReload && client.inspected == client.calls.count,
+                   "A reopened amendment must preserve receipts, boundaries and the single answer")
+
+        let last = try await post("把页码交给校对。")
+        let late = try await client.next()
+        let addition = try await post("请今天处理。")
+        try await late.prepare([last, addition])
+        var archived = session
+        archived.archived = true
+        library.sessions = [archived]
+        library.projects = [Project(path: home.path, agents: [.codex], sessions: [archived])]
+        store.library = library
+        shelf.libraryDidChange(store)
+        late.answer(proposal)
+        try await drain()
+        try await until("Archive was not reflected in the group") {
+            shelf.room(id)?.profile.members.isEmpty == true && shelf.locked.isEmpty
+        }
+        let departed = try room()
+        try expect([last, addition].allSatisfy { departed.message($0.id)?.receipts.first?.phase == .unavailable } &&
+                   !departed.messages.contains { $0.replyTo == addition.id } && client.deliveries.count == 3 &&
+                   departed.message(primary.id) != nil, "Do not offer a late assignment to an archived member")
+    }
+}

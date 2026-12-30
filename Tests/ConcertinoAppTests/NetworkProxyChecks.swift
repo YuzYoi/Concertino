@@ -1746,7 +1746,7 @@ import Darwin
         }
         let empty = makeProxy()
         try expect(empty.library.startOnLaunch && empty.launchIfRequested() == nil && !empty.active && empty.current == nil &&
-            MenuNetworkCard(proxy: empty, lang: .english, command: { _ in }).height == 71, "Compact first-run menu")
+            MenuNetworkCard(proxy: empty, lang: .english, command: { _ in }).height == 67, "Compact first-run menu")
         var first = try profile("One")
         first.quota = ProxyQuota(header: "upload=2; download=4; total=100")
         first.quotaUpdated = first.updated
@@ -1806,7 +1806,7 @@ import Darwin
         }
         try expect(footer.refresh.agents == [.codex] && footer.refresh.subscriptionID(in: store) == first.id &&
                    footer.refresh.canRefresh(in: store), "One footer refresh covers both visible sections")
-        try expect(card.frame.width == MenuQuotaGroup.width && card.frame.height == 161 && card.frame.height == card.rootView.height &&
+        try expect(card.frame.width == 284 && card.frame.height == 145 && card.frame.height == card.rootView.height &&
                    card.rootView.presentation?.isOpen == false && visible[2].submenu == nil,
                    "Reserve a usage row for a subscription without observing traffic in a closed menu")
         let raw = ["日本 | AnyTLS", "Tokyo 01｜VLESS", "A | B", "Tokyo | 01 | VLESS", "🇭🇰 Hong Kong · 02", "日本 |"]

@@ -149,13 +149,20 @@ struct GroupMentionField: NSViewRepresentable {
     let handle: Handle
     let label: String
     var placeholder: String = ""
-    let badges: [GroupMentionBadge]
+    var badges: [GroupMentionBadge]
     let aliases: [String]
     let send: () -> Void
     let command: (UInt16) -> Bool
 
     @MainActor final class Handle {
         weak var view: Editor?
+
+        // A save can finish after its topic has been closed and reopened.
+        // Only an attached editor knows whether recovery would interrupt IME.
+        var defersRecovery: Bool {
+            guard let view, view.window != nil, view.input?.handle === self else { return true }
+            return view.hasMarkedText()
+        }
     }
 
     /// The suggestions and the text view act as a single control. Only
@@ -207,14 +214,7 @@ struct GroupMentionField: NSViewRepresentable {
         let previous = view.input
         view.setAccessibilityLabel(label)
         view.isEditable = enabled
-        if view.string != text && !view.hasMarkedText() {
-            view.input = nil
-            view.resetCompletion()
-            view.string = text
-            view.setSelectedRange(NSRange(location: text.utf16.count, length: 0))
-            view.history.removeAllActions()
-            view.needsDisplay = true
-        }
+        view.synchronizeText(text)
         view.input = self
         if previous?.placeholder != placeholder { view.needsDisplay = true }
         if badges != previous?.badges || scheme != previous?.scheme || colored != previous?.colored {
@@ -245,6 +245,35 @@ struct GroupMentionField: NSViewRepresentable {
         private var shiftedTags = false
         private(set) var editingAt: Int?
         private var inserted: NSRange?
+        var recoverAfterComposition: (() -> Void)?
+
+        // Return can be followed by another keystroke before SwiftUI updates
+        // the editor. Only clear the exact draft that was just accepted.
+        func clearSubmittedText(_ original: String) {
+            guard string == original else { return }
+            synchronizeText("")
+        }
+
+        fileprivate func synchronizeText(_ value: String) {
+            guard !hasMarkedText(), string != value else { return }
+            // Silence delegate writes during replacement, but keep the live
+            // bindings available for the next keystroke.
+            var previous = input
+            input = nil
+            defer { input = previous }
+            resetCompletion()
+            if value.isEmpty {
+                previous?.badges = []
+                removeTags()
+                glyphs.widths.removeAll(keepingCapacity: true)
+                shiftedTags = false
+            }
+            breakUndoCoalescing()
+            string = value
+            setSelectedRange(NSRange(location: value.utf16.count, length: 0))
+            history.removeAllActions()
+            needsDisplay = true
+        }
 
         func resetCompletion() {
             editingAt = nil
@@ -315,11 +344,29 @@ struct GroupMentionField: NSViewRepresentable {
             if input?.text.isEmpty == true || textStorage?.length == 0 { needsDisplay = true }
             super.didChangeText()
             if shiftedTags && !hasMarkedText() { positionTags() }
+            checkRecovery()
         }
 
         override func setMarkedText(_ text: Any, selectedRange: NSRange, replacementRange: NSRange) {
             super.setMarkedText(text, selectedRange: selectedRange, replacementRange: replacementRange)
             if shiftedTags || marksBeforeTag { positionTags() }
+            checkRecovery()
+        }
+
+        override func unmarkText() {
+            super.unmarkText()
+            checkRecovery()
+        }
+
+        // Cancelling preedit can leave the binding empty and unchanged.
+        // Let AppKit finish the edit before retrying the original topic.
+        private func checkRecovery() {
+            guard recoverAfterComposition != nil, !hasMarkedText() else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let retry = self.recoverAfterComposition, !self.hasMarkedText() else { return }
+                self.recoverAfterComposition = nil
+                if self.string.isEmpty { retry() }
+            }
         }
 
         private var marksBeforeTag: Bool {
@@ -327,10 +374,14 @@ struct GroupMentionField: NSViewRepresentable {
             return markedRange().location < NSMaxRange(last.span.range)
         }
 
-        func decorate() {
-            guard let input else { return }
+        private func removeTags() {
             for (_, tag) in tags { tag.removeFromSuperview() }
             tags.removeAll(keepingCapacity: true)
+        }
+
+        func decorate() {
+            guard let input else { return }
+            removeTags()
             for badge in input.badges {
                 let tag = NSHostingView(rootView: MentionLabel(badge: badge)
                     .environment(\.colorScheme, input.scheme).environment(\.colorGroupAvatars, input.colored))

@@ -41,10 +41,14 @@ import Foundation
     /// A missing model is inconclusive unless both pools agree. Subscription
     /// labels and estimates are independent of a measured zero balance.
     private static func decision(_ session: Session, store: AppStore, model: String?, title: String?) -> Bool? {
-        guard !store.usesCachedQuota(for: session.agent) else { return false }
+        decision(for: session.agent, store: store, model: model, title: title)
+    }
+
+    static func decision(for agent: Agent, store: AppStore, model: String?, title: String? = nil) -> Bool? {
+        guard !store.usesCachedQuota(for: agent) else { return false }
         let now = Date()
-        let primary = store.readings(for: session.agent, at: now).contains { exhausted($0, at: now) }
-        guard session.agent == .antigravity else { return primary }
+        let primary = store.readings(for: agent, at: now).contains { exhausted($0, at: now) }
+        guard agent == .antigravity else { return primary }
         let secondary = store.claudeMenuQuotas.first {
             ($0.group == "Claude" || $0.group == "Claude + GPT") && exhausted($0, at: now)
         }

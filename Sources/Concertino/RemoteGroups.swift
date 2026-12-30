@@ -89,6 +89,7 @@ private func remoteMotif(_ value: Int) -> Int? { (0..<12).contains(value) ? valu
         // In particular a successful first step never discloses a failed
         // or interrupted handoff, and rejoining cannot restore old access.
         func visible(_ entry: GroupMessage) -> Bool {
+            guard entry.host == nil, entry.addressedHost == nil else { return false }
             let request: GroupMessage
             if let author = entry.author {
                 guard let parent = entry.replyTo.flatMap(room.message), parent.topic == entry.topic,
@@ -144,7 +145,6 @@ private func remoteMotif(_ value: Int) -> Int? { (0..<12).contains(value) ? valu
                 if latest.count > room.profile.topics.count { break }
             }
             let writable = !audience.members.isEmpty
-            let running = shelf.activePlans[room.id].flatMap(room.message)
             var topics = [RemoteRoom]()
             for offset in 0...room.profile.topics.count where offset > 0 || room.profile.hasMainConversation {
                 let item = offset == 0 ? nil : room.profile.topics[offset - 1]
@@ -154,7 +154,7 @@ private func remoteMotif(_ value: Int) -> Int? { (0..<12).contains(value) ? valu
                 let row = RemoteRoom(id: id, title: item?.title ?? store.language.text("Main conversation"),
                                      kind: .group, updated: last?.date, writable: writable, newChat: false,
                                      preview: last.flatMap { RemoteRoom.excerpt($0.preview) },
-                                     active: running.map { $0.topic == topic } ?? false,
+                                     active: shelf.isActive(in: room, topic: topic),
                                      needsReview: audience.proposal(in: topic) != nil, isMain: topic == nil,
                                      motif: remoteMotif(room.profile.motif))
                 guard let size = try? encoder.encode(row).count, budget > size + 1 else { break }
@@ -222,7 +222,7 @@ private func remoteMotif(_ value: Int) -> Int? { (0..<12).contains(value) ? valu
             RemotePage.Participant(name: $0.alias, motif: remoteMotif($0.motif), agent: $0.agent.name,
                                    avatarKey: avatarKey($0, in: room.id))
         }
-        let running = shelf.activePlans[room.id].flatMap(room.message).map { $0.topic == topic } ?? false
+        let running = shelf.isActive(in: room, topic: topic)
         var index = room.messages.count - 1
         var offset: Int?
         if let before {
@@ -350,7 +350,7 @@ private func remoteMotif(_ value: Int) -> Int? { (0..<12).contains(value) ? valu
             _ = try resolve(id, store: store)
             guard start == epoch, audience.roster.matches(Audience(room, shelf: shelf, store: store).roster)
             else { throw RemoteProblem.stale }
-            try shelf.validate(plan, store: store)
+            try shelf.validate(plan, store: store, immediate: true)
         } catch { throw Self.problem(error) }
 
         let tasks = plan.targets.map { target -> RemoteReview.Item in
@@ -400,15 +400,15 @@ private func remoteMotif(_ value: Int) -> Int? { (0..<12).contains(value) ? valu
                 guard permitted() else { throw CancellationError() }
                 await store.refreshRemoteDesktop(path)
             }
-            try await shelf.submit(plan, store: store, authorized: permitted)
+            try await shelf.submit(plan, store: store, immediate: true, authorized: permitted)
         } catch {
             if request.revoked { return result(.interrupted, problem: .interrupted) }
             if request.stopped { return result(.stopped) }
             throw Self.problem(error)
         }
-        if shelf.activePlans[room.id] == plan.id {
-            for await _ in shelf.$running.values {
-                if shelf.activePlans[room.id] != plan.id { break }
+        if shelf.activePlans[room.id]?.contains(plan.id) == true {
+            for await plans in shelf.$activePlans.values {
+                if plans[room.id]?.contains(plan.id) != true { break }
             }
         }
         guard permitted() || (request.stopped && !request.revoked) else {
@@ -441,6 +441,6 @@ private func remoteMotif(_ value: Int) -> Int? { (0..<12).contains(value) ? valu
         guard let request = active[requestID], request.room == id, !request.revoked else { throw RemoteProblem.notFound }
         let shelf = injected ?? store.groups
         request.stopped = true
-        if shelf.activePlans[request.group] == request.plan { shelf.stopAfterCurrent(request.group) }
+        shelf.stopAfterCurrent(request.group, plan: request.plan)
     }
 }

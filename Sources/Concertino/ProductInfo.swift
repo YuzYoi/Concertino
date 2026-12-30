@@ -35,7 +35,7 @@ struct ProductPanel: View {
         case .about: 334
         case .updates: 388
         case .changes: 468
-        case .settings: SettingsView.idealWidth(for: lang)
+        case .settings: SettingsMetrics.panelWidth
         case .licenses: 648
         }
     }

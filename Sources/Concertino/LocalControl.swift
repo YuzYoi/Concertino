@@ -24,6 +24,7 @@ import ConcertinoCore
         self.reveal = reveal
         self.available = available
         self.approve = approve
+        store.groupControl = self
     }
 
     func listen(directory: String = LocalTransport.directory) throws {
@@ -40,7 +41,7 @@ import ConcertinoCore
         listener = nil
     }
 
-    func handle(_ command: LocalCommand, origin: String, connected: @escaping @Sendable () -> Bool) async throws -> Data {
+    func handle(_ command: LocalCommand, origin: String, connected: @escaping @MainActor @Sendable () -> Bool) async throws -> Data {
         guard !stopped, connected(), origin == "cli" || Agent(rawValue: origin).map(store.workspace.enabledAgents.contains) == true
         else { throw LocalTransport.unavailable }
         let action = command.action

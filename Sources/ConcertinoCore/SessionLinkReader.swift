@@ -87,6 +87,24 @@ public enum SessionLinkReader {
         return nil
     }
 
+    /// Recheck the selected source without falling back to a different conversation file.
+    public static func currentSource(for original: Session, home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                                     codexHome: URL? = nil) throws -> Session {
+        guard Session.id(from: original.link) == original.id else { throw SourceError.unavailable("Invalid session.") }
+        let current: Session?
+        switch original.agent {
+        case .codex:
+            current = CodexSource.session(uuid: original.uuid, at: codexHome ?? home.appendingPathComponent(".codex"),
+                                          matching: original.sourceFile)
+        case .antigravity:
+            current = try AntigravitySource.currentGroupSource(original, at: home.appendingPathComponent(".gemini/antigravity"))
+        }
+        guard let current, current.id == original.id, current.sourceFile == original.sourceFile,
+              current.projectID == original.projectID, current.codexProjectID == original.codexProjectID,
+              current.archived == original.archived else { throw SourceError.unavailable("The source changed.") }
+        return current
+    }
+
     static func session(_ id: String, home: URL = FileManager.default.homeDirectoryForCurrentUser, codexHome: URL? = nil) throws -> Session {
         let session: Session?
         if id.hasPrefix("antigravity/") {

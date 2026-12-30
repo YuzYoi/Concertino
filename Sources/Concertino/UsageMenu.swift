@@ -550,10 +550,10 @@ struct MenuQuotaGroup: Equatable {
         let details: String
     }
 
-    static let width: CGFloat = 304
-    static let inset: CGFloat = 14
+    static let width: CGFloat = 284
+    static let inset: CGFloat = 12
     static let modelWidth: CGFloat = 50
-    static let labelWidth: CGFloat = 84
+    static let labelWidth: CGFloat = 78
     static let padding: CGFloat = 8
     static let headerHeight: CGFloat = 20
     static let rowHeight: CGFloat = 30

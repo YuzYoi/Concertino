@@ -6,7 +6,7 @@ import CoreText
 /// Only the background palette follows the page choice. Logos and charts
 /// keep the user's own colors in either appearance, on both devices.
 enum PagePalette: Sendable {
-    case canvas, rail, panel, field, selected, hover, ink, muted, rule, track, accent, reply
+    case canvas, rail, panel, field, sidebarSearch, selected, hover, ink, muted, rule, track, accent, reply
 
     // The preview chips keep enough contrast to distinguish the two papers, even at 19 pt.
     static func swatch(ivory: Bool) -> Color {
@@ -18,6 +18,8 @@ enum PagePalette: Sendable {
         case .canvas, .rail: dark ? 0x1C1C1A : 0xFFFDF7
         case .panel: dark ? 0x262623 : 0xFFFBF2
         case .field: dark ? 0x2A2A27 : 0xFFFEFB
+        // Halfway between the rail and selection in sRGB.
+        case .sidebarSearch: dark ? 0x2C2B27 : 0xF5F1E7
         case .selected: dark ? 0x3C3A34 : 0xEBE5D7
         case .hover: dark ? 0x302F2B : 0xF3F0E7
         case .ink: dark ? 0xF5F2E9 : 0x272623

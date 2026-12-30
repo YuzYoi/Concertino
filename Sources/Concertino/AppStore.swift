@@ -55,6 +55,7 @@ final class AppStore: ObservableObject {
     private(set) var sessionsByID: [String: Session] = [:]
     private(set) var childrenBySession: [String: [Session]] = [:]
     let groups: GroupShelf
+    weak var groupControl: LocalControl?
     @Published var groupEditor: GroupEditor?
     let conversationOutbox = ConversationOutbox()
     var isQuitting = false
@@ -290,6 +291,18 @@ final class AppStore: ObservableObject {
     private let defaults: UserDefaults
     private let linkPreferences: SessionLinkPreferences
 
+    func hostQuery(_ command: LocalCommand) async throws -> Data {
+        guard command.action.scope == .local, command.action != .read, command.action != .search,
+              command.agent.map(workspace.enabledAgents.contains) != false else { throw GroupIssue.invalid }
+        let catalog = command.action == .projects || command.action == .sessions
+        let usage = command.action == .usage
+        // A group query must not trigger a crawl through private conversations.
+        // Report the snapshot date and keep the normal app refresh independent.
+        guard !(catalog || usage) || ready else { throw GroupIssue.unavailable }
+        return try await command.local(index: index, defaults: defaults, usageSnapshot: usage ? library : nil,
+                                       catalogSnapshot: catalog ? library : nil)
+    }
+
     init(defaults: UserDefaults = SessionLinks.preferences, localIndex: LocalIndex? = nil,
          priceUpdates: APIPriceUpdates? = nil, groupShelf: GroupShelf? = nil,
          appInstallations: [PersonalApp: URL] = [:],
@@ -518,6 +531,7 @@ final class AppStore: ObservableObject {
 
     private func changeSources() {
         sourceGeneration += 1
+        groups.cancelHostRequests()
         treeFilter = SessionFilter()
         libraryEditor = nil
         conversationOutbox.reset()

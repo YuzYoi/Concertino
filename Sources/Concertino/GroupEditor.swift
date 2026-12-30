@@ -61,19 +61,19 @@ struct MotifChoice: View {
         case saved(group: UUID, member: UUID?, index: Int)
     }
 
-    init(index: Binding<Int>, role: GroupIconRole, occupied: Set<Int> = [], actionTitle: String? = nil) {
+    init(index: Binding<Int>, role: GroupIconRole, occupied: Set<Int> = [], actionTitle: String? = nil, size: CGFloat = 34) {
         source = .draft(index)
         self.role = role
         self.actionTitle = actionTitle ?? (role == .room ? "Change group icon" : "Change member icon")
         self.occupied = occupied
-        size = 34
+        self.size = size
     }
 
     init(profile: GroupProfile, member: GroupMember? = nil, size: CGFloat) {
         source = .saved(group: profile.id, member: member?.id, index: member?.motif ?? profile.motif)
         role = member == nil ? .room : .member
         actionTitle = member == nil ? "Change group icon" : "Change member icon"
-        occupied = member.map { profile.occupiedMotifs(excluding: $0.id) } ?? []
+        occupied = member.map { profile.unavailableMemberMotifs(excluding: $0.id) } ?? []
         self.size = size
     }
 
@@ -206,7 +206,7 @@ struct GroupField: View {
     @ViewState private var member: GroupMember?
     @ViewState private var previousChoice: GroupMember?
     @ViewState private var topicName = ""
-    @ViewState private var topicMotif: Int
+    @ViewState private var host: GroupHostDraft
     @ViewState private var query = ""
     @ViewState private var saving = false
     @ViewState private var removing = false
@@ -223,6 +223,7 @@ struct GroupField: View {
         // Resolve a dropped session before the first measurement. Otherwise
         // the sheet opens at the full picker height and shrinks immediately.
         var initial = room?.profile ?? GroupProfile(title: "", motif: ScoreTheme.nextSlot(in: shelf.rooms.lazy.map(\.profile.motif)))
+        if editor.isNew { initial.repairHostMotif() }
         if case .edit(_, let id) = editor {
             _member = ViewState(initialValue: room?.profile.member(id))
         } else if let seed = editor.seed {
@@ -240,7 +241,7 @@ struct GroupField: View {
             }
         }
         _profile = ViewState(initialValue: initial)
-        _topicMotif = ViewState(initialValue: editor.isTopic ? initial.nextConversationMotif : 0)
+        _host = ViewState(initialValue: GroupHostDraft(original: initial.groupHost))
     }
 
     private var removalTitle: String? {
@@ -270,9 +271,11 @@ struct GroupField: View {
         var expected = original
         expected.members.removeAll { removed.contains($0.id) }
         expected.repairMemberMotifs()
+        expected.repairHostMotif()
         guard expected == next.profile else { return }
         if case .edit(_, let id) = editor, removed.contains(id) { dismiss(); return }
         profile.members = next.profile.members
+        if profile.hostMotif == original.hostMotif { profile.hostMotif = next.profile.hostMotif }
         self.original = next.profile
         revision = next.revision
         joinedAfter = next.messages.count
@@ -284,6 +287,7 @@ struct GroupField: View {
         if let issue = shelf.issue { return issue.rawValue }
         if let id = editor.roomID {
             guard let room = shelf.room(id), room.revision == revision else { return "This group has changed." }
+            if case .settings = editor, host.changed, store.route != .groups(id) { return "This group has changed." }
             if case .edit(_, let target) = editor, member?.id != target || room.profile.member(target) == nil {
                 return "This group has changed."
             }
@@ -296,7 +300,8 @@ struct GroupField: View {
     private var motifChange: (member: UUID?, expected: Int, value: Int)? {
         guard let original else { return nil }
         switch editor {
-        case .settings where profile.motif != original.motif && profile.sameWork(as: original):
+        case .settings where !host.changed && profile.hostMotif == original.hostMotif &&
+            profile.motif != original.motif && profile.sameWork(as: original):
             return (nil, original.motif, profile.motif)
         case .edit(_, let id):
             guard let member, member.id == id, let before = original.member(id),
@@ -324,8 +329,14 @@ struct GroupField: View {
     }
 
     private var topicTitle: String { topicName.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var editsHost: Bool {
+        !editor.isTopic && !editor.isMember && profile.canAssignHost
+    }
+    private var hostReady: Bool {
+        !editsHost || host.canSave(creating: editor.isNew, enabled: store.workspace.enabledAgents)
+    }
     private var canSave: Bool {
-        guard !saving, !removing, shelf.ready, problem == nil else { return false }
+        guard !saving, !removing, shelf.ready, problem == nil, hostReady else { return false }
         if case .topic = editor {
             let key = GroupMember.key(topicTitle)
             return !topicTitle.isEmpty && !profile.topics.contains { GroupMember.key($0.title) == key } &&
@@ -357,7 +368,9 @@ struct GroupField: View {
         if let previousChoice, previousChoice.sessionID == latest.id {
             choice.alias = previousChoice.alias
             choice.role = previousChoice.role
-            choice.motif = previousChoice.motif
+            if !profile.unavailableMemberMotifs().contains(ScoreTheme.slot(previousChoice.motif)) {
+                choice.motif = previousChoice.motif
+            }
             if previousChoice.participation != .smart { choice.participation = previousChoice.participation }
         }
         member = choice
@@ -367,7 +380,7 @@ struct GroupField: View {
 
     private static func suggestion(_ session: Session, _ directory: String, _ profile: GroupProfile,
                                    _ joinedAfter: Int, _ lang: AppLanguage) -> GroupMember {
-        let motif = ScoreTheme.nextSlot(in: profile.members.lazy.map(\.motif))
+        let motif = ScoreTheme.nextSlot(in: profile.unavailableMemberMotifs())
         let name = GroupMember.suggested(session.displayTitle(in: lang), agent: session.agent,
                                          excluding: profile.members.map(\.alias))
         var next = GroupMember(session: session, directory: directory, alias: name, role: "", motif: motif,
@@ -384,6 +397,7 @@ struct GroupField: View {
         Task {
             defer { saving = false }
             do {
+                guard deleting || hostReady else { return }
                 if let icon {
                     try await shelf.setMotif(icon.value, in: profile.id, member: icon.member, replacing: icon.expected)
                     dismiss()
@@ -394,6 +408,16 @@ struct GroupField: View {
                     dismiss()
                     if store.route == .groups(profile.id) { store.select(.groups(nil)) }
                     return
+                }
+                if !deleting, editsHost, host.changed, let agent = host.selection?.agent {
+                    guard store.workspace.enabledAgents.contains(agent) else { throw GroupIssue.stale }
+                    let options = await GroupHostDraft.read(agent)
+                    guard !Task.isCancelled, !store.isQuitting, store.workspace.enabledAgents.contains(agent),
+                          problem == nil else { throw GroupIssue.stale }
+                    guard host.revalidate([agent: options]) else {
+                        errorKey = "This item is no longer available."
+                        return
+                    }
                 }
                 var next = profile
                 next.title = next.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -407,9 +431,14 @@ struct GroupField: View {
                 }
                 var topic: GroupTopic?
                 if case .topic = editor {
-                    let created = GroupTopic(topicTitle, motif: topicMotif)
+                    let created = GroupTopic(topicTitle)
                     next.topics.append(created)
                     topic = created
+                } else if editor.isNew {
+                    next.setHost(host.makeHost())
+                } else if editsHost, host.changed, let choice = host.makeHost() {
+                    next.setHost(choice)
+                    if let original { next.smart = original.smart }
                 }
                 try await shelf.save(next, revision: revision)
                 if let topic { shelf.lastTopic[next.id] = topic.id }
@@ -435,10 +464,7 @@ struct GroupField: View {
                 case .create, .settings: groupOptions
                 case .join, .edit: memberOptions
                 case .topic:
-                    HStack(spacing: 12) {
-                        MotifChoice(index: $topicMotif, role: .member, actionTitle: "Change conversation icon")
-                        GroupField(prompt: "Conversation name", value: $topicName)
-                    }
+                    GroupField(prompt: "Conversation name", value: $topicName)
                 }
             }
             .disabled(saving)
@@ -448,6 +474,18 @@ struct GroupField: View {
             actions
         }
         .padding(.horizontal, 22).padding(.vertical, 20).frame(width: 472)
+        .task(id: editsHost ? store.workspace.enabledAgents : nil) {
+            guard editsHost, !Task.isCancelled else { return }
+            let enabled = store.workspace.enabledAgents
+            host.beginLoading(enabled)
+            await GroupHostDraft.load(enabled) { agent, options in
+                guard store.workspace.enabledAgents == enabled else { return }
+                host.receive(options, for: agent)
+            }
+        }
+        .onChange(of: host.selection) {
+            if errorKey == "This item is no longer available." { errorKey = nil }
+        }
         .onChange(of: store.libraryRevision) { refreshMembership() }
         .onChange(of: shelf.room(profile.id)?.revision) { refreshMembership() }
         .interactiveDismissDisabled(saving)
@@ -492,8 +530,14 @@ struct GroupField: View {
             MotifChoice(index: $profile.motif, role: .room)
             GroupField(prompt: "Group name", value: $profile.title)
         }
-        Toggle(lang.text("Discuss messages without @mentions"), isOn: $profile.smart)
-            .toggleStyle(AppSwitchStyle(labeled: true))
+        if editsHost, let motif = Binding($profile.hostMotif) {
+            let occupied = profile.occupiedMotifs().union(member.map { [ScoreTheme.slot($0.motif)] } ?? [])
+            GroupHostPicker(draft: $host, motif: motif, occupied: occupied)
+        }
+        if !editor.isNew && host.original == nil && !host.changed && !profile.awaitsHost {
+            Toggle(lang.text("Discuss messages without @mentions"), isOn: $profile.smart)
+                .toggleStyle(AppSwitchStyle(labeled: true))
+        }
         if editor.seed != nil && (member != nil || errorKey == nil) {
             Hairline()
             memberOptions
@@ -506,7 +550,7 @@ struct GroupField: View {
             }
             .frame(height: CGFloat(min(7, members.count) * 38 - 2))
             .compactScroller()
-            .disabled(profile != original || removing)
+            .disabled(profile != original || host.changed || removing)
         }
     }
 
@@ -543,7 +587,7 @@ struct GroupField: View {
             source(current, cross: cross)
             HStack(alignment: .top, spacing: 12) {
                 MotifChoice(index: binding.motif, role: .member,
-                            occupied: (shelf.room(profile.id)?.profile ?? profile).occupiedMotifs(excluding: current.id))
+                            occupied: (shelf.room(profile.id)?.profile ?? profile).unavailableMemberMotifs(excluding: current.id))
                 VStack(spacing: 10) {
                     GroupField(prompt: "Member name", value: binding.alias, mention: true)
                     GroupField(prompt: "Role or speciality", value: binding.role)

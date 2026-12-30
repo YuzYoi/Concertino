@@ -95,11 +95,11 @@ enum AppMotion {
     static let toast = Animation.spring(response: 0.28, dampingFraction: 0.84)
 }
 
-/// Renders either an SF Symbol at native optical stroke weight (never stretched via .resizable())
-/// or an Agent vector mark scaled cleanly to match.
+/// SF Symbols use their native font weight. Custom marks share the same optical grid.
 enum AppIconSource {
     case symbol(String)
     case agent(Agent)
+    case groups
 }
 
 struct OpticalIcon: View {
@@ -116,6 +116,8 @@ struct OpticalIcon: View {
                 Image(systemName: name).font(.system(size: symbolSize, weight: weight))
             case .agent(let agent):
                 AgentIcon(agent: agent, size: agentSize)
+            case .groups:
+                GroupRailMark()
             }
         }
         .frame(width: boxSize, height: boxSize)
@@ -176,11 +178,10 @@ struct FormFieldStyle: TextFieldStyle {
     }
 }
 
-/// In ivory, only the sidebar search matches the selected row.
 struct FieldSurface: View {
     @Environment(\.colorSchemeContrast) private var contrast
     var ivoryFill: PagePalette = .field
-    static var sidebarSearch: Self { Self(ivoryFill: .selected) }
+    static var sidebarSearch: Self { Self(ivoryFill: .sidebarSearch) }
 
     var body: some View {
         Capsule().fill(PagePaint(ivoryFill, over: Color.primary.opacity(0.05)))

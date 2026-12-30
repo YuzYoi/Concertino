@@ -74,7 +74,7 @@ import SystemConfiguration
         }, width: 18)
         let colors = VStack(spacing: 0) {
             ForEach(Agent.allCases, id: \.self) { agent in
-                ProfileAccentRow(target: .agent(agent), accent: .constant(ProfileAccent()), editingPalette: .constant(nil))
+                ProfileAccentRow(agent: agent, accent: .constant(ProfileAccent()), editingPalette: .constant(nil))
                     .frame(minHeight: metrics.rowHeight)
             }
         }
@@ -430,9 +430,16 @@ import SystemConfiguration
                       let field = pixels.colorAt(x: 500, y: 100) else {
                     throw AppCheckFailure("Missing search and field samples")
                 }
-                try expect(search == pixels.colorAt(x: 475, y: 100) && search != page &&
-                           field == pixels.colorAt(x: 525, y: 100) && field != search,
-                           "Only search should use the ivory sidebar selection shade")
+                guard let selected = pixels.colorAt(x: 475, y: 100) else {
+                    throw AppCheckFailure("Missing sidebar selection sample")
+                }
+                for channel in [\NSColor.redComponent, \NSColor.greenComponent, \NSColor.blueComponent] {
+                    let midpoint = (page[keyPath: channel] + selected[keyPath: channel]) / 2
+                    try expect(abs(search[keyPath: channel] - midpoint) < 2.0 / 255,
+                               "The ivory search field should sit halfway between the rail and selection")
+                }
+                try expect(field == pixels.colorAt(x: 525, y: 100) && field != search,
+                           "Keep other ivory text fields unchanged")
                 let menu = Surface.cardColor(for: appearance, ivory: true)
                 try expect(menu == NSColor(PagePalette.color(.panel, dark: dark)), "Keep sheets and menus on the same paper")
             }

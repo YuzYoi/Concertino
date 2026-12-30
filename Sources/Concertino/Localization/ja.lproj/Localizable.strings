@@ -70,7 +70,6 @@
 "Some usage records are incomplete" = "一部の使用記録が不完全です";
 "%@ tokens have no timestamp." = "%@ トークンに日時の記録がありません。";
 "Token activity calendar" = "トークン活動カレンダー";
-"Combined activity" = "合計アクティビティ";
 "Earlier weeks" = "前の期間";
 "Later weeks" = "次の期間";
 "Sheet music" = "五線譜";
@@ -1244,7 +1243,10 @@
 "This Codex model doesn’t support the selected speed." = "この Codex モデルでは選択した返信速度を利用できません。";
 "Codex and Antigravity" = "Codex と Antigravity";
 "Reply settings" = "返信設定";
+"Group host" = "ホスト";
+"Effort" = "強度";
 "Reasoning effort" = "推論の強度";
+"Choose a model" = "モデルを選択";
 "Choose a model first" = "先にモデルを選択";
 "Use session settings" = "セッションの設定を使う";
 "Couldn’t load models from the original client." = "元のアプリからモデル一覧を取得できませんでした。";
@@ -1281,6 +1283,7 @@
 "New conversation" = "新しい会話";
 "Working folder" = "作業フォルダ";
 "Open the original conversation to check the full reply." = "元の会話で返信の全文を確認してください。";
+"Stop combined reply" = "まとめた返信を停止";
 "Stop next steps" = "以降の手順を停止";
 "Each client uses one conversation. Steps and results are shared as needed." = "各アプリで会話を 1 つずつ使い、必要に応じて作業と結果を共有します。";
 "Result" = "結果";
@@ -1571,6 +1574,20 @@
 "WhatsNew.RemotePaused.detail" = "このバージョンでは iPhone からの接続を一時停止しています。ペアリング情報は保持されます。";
 "WhatsNew.UsageHome.title" = "起動時に使用状況を表示";
 "WhatsNew.UsageHome.detail" = "起動時に使用状況を表示します。ネットワーク機能を有効にすると、詳細設定と「ツール」、メニューバーにネットワーク項目が表示されます。";
+"WhatsNew.GroupHost.title" = "グループごとに専属のホスト";
+"WhatsNew.GroupHost.detail" = "Codex または Antigravity のモデルと推論の強度を一つのメニューで選べます。同じホストが会話ごとに文脈を分けて応答します。";
+"WhatsNew.GroupFollowUps.title" = "返事を待たずに追記";
+"WhatsNew.GroupFollowUps.detail" = "返信を待つ間も続けて送信でき、ホストは複数のメッセージにまとめて答えます。@ で特定のメンバーに、@All で議論に参加する全員に直接話しかけられます。";
+"WhatsNew.GroupLiveChecks.title" = "作業状況の確認";
+"WhatsNew.GroupLiveChecks.detail" = "ホストが各メンバーの元のセッションを確認します。使用量やネットワークの状態も調べられます。作業の割り振りには承認が必要です。";
+"WhatsNew.GroupReferences.title" = "参照先の指定";
+"WhatsNew.GroupReferences.detail" = "ホストに公開情報の検索を頼めます。個別の会話やファイルは、明示的に指定したものだけを読みます。";
+"WhatsNew.GroupRoster.title" = "メンバーと会話";
+"WhatsNew.GroupRoster.detail" = "新しいグループではホストと最大 11 人のメンバーが別々のアイコンを使います。サイドバーでは会話名とグループ名の左端が揃います。";
+"WhatsNew.AgentPalette.title" = "設定画面の幅を統一";
+"WhatsNew.AgentPalette.detail" = "言語を切り替えてもウインドウの幅と区切りの位置は変わりません。カラー設定には検出されたエージェントだけが並びます。";
+"WhatsNew.CompactMenu.title" = "コンパクトなメニュー";
+"WhatsNew.CompactMenu.detail" = "メニューの幅を狭め、直接接続の表示、遅延、アップロード速度の右端を揃えました。アイボリーのサイドバーでは検索欄の色を淡くしました。";
 "WhatsNew.GroupDiscussion.title" = "グループでの自動提案";
 "WhatsNew.GroupDiscussion.detail" = "そのまま送信すると、適任のメンバーが返信します。全員に返信を求めるには @All、個別に指名するには @ を使います。";
 "WhatsNew.GroupCheckIns.title" = "グループの返信をすぐに表示";
@@ -1642,7 +1659,7 @@
 "Clear" = "消去";
 "Main conversation" = "メインの会話";
 "Change group icon" = "グループのアイコンを変更";
-"Change conversation icon" = "会話のアイコンを変更";
+"Change host icon" = "ホストのアイコンを変更";
 "Change member icon" = "メンバーのアイコンを変更";
 "Choose at least two available members from the same project." = "同じプロジェクトから参加可能なメンバーを2人以上選んでください。";
 "Discard and quit" = "変更を破棄して終了";

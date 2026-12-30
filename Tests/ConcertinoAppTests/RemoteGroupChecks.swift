@@ -99,11 +99,11 @@ import XCTest
                    "The identity list follows the authorized mention list in order, including named guests")
         guard let writerKey = empty.participants?.first?.avatarKey else { throw AppCheckFailure("Missing member key") }
         guard let saved = shelf.room(profile.id) else { throw AppCheckFailure("Missing saved group") }
-        for occupied in [11, 3] {
+        for occupied in [11, 3] + [saved.profile.hostMotif].compactMap({ $0 }) {
             let result = await remote.changeMotif(room: main, member: writerKey, from: 0, to: occupied,
                                                    store: store, authorized: { true })
             try expect(result == .error(.invalid) && shelf.room(profile.id) == saved,
-                       "Remote edits cannot use another member's icon, even for a paused member")
+                       "Remote edits cannot use the host or another member’s icon, even when paused")
         }
         store.library.sessions.remove(at: 2)
         guard case .page(let reduced) = try await remote.page(main, before: nil, known: empty.version, store: store)
@@ -327,6 +327,7 @@ import XCTest
             var profile = GroupProfile(title: name, motif: 1)
             profile.set(GroupMember(session: session, directory: session.roots[0], alias: "Writer", role: "Draft",
                                     motif: 0, participation: .named, joinedAfter: 0))
+            profile.repairHostMotif()
             return profile
         }
         var first = group("First", session: library.sessions[0])
