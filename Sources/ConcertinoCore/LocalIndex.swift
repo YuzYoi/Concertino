@@ -102,7 +102,7 @@ public actor LocalIndex {
 
     // Limit simultaneous decoders. Fold the results back in
     // source order so duplicate requests always belong to the same session.
-    private func readings(_ sessions: ArraySlice<Session>, quotaSince: Date? = nil,
+    private func readings(_ sessions: ArraySlice<Session>, quotaSince: Date? = nil, reconcileHistory: Bool = false,
                           detail: (Session, Date) -> Detail?) async -> [Reading] {
         var results = Array(repeating: Reading(), count: sessions.count)
         let files = activityFiles
@@ -143,10 +143,14 @@ public actor LocalIndex {
                         var saveFailed = false
                         var retained: [UsageEvent] = []
                         if let history {
+                            let sourceEvents = session.agent == .codex && (kind != .activity || reconcileHistory) ? meter.events : []
                             UsageHistory.deidentify(&meter.events)
                             if meter.invalidUsage != true, UsageFileStamp(file) == stamp {
                                 do {
-                                    retained = try history.remember(meter.events, for: session.uuid, onlyIfNew: kind == .activity)
+                                    let saved = try history.remember(meter.events, for: session.uuid, onlyIfNew: kind == .activity,
+                                                                     created: created, sourceEvents: sourceEvents)
+                                    meter.events = saved.live
+                                    retained = saved.retained
                                 } catch { saveFailed = true }
                             }
                         }
@@ -236,7 +240,8 @@ public actor LocalIndex {
             func addWeek(_ event: UsageEvent) {
                 combined.events.append(event)
                 hours.add(event)
-                if let i = event.inputTokens, let c = event.cachedTokens, let o = event.outputTokens {
+                if let i = event.inputTokens, let c = event.cachedTokens, let o = event.outputTokens,
+                   i + c + o == event.tokens {
                     breakdown.input += i
                     breakdown.cached += c
                     breakdown.output += o
@@ -278,8 +283,10 @@ public actor LocalIndex {
                     profile.retainedEvents.append(contentsOf: entry.retained)
                     retained.insert(file)
                     session.created = entry.created
-                    if let meter = entry.meter, let observed = meter.latestQuotaReport,
-                       observed <= now, session.updated >= quotaSince || observed >= quotaSince {
+                    // The seven-day sample interval only governs calibration.
+                    // Keep the latest complete report already read, including
+                    // explicit clears, with its original observation time.
+                    if agent == .codex, let meter = entry.meter, let observed = meter.latestQuotaReport, observed <= now {
                         combined.recordQuotas(meter.quotas.values.filter { $0.observed == observed }, observed: observed)
                     }
                     if inPriceWindow, let meter = entry.meter {
@@ -386,7 +393,9 @@ public actor LocalIndex {
             if Task.isCancelled { return result }
             let end = min(start + 16, sessions.count)
             let batch = sessions[start..<end]
-            let records = await readings(batch) { _, _ in .activity }
+            let records = await readings(batch, reconcileHistory: library.profiles[agent]?.retainedEvents.isEmpty == false) {
+                _, _ in .activity
+            }
             for (session, record) in zip(batch, records) {
                 let lastWrite = max(session.updated, record.stamp?.lastWrite ?? .distantPast)
                 let lastEvidence = min(library.refreshed, lastWrite)

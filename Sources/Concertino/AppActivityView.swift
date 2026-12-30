@@ -57,7 +57,8 @@ struct AppActivityView: View {
             SectionCard {
                 HStack(spacing: 10) {
                     HStack(spacing: DesignTokens.cardTitleSpacing) {
-                        OverviewCardIcon.time
+                        TimeGlyph(side: 17)
+                            .frame(width: RailGlyph.side, height: RailGlyph.side)
                         Text(lang.text("Time")).font(AppTypography.sectionTitle)
                     }
                     ForEach(Array(icons.lazy.filter { store.timeSource($0).url != nil }.prefix(4)), id: \.self) { app in

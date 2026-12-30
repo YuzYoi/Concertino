@@ -4,12 +4,15 @@ import Foundation
 extension AntigravityCLI {
     // Some versions only show the tier on the signed-in account line at
     // startup. Never run a prompt or send keystrokes, even at a trust dialog.
-    public static func fetchPlan() -> String? {
+    public static func fetchPlan() -> String? { fetchPlan(localProxyPort: nil) }
+
+    public static func fetchPlan(localProxyPort: Int?) -> String? {
         guard let executable else { return nil }
-        return fetchPlan(using: executable, home: FileManager.default.homeDirectoryForCurrentUser)
+        return fetchPlan(using: executable, home: FileManager.default.homeDirectoryForCurrentUser,
+                         localProxyPort: localProxyPort)
     }
 
-    static func fetchPlan(using executable: URL, home: URL, timeout: TimeInterval = 8) -> String? {
+    static func fetchPlan(using executable: URL, home: URL, timeout: TimeInterval = 8, localProxyPort: Int? = nil) -> String? {
         guard !Task.isCancelled, let cli = physicalPath(executable) else { return nil }
         // A private terminal lets agy paint its header without a visible window.
         // The existing quota sandbox blocks browsers, shells and desktop apps.
@@ -26,7 +29,7 @@ extension AntigravityCLI {
             (allow file-write* (literal "/dev/null") (literal "/dev/tty"))
             """
         process.arguments = ["-D", "CLI=" + cli, "-p", profile, cli, "--log-file", "/dev/null"]
-        var environment = quotaEnvironment
+        var environment = routing(quotaEnvironment, localProxyPort: localProxyPort)
         environment["TERM"] = "xterm-256color"
         process.environment = environment
         process.currentDirectoryURL = home

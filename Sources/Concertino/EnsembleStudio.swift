@@ -1,11 +1,35 @@
 import ConcertinoCore
-import SwiftUI
+import Foundation
+
+extension EnsembleProject {
+    func matchesConnection(_ connection: DesktopProjectConnection?) -> Bool {
+        guard case .connected(let id) = connection else { return false }
+        return reference(for: .antigravity)?.projectID == id
+    }
+
+    func acceptsDesigner(_ session: Session) -> Bool {
+        session.supportsOriginalDesktop(in: path) &&
+            (session.agent != .antigravity || session.projectID == reference(for: .antigravity)?.projectID) &&
+            conversations(for: session.agent).contains { $0.hasSameDesktopSource(as: session, in: path) }
+    }
+}
 
 /// The only text accepted for a handoff is the visible, user-prepared draft.
 /// Never derive a request from session titles, transcripts or run results.
 extension AppStore {
+    // A merged sidebar row is a display group, never a source of missing conversations.
+    func ensembleDraftProject(at path: String, designer: Session? = nil) -> EnsembleProject? {
+        guard canCollaborate, tree.group[path] != nil, let project = ensembleProject(at: path), project.ready,
+              designer.map(project.acceptsDesigner) ?? true else { return nil }
+        return project
+    }
+
+    func isEnsembleConnected(_ project: EnsembleProject) -> Bool {
+        isProjectConnected(project.path) && project.matchesConnection(desktopConnections[project.path])
+    }
+
     func openEnsembleDraft(_ text: String, at path: String) {
-        guard !path.isEmpty, tree.group[path] != nil else {
+        guard ensembleDraftProject(at: path) != nil else {
             alert = "The calling project or session link has changed."
             return
         }
@@ -18,7 +42,8 @@ extension AppStore {
             return
         }
         openDetail(.ensemble(path)) { store in
-            guard !store.ensemble.phase.locked, !store.ensemble.quitting, store.tree.group[path] != nil else {
+            guard !store.ensemble.phase.locked, !store.ensemble.quitting,
+                  store.ensembleDraftProject(at: path) != nil else {
                 store.alert = "The calling project or session link has changed."
                 return
             }
@@ -30,56 +55,9 @@ extension AppStore {
     }
 }
 
-enum StudioDraft: CaseIterable, Identifiable {
-    case plan, review, recap
-
-    var id: Self { self }
-    var title: String {
-        switch self {
-        case .plan: "Plan next steps"
-        case .review: "Review changes"
-        case .recap: "Summarize progress"
-        }
-    }
-    var request: String {
-        switch self {
-        case .plan: "Read the project notes and propose the next three tasks. Include a way to verify each one. Leave the files unchanged."
-        case .review: "Review the latest changes for regressions. List the most important findings first, with file references and a test for each. Leave the files unchanged."
-        case .recap: "Summarize what is complete, what is blocked and what to do next, citing evidence in the project files. Leave the files unchanged."
-        }
-    }
-
+enum StudioDraft {
     static func isValid(_ text: String) -> Bool {
         text.utf8.count <= 48_000 && !text.utf8.contains(0) &&
             !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-}
-
-struct StudioSuggestions: View {
-    @Environment(\.appLanguage) private var lang
-    let insert: (String) -> Void
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 5) {
-                ForEach(StudioDraft.allCases) { draft in
-                    let prompt = lang.text(draft.request)
-                    Button(lang.text(draft.title)) { insert(prompt) }
-                        .font(.callout)
-                        .buttonStyle(InlineActionStyle(inset: 7, minimumHeight: 28))
-                        .help(prompt)
-                        .accessibilityHint(lang.text("Insert an editable draft"))
-                }
-            }
-            .fixedSize()
-            Menu {
-                ForEach(StudioDraft.allCases) { draft in
-                    Button(lang.text(draft.title)) { insert(lang.text(draft.request)) }
-                }
-            } label: {
-                EnsembleMenuLabel(title: lang.text("Draft ideas"))
-            }
-            .ensembleMenu(lang.text("Insert an editable draft"), value: lang.text("Draft ideas"))
-        }
     }
 }

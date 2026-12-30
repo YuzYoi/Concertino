@@ -263,7 +263,14 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
         updated = metadata?.updated.map(Date.init(timeIntervalSince1970:)) ?? now
         quota = metadata?.extra
         interval = metadata?.interval.flatMap { (15...43200).contains($0) ? $0 : nil }
-        mode = ProxyMode(rawValue: raw["mode"] as? String ?? "") ?? .rule
+        if let supplied = raw["mode"], !(supplied is NSNull) {
+            guard let name = supplied as? String,
+                  let parsed = ProxyMode(rawValue: name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+            else { throw ProxyFailure.invalid }
+            mode = parsed
+        } else {
+            mode = .rule
+        }
         selected = [:]
         for entry in metadata?.selected ?? [] { selected[entry.name] = entry.now }
         keepRules = metadata != nil
@@ -308,12 +315,6 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
 
     func sameNodes(as other: Self) -> Bool {
         id == other.id && nodes == other.nodes && subscription == other.subscription && payload == other.payload
-    }
-
-    /// Membership, credentials and the routing mode bound the scope of
-    /// automatic selection. A new profile with identical names is independent.
-    var automaticScope: String {
-        RouteHistory.digest([id.uuidString, mode.rawValue, MihomoFiles.digest(payload)])
     }
 
     func sameRouting(as other: Self) -> Bool {

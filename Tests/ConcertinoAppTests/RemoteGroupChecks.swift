@@ -52,9 +52,11 @@ import XCTest
                                   projectID: nil, sourceFile: root.appendingPathComponent(id),
                                   codexDirectory: root.path, codexProjectID: guest ? "other" : "private-project")
             library.sessions.append(session)
-            profile.set(GroupMember(session: session, directory: root.path, alias: name, role: role, motif: name == "Editor" ? 11 : 0,
+            profile.set(GroupMember(session: session, directory: root.path, alias: name, role: role,
+                                    motif: name == "Editor" ? 11 : profile.members.count,
                                     participation: guest ? .named : name == "Paused" ? .paused : .smart, joinedAfter: 0))
         }
+        library.projects = GroupChecks.projects(for: library.sessions)
         store.library = library
         await shelf.load()
         try await shelf.save(profile, revision: 0)
@@ -92,9 +94,16 @@ import XCTest
         let unchanged = try await remote.page(main, before: nil, known: empty.version, store: store)
         try expect(empty.members == ["Writer", "Editor", "Guest"] && empty.messages.isEmpty && unchanged == .unchanged,
                    "A paused participant cannot be suggested and an unchanged page needs no refresh")
-        try expect(empty.participants?.map(\.name) == empty.members && empty.participants?.map(\.motif) == [0, 11, 0] &&
+        try expect(empty.participants?.map(\.name) == empty.members && empty.participants?.map(\.motif) == [0, 11, 2] &&
                    empty.participants?.allSatisfy { $0.agent == "Codex" } == true,
                    "The identity list follows the authorized mention list in order, including named guests")
+        guard let writerKey = empty.participants?.first?.avatarKey else { throw AppCheckFailure("Missing member key") }
+        for occupied in [11, 3] {
+            let result = await remote.changeMotif(room: main, member: writerKey, from: 0, to: occupied,
+                                                   store: store, authorized: { true })
+            try expect(result == .error(.invalid) && shelf.room(profile.id)?.profile == profile,
+                       "Remote edits cannot use another member's icon, even for a paused member")
+        }
         store.library.sessions.remove(at: 2)
         guard case .page(let reduced) = try await remote.page(main, before: nil, known: empty.version, store: store)
         else { throw AppCheckFailure("Removing a session must invalidate the phone's roster") }
@@ -250,7 +259,7 @@ import XCTest
         try await rejects(.stale) { _ = try await prepare(main, "@Writer old name") }
         let afterRejoin = try await page(main)
         try expect(afterRejoin.participants?.map(\.name) == ["Editor", "Guest", "Writer"] &&
-                   afterRejoin.participants?.map(\.motif) == [nil, 0, nil],
+                   afterRejoin.participants?.map(\.motif) == [nil, 2, nil],
                    "Rejoining with the same name cannot restore an old or out-of-range instrument")
         guard let former = empty.participants?.first?.avatarKey, let replacement = afterRejoin.participants?.last?.avatarKey,
               former != replacement else { throw AppCheckFailure("Rejoining must create a new avatar handle") }

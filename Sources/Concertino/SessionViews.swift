@@ -150,6 +150,15 @@ struct SessionTranscriptState {
     nonisolated static let bandSize = 8
     private(set) var bandOffset = 0
 
+    // Parse just the preceding band off the main actor. The view task is
+    // cancelled when its band leaves the reading window.
+    nonisolated static func prepareEarlier(_ preceding: ArraySlice<Message>, in documents: MessageDocuments) async {
+        for message in preceding.suffix(bandSize).reversed() {
+            guard !Task.isCancelled else { return }
+            _ = documents.document(message.bodyText, assistant: !message.isUser)
+        }
+    }
+
     // Use the visible transcript, not the current band. A turn may straddle two bands.
     nonisolated static func turnInset(in messages: ArraySlice<Message>, before index: Int) -> CGFloat {
         index > messages.startIndex && messages[index - 1].isUser != messages[index].isUser ? 8 : 0
@@ -241,7 +250,8 @@ struct SessionTranscriptState {
 
     mutating func showEarlier() {
         if earlierCount > 0, let messages = entry?.messages, messages.indices.contains(earlierCount) {
-            // Retain the first visible reply when inserting older history.
+            // Keep the existing band's identity when prepending a partial group.
+            bandOffset = (Self.bandSize - earlierCount % Self.bandSize) % Self.bandSize
             reading.anchor = .init(messageID: messages[earlierCount].id, fraction: 0)
             restoreReadingPosition()
         }
@@ -568,6 +578,7 @@ struct SessionDetail: View {
 
     private func bubble(_ message: Message, typography: TranscriptTypography) -> some View {
         let browserStatus = message.annotations?.isBrowserStatus == true
+        let reply = CodexQuestionReply(message, agent: session.agent)
         let author = ReadingOutline.author(message, agent: session.agent.name, in: lang)
         let attribution = message.timestamp.map { author + " · " + lang.timestamp($0) } ?? author
         return VStack(alignment: .leading, spacing: 7) {
@@ -594,6 +605,8 @@ struct SessionDetail: View {
                             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     }
                     .font(.callout).foregroundStyle(.secondary)
+                } else if let reply {
+                    CodexQuestionReply.Content(reply: reply, terms: terms, typography: typography)
                 } else if !message.bodyText.isEmpty {
                     MessageBody(text: message.bodyText, terms: terms, documents: documents, typography: typography,
                                 assistantSession: message.isUser ? nil : session.id)
@@ -613,7 +626,7 @@ struct SessionDetail: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: attribution))
         .modifier(ReaderMessageActions(message: message, attribution: attribution, showsJumpButton: !followingLatest,
-                                       copy: { store.copy(message.displayText, feedback: "Copied") }))
+                                       copy: { store.copy(reply?.plainText ?? message.displayText, feedback: "Copied") }))
         .frame(maxWidth: message.isUser ? typography.bubbleWidth : nil, alignment: .trailing)
         .padding(message.isUser ? .leading : .trailing, 20)
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
@@ -635,8 +648,10 @@ struct SessionDetail: View {
             }
     }
 
-    @ViewBuilder private func rows(_ messages: ArraySlice<Message>, typography: TranscriptTypography) -> some View {
-        let range = transcript.measuredRange(in: messages)
+    @ViewBuilder private func rows(_ history: [Message], from earlier: Int, typography: TranscriptTypography) -> some View {
+        let messages = history.dropFirst(earlier)
+        let anchoring = followingLatest || transcript.restoring != nil || transcript.alignment.holding
+        let range = anchoring ? transcript.measuredRange(in: messages) : 0..<0
         let groupSize = SessionTranscriptState.bandSize
         let first = messages.startIndex - (messages.isEmpty ? 0 : transcript.bandOffset)
         ForEach(Array(stride(from: first, to: messages.endIndex, by: groupSize)), id: \.self) { start in
@@ -654,6 +669,9 @@ struct SessionDetail: View {
                             }
                             .padding(.top, SessionTranscriptState.turnInset(in: messages, before: index))
                     }
+                }
+                .task(id: block.first?.id, priority: .utility) {
+                    await SessionTranscriptState.prepareEarlier(history[..<block.startIndex], in: documents)
                 }
             }
         }
@@ -683,7 +701,7 @@ struct SessionDetail: View {
                             transcript.showEarlier()
                         }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).font(.callout)
                     }
-                    rows(messages.dropFirst(earlier), typography: typography)
+                    rows(messages, from: earlier, typography: typography)
                 } else if transcript.readError == nil { DetailLoadingIndicator() }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }

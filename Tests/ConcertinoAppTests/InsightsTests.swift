@@ -129,14 +129,16 @@ enum InsightChecks {
         try expect(store.recentInsights == nil && store.libraryRevision != revision,
                    "A rescan must invalidate old excerpts even at the same timestamp")
         let layout = store.layout(hasServers: false)
-        try expect(layout.shows(.insights, on: .sidebar) && !layout.shows(.insights, on: .overview)
+        try expect(layout.shows(.insights, on: .sidebar) && layout.hasEntry(for: .insights)
                    && store.insightTabs == [.timeline, .weekly],
                    "An untracked workspace keeps the timeline and review with projects as a filter")
-        store.select(.overview)
+        store.openHome()
         store.libraryVisible = true
-        try expect(store.isShowing(.overview) && !store.keepsWorkOverview, "Overview must be active at the root")
+        let home = Route.profile(.codex)
+        try expect(store.homeRoute == home && store.isShowing(home) && !store.canGoBack,
+                   "With both clients present the window starts at Codex usage")
         store.openProductPage(.licenses)
-        try expect(!store.isShowing(.overview), "A modal must suspend the underlying Overview")
+        try expect(!store.isShowing(home), "A modal must suspend the underlying usage page")
         store.closeProductPage()
         store.insightDay = fallback
         store.insightProject = .chats
@@ -146,30 +148,30 @@ enum InsightChecks {
         try expect(store.route == .insights && store.insightTab == .timeline && store.insightFilter == .all &&
                    store.insightProject == nil && store.insightDay == nil,
                    "The menu opens the complete timeline even after viewing a filtered review")
-        try expect(store.keepsWorkOverview && store.backLeadsToOverview && store.isShowing(.insights) && !store.isShowing(.overview),
-                   "Pause Overview without discarding it under the timeline")
+        try expect(store.routeHistory == [home] && store.isShowing(.insights) && !store.isShowing(home),
+                   "Opening the timeline must keep one return path to Usage")
         store.openInLibrary(first.id, rememberRoute: true)
-        try expect(store.keepsWorkOverview && !store.backLeadsToOverview && !store.isShowing(.insights),
+        try expect(store.trail == [first.id] && store.routeHistory == [home, .insights] && !store.isShowing(.insights),
                    "A conversation under Timeline must return through Timeline")
         store.back()
-        try expect(store.route == .insights && store.keepsWorkOverview && store.backLeadsToOverview,
-                   "Keep the original Overview across nested navigation")
+        try expect(store.isShowing(.insights) && store.routeHistory == [home],
+                   "The first Back restores the timeline and keeps the usage page in history")
         store.back()
-        try expect(store.isShowing(.overview) && !store.keepsWorkOverview, "Resume Overview from the timeline header")
+        try expect(store.isShowing(home) && !store.canGoBack, "The second Back restores the usage page")
         store.openInLibrary(first.id, rememberRoute: true)
-        try expect(store.trail.last == first.id && store.keepsWorkOverview && store.backLeadsToOverview && !store.isShowing(.overview),
-                   "A work row opens the matching conversation directly over Overview")
+        try expect(store.trail == [first.id] && store.routeHistory.isEmpty && !store.isShowing(home),
+                   "A conversation on its own profile should not duplicate that page in history")
         store.showLinked(other, from: first)
-        try expect(store.keepsWorkOverview && !store.backLeadsToOverview,
+        try expect(store.trail == [first.id, other.id],
                    "A linked conversation must lead back to the original conversation first")
         store.back()
-        try expect(store.trail.last == first.id && store.backLeadsToOverview, "Restore the direct work route")
+        try expect(store.trail == [first.id] && store.canGoBack, "Restore the original conversation")
         store.back()
-        try expect(store.trail.isEmpty && store.route == .overview, "An Overview conversation returns to Overview")
+        try expect(store.isShowing(home) && !store.canGoBack, "A profile conversation returns to its profile")
         store.openWorkTimeline()
         store.select(.insights)
-        try expect(!store.keepsWorkOverview && !store.canGoBack && !store.isShowing(.overview),
-                   "A sidebar selection should release the old Overview, even for the current route")
+        try expect(store.isShowing(.insights) && !store.canGoBack,
+                   "Choosing the current page in the sidebar should clear its return path")
         store.libraryVisible = false
         try expect(!store.isShowing(.insights), "A hidden library must pause the timeline")
         store.insightDay = fallback
@@ -177,12 +179,14 @@ enum InsightChecks {
         store.openInLibrary(first.id, rememberRoute: true, reply: result)
         try expect(store.pendingInsightReply?.id == result.id && store.insightProject == UsageProject(first), "Keep the exact reply and project filter")
         try expect(store.routeHistory.last == .insights && store.insightDay == fallback, "Preserve the selected day across navigation")
-        store.workspace.set(.insights, on: .sidebar, visible: false)
+        store.workspace.networkEnabled = false
         store.applyLayout(store.layout(hasServers: false))
-        try expect(!store.routeHistory.contains(.insights), "A hidden route must not strand the back button")
-        store.workspace.set(.insights, on: .overview, visible: true)
-        try expect(!store.layout(hasServers: false).hasEntry(for: .insights),
-                   "The retired work preview must not provide a hidden route")
+        try expect(store.routeHistory == [.insights] && store.trail == [first.id],
+                   "Hiding Network must preserve the conversation and its return path to Insights")
+        store.back()
+        try expect(store.route == .insights && !store.canGoBack && store.insightDay == fallback &&
+                   store.insightProject == UsageProject(first),
+                   "Returning to Insights restores the selected day and project")
     }
 
     @MainActor private static func networkPrivacy(_ defaults: UserDefaults, now: Date) throws {

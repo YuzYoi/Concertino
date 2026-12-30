@@ -73,8 +73,9 @@ enum GroupTurnFailure: String, LocalizedError, Sendable {
     }
 
     nonisolated static func canSend(_ session: Session) -> Bool {
-        if let directory = session.replyDirectory() { return session.supportsOriginalDesktop(in: directory) }
-        return session.isAntigravityDesktop && session.roots.contains(where: session.supportsOriginalDesktop(in:))
+        guard SessionFilter().matches(session) else { return false }
+        if let directory = session.replyDirectory() { return session.supportsGroupReply(in: directory) }
+        return session.isAntigravityDesktop && session.roots.contains(where: session.supportsGroupReply(in:))
     }
 
     func send(session: Session, directory: String, prompt: String, requestID: UUID,
@@ -82,7 +83,7 @@ enum GroupTurnFailure: String, LocalizedError, Sendable {
         let outbox = store.conversationOutbox
         let generation = store.sourceGeneration
         guard !attempted.contains(requestID) else { throw GroupTurnFailure.uncertain }
-        guard !Task.isCancelled, session.supportsOriginalDesktop(in: directory)
+        guard !Task.isCancelled, session.supportsGroupReply(in: directory)
         else { throw GroupTurnFailure.unavailable }
         let turn: ConversationTurn
         do {
@@ -93,7 +94,7 @@ enum GroupTurnFailure: String, LocalizedError, Sendable {
         } catch { throw GroupTurnFailure.invalidMessage }
         func stillCurrent() -> Bool {
             store.sourceGeneration == generation && store.workspace.enabledAgents.contains(session.agent) &&
-                store.sessionsByID[session.id].map(turn.matchesOriginalSource) == true
+                store.groupCandidate(session.id).map(turn.matchesOriginalSource) == true
         }
         guard stillCurrent() else { throw GroupTurnFailure.unavailable }
         if session.isAntigravityDesktop,

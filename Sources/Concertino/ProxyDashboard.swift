@@ -63,9 +63,6 @@ struct ProxyDashboard: View {
                         CardIcon(kind: .profiles, color: AppPalette.cobalt)
                         Text(lang.text("No profiles yet")).font(AppTypography.sectionTitle)
                         Spacer()
-                        Button(lang.text("Layout")) { app.openSettings(.layout) }
-                            .buttonStyle(TextActionStyle())
-                            .help(lang.text("Network is optional. Hide it in Settings → Layout."))
                         Button(lang.text("Add profile")) { app.networkTab = .profiles }
                             .buttonStyle(InlineActionStyle(appearance: .primary, inset: 14))
                             .disabled(proxy.locked)
@@ -186,7 +183,6 @@ struct ProxyDashboard: View {
                     GridRow {
                         Text(lang.text("Routing mode")).fixedSize()
                         ProxyModeControl(proxy: proxy, profile: profile, lang: lang).controlSize(.small)
-                            .padding(.leading, -11)
                     }.frame(height: 34)
                 }
             }
@@ -272,7 +268,7 @@ private struct ProxyNodePicker: View {
     @ViewState private var presented = false
 
     var body: some View {
-        let group = proxy.selector(named: picked.isEmpty ? proxy.automaticGroup ?? "" : picked)
+        let group = proxy.selector(named: picked)
         let name = group.map(proxy.choice)
         let value = name.map(lang.proxyLabel) ?? lang.text(profile.mode == .direct ? "Direct" : "Automatic")
         GeometryReader { space in
@@ -327,7 +323,7 @@ struct ProxyNodes: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        let group = proxy.selector(named: picked.isEmpty ? proxy.automaticGroup ?? "" : picked)
+        let group = proxy.selector(named: picked)
         let list = ProxyNodeList(profile: profile, group: group,
                                  measured: Set(proxy.delays.keys).union(proxy.pendingTests))
         let selected = group.map(proxy.choice)
@@ -470,18 +466,26 @@ extension MihomoController.Delay {
 }
 
 struct NodeLatency: View {
+    private static let fast = AppPalette.dynamic(light: (0, 217, 104), dark: (58, 249, 138))
     let result: MihomoController.Delay
     let lang: AppLanguage
     var compactFont: Font?
     var pending = false
+
+    private func compactColor(_ milliseconds: Int) -> Color {
+        switch milliseconds {
+        case ..<100: Self.fast
+        case ...300: .secondary
+        default: AppPalette.amber
+        }
+    }
 
     var body: some View {
         Group {
             switch result {
             case .milliseconds(let ms):
                 if compactFont != nil {
-                    Text(verbatim: result.label(lang))
-                        .foregroundStyle(ms > 300 ? AppPalette.amber : Color.secondary)
+                    Text(verbatim: result.label(lang)).foregroundStyle(compactColor(ms))
                 } else {
                     HStack(spacing: 5) {
                         if pending {

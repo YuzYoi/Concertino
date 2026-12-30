@@ -56,7 +56,8 @@ public struct CodexQuotaReport: Sendable {
             guard let fields = raw[key] as? [String: Any],
                   let data = try? JSONSerialization.data(withJSONObject: fields),
                   let window = try? decoder.decode(Window.self, from: data),
-                  let minutes = window.windowDurationMins, minutes > 0,
+                  let minutes = window.windowDurationMins, Quota.validMinutes.contains(minutes),
+                  window.resetsAt.map({ $0.isFinite && $0 >= 0 }) ?? true,
                   (0...100).contains(window.usedPercent) else { return nil }
             var quota = Quota(minutes: minutes, usedPercent: window.usedPercent,
                               resets: window.resetsAt.map(Date.init(timeIntervalSince1970:)), observed: observed)

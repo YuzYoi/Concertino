@@ -1,8 +1,8 @@
 import Darwin
 import Foundation
 
-/// Only the selected local Unix socket is contacted. Keep the catalog in memory, excluding
-/// controller credentials, automatic groups, direct connections and reject/pass actions.
+/// Only the selected local Unix socket is contacted. The route advisor's catalog
+/// excludes automatic groups, direct connections and reject/pass actions.
 public struct MihomoController: RouteController, Equatable {
     private let path: String
     private let socket: Identity
@@ -50,12 +50,25 @@ public struct MihomoController: RouteController, Equatable {
         await observeTrafficReadings { await receive($0.rate) }
     }
 
+    /// Reuse the meter's in-memory classification only for the original socket.
+    public struct Outbounds: Sendable {
+        let controller: MihomoController
+        let kinds: [String: MihomoConnection.Kind]
+
+        func kinds(for path: String) -> [String: MihomoConnection.Kind] {
+            controller.path == path && controller.isCurrent ? kinds : [:]
+        }
+    }
+
     /// Use the controller's actual outbound types. A selector or a direct
     /// outbound renamed by the subscription is not a paid proxy.
     public func observeRoutes(nodes: Set<String>?, since: Date? = nil,
+                              onCatalog: (@Sendable (Outbounds) async -> Void)? = nil,
                               _ receive: @Sendable (TrafficReading) async -> Void) async -> Bool {
         guard let data = try? await request("/proxies"),
               var meter = try? RouteMeter(catalog: data, nodes: nodes, since: since), isCurrent, !Task.isCancelled else { return false }
+        await onCatalog?(Outbounds(controller: self, kinds: meter.leaves))
+        guard !Task.isCancelled else { return false }
         var received = false
         let stream = AsyncStream<RouteMeter.Frame>.makeStream(bufferingPolicy: .bufferingNewest(1))
         defer { stream.continuation.finish() }
@@ -248,6 +261,10 @@ extension MihomoController {
 
     public func state() async throws -> State {
         try JSONDecoder().decode(State.self, from: await request("/configs"))
+    }
+
+    public func rules() async throws -> [MihomoRule] {
+        try MihomoRule.decode(await request("/rules"))
     }
 
     public func groups() async throws -> [Group] {

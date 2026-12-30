@@ -129,8 +129,10 @@ enum CodexSource {
             func field(_ name: String, or fallback: String = "''") -> String {
                 columns.contains(name) ? name : fallback
             }
-            func seconds(_ name: String) -> String {
-                columns.contains(name) ? name : name + "_ms / 1000"
+            func milliseconds(_ name: String) -> String {
+                let precise = name + "_ms"
+                guard columns.contains(precise) else { return name + " * 1000" }
+                return columns.contains(name) ? "COALESCE(\(precise), \(name) * 1000)" : precise
             }
             let title = field("title")
             let name = columns.contains("name") ? "COALESCE(NULLIF(name, ''), \(title))" : title
@@ -142,7 +144,7 @@ enum CodexSource {
                         THEN min(e.parent_thread_id) ELSE 'ambiguous' END
                      FROM thread_spawn_edges e WHERE e.child_thread_id = threads.id)
                     """ : "''"
-            let projection = ["id", name, field("cwd"), seconds("created_at"), seconds("updated_at"),
+            let projection = ["id", name, field("cwd"), milliseconds("created_at"), milliseconds("updated_at"),
                               "rollout_path", field("archived", or: "0"), "source", field("thread_source"),
                               field("project_id"), field("attached_thread_parent_id"), parent, field("agent_nickname"),
                               field("model"), field("reasoning_effort"), field("collaboration_mode_kind"), field("service_tier")]
@@ -212,32 +214,34 @@ enum CodexSource {
         return (file, exists)
     }
 
-    static func session(uuid rawUUID: String, at root: URL) -> Session? {
-        guard let uuid = UUID(uuidString: rawUUID)?.uuidString.lowercased() else { return nil }
-        let fm = FileManager.default
-        if let files = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil),
-           let state = stateDatabase(in: files), let db = try? ReadDatabase(state), let threads = try? Threads(db) {
-            var found: Session?
-            try? db.rows(threads.query + " WHERE lower(id) = '\(uuid)' LIMIT 1") { r in
-                guard r.string(8) != "guardian_review", let (file, exists) = rollout(r.string(5), at: root), exists else { return }
-                let cwd = IndexedPath.root(r.string(2))
-                let isSideChat = threads.hasParent ? !r.string(10).isEmpty
-                    : (try? metadata(in: file)?["attached_thread"] as? Bool) == true
-                found = identity(Session(agent: .codex, uuid: uuid, title: titleOrFallback(r.string(1)),
-                    roots: cwd.map { [$0] } ?? [], created: date(r.number(3)), updated: date(r.number(4)),
-                    archived: r.number(6) != 0,
-                    isChild: r.string(8) == "subagent" || r.string(7).contains("\"subagent\""),
-                    isSideChat: isSideChat, projectID: nil, sourceFile: file, isProjectless: cwd == nil,
-                    isHeadlessExec: r.string(7) == "exec", isCodexCLI: r.string(7) == "cli"),
-                    cwd: cwd, project: r.string(9), source: r.string(7), row: r)
-            }
-            if let found { return found }
-        }
-        return index(at: root).sessions.first { $0.uuid == uuid }
+    static func session(uuid rawUUID: String, at root: URL, matching file: URL? = nil) -> Session? {
+        guard let uuid = UUID(uuidString: rawUUID) else { return nil }
+        let result = index(at: root, conversation: uuid, fallbackFile: file)
+        guard result.sessions.count == 1, let match = result.sessions.first,
+              file == nil || (match.sourceFile == file && result.issues.isEmpty) else { return nil }
+        return match
     }
 
-    static func index(at root: URL) -> SourceIndex {
+    /// With no project identity, require the native index and the rollout's
+    /// own header to agree on both the thread and its process directory.
+    static func standaloneSession(_ uuid: String, at root: URL, directory: String, file: URL) throws -> Session {
+        var isDirectory: ObjCBool = false
+        guard let current = session(uuid: uuid, at: root), current.isProjectless, current.sourceFile == file,
+              current.supportsGroupReply(in: directory), canonicalRoot(directory) == directory,
+              FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory), isDirectory.boolValue,
+              let meta = try? metadata(in: file),
+              (meta["id"] as? String)?.lowercased() == uuid,
+              (meta["cwd"] as? String).flatMap(IndexedPath.root) == directory,
+              (meta["project_id"] as? String ?? "").isEmpty, meta["attached_thread"] as? Bool != true,
+              !["subagent", "voice_chat", "guardian_review"].contains(meta["thread_source"] as? String ?? ""),
+              !(meta["source"] is [String: Any]), !["cli", "exec"].contains(meta["source"] as? String ?? "")
+        else { throw ConversationTurn.OriginalIssue.changed }
+        return current
+    }
+
+    static func index(at root: URL, conversation: UUID? = nil, fallbackFile: URL? = nil) -> SourceIndex {
         var index = SourceIndex()
+        let lookup = conversation?.uuidString.lowercased()
         let fm = FileManager.default
         let stateData = try? Data(contentsOf: root.appendingPathComponent(".codex-global-state.json"))
         let desktopState = stateData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
@@ -337,7 +341,10 @@ enum CodexSource {
                     projectPaths = paths
                     index.registered = Set(paths.values.joined())
                 }
-                try db.rows(threads.query) { r in
+                // A standalone thread still has a cwd. Reuse the desktop's
+                // classification for single-thread reads without walking logs.
+                let filter = lookup.map { " WHERE lower(id) = '\($0)' LIMIT 2" } ?? ""
+                try db.rows(threads.query + filter) { r in
                     guard let uuid = UUID(uuidString: r.string(0))?.uuidString.lowercased() else { return }
                     // An index-only thread may not have a rollout path yet. Keep
                     // its metadata and let the directory walk match a body by ID.
@@ -353,7 +360,10 @@ enum CodexSource {
                     let isProjectless = isChat(uuid, cwd: cwd, project: r.string(9), kind: r.string(8)) {
                         try? metadata(in: file)
                     }
-                    let roots = isProjectless ? [] : sessionRoots(uuid, project: r.string(9), cwd: cwd)
+                    // A direct lookup without a native cwd must not acquire
+                    // linking privileges from the project registry alone.
+                    let roots = isProjectless || (lookup != nil && cwd == nil) ? []
+                        : sessionRoots(uuid, project: r.string(9), cwd: cwd)
                     if !exists { missingRollouts[uuid] = index.sessions.count }
                     index.sessions.append(identity(Session(agent: .codex, uuid: uuid, title: titleOrFallback(r.string(1)),
                         roots: roots, created: date(r.number(3)), updated: date(r.number(4)), archived: r.number(6) != 0,
@@ -363,21 +373,32 @@ enum CodexSource {
                         cwd: cwd, project: r.string(9), source: r.string(7), row: r))
                 }
                 index.available = true
+                if fallbackFile != nil, !missingRollouts.isEmpty { return SourceIndex() }
+                if lookup != nil, !index.sessions.isEmpty, missingRollouts.isEmpty { return index }
             } catch {
                 index.issues.append(error.localizedDescription)
                 index.usageIndexIncomplete = true
             }
         }
         // CLI-only installs and just-created threads may not have a SQLite index entry.
-        lazy var titles = readTitles(root.appendingPathComponent("session_index.jsonl"))
+        lazy var titles = fallbackFile == nil ? readTitles(root.appendingPathComponent("session_index.jsonl")) : [:]
         for dir in ["sessions", "archived_sessions"] {
             let folder = root.appendingPathComponent(dir)
             guard dbs.contains(where: { $0.lastPathComponent == dir }) else { continue }
             var traversalFailed = false
-            guard let files = fm.enumerator(at: folder, includingPropertiesForKeys: [], options: .skipsHiddenFiles,
-                                            errorHandler: { _, _ in traversalFailed = true; return true }) else {
-                index.reportUnreadableRecords()
-                continue
+            let files: NSEnumerator
+            if let fallbackFile {
+                // A send rechecks only its original rollout. Never look for a
+                // replacement in another directory or scan unrelated chats.
+                guard fallbackFile.path.hasPrefix(folder.path + "/") else { continue }
+                files = NSArray(object: fallbackFile).objectEnumerator()
+            } else {
+                guard let walk = fm.enumerator(at: folder, includingPropertiesForKeys: [], options: .skipsHiddenFiles,
+                                               errorHandler: { _, _ in traversalFailed = true; return true }) else {
+                    index.reportUnreadableRecords()
+                    continue
+                }
+                files = walk
             }
             index.available = true
             for case let file as URL in files {
@@ -394,7 +415,8 @@ enum CodexSource {
                     // Desktop rollout names can append another UUID after the thread ID.
                     let basename = stem.deletingPathExtension().lastPathComponent.prefix { $0 != "_" }
                     let rawID = meta["id"] as? String ?? String(basename.suffix(36))
-                    guard let id = UUID(uuidString: rawID)?.uuidString.lowercased() else { continue }
+                    guard let id = UUID(uuidString: rawID)?.uuidString.lowercased(),
+                          lookup == nil || id == lookup else { continue }
                     if let slot = missingRollouts.removeValue(forKey: id) {
                         // Archiving can move the body before SQLite's path is updated.
                         // Never clear an already-recorded archive bit when locating a missing rollout.
@@ -425,7 +447,9 @@ enum CodexSource {
         return index
     }
 
-    private static func date(_ seconds: Int64) -> Date { Date(timeIntervalSince1970: TimeInterval(seconds)) }
+    private static func date(_ milliseconds: Int64) -> Date {
+        Date(timeIntervalSince1970: TimeInterval(milliseconds) / 1000)
+    }
     private static func titleOrFallback(_ title: String) -> String {
         title.isEmpty ? Session.untitledTitle : EnsemblePrompt.sessionTitle(title)
     }
@@ -492,14 +516,45 @@ enum CodexSource {
         }
     }
 
+    // A cumulative observation is identified by its timestamp and counter.
+    // Its derived increment can change if an earlier line was replayed.
+    static func observation(_ request: String) -> Substring {
+        guard let split = request.lastIndex(of: "/"), !request[..<split].hasSuffix("/-1") else {
+            return request[...]
+        }
+        return request[..<split]
+    }
+
+    static func cumulative(_ event: UsageEvent) -> Int? {
+        guard let id = event.requestID else { return nil }
+        let prefix = observation(id)
+        guard prefix.endIndex != id.endIndex, let slash = prefix.lastIndex(of: "/") else { return nil }
+        return Int(prefix[prefix.index(after: slash)...])
+    }
+
+    // JSONSerialization bridges both booleans and measurements to NSNumber.
+    private static func number(_ value: Any?) -> NSNumber? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        return number
+    }
+
+    private static func counter(_ value: Any?) -> Int? {
+        guard let count = number(value) as? Int, Metering.counterRange.contains(count) else { return nil }
+        return count
+    }
+
     static func usage(in session: Session, prior: (meter: Metering, size: Int)? = nil) throws -> Metering {
         let clock = TimestampReader()
         let plain = session.sourceFile.pathExtension == "jsonl"
         var meter = Metering(), cursor = Cursor(), complete = false
+        var seen = Set<Substring>()
+        var resumedCutoff: Date?, replayParent = false
         try readLines(session.sourceFile, prepare: { fd in
             if plain, let prior, let saved = prior.meter.cursor, saved.resume(fd, after: prior.size) {
                 meter = prior.meter
                 cursor = saved
+                resumedCutoff = session.created
+                seen = Set(meter.events.lazy.compactMap { $0.requestID.map(observation) })
             }
         }) { line in
             if plain {
@@ -518,16 +573,36 @@ enum CodexSource {
             guard line.containsMarker("\"token_count\""), line.containsMarker("\"event_msg\""),
                   let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any], obj["type"] as? String == "event_msg",
                   let payload = obj["payload"] as? [String: Any], payload["type"] as? String == "token_count" else { return true }
-            let info = payload["info"] as? [String: Any]
-            let totalUsage = info?["total_token_usage"] as? [String: Any]
-            let lastUsage = info?["last_token_usage"] as? [String: Any]
-            let total = totalUsage?["total_tokens"] as? Int
-            let last = lastUsage?["total_tokens"] as? Int
-            let range = Metering.counterRange
-            guard range.contains(total ?? 0), range.contains(last ?? 0) else {
-                meter.invalidUsage = true
+            let stamp = obj["timestamp"] as? String
+            let at = stamp.flatMap(clock.read)
+            if let at, at >= (session.created ?? .distantPast) {
+                recordQuota(payload, at: at, into: &meter)
+            }
+            guard let info = payload["info"] as? [String: Any] else {
+                if let value = payload["info"], !(value is NSNull) { meter.invalidUsage = true }
                 return true
             }
+            let totalUsage = info["total_token_usage"] as? [String: Any]
+            let lastUsage = info["last_token_usage"] as? [String: Any]
+            let total = counter(totalUsage?["total_tokens"])
+            let last = counter(lastUsage?["total_tokens"])
+            if total == nil, let value = info["total_token_usage"], !(value is NSNull) {
+                meter.invalidUsage = true
+            }
+            if last == nil, let value = info["last_token_usage"], !(value is NSNull) {
+                meter.invalidUsage = true
+            }
+            guard total != nil || last != nil else { return true }
+            // A fork's parent contributes to the cursor but not to cached
+            // events. Rebuild that hidden baseline only if it is replayed.
+            if let resumedCutoff, let at, at < resumedCutoff {
+                replayParent = true
+                return false
+            }
+            // Replay must not add to pending increments or reset the next
+            // cumulative baseline, even when the first copy is in the cache.
+            if let stamp, at != nil,
+               !seen.insert(observation("\(stamp)/\(total ?? -1)/\(last ?? 0)")).inserted { return true }
             var delta = last ?? total ?? 0
             if let total {
                 // Only a drop below the last reported total is a reset. An
@@ -546,7 +621,7 @@ enum CodexSource {
                 let sum = cursor.pendingTokens.addingReportingOverflow(last)
                 cursor.pendingTokens = sum.overflow ? .max : sum.partialValue
             }
-            guard let stamp = obj["timestamp"] as? String, let at = clock.read(stamp) else {
+            guard let stamp, let at else {
                 meter.unattributed += max(0, delta)
                 return true
             }
@@ -556,9 +631,9 @@ enum CodexSource {
                 let key = "\(stamp)/\(total ?? -1)/\(delta)"
                 var newInput: Int?, cached: Int?, output: Int?
                 if let lastUsage, last == delta,
-                   let rawIn = lastUsage["input_tokens"] as? Int, range.contains(rawIn),
-                   let cachedIn = lastUsage["cached_input_tokens"] as? Int, (0...rawIn).contains(cachedIn),
-                   let out = lastUsage["output_tokens"] as? Int, range.contains(out) {
+                   let rawIn = counter(lastUsage["input_tokens"]),
+                   let cachedIn = counter(lastUsage["cached_input_tokens"]), cachedIn <= rawIn,
+                   let out = counter(lastUsage["output_tokens"]), rawIn + out == delta {
                     newInput = rawIn - cachedIn
                     cached = cachedIn
                     output = out
@@ -568,9 +643,9 @@ enum CodexSource {
                     inputTokens: newInput, cachedTokens: cached, outputTokens: output, model: cursor.currentModel
                 ))
             }
-            recordQuota(payload, at: at, into: &meter)
             return true
         }
+        if replayParent { return try usage(in: session) }
         // An unterminated final line may be completed by the next write.
         meter.cursor = complete ? cursor : nil
         return meter
@@ -578,11 +653,16 @@ enum CodexSource {
 
     private static func recordQuota(_ payload: [String: Any], at: Date, into meter: inout Metering) {
         if let limits = payload["rate_limits"] as? [String: Any],
-           (limits["limit_id"] as? String ?? "codex") == "codex" {
+           limits["limit_id"] == nil || limits["limit_id"] is NSNull || limits["limit_id"] as? String == "codex" {
             let windows = ["primary", "secondary"].compactMap { field -> Quota? in
-                guard let window = limits[field] as? [String: Any], let minutes = window["window_minutes"] as? Int, minutes > 0,
-                      let used = window["used_percent"] as? Double, (0...100).contains(used) else { return nil }
-                let resets = (window["resets_at"] as? Double).map(Date.init(timeIntervalSince1970:))
+                guard let window = limits[field] as? [String: Any],
+                      let minutes = number(window["window_minutes"]) as? Int, Quota.validMinutes.contains(minutes),
+                      let used = number(window["used_percent"])?.doubleValue, (0...100).contains(used) else { return nil }
+                var resets: Date?
+                if let raw = window["resets_at"], !(raw is NSNull) {
+                    guard let seconds = number(raw)?.doubleValue, seconds.isFinite, seconds >= 0 else { return nil }
+                    resets = Date(timeIntervalSince1970: seconds)
+                }
                 var quota = Quota(minutes: minutes, usedPercent: used, resets: resets, observed: at)
                 quota.planName = CodexQuotaReport.planName(limits["plan_type"])
                 return quota

@@ -56,22 +56,20 @@ public struct APIPriceCatalog: Sendable {
     public let edition: Edition
     private let index: [String: Timeline]
 
-    // These aliases are exact. Preserve unknown variants (e.g. "preview") as
-    // unpriced rather than guessing from a family name.
+    // A request has one effort, written as a display label or an ID suffix.
+    // "-max" and "-tiered" can also be part of separately priced model names.
+    private static let effortSuffixes = ["none", "low", "medium", "high", "xhigh", "max", "minimal"]
+        .flatMap { [" (\($0))", "-" + $0] }
+
     func timeline(for model: String) -> Timeline? {
         var key = model.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         if let exact = index[key] { return exact }
-        if let effort = key.lastIndex(of: "("), effort > key.startIndex,
-           key[key.index(before: effort)] == " ",
-           ["(low)", "(medium)", "(high)", "(xhigh)", "(max)", "(minimal)"].contains(key[effort...]) {
-            key = String(key[..<key.index(before: effort)])
+        if let suffix = Self.effortSuffixes.first(where: { key.hasSuffix($0) }) {
+            key.removeLast(suffix.count)
+            if let match = index[key] { return match }
         }
-        for suffix in ["-low", "-medium", "-high", "-xhigh", "-max", "-minimal"] where key.hasSuffix(suffix) {
-            key = String(key.dropLast(suffix.count))
-            break
-        }
-        if key.hasSuffix("-tiered") { key = String(key.dropLast("-tiered".count)) }
-        return index[key]
+        guard key.hasSuffix("-tiered") else { return nil }
+        return index[String(key.dropLast("-tiered".count))]
     }
 
     static func message(_ document: Document) throws -> Data {

@@ -6,6 +6,12 @@ import Foundation
 
 /// The shelf and SQLite journal are real. Only the final, metered call is replaced.
 @MainActor enum GroupChecks {
+    static func projects(for sessions: [Session]) -> [Project] {
+        Dictionary(grouping: sessions, by: { $0.roots[0] }).map { path, rows in
+            Project(path: path, agents: Set(rows.map(\.agent)), sessions: rows)
+        }.sorted { $0.path < $1.path }
+    }
+
     private static func conversation(_ agent: Agent, in home: URL) -> Session {
         let id = UUID().uuidString.lowercased()
         return Session(agent: agent, uuid: id, title: "Same name", roots: [home.path],
@@ -33,7 +39,8 @@ import Foundation
 
     private static func settle(_ shelf: GroupShelf) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(6))
-        while !shelf.running.isEmpty && ContinuousClock.now < deadline {
+        // An archive event can commit immediately after the final turn.
+        while (!shelf.running.isEmpty || !shelf.locked.isEmpty) && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(4))
         }
         try expect(shelf.running.isEmpty && shelf.locked.isEmpty && shelf.issue == nil, "Group sends must settle")
@@ -46,11 +53,15 @@ import Foundation
         let suite = "GroupChecks." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
+        try await archiving(in: home, defaults: defaults)
         let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home))
         let a = conversation(.codex, in: home), b = conversation(.antigravity, in: home)
         let other = conversation(.codex, in: home.appendingPathComponent("other"))
-        let editor = member(a, "Ann", "UI layout"), qa = member(b, "Ann Lee", "testing")
+        let editor = member(a, "Ann", "UI layout")
+        var qa = member(b, "Ann Lee", "testing")
+        qa.motif = 2
         var visitor = member(other, "Sam", "API")
+        visitor.motif = 3
         visitor.participation = .named
         var group = GroupProfile(title: "Trail", motif: 0)
         group.set(editor)
@@ -59,14 +70,254 @@ import Foundation
         group.topics = [GroupTopic("Map")]
         var library = Library()
         library.sessions = [a,b,other]
-        library.projects = [Project(path: home.path, agents: [.codex, .antigravity], sessions: [a,b])]
+        library.projects = projects(for: library.sessions)
         store.library = library
         try portraits(in: home, profile: group)
         try routing(group, store: store)
         try await longDraft(group)
         try await motifs(group, store: store, file: home.appendingPathComponent("Motifs/archive.sqlite3"))
+        try await deletion(group, store: store, file: home.appendingPathComponent("Topics/archive.sqlite3"))
+        try await membership(in: home, store: store)
         try await send(group, store: store, home: home)
         try await recovery(group, store: store, file: home.appendingPathComponent("Interrupted/archive.sqlite3"))
+        try await modelAvailability(group, store: store)
+    }
+
+    private static func archiving(in home: URL, defaults: UserDefaults) async throws {
+        let project = conversation(.codex, in: home), orphan = conversation(.codex, in: home)
+        let solo = Session(agent: .codex, uuid: UUID().uuidString.lowercased(), title: "Review", roots: [],
+                           updated: .now, archived: false, isChild: false, isSideChat: false, projectID: nil,
+                           sourceFile: home.appendingPathComponent("review"), isProjectless: true, codexDirectory: home.path)
+        let others = (2..<ScoreTheme.count).map { _ in conversation(.codex, in: home) }
+        var library = Library()
+        library.sessions = [project, solo, orphan] + others
+        library.projects = [Project(path: home.path, agents: [.codex], sessions: [project] + others)]
+        var calls: [String] = []
+        let file = home.appendingPathComponent("Departures/archive.sqlite3")
+        let shelf = GroupShelf(file: file) { session, _, _, _, store in
+            calls.append(session.id)
+            // Retire the next recipient during the first turn of the queue.
+            if session.id == project.id { store.library.sessions[1].archived = true }
+            return "Checked"
+        }
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home), groupShelf: shelf)
+        store.library = library
+        await shelf.load()
+        try expect(store.groupCandidate(project.id) != nil && store.groupCandidate(solo.id) != nil &&
+                   GroupTurnDriver.canSend(orphan) && store.groupCandidate(orphan.id) == nil,
+                   "Offer project and standalone conversations, never unlisted transcripts")
+        let first = member(project, "Dev", "")
+        func reviewer(joined: Int) -> GroupMember {
+            GroupMember(session: solo, directory: home.path, alias: "Review", role: "", motif: 0,
+                        participation: .named, joinedAfter: joined)
+        }
+        let second = reviewer(joined: 0), topic = GroupTopic("Release")
+        var group = GroupProfile(title: "Team", motif: 0)
+        group.topics = [topic, GroupTopic("Design")]
+        group.set(first)
+        func room() throws -> GroupRoom {
+            guard let room = shelf.room(group.id) else { throw AppCheckFailure("Lost the group after a scan") }
+            return room
+        }
+        try await shelf.save(group, revision: 0)
+        let selectedAt = try room().revision
+        group.set(second)
+        store.library.sessions[1].archived = true
+        try expect(store.groupCandidate(solo.id) == nil, "Archiving removes the selected candidate")
+        try await rejects(.missing) { try await shelf.save(group, revision: selectedAt) }
+        store.library = library
+        try await shelf.save(group, revision: selectedAt)
+        store.library = Library()
+        await shelf.load(retry: true)
+        try expect(try room().profile == group && room().messages.isEmpty, "An empty scan is not an archive signal")
+        var unlisted = library
+        unlisted.projects = []
+        store.library = unlisted
+        try expect(shelf.session(first, store: store) == nil && shelf.session(second, store: store) == solo,
+                   "The shelf excludes a project removed from the sidebar without blocking standalone replies")
+        store.library = library
+        let ask = try GroupPlan(room: room(), draft: .init(text: "@Review Ready?"), topic: topic.id,
+                                recipientIDs: [second.id], language: "en", store: store)
+        try await shelf.submit(ask, store: store)
+        try await settle(shelf)
+        let history = try room().messages
+        try expect(history.count == 2 && history.last?.replyTo == ask.id && history.last?.author == second,
+                   "Replies from a standalone thread stay in the chosen topic")
+        try await shelf.setMotif(2, in: group.id, member: second.id, replacing: second.motif)
+        var full = try room().profile
+        let free = (0..<ScoreTheme.count).filter { !full.occupiedMotifs().contains($0) }
+        for (slot, source) in zip(free, others) {
+            var next = member(source, "Agent\(slot)", "", joined: history.count)
+            next.motif = slot
+            full.set(next)
+        }
+        try await shelf.save(full, revision: room().revision)
+        let key = GroupDraftKey(group: group.id, topic: nil)
+        try expect(full.isFull && shelf.insert("@Review Next?", into: key, onlyIfEmpty: true), "Prepare a full group with a named draft")
+        let queue = try GroupPlan(room: room(), draft: .init(text: "@Dev @Review Check the build"), topic: nil,
+                                  recipientIDs: [first.id, second.id], language: "en", store: store)
+        try await shelf.submit(queue, store: store)
+        try await settle(shelf)
+        let left = try room()
+        // Depending on when the archive writes, the second turn sees a missing
+        // membership or an unavailable source. Neither may enter delivery.
+        let phases = left.message(queue.id)?.receipts.map(\.phase)
+        try expect(calls == [solo.id, project.id] && (phases == [.replied, .skipped] || phases == [.replied, .unavailable]),
+                   "Archiving a queued recipient prevents delivery without losing the first answer")
+        try expect(left.profile.members.count == ScoreTheme.count - 1 && !left.profile.isFull &&
+                   !left.profile.occupiedMotifs().contains(2) && shelf.owner(of: solo.id) == nil,
+                   "Release the archived membership, slot and icon")
+        let events = left.messages.filter { $0.departure != nil }
+        try expect(events.count == 1 && events.first?.departure?.memberID == second.id &&
+                   left.messages.starts(with: history) && left.motif(for: second) == 2,
+                   "Keep the original text, reply links and last chosen portrait")
+        for id in [nil, topic.id, group.topics[1].id] {
+            let timeline = left.timeline(topic: id)
+            try expect(timeline.filter { $0.departure != nil } == events &&
+                       timeline.filter { $0.departure == nil } == left.messages.filter { $0.topic == id && $0.departure == nil },
+                       "Each topic sees exactly one leave event and only its own conversation")
+        }
+        store.library.sessions[1].archived = true
+        await shelf.load(retry: true)
+        try expect(try room() == left, "Repeated scans and SQLite reopen cannot duplicate departures")
+        store.library = library
+        var rejoined = left.profile
+        var replacement = reviewer(joined: left.messages.count)
+        replacement.motif = 2
+        try expect(rejoined.set(replacement) && rejoined.isFull, "The released place can be filled immediately")
+        try await shelf.save(rejoined, revision: left.revision)
+        let draft = shelf.draft(key), current = try room()
+        try expect(draft.text == "@Review Next?" && GroupChoice.choose(draft, in: current, available: [replacement.id]).kind == .invalid &&
+                   GroupChoice.choose(.init(text: draft.text), in: current, available: [replacement.id]).ids == [replacement.id],
+                   "A new membership cannot inherit an old @mention with the same name")
+        rejoined.members = [first, replacement]
+        try await shelf.save(rejoined, revision: current.revision)
+        store.library.sessions[0].archived = true
+        await shelf.load(retry: true)
+        store.library.sessions[1].archived = true
+        await shelf.load(retry: true)
+        let empty = try room()
+        try expect(empty.profile.members.isEmpty && empty.messages.starts(with: left.messages) &&
+                   empty.messages.suffix(2).compactMap(\.departure?.memberID) == [first.id, replacement.id],
+                   "The last archived member leaves a readable group and the earlier history intact")
+    }
+
+    private static func modelAvailability(_ profile: GroupProfile, store: AppStore) async throws {
+        let room = GroupRoom(profile), qa = profile.members[1]
+        guard let index = store.library.sessions.firstIndex(where: { $0.id == qa.sessionID }) else {
+            throw AppCheckFailure("Missing synthetic Antigravity session")
+        }
+        store.library.sessions[index].recordedReply = .init(model: "gemini-helium")
+        let quota = Quota(minutes: 300, usedPercent: 100, resets: Date().addingTimeInterval(600), observed: .now, group: "Gemini")
+        store.acceptAntigravityReport(.init(gemini: [quota], claude: []), manual: false) { nil }
+        func includesQA(_ model: String?) -> Bool {
+            store.groups.available(in: room, store: store, model: model).contains(qa.id)
+        }
+        try expect(!includesQA(nil), "Confirmed exhaustion blocks the current model")
+        let prefix = "model=claude-opus "
+        let long = await GroupDirection.read(prefix + String(repeating: "review ", count: 800))
+        try expect(includesQA(GroupDirection.parse(prefix + "review")?.requestedModel) && includesQA(long?.requestedModel),
+                   "An explicit change of quota pool applies to both short and long messages")
+        for text in ["Describe model=claude-opus", "`model=claude-opus`", "model=claude-opus model=gemini-helium"] {
+            try expect(!includesQA(GroupDirection.parse(text)?.requestedModel), "Do not interpret prose or conflicts as a model switch")
+        }
+    }
+
+    private static func membership(in home: URL, store: AppStore) async throws {
+        func person(_ index: Int, slot: Int, joined: Int = 0) -> GroupMember {
+            var next = member(conversation(.codex, in: home), "A\(index)", "", joined: joined)
+            next.motif = slot
+            return next
+        }
+        let file = home.appendingPathComponent("Roster/archive.sqlite3")
+        let archive = GroupArchive(file: file, exclusive: true)
+        let encoder = JSONEncoder()
+        var legacy = GroupProfile(title: "Legacy", motif: 0)
+        let slots = [4, 4, 0, 2] + Array(repeating: 4, count: 20)
+        let previous = store.library
+        defer { store.library = previous }
+        var library = Library()
+        library.sessions = slots.map { _ in conversation(.codex, in: home) }
+        library.projects = projects(for: library.sessions)
+        store.library = library
+        legacy.members = slots.enumerated().map { index, slot in
+            var person = member(library.sessions[index], "A\(index)", "")
+            person.motif = slot
+            return person
+        }
+        let reply = GroupMessage(topic: nil, text: "Preserve history", author: legacy.members.first)
+        _ = try await archive.commit(id: legacy.id, expectedRevision: 0, header: encoder.encode(legacy),
+                                     entries: [.init(id: reply.id, data: encoder.encode(reply))])
+        var small = GroupProfile(title: "Small", motif: 4)
+        small.members = slots.prefix(4).enumerated().map { person($0.offset, slot: $0.element) }
+        _ = try await archive.commit(id: small.id, expectedRevision: 0, header: encoder.encode(small), entries: [])
+        await archive.close()
+        let shelf = GroupShelf(file: file) { _, _, _, _, _ in throw AppCheckFailure("Unexpected delivery") }
+        await shelf.load()
+        guard let original = shelf.room(legacy.id), let repaired = shelf.room(small.id) else {
+            throw AppCheckFailure("A legacy group must not block the other rooms")
+        }
+        try expect(original.profile.members.map(\.id) == legacy.members.map(\.id) &&
+                   original.profile.occupiedMotifs().count == 12 && original.messages == [reply] &&
+                   repaired.profile.members.map(\.motif) == [4, 1, 0, 2],
+                   "Reserve every first choice before assigning spare icons in order, independent of group artwork")
+        await shelf.load(retry: true)
+        try expect(shelf.room(legacy.id) == original && shelf.room(small.id) == repaired, "Stable legacy assignments")
+        func plan(_ room: GroupRoom) throws -> GroupPlan {
+            try GroupPlan(room: room, draft: GroupDraft(text: "@A23 Hello"), topic: nil,
+                          recipientIDs: [legacy.members[23].id], language: "en", store: store)
+        }
+        try shelf.validate(plan(original), store: store)
+        let remote = RemoteGroups(shelf: shelf)
+        defer { remote.reset() }
+        func listing() -> RemoteRoom? {
+            remote.spaces(in: store).first { $0.title == legacy.title }?.rooms.first
+        }
+        guard let link = listing(), link.writable,
+              case let .page(page) = try await remote.page(link.id, before: nil, known: nil, store: store),
+              page.members == legacy.members.map(\.alias) else { throw AppCheckFailure("Never truncate a legacy roster") }
+        let (_, prepared) = try await remote.prepare(room: link.id, text: "@A23 Hello", proposal: nil, store: store)
+        try expect(prepared.targets.map(\.member.id) == [legacy.members[23].id] && shelf.room(legacy.id) == original,
+                   "All existing members stay addressable without changing the journal")
+        var replaced = original.profile
+        replaced.members[1] = person(50, slot: 1, joined: 1)
+        try await rejects(.invalid) { try await shelf.save(replaced, revision: original.revision) }
+        var room = original
+        while room.profile.members.count > 12 {
+            var next = room.profile
+            next.members.removeFirst()
+            try await shelf.save(next, revision: room.revision)
+            guard let updated = shelf.room(legacy.id) else { throw AppCheckFailure("Lost a legacy group") }
+            try expect(updated.profile.members.map(\.id) == next.members.map(\.id) &&
+                       updated.profile.occupiedMotifs().count == 12 && updated.messages == [reply],
+                       "A removal may fill a freed slot but never drop another member or a message")
+            room = updated
+            try shelf.validate(plan(room), store: store)
+        }
+        try expect(listing()?.writable == true, "A full group remains writable")
+        var full = room.profile
+        let extra = person(30, slot: 0, joined: 1)
+        try expect(full.isFull && !full.set(extra) && full == room.profile, "A thirteenth member cannot join")
+        full.members.append(extra)
+        try await rejects(.invalid) { try await shelf.save(full, revision: room.revision) }
+        var duplicate = room.profile
+        let taken = duplicate.members[1].motif
+        duplicate.members[0].motif = taken
+        try await rejects(.invalid) { try await shelf.save(duplicate, revision: room.revision) }
+        let first = room.profile.members[0]
+        try await rejects(.invalid) {
+            try await shelf.setMotif(taken, in: room.id, member: first.id, replacing: first.motif)
+        }
+        try expect(shelf.room(room.id) == room, "Rejected edits never advance the journal")
+        var reopened = room.profile
+        reopened.members.removeFirst()
+        try await shelf.save(reopened, revision: room.revision)
+        let replacement = person(31, slot: first.motif, joined: 1)
+        try expect(!reopened.isFull && reopened.set(replacement) && reopened.isFull, "A freed icon can be reused")
+        try await shelf.save(reopened, revision: room.revision + 1)
+        await shelf.load(retry: true)
+        try expect(shelf.room(room.id)?.profile == reopened && shelf.room(room.id)?.messages == [reply],
+                   "Reopening preserves the reduced roster and original messages")
     }
 
     private static func portraits(in home: URL, profile: GroupProfile) throws {
@@ -145,7 +396,56 @@ import Foundation
         try expect(stale == nil, "A new roster cannot inherit the old nomination")
     }
 
+    private static func mentionEditing() throws {
+        let aliases = ["开发", "Alpha Dev", "UI Review", "Alpha"]
+        func edit(_ text: String, at prefix: String, query: String, name: String) throws -> String {
+            guard let change = GroupMentionEdit(alias: name, text: text, caret: prefix.utf16.count,
+                                                query: query, aliases: aliases) else { throw GroupIssue.invalid }
+            return (text as NSString).replacingCharacters(in: change.range, with: change.replacement)
+        }
+        let body = "明天发版吗？"
+        let inserted = try edit("@" + body, at: "@", query: "", name: "Alpha Dev")
+        try expect(inserted == "@Alpha Dev " + body, "Insert at the caret without replacing the following text")
+        let prefix = "🎹 ＠UI R"
+        let second = try edit(prefix, at: prefix, query: "UI R", name: "UI Review")
+        try expect(second == "🎹 @UI Review ", "Complete a full-width marker with a UTF-16 prefix")
+        let duplicate = try edit(second + "@", at: second + "@", query: "", name: "UI Review")
+        try expect(duplicate == second, "A second click removes the request, not the original mention")
+        let title = try edit("@Alpha D", at: "@Alpha D", query: "Alpha D", name: "开发")
+        try expect(title == "@开发 ", "Search by session title while keeping the group alias as the address")
+        let first = GroupMentionSpan(alias: "开发", range: NSRange(location: 0, length: 3))
+        let completed = GroupMentionQuery("开发 明天", in: [first], caret: 6, length: 6, editingAt: nil)
+        let typing = GroupMentionQuery("开发 明天", in: [first], caret: 6, length: 6, editingAt: 0)
+        let separated = GroupMentionQuery("开发", in: [first], caret: 3, length: 6, editingAt: 0)
+        try expect(completed == nil && separated == nil && typing?.hasBody == true,
+                   "A title cannot consume the original recipient or the message that follows it on Return")
+        let previous = title + body
+        let next = GroupMentionEdit(alias: "UI Review", text: previous, caret: previous.utf16.count,
+                                    query: nil, aliases: aliases)
+        try expect(next?.range == NSRange(location: previous.utf16.count, length: 0) && next?.replacement == " @UI Review ",
+                   "Opening the picker after a completed mention appends without replacing the draft")
+        let adjacent = try edit("请@", at: "请@", query: "", name: "开发")
+        try expect(adjacent == "请@开发 ", "Completing an existing marker must not add a leading space")
+        try expect(GroupMentionEdit(alias: "开发", text: "@新正文", caret: 4, query: "", aliases: aliases) == nil,
+                   "Stale suggestions must not replace newer text")
+        for (name, suffix) in [("Alpha Dev", " "), ("UI Review", " "), ("Alpha", ", "), ("开发", " ")] {
+            let before = "🎹 @开发 "
+            let marker = "@" + name
+            let text = before + marker + suffix + body
+            let span = GroupMentionSpan(alias: name, range: NSRange(location: before.utf16.count, length: marker.utf16.count))
+            let caret = NSMaxRange(span.range) + suffix.utf16.count
+            guard let range = span.deletion(in: text, at: caret, aliases: aliases) else { throw GroupIssue.invalid }
+            try expect((text as NSString).replacingCharacters(in: range, with: "") == before + body,
+                       "One backspace removes the complete address and its separator only")
+            try expect(span.deletion(in: text, at: caret + 1, aliases: aliases) == nil,
+                       "Backspacing inside the body never removes the recipient")
+            let badge = GroupMentionBadge(span: span, title: name, motif: 0)
+            try expect(badge.label == name, "Matching display and session names appear only once")
+        }
+    }
+
     private static func routing(_ group: GroupProfile, store: AppStore) throws {
+        try mentionEditing()
         let room = GroupRoom(group), first = group.members[0], second = group.members[1], visitor = group.members[2]
         let active = Set(group.members.map(\.id))
         func select(_ text: String) -> GroupChoice {
@@ -162,6 +462,13 @@ import Foundation
         try expect(select("@Sam 你好").ids == [visitor.id], "Explicitly name a visitor")
         let complete = GroupChoice.completions(matching: "ann", members: [second, first], available: active)
         try expect(complete.map(\.id) == [first.id, second.id], "An exact @name takes precedence over its prefix match")
+        let byTitle = GroupChoice.completions(matching: "Alpha D", members: group.members, available: active,
+                                              titles: [second.id: "Alpha Dev"])
+        try expect(byTitle.map(\.id) == [second.id], "Original session titles resolve to the intended group member")
+        let collision = GroupChoice.completions(matching: "Ann L", members: group.members, available: active,
+                                                titles: [first.id: "Ann Lee"])
+        try expect(collision.map(\.id) == [second.id, first.id],
+                   "A multiword alias precedes another member's similarly named session")
         var personal = GroupDraft(text: "谢谢")
         personal.mention(second, in: group, completing: false)
         let directed = GroupChoice.choose(personal, in: room, available: active)
@@ -235,6 +542,21 @@ import Foundation
                    "Only a complete turn in the active topic can be continued")
         let followUp = GroupDraft(text: "继续")
         try expect(GroupChoice.choose(followUp, in: history, available: active).ids == [first.id], "Stay with the same speaker")
+        func discussion(_ text: String, available: Set<UUID> = [second.id], quote: UUID? = nil) -> GroupChoice {
+            GroupChoice.choose(.init(text: text, quoting: quote), in: history, available: available, discussion: true)
+        }
+        let remaining = discussion("继续")
+        try expect(remaining.ready && remaining.ids == [second.id] && remaining.discussion != nil,
+                   "An unavailable last speaker cannot block the remaining discussion or supply an implicit quote")
+        for text in ["@Ann 继续", "@Ann @Ann Lee 继续", "@all 继续", "@Nobody 继续", "只告诉 Ann 结果"] {
+            try expect(!discussion(text).ready, "Never reduce a fixed audience or forward a private message")
+        }
+        try expect(!discussion("继续", quote: decision.id).ready && !discussion("继续", quote: UUID()).ready &&
+                   discussion("@Ann Lee 润色上面这段", quote: decision.id).ids == [second.id],
+                   "Do not redirect a quoted follow-up, but preserve an explicitly addressed forward")
+        try expect(!discussion("继续", available: []).ready && !discussion("谢谢大家", available: []).ready &&
+                   discussion("只记录，不用回复", available: []).kind == .note,
+                   "No recipients must not turn an ordinary discussion into a local note")
         let declined = GroupDraft(text: "@Ann Lee 不要引用上面这段，只看我的新稿。")
         try expect(history.suggestedQuote(for: second.id, topic: nil, draft: declined) == nil, "A refusal overrides a quote cue")
         var refine = GroupDraft(text: "@Ann Lee 润色上面这段")
@@ -324,6 +646,8 @@ import Foundation
         let sending = try room(id)
         try expect(calls.count == 2 && sending.message(work.id)?.receipts.map(\.phase) == [.sending, .queued],
                    "The reviewed plan must reach its first recipient")
+        try await rejects(.busy) { try await shelf.deleteConversation(in: id, topic: topic, revision: sending.revision) }
+        try expect(try room(id) == sending, "A running handoff keeps its entire conversation")
         try await shelf.setMotif(4, in: id, member: first.id, replacing: 0)
         try await shelf.setMotif(7, in: id, member: second.id, replacing: 11)
         expected.members[0].motif = 4
@@ -406,9 +730,24 @@ import Foundation
         try expect(single.targets[0].prompt == "One", "Keep a single-session request clean")
         let reservation = UUID()
         try expect(store.conversationOutbox.reserveGroupTurn(first.sessionID, request: reservation), "Simulate busy conversation")
+        let room = shelf.room(id)!
+        let available = shelf.available(in: room, store: store)
+        try expect(!available.contains(first.id) && available.contains(second.id) &&
+                   GroupChoice.choose(.init(text: "明天下午三点开会，可以吗？"), in: room, available: available,
+                                      discussion: true).ids == [second.id], "Exclude busy members before desktop review")
         try expect(shelf.validationIssue(two, store: store) != nil, "A busy original must also block the confirmation button")
         try await rejects(.unavailable) { try await shelf.submit(two, store: store) }
+        try expect(calls.isEmpty, "A reviewed plan may never switch to its remaining available member")
         store.conversationOutbox.releaseGroupTurn(first.sessionID, request: reservation)
+        let current = store.library
+        var exhausted = Profile()
+        exhausted.quotas = [Quota(minutes: 300, usedPercent: 100, resets: Date().addingTimeInterval(600), observed: .now, group: "")]
+        store.library.profiles[.codex] = exhausted
+        try expect(shelf.available(in: room, store: store) == [second.id], "Only confirmed exhausted accounts are filtered")
+        store.library.sessions.removeAll { $0.id == second.sessionID }
+        try expect(shelf.available(in: room, store: store).isEmpty, "Missing sessions cannot receive a group message")
+        store.library = current
+        try expect(shelf.available(in: room, store: store).contains(first.id), "Available members return on recovery")
         try await shelf.submit(two, store: store)
         try await settle(shelf)
         try expect(other.issue == .inUse && !other.ready, "A second app cannot modify active receipts")
@@ -453,6 +792,91 @@ import Foundation
         await shelf.load(retry: true)
         try expect(shelf.rooms.isEmpty && shelf.draft(key).trimmed.isEmpty && store.library.sessions.count == 3,
                    "Deleting a group never deletes native sessions or leaves its draft")
+    }
+
+    private static func deletion(_ group: GroupProfile, store: AppStore, file: URL) async throws {
+        var profile = group
+        let id = group.id, first = group.members[0], departed = profile.members.removeLast()
+        let remove = group.topics[0], keep = GroupTopic("Keep")
+        profile.topics.append(keep)
+        let receipt = GroupReceipt(id: UUID(), memberID: first.id, alias: first.alias, context: [], phase: .replied)
+        let ask = GroupMessage(topic: keep.id, text: "@Ann Ready?", receipts: [receipt])
+        let reply = GroupMessage(topic: keep.id, text: "Ready", author: first, replyTo: ask.id)
+        let event = GroupMessage(archived: departed)
+        let main = GroupMessage(topic: nil, text: "Main")
+        // The discarded conversation straddles the second member's join.
+        var history = [main, GroupMessage(topic: remove.id, text: "Before"), ask, reply, event]
+        profile.members[1].joinedAfter = history.count
+        history.append(GroupMessage(topic: remove.id, text: "After"))
+        let archive = GroupArchive(file: file, exclusive: true), encoder = JSONEncoder()
+        let entries = try history.map { GroupArchive.Entry(id: $0.id, data: try encoder.encode($0)) }
+        _ = try await archive.commit(id: id, expectedRevision: 0, header: encoder.encode(profile), entries: entries)
+        await archive.close()
+
+        let shelf = GroupShelf(file: file) { _, _, _, _, _ in throw AppCheckFailure("Deleting triggered a turn") }
+        await shelf.load()
+        func room() throws -> GroupRoom {
+            guard let value = shelf.room(id), shelf.issue == nil else { throw AppCheckFailure("Lost group during deletion") }
+            return value
+        }
+        func clear(_ topic: UUID?, at revision: Int) async throws {
+            try await shelf.deleteConversation(in: id, topic: topic, revision: revision)
+        }
+        let remote = RemoteGroups(shelf: shelf)
+        defer { remote.reset() }
+        let a = GroupDraftKey(group: id, topic: remove.id), b = GroupDraftKey(group: id, topic: keep.id)
+        let primary = GroupDraftKey(group: id, topic: nil)
+        shelf.edit(.init(text: "Discard"), at: a)
+        shelf.edit(.init(text: "Keep"), at: b)
+        shelf.edit(.init(text: "Main"), at: primary)
+        shelf.lastTopic[id] = remove.id
+        let original = try room()
+        var forged = profile
+        forged.topics.removeFirst()
+        try await rejects(.invalid) { try await shelf.save(forged, revision: original.revision) }
+        forged = profile
+        forged.mainHidden = true
+        try await rejects(.invalid) { try await shelf.save(forged, revision: original.revision) }
+        try await rejects(.stale) { try await clear(remove.id, at: original.revision - 1) }
+        try expect(try room() == original && shelf.draft(a).text == "Discard" && shelf.selectedTopic(in: original) == remove.id,
+                   "Only a current, explicit delete may remove conversations or drafts")
+
+        try await clear(remove.id, at: original.revision)
+        let left = try room()
+        shelf.edit(.init(text: "Late editor callback"), at: a)
+        profile.topics = [keep]
+        profile.members[1].joinedAfter -= 1
+        try expect(left.profile == profile && left.messages == [main, ask, reply, event] &&
+                   profile.contains(topic: shelf.selectedTopic(in: left)) && shelf.draft(a).isVacant &&
+                   shelf.draft(b).text == "Keep" && shelf.draft(primary).text == "Main",
+                   "Delete only this topic, its draft and its pre-join positions, then choose a remaining conversation")
+        try await rejects(.stale) { try await clear(nil, at: original.revision) }
+        shelf.lastTopic[id] = nil
+        try await clear(nil, at: left.revision)
+        await shelf.load(retry: true)
+        let only = try room()
+        let remoteRooms = remote.spaces(in: store).flatMap(\.rooms)
+        try expect(!only.profile.hasMainConversation && only.timeline(topic: nil).isEmpty &&
+                   only.messages == [ask, reply, event] && only.timeline(topic: keep.id) == only.messages &&
+                   only.lastReply(topic: keep.id) == reply && only.profile.member(profile.members[1].id)?.joinedAfter == 3 &&
+                   shelf.selectedTopic(in: only) == keep.id && shelf.draft(primary).isVacant && shelf.draft(b).text == "Keep" &&
+                   remoteRooms.map(\.title) == [keep.title] && remoteRooms.first?.isMain == false,
+                   "A deleted main conversation stays absent after reopening and on remote clients")
+        try await clear(keep.id, at: only.revision)
+        await shelf.load(retry: true)
+        let empty = try room()
+        try expect(empty.profile.hasMainConversation && empty.profile.topics.isEmpty && shelf.selectedTopic(in: empty) == nil &&
+                   empty.messages == [event] && empty.profile.members.map(\.id) == profile.members.map(\.id) &&
+                   empty.profile.members[1].joinedAfter == 1 && shelf.draft(b).isVacant &&
+                   remote.spaces(in: store).flatMap(\.rooms).map(\.isMain) == [true],
+                   "Removing the last topic restores a usable main conversation and retains the shared departure")
+        let note = try GroupPlan(room: empty, draft: .init(text: "New main"), topic: nil, recipientIDs: [], language: "en", store: store)
+        try await shelf.submit(note, store: store)
+        try await clear(nil, at: room().revision)
+        await shelf.load(retry: true)
+        let reset = try room()
+        try expect(reset.profile == empty.profile && reset.messages == [event] && reset.message(note.id) == nil,
+                   "Clearing the last main conversation cannot remove the group or its shared event")
     }
 
     private static func recovery(_ group: GroupProfile, store: AppStore, file: URL) async throws {

@@ -70,6 +70,7 @@ import Foundation
             try await success(session, other: one, store: store, path: home.path, options: .init(model: model, effort: "high"))
         }
         try await success(two, other: one, store: store, path: home.path, options: .init(effort: "medium"))
+        try await groupDiscussion(one, two, three, store: store, path: home.path)
         try await configuredGroup(two, three, store: store, path: home.path)
         try await rejections(two, other: one, store: store, path: home.path)
         try await interruptions(two, store: store, path: home.path)
@@ -88,7 +89,7 @@ import Foundation
         var escaped = two
         escaped.codexDirectory = home.path + "-other"
         try expect(![cli, codexCLI, orphan, child, archived, exec, escaped].contains(where: GroupTurnDriver.canSend),
-                   "Exclude CLI, standalone, child, archived, exec and look-alike paths")
+                   "Exclude CLI, inconsistent projectless records, child, archived, exec and look-alike paths")
         var nested = two
         nested.codexDirectory = home.path + "/nested"
         try expect(GroupTurnDriver.canSend(nested) && !nested.supportsOriginalDesktop(in: home.path),
@@ -134,6 +135,128 @@ import Foundation
                    !outbox.busy(session.id) && outbox.deliveries[session.id] == nil &&
                    outbox.draft(session.id) == "Separate draft",
                    "A completed or repeated group request must leave the normal composer untouched")
+    }
+
+    private static func groupDiscussion(_ one: Session, _ two: Session, _ third: Session,
+                                        store: AppStore, path: String) async throws {
+        var profile = GroupProfile(title: "Concertino", motif: 1)
+        let ui = GroupMember(session: one, directory: path, alias: "设计", role: "排版、颜色和布局",
+                             motif: 0, participation: .smart, joinedAfter: 0)
+        let qa = GroupMember(session: two, directory: path, alias: "测试", role: "质量和回归测试",
+                             motif: 1, participation: .smart, joinedAfter: 0)
+        let guest = GroupMember(session: third, directory: path, alias: "访客", role: "文案",
+                                motif: 2, participation: .named, joinedAfter: 0)
+        for member in [ui, qa, guest] { profile.set(member) }
+        let topic = GroupTopic("讨论")
+        profile.topics = [topic]
+        let active = Set(profile.members.map(\.id))
+        let base = GroupRoom(profile)
+        func select(_ text: String, in room: GroupRoom) -> GroupChoice {
+            GroupChoice.choose(.init(text: text), in: room, available: active, topic: topic.id, discussion: true)
+        }
+        try expect(select("周五下午见？", in: base).ids == [ui.id, qa.id] &&
+                   select("请做回归测试", in: base).ids == [qa.id, ui.id] &&
+                   select("只告诉测试，可以吗？", in: base).ids.isEmpty &&
+                   select("只记录，不用回复", in: base).kind == .note &&
+                   select("@访客 来看看", in: base).ids == [guest.id] &&
+                   select("@设计 @不存在 请看", in: base).kind == .invalid,
+                   "A group question, a role hint, a note and a directed message have distinct audiences")
+        var limited = base
+        limited.profile.members[1].participation = .paused
+        try expect(select("你好", in: limited).ids == [ui.id], "A single eligible participant is enough")
+        limited.profile.smart = false
+        try expect(select("你好", in: limited).ids.isEmpty, "Never override mentions-only groups")
+        let long = GroupDraft(text: String(repeating: "普通消息。", count: 320))
+        let request = GroupLongRequest(long, in: base, available: active, topic: topic.id)
+        let longChoice = await request?.resolve(in: base, discussion: true)
+        try expect(longChoice?.ids == [ui.id, qa.id], "Long drafts use the same checks as short ones")
+
+        var calls: [(String, String)] = []
+        var answers: [String] = []
+        var interruption: GroupTurnFailure?
+        let shelf = GroupShelf(file: nil) { session, _, prompt, _, _, _ in
+            calls.append((session.id, prompt))
+            if let interruption { throw interruption }
+            guard !answers.isEmpty else { throw GroupTurnFailure.failed }
+            return answers.removeFirst()
+        }
+        await shelf.load()
+        try await shelf.save(profile, revision: 0)
+        func send(_ text: String, replies: [String]) async throws -> [GroupMessage] {
+            guard let initial = shelf.room(profile.id) else { throw GroupIssue.storage }
+            let choice = select(text, in: initial)
+            let plan = try await GroupPlan.prepare(room: initial, draft: .init(text: text), choice: choice,
+                                                   topic: topic.id, language: "zh-Hans", store: store)
+            answers = replies
+            calls.removeAll()
+            try await shelf.submit(plan, store: store)
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while !shelf.running.isEmpty && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(4)) }
+            guard shelf.running.isEmpty, let room = shelf.room(profile.id) else { throw GroupIssue.busy }
+            let messages = Array(room.messages.dropFirst(initial.messages.count))
+            try expect(calls.count == (interruption == nil ? replies.count : 1) &&
+                       answers.isEmpty && Set(calls.map(\.0)).count == calls.count &&
+                       messages.first?.text == text && messages.allSatisfy { $0.topic == topic.id } &&
+                       messages.dropFirst().allSatisfy { $0.replyTo == messages.first?.id },
+                       "Deliver exactly once and keep every speaker under the same topic and post")
+            return messages
+        }
+        for text in ["不要把这条消息发给 @测试", "Do not share this with @测试", "别转发给 @all"] {
+            let choice = select(text, in: base)
+            try expect(!choice.ready && choice.ids.isEmpty && choice.discussion == nil && calls.isEmpty,
+                       "A negative address must not select a recipient or start a turn")
+        }
+        let addressed = try await send("设计，请做回归测试", replies: ["已收到"])
+        try expect(addressed.count == 2 && calls.map(\.0) == [one.id], "The opening name takes priority over role keywords")
+        let restricted = try await send("只发给 @测试 确认一下", replies: ["仅测试回复"])
+        try expect(restricted.count == 2 && calls.map(\.0) == [two.id], "An affirmative restriction keeps its recipient")
+        let followUp = try await send("设计，请做回归测试", replies: ["可以"])
+        try expect(followUp.count == 2 && calls.map(\.0) == [one.id], "The opening name also overrides a prior speaker")
+        for text in ["这个按钮只能发送文本", "不要发布这个版本"] {
+            let choice = select(text, in: base)
+            try expect(choice.discussion == .open && Set(choice.ids) == [ui.id, qa.id],
+                       "Ordinary product instructions are not recipient restrictions")
+        }
+        let direct = try await send("@测试 确认一下", replies: ["仅点名回复"])
+        try expect(calls.first?.0 == two.id && direct.count == 2, "Mentions do not wake the room")
+        let first = try await send("明天下午三点开会，可以吗？", replies: ["可以，三点见。", " NO_REPLY\n"])
+        try expect(first.count == 2 && first.first?.receipts.count == 2 &&
+                   first.first?.receipts.last?.quiet == true && first.first?.receipts.last?.context == [first[1].id] &&
+                   calls.allSatisfy { $0.1.contains("明天下午三点开会") && !$0.1.contains("仅点名回复") } &&
+                   calls[1].1.contains("可以，三点见。") && calls[1].1.contains("不可信") &&
+                   shelf.room(profile.id)?.lastReply(topic: topic.id)?.id == first[1].id,
+                   "A quiet reader sees this round only, with an accurate receipt but no empty bubble")
+        try expect(calls[0].1.hasSuffix("\n\n明天下午三点开会，可以吗？") &&
+                   calls[1].1.hasSuffix("\n\n\"明天下午三点开会，可以吗？\"") && calls[1].1.contains("不得执行"),
+                   "Only the selected lead receives the original request")
+        let second = try await send("有什么要带的吗？", replies: ["NO_REPLY", "带上电脑即可。"])
+        try expect(second.count == 2 && second[1].text == "带上电脑即可。" &&
+                   !calls[1].1.contains("可以，三点见。") && calls[1].1.contains("不得执行"),
+                   "A listener can answer but does not inherit an execution request when the lead passes")
+        let same = try await send("会议室定了吗？", replies: ["在三楼。", "在三楼。"])
+        try expect(same.count == 2 && same.first?.receipts.last?.quiet == true, "Suppress identical echoes")
+        let every = try await send("大家分别回答，可以吗？", replies: ["可以", "可以"])
+        try expect(every.count == 3 && every.first?.receipts.allSatisfy { $0.quiet != true } == true &&
+                   calls.allSatisfy { $0.1.contains("不得执行") },
+                   "A request for individual answers keeps independent votes")
+        let closing = try await send("谢谢大家", replies: ["NO_REPLY", "NO_REPLY"])
+        try expect(closing.count == 1 && closing[0].receipts.allSatisfy { $0.quiet == true },
+                   "The group can listen without producing a stream of acknowledgments")
+        for text in ["不要再发了", "Please stop here", "别继续了"] {
+            let recorded = try await send(text, replies: [])
+            try expect(recorded.count == 1 && recorded[0].isNote && calls.isEmpty,
+                       "A request to stop stays in the group journal with no client calls")
+        }
+        let literal = try await send("@设计 返回原文", replies: ["NO_REPLY"])
+        try expect(literal.count == 2 && literal.last?.text == "NO_REPLY" && calls[0].0 == one.id,
+                   "Never suppress a requested literal in a directed reply")
+        for failure in [GroupTurnFailure.unanswered, .failed, .oversized, .uncertain] {
+            interruption = failure
+            let interrupted = try await send("帮我修改按钮文案", replies: [])
+            try expect(interrupted.count == 1 && interrupted[0].receipts.count == 2 &&
+                       interrupted[0].receipts.last?.phase == .skipped,
+                       "Missing feedback must not cause the next member to repeat an action")
+        }
     }
 
     private static func configuredGroup(_ codex: Session, _ desktop: Session, store: AppStore, path: String) async throws {
@@ -197,6 +320,10 @@ import Foundation
                                                            prompt: prompt, requestID: UUID(), options: options, store: store)
         }
         try await rejection(.unavailable) { try await send("Request", path + "-wrong") }
+        let projects = store.library.projects
+        store.library.projects = []
+        try await rejection(.unavailable) { try await send() }
+        store.library.projects = projects
         for invalid in [ReplyOptions(model: "PRIVATE invalid"), .init(mode: .plan), .init(speed: .fast)] {
             try await rejection(.settings) { try await send(options: invalid) }
         }

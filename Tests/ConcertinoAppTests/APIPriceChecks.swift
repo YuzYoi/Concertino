@@ -39,6 +39,23 @@ func checkAPIPrices() async throws {
     let unlisted = estimate.add(event(day), prices: bundled)
     try expect(unknown == nil && unlisted == nil && estimate.unknownModelTokens == 220,
                "Do not price unknown variants or carry rates between editions")
+    let variant = Catalog.Model(name: "Variant", aliases: ["example-id-max", "example-id-tiered"],
+                                rates: [.init(from: second.from, standard: base, long: nil)])
+    guard let expanded = Catalog(.init(schema: 1, revision: 3, published: "2030-01-01",
+                                       models: catalog().models + [variant])), expanded.supersedes(updated)
+    else { throw AppCheckFailure("A new catalog can price variants independently") }
+    var probe = APIEstimate()
+    let decorated = event(day, model: "example-id-max (High)")
+    try expect(probe.add(decorated, prices: updated) == nil &&
+               probe.add(decorated, prices: expanded) == before &&
+               probe.add(event(day, model: "EXAMPLE-ID-TIERED-high"), prices: expanded) == before &&
+               probe.lines.map(\.id) == ["Variant"] &&
+               probe.add(event(day.addingTimeInterval(-1), model: "example-id-max (High)"), prices: expanded) == nil &&
+               expanded.timeline(for: "example-id-preview-high") == nil,
+               "Prefer the longest listed alias and never borrow a base rate before its first quote")
+    try expect(expanded.timeline(for: "example-id-none")?.name == "Example" &&
+               expanded.timeline(for: "Example (None)")?.name == "Example",
+               "Recognize the no-reasoning variant in both client identifiers and labels")
     let restricted = Catalog(catalog(3, [second]))
     try expect(restricted?.timeline(for: "Example")?.rate(at: day.addingTimeInterval(-1)) == nil &&
                restricted?.supersedes(updated) == false, "Never extend a dated price backwards or erase a historical rate")

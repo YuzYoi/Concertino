@@ -94,7 +94,7 @@ import Security
     private static func settings(_ files: MihomoFiles) async throws {
         var systemWrites = 0, tunnelWrites = 0, reject = true, available = true
         var state = TunnelService.State.absent
-        let proxy = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor()) { _ in }
+        let proxy = NetworkProxy(files: files, script: files.root) { _ in }
         let items = ProxySettingsDraft.SystemItems(read: { _ in .notRegistered },
             write: { _, _ in systemWrites += 1 }, tunnel: { state }, verifyTunnel: { available },
             changeTunnel: { enabled in
@@ -151,7 +151,7 @@ import Security
             checkTunnel: { try await service.check() },
             installTunnel: { try await service.repair() },
             startTunnel: { _, _, _ in throw AppCheckFailure("Repair must never open a tunnel") })
-        let proxy = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor(), access: access) { _ in }
+        let proxy = NetworkProxy(files: files, script: files.root, access: access) { _ in }
         let original = proxy.library
         var dialogs = 0
         for lang in AppLanguage.allCases {

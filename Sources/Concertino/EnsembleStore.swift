@@ -46,6 +46,7 @@ import Foundation
     private let delivery: EnsembleDelivery
     private var job: Task<Void, Never>?
     private var access: Access?
+    var recheckConfirmation: (() -> Bool)?
     @Published var rules: EnsembleRules {
         didSet {
             if let data = try? JSONEncoder().encode(rules) { defaults.set(data, forKey: Self.rulesKey) }
@@ -84,6 +85,11 @@ import Foundation
     @Published var chosenDesigner: Agent?
     @Published private var designerSession: DesignerSession?
     var selectedSession: String? { designerSession?.source.id }
+    var resumedAntigravity: Session? {
+        if phase.locked, let active = run?.sessions[.antigravity] { return active }
+        guard let source = designerSession?.source, source.agent == .antigravity else { return nil }
+        return source
+    }
 
     init(defaults: UserDefaults, delivery: EnsembleDelivery = EnsembleDelivery(),
          historyRoot: URL? = nil) {
@@ -202,7 +208,7 @@ import Foundation
     }
 
     func approve() {
-        guard phase == .confirming, let run, run.plan != nil else { return }
+        guard phase == .confirming, let run, run.plan != nil, recheckConfirmation?() != false else { return }
         phase = .working
         schedule(run.id, planning: false)
     }
@@ -245,9 +251,10 @@ import Foundation
         try Task.checkCancellation()
         try await access.refresh()
         var current = try checked(id)
-        let budgets = try access.validate(current.request.project, nil)
+        let readings = try access.validate(current.request.project, nil)
         for role in roles {
             guard let agent = current.assignments[role] else { throw EnsembleIssue("Check delivery") }
+            let budgets = EnsembleRules.balances(readings, selectingGemini: role.usesDesignEffort)
             let assigned = EnsembleRules.available(agent, in: budgets)
             guard budgets[assigned]?.depleted != true else {
                 throw EnsembleIssue("No confirmed quota is available. Check both clients before continuing.")
@@ -263,7 +270,8 @@ import Foundation
 
     private func authorize(_ turn: ConversationTurn, id: UUID, access: Access) throws {
         let current = try checked(id)
-        let budgets = try access.validate(current.request.project, turn.target)
+        let readings = try access.validate(current.request.project, turn.target)
+        let budgets = EnsembleRules.balances(readings, selectingGemini: turn.options.model != nil)
         guard budgets[turn.agent]?.depleted != true else {
             throw EnsembleIssue("Quota changed. Check both clients before continuing.")
         }
@@ -304,8 +312,9 @@ import Foundation
     }
 
     private func design(_ id: UUID, access: Access) async throws {
-        let request = try checked(id).request
         let reply = try await designer(id, access: access)
+        // A receipt callback can cancel this run or open another project.
+        let request = try checked(id).request
         if draft.trimmingCharacters(in: .whitespacesAndNewlines) == request.goal { draft = "" }
         run?.final = reply
         let plan = try EnsemblePlan(reply: reply)
@@ -316,6 +325,9 @@ import Foundation
         } else {
             run?.final = ""
             phase = request.confirm ? .confirming : .working
+            // The original project may have lost a desktop conversation
+            // while the Designer was answering, even on another page.
+            if request.confirm { _ = recheckConfirmation?() }
         }
     }
 

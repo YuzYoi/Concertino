@@ -63,8 +63,27 @@ import SQLite3
         try expect(!GroupQuota.knownBlocked(gemini, store: store), "The synchronous check must not load a database")
         try expect(await GroupQuota.blocked(gemini, store: store), "Match the completed reply by request ID")
         try expect(!(await GroupQuota.blocked(unknown, store: store)), "Never borrow another conversation's model")
+        var selected = gemini
+        selected.antigravityOrigin = .desktop
+        store.ensemble.chooseDesigner(.antigravity, session: selected)
+        try expect(store.resolvingEnsembleModel && store.ensembleAntigravityFamily == nil,
+                   "Do not assume an inherited pool while looking up a conversation")
+        await store.refreshEnsembleModel()
+        try expect(!store.resolvingEnsembleModel && store.ensembleAntigravityFamily == .gemini &&
+                   store.ensembleBudgets()[.antigravity]?.depleted == true, "Use completed replies, not unrelated generations")
         try execute("INSERT INTO steps VALUES (3,15,3,X'4a035a0162')")
         try expect(!(await GroupQuota.blocked(gemini, store: store)), "An in-session model change takes effect immediately")
+        await store.refreshEnsembleModel()
+        try expect(store.ensembleAntigravityFamily == .claude && store.ensembleBudgets()[.antigravity]?.percent == 58,
+                   "An updated conversation switches both the visible family and its budget")
+        var missing = unknown
+        missing.antigravityOrigin = .desktop
+        store.ensemble.chooseDesigner(.antigravity, session: missing)
+        try expect(store.ensembleAntigravityFamily == nil, "Never reuse metadata from the previous conversation")
+        await store.refreshEnsembleModel()
+        try expect(!store.resolvingEnsembleModel && store.ensembleAntigravityFamily == nil,
+                   "An unavailable model is not a Gemini allowance or an endless load")
+        store.ensemble.chooseDesigner(.antigravity)
         report([], [secondary])
         try expect(await GroupQuota.blocked(gemini, store: store), "A Claude-only report applies to Claude")
         try expect(!(await GroupQuota.blocked(unknown, store: store)), "A missing pool is not an exhausted pool")

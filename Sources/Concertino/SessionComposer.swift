@@ -96,10 +96,14 @@ import SwiftUI
 
     // SessionComposer, Ensemble and project moves all consult busy(). Keep the
     // group's prompt and recovery state out of the single-session retry UI.
-    func reserveGroupTurn(_ id: String, request: UUID) -> Bool {
-        guard !busy(id), !deliveries.contains(where: { key, value in
+    func canReserveGroupTurn(_ id: String) -> Bool {
+        !busy(id) && !deliveries.contains { key, value in
             value.phase.retryable && (key == id || value.targetID == id)
-        }) else { return false }
+        }
+    }
+
+    func reserveGroupTurn(_ id: String, request: UUID) -> Bool {
+        guard canReserveGroupTurn(id) else { return false }
         groupRequests[id] = request
         return true
     }

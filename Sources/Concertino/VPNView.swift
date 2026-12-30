@@ -7,7 +7,6 @@ struct NetworkVPNView: View {
     @EnvironmentObject private var app: AppStore
     @ObservedObject var store: VPSStore
     private var proxy: NetworkProxy { store.network }
-    private var advisor: RouteAdvisor { store.advisor }
     let preferences: VPNPreferences
     let visible: Bool
     var availableWidth: CGFloat = 0
@@ -18,6 +17,7 @@ struct NetworkVPNView: View {
     @ViewState private var paused = false
     @ViewState private var connectionCount: Int?
     @ViewState private var connections: [MihomoConnection]?
+    @ViewState private var ruleSample: RuleConnectionSample?
     @ViewState private var sampledAt = Date()
     @ViewState private var confirmCoreReconnect: MihomoRelease?
 
@@ -79,9 +79,12 @@ struct NetworkVPNView: View {
                 ProxyDashboard(proxy: proxy, status: status, availableWidth: availableWidth)
                 if showsTraffic {
                     SectionCard(padding: 13) {
-                        ProxyTrafficPanel(monitor: proxy.trafficMonitor, automatic: advisor.automatic)
+                        ProxyTrafficPanel(monitor: proxy.trafficMonitor)
                             .padding(.bottom, 10)
                         diagnostics
+                    }
+                    if visible, !showingConnections, let ruleSample {
+                        LiveRuleConnections(sample: ruleSample)
                     }
                 } else if showsSystemVPN {
                     SectionCard(padding: 13) { diagnostics }
@@ -106,16 +109,24 @@ struct NetworkVPNView: View {
         } message: { _ in
             Text(lang.text("New connections stay online through a temporary proxy. Active chats and downloads may disconnect briefly."))
         }
+        .onChange(of: preferences) { _, _ in
+            connections = nil
+            ruleSample = nil
+            paused = false
+        }
         .onChange(of: proxy.revision) { _, _ in
             // A frozen sample must never carry over to a different route.
             connections = nil
+            ruleSample = nil
             paused = false
         }
         .task(id: Poll(visible: visible, preferences: preferences, revision: proxy.revision,
                        managed: store.managed, showsTraffic: showsTraffic, details: showingConnections,
                        paused: paused && showingConnections)) {
             let details = visible && showingConnections && showsTraffic
-            guard !Task.isCancelled, !(details && paused) else { return }
+            guard !Task.isCancelled else { return }
+            ruleSample = nil
+            guard !(details && paused) else { return }
             if !details {
                 paused = false
                 connections = nil
@@ -127,9 +138,6 @@ struct NetworkVPNView: View {
             var profile: VPSRouteProfileRevision?
             if preferences.source == .mihomo {
                 do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
-            }
-            if !details, showsTraffic && !advisor.automatic && !Task.isCancelled {
-                advisor.load(preferences)
             }
             while !Task.isCancelled {
                 let network = await Task.detached(priority: .utility) { VPNStatus.read() }.value
@@ -144,9 +152,19 @@ struct NetworkVPNView: View {
                     let inactive = preferences.source == .automatic && !store.managed
                     let sockets = inactive ? nil : await VPSDiagnostics.connections(to: [])
                     guard !Task.isCancelled else { return }
+                    let path = preferences.trafficSocket(controller: profile?.controllerSocket, managed: store.managed)
+                    let controller = details ? nil : MihomoController.local(configured: path)
                     let sample = await preferences.applications(sockets: sockets, controller: profile?.controllerSocket,
-                                                               managed: store.managed, includeDetails: details)
+                                                               managed: store.managed, includeDetails: details,
+                                                               includeRuleMatches: controller != nil,
+                                                               outbounds: proxy.trafficMonitor.outbounds)
                     guard !Task.isCancelled else { return }
+                    if let sample, let controller, controller.isCurrent {
+                        let next = RuleConnectionSample(controller: controller, matches: sample.ruleMatches)
+                        if ruleSample != next { ruleSample = next }
+                    } else {
+                        ruleSample = nil
+                    }
                     if connectionCount != sample?.count { connectionCount = sample?.count }
                     proxy.trafficMonitor.supplement(sample?.totals)
                     if details {
@@ -200,12 +218,6 @@ struct NetworkVPNView: View {
                 .buttonStyle(InlineActionStyle(appearance: .plain, inset: 6, minimumHeight: 28))
                 .fixedSize().padding(.trailing, -5)
                 .help(lang.text("Show active proxy and direct connections"))
-            }
-            if !(store.managed && preferences.source == .automatic && proxy.current?.mode == .direct) {
-                RouteAdvisorView(advisor: advisor, preferences: preferences)
-                    .disabled(proxy.busy || proxy.testing)
-                    .onDisappear { advisor.cancelRead() }
-                    .onChange(of: visible) { _, active in if !active { advisor.cancelRead() } }
             }
         }
         if showsSystemVPN {

@@ -48,15 +48,51 @@ struct UsageHistory: Sendable {
         return saved.events
     }
 
+    // When an interior record goes missing, the next cumulative observation
+    // spans that gap. Use the original measured split only if both endpoints
+    // match and the retained requests account for the entire difference.
+    private func reconcile(_ events: inout [UsageEvent], source: [UsageEvent],
+                           prior: [UsageEvent], retained: inout [UsageEvent]) {
+        guard !retained.isEmpty, source.count == events.count else { return }
+        let byDate = Dictionary(grouping: source.indices) { source[$0].date }
+        let previous = Set(prior.compactMap(\.requestID))
+        let live = Set(events.compactMap(\.requestID))
+        retained.removeAll { old in
+            guard let i = byDate[old.date]?.first(where: { index in
+                guard let raw = source[index].requestID else { return false }
+                let observation = CodexSource.observation(raw)
+                return observation.endIndex != raw.endIndex && Self.key("\(observation)/\(old.tokens)") == old.requestID
+            }) else { return false }
+            // Same timestamp and cumulative counter, possibly a corrected
+            // increment. Never add the previous increment a second time.
+            if i > 0, old.tokens < source[i].tokens, let anchor = events[i - 1].requestID,
+               previous.contains(anchor), let base = CodexSource.cumulative(source[i - 1]),
+               let end = CodexSource.cumulative(source[i]), end - base == source[i].tokens {
+                var remaining = source[i].tokens - old.tokens
+                for event in prior where event.date > source[i - 1].date && event.date < old.date {
+                    guard let id = event.requestID, !live.contains(id), event.tokens <= remaining else { return true }
+                    remaining -= event.tokens
+                }
+                if remaining == 0 { events[i] = old }
+            }
+            return true
+        }
+    }
+
     /// A calendar-only read can lack model breakdowns. It must never overwrite
     /// richer pricing data from a scan, even after a restart.
     @discardableResult
-    func remember(_ events: [UsageEvent], for uuid: String, onlyIfNew: Bool) throws -> [UsageEvent] {
-        guard !events.isEmpty else { return [] }
+    func remember(_ input: [UsageEvent], for uuid: String, onlyIfNew: Bool,
+                  created: Date? = nil, sourceEvents: [UsageEvent] = []) throws -> (live: [UsageEvent], retained: [UsageEvent]) {
+        var events = input
+        let cutoff = agent == .codex ? created : nil
+        guard !events.isEmpty || cutoff != nil else { return (input, []) }
         let id = Self.key(uuid)
         let url = file(id)
         let fm = FileManager.default
-        if onlyIfNew && fm.fileExists(atPath: url.path) { return [] }
+        if events.isEmpty, !fm.fileExists(atPath: url.path) { return (input, []) }
+        let readOnly = onlyIfNew && fm.fileExists(atPath: url.path)
+        if readOnly && sourceEvents.isEmpty { return (input, []) }
         var folder = directory
         if !fm.fileExists(atPath: folder.path) {
             try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -70,23 +106,33 @@ struct UsageHistory: Sendable {
         var retained: [UsageEvent] = []
         if let stamp = UsageFileStamp(url), (1...Self.sizeLimit).contains(stamp.size) {
             let old = try Data(contentsOf: url, options: .mappedIfSafe)
-            if old == bytes { return [] }
+            if old == bytes { return (input, []) }
             // An incremental sync can bring back only part of the log.
             // Keep missing, identifiable requests. Without an ID the live
             // version wins: matching on timestamp or token count is unsafe.
             if let prior = decode(old, key: id) {
                 let live = Set(events.compactMap(\.requestID))
-                retained = prior.filter { $0.requestID.map { !live.contains($0) } ?? false }
+                retained = prior.filter { event in
+                    guard event.date >= (cutoff ?? .distantPast) else { return false }
+                    if events.isEmpty { return true }
+                    return event.requestID.map { !live.contains($0) } ?? false
+                }
+                if agent == .codex { reconcile(&events, source: sourceEvents, prior: prior, retained: &retained) }
+                if readOnly { return (events, []) }
                 if !retained.isEmpty {
                     bytes = try encoder.encode(Record(key: id, events: events + retained))
-                    if old == bytes { return retained }
+                    if old == bytes { return (events, events.isEmpty ? [] : retained) }
                 }
+            } else if events.isEmpty || readOnly {
+                return (input, [])
             }
+        } else if events.isEmpty || readOnly {
+            return (input, [])
         }
         guard bytes.count <= Self.sizeLimit else { throw CocoaError(.fileWriteOutOfSpace) }
         try bytes.write(to: url, options: .atomic)
         try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        return retained
+        return (events, events.isEmpty ? [] : retained)
     }
 
     /// Import a prior install's counter-only caches once. An old cache directory

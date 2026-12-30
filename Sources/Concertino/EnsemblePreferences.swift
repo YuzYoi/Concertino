@@ -34,7 +34,7 @@ struct EnsemblePreferences: View {
 
     private var rules: EnsembleRules { coordinator.rules }
     private var assignments: [EnsembleRole: Agent] { rules.assignments(budgets, designer: coordinator.chosenDesigner) }
-    private let rowHeight: CGFloat = 34
+    private var rowHeight: CGFloat { 34 + pageLayout.extra }
     private var gap: CGFloat { 12 + pageLayout.extra / 2 }
 
     var body: some View {
@@ -46,12 +46,7 @@ struct EnsemblePreferences: View {
                 }
                 GridRow {
                     roles
-                    VStack(alignment: .leading, spacing: 4) {
-                        models
-                        capacity
-                    }
-                    .padding(.bottom, 4)
-                    .frame(minWidth: 0, maxWidth: .infinity)
+                    models
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -65,13 +60,8 @@ struct EnsemblePreferences: View {
                     modelHeader
                     models
                 }
-                capacity
             }
         }
-    }
-
-    private var capacity: some View {
-        EnsembleCapacity(budgets: budgets, usesClaude: rules.usesClaude)
     }
 
     private var roleHeader: some View {
@@ -125,7 +115,7 @@ struct EnsemblePreferences: View {
             client(codex, peer: antigravity)
             client(antigravity, peer: codex)
         }
-        .disabled(coordinator.phase.locked)
+        .frame(minWidth: 0, maxWidth: .infinity)
     }
 
     private func manuallyAssigned(_ role: EnsembleRole) -> Bool {
@@ -181,14 +171,11 @@ struct EnsemblePreferences: View {
     }
 
     private func client(_ client: EnsembleModelContext, peer: EnsembleModelContext) -> some View {
-        let agent = client.agent
-        return HStack(spacing: 6) {
-            AgentIcon(agent: agent, size: .inline).frame(width: 18)
-            Text(verbatim: agent.name).fixedSize()
-            Spacer(minLength: 0)
+        EnsembleClientRow(agent: client.agent, budgets: budgets) {
             EnsembleModelButton(coordinator: coordinator, project: project, client: client, peer: peer)
+                .disabled(coordinator.phase.locked)
         }
-        .frame(maxWidth: .infinity, minHeight: rowHeight)
+        .frame(minHeight: rowHeight * (layout.pairedPreferences ? 2.5 : 2))
     }
 }
 
@@ -204,78 +191,81 @@ private extension EnsembleRole {
     }
 }
 
-struct EnsembleCapacity: View {
+/// Keep each model picker and its corresponding window together. Only the
+/// ring opens the quota details, independently of the model picker.
+struct EnsembleClientRow<ModelControl: View>: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
     @ViewState private var showEstimates = false
+    let agent: Agent
     let budgets: EnsembleStore.Budgets
-    let usesClaude: Bool
+    @ViewBuilder let modelControl: ModelControl
 
     var body: some View {
-        VStack(spacing: 6) {
-            ForEach(Agent.allCases, id: \.self) { agent in
-                budget(agent).frame(maxHeight: .infinity)
-            }
-        }
-        .popover(isPresented: $showEstimates) {
-            EnsembleEstimateDetails(budgets: budgets, usesClaude: usesClaude)
-        }
-    }
-
-    private func budget(_ agent: Agent) -> some View {
         let value = budgets[agent] ?? .init()
-        let checking = agent == .codex ? store.refreshingCodexQuota : store.refreshingGeminiQuota
-        let window = value.pendingWindow.flatMap { $0 != value.windowMinutes ? lang.quotaWindow($0) + " · " : nil } ?? ""
-        let label = checking && value.percent == nil ? lang.text("Checking quota…") : window + lang.estimateLabel(value)
         let percent = value.percent.map(lang.quotaPercent) ?? "–"
-        let showEstimate = value.displayTokens != nil || value.percent == nil || value.depleted ||
-            value.reason != nil || value.minutesToEstimate != nil || !window.isEmpty
-        return Button { showEstimates = true } label: {
-            HStack(spacing: 9) {
-                ZStack {
-                    Circle().stroke(Color.primary.opacity(0.08), lineWidth: 3)
-                    if let remaining = value.percent, remaining > 0 {
-                        Circle().trim(from: 0, to: remaining / 100)
-                            .stroke(store.profileMark(for: .agent(agent), in: scheme),
-                                    style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                    }
-                    Text(verbatim: percent).font(.system(size: 10)).monospacedDigit()
+        let window = value.windowMinutes.map(lang.quotaWindow)
+        let checking = agent == .codex ? store.refreshingCodexQuota : store.refreshingGeminiQuota
+        let estimate = checking && value.percent == nil ? lang.text("Checking quota…") : lang.estimateLabel(value)
+        let family = agent == .antigravity ? store.ensembleAntigravityFamily : nil
+        let scope = family == .gemini ? nil : family?.rawValue
+        let summary = [scope, window, value.displayTokens != nil || window == nil ? estimate : nil]
+            .compactMap { $0 }.joined(separator: " · ")
+        let detail = [agent.name, scope, percent, window, estimate].compactMap { $0 }.joined(separator: " · ")
+        let ring = Button { showEstimates = true } label: {
+            ZStack {
+                Circle().stroke(Color.primary.opacity(0.08), lineWidth: 3)
+                if let remaining = value.percent, remaining > 0 {
+                    Circle().trim(from: 0, to: remaining / 100)
+                        .stroke(store.profileMark(for: .agent(agent), in: scheme),
+                                style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
                 }
-                .frame(width: 38, height: 38)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 4) {
-                        AgentIcon(agent: agent, size: .inline)
-                        Text(verbatim: agent.name).fixedSize()
-                        if agent == .antigravity && usesClaude {
-                            Text(verbatim: "Claude").font(.caption).foregroundStyle(.secondary)
-                        }
-                        if let minutes = value.windowMinutes {
-                            Text(lang.quotaWindow(minutes)).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    if showEstimate {
-                        ViewThatFits(in: .horizontal) {
-                            Text(label).fixedSize()
-                            if let tokens = value.displayTokens, tokens > 0 {
-                                Text(verbatim: "≈ " + lang.tokens(tokens, compact: true)).fixedSize()
-                            }
-                            Text(label).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                        }
-                        .font(.callout).foregroundStyle(.secondary)
-                        .accessibilityLabel(label)
-                    }
-                }
-                .lineLimit(1)
-                Spacer(minLength: 0)
+                Text(verbatim: percent).font(.system(size: 10)).monospacedDigit()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
+            .frame(width: 38, height: 38)
+            .padding(3)
+            .contentShape(Circle())
         }
-        .buttonStyle(InlineActionStyle(inset: 3))
-        .help(lang.text("How capacity is estimated"))
+        .buttonStyle(InlineActionStyle(inset: 0))
+        .help(detail + "\n" + lang.text("How capacity is estimated"))
+        .accessibilityLabel(lang.text("How capacity is estimated"))
+        .accessibilityValue(detail)
+        .popover(isPresented: $showEstimates) {
+            EnsembleEstimateDetails(budgets: budgets)
+        }
+        let name = Text(verbatim: agent.name).fixedSize()
+        let usage = Text(verbatim: summary)
+            .font(.callout).foregroundStyle(.secondary)
+            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            .help(detail)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                ring
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        name
+                        Spacer(minLength: 0)
+                        modelControl
+                    }
+                    usage
+                }
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 10) {
+                    ring
+                    VStack(alignment: .leading, spacing: 2) {
+                        name
+                        usage
+                    }
+                }
+                modelControl
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -283,7 +273,6 @@ struct EnsembleEstimateDetails: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
     let budgets: EnsembleStore.Budgets
-    let usesClaude: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -305,8 +294,8 @@ struct EnsembleEstimateDetails: View {
                     HStack(spacing: 6) {
                         AgentIcon(agent: agent, size: .inline)
                         Text(verbatim: agent.name).font(.callout)
-                        if agent == .antigravity {
-                            Text(verbatim: usesClaude ? "Claude" : "Gemini").foregroundStyle(.secondary)
+                        if agent == .antigravity, let family = store.ensembleAntigravityFamily {
+                            Text(verbatim: family.rawValue).foregroundStyle(.secondary)
                         }
                     }
                     if windows.isEmpty {

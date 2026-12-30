@@ -303,32 +303,10 @@ struct TimeGlyph: View {
     }
 }
 
-/// Keep the label column fixed. Open outlines need more room than a
-/// solid logo, and the globe has considerably more detail than the dial.
-enum OverviewCardIcon: View {
-    case client(Agent), time, projects(open: Bool), network
-
-    private static let outlineSide: CGFloat = 17
-
-    var body: some View {
-        Group {
-            switch self {
-            case .client(let agent): RailGlyph(icon: .agent(agent))
-            case .time: TimeGlyph(side: Self.outlineSide)
-            case .projects(let open): ProjectFolderGlyph(open: open, side: Self.outlineSide)
-            case .network: CardIcon(kind: .network, color: .primary)
-            }
-        }
-        .frame(width: RailGlyph.side, height: RailGlyph.side)
-        .foregroundStyle(.primary)
-        .accessibilityHidden(true)
-    }
-}
-
 struct CardIcon: View {
     enum Kind: CaseIterable {
         case network, vpn, connection, profiles, nodes, subagents
-        case windows, breakdown, rhythm, traffic, latency
+        case windows, breakdown, rhythm, traffic, latency, ruleConnections
 
         var symbolName: String {
             switch self {
@@ -342,6 +320,7 @@ struct CardIcon: View {
             case .breakdown: "chart.pie"
             case .rhythm: "chart.bar.xaxis"
             case .traffic: "waveform"
+            case .ruleConnections: "arrow.triangle.branch"
             case .latency: "stopwatch"
             }
         }
@@ -707,49 +686,6 @@ struct ExpandListButton: View {
     }
 }
 
-/// Keep the name and the session count aligned. The source marks participate
-/// in layout so a long translation never places them on top of the count.
-struct ProjectBentoTile: View {
-    @Environment(\.appLanguage) private var lang
-    let project: Project
-    let title: String
-    let connected: Bool
-    let sessionSummary: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 5) {
-                    Text(verbatim: title)
-                        .font(.body).lineLimit(1).truncationMode(.middle)
-                    if connected {
-                        Circle().fill(AppPalette.emerald).frame(width: 6, height: 6)
-                            .accessibilityLabel(lang.text("Connected"))
-                    }
-                }
-                HStack(spacing: 8) {
-                    Text(sessionSummary)
-                        .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-                        .lineLimit(1).minimumScaleFactor(0.85)
-                    HStack(spacing: 3) {
-                        ForEach(Agent.allCases.filter { project.agents.contains($0) }, id: \.self) { agent in
-                            AgentIcon(agent: agent, size: .inline)
-                        }
-                    }.fixedSize()
-                }
-            }
-            .padding(.horizontal, 11)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: OverviewDisclosure.previewHeight)
-            .background { CardSurface(nested: true) }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(displayPath(project.path))
-    }
-}
-
 /// A horizontal fill shorter than its diameter would turn into a vertical
 /// capsule. Keep the cap round during interpolation, down to the last dot.
 struct UsageTrack: View {
@@ -776,7 +712,7 @@ struct UsageTrack: View {
     }
 }
 
-/// A fixed-size allowance indicator shared by Overview, Usage and Network.
+/// A fixed-size allowance indicator shared by Usage and Network.
 struct QuotaRing: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -785,13 +721,15 @@ struct QuotaRing: View {
     let diameter: CGFloat
     let lineWidth: CGFloat
     var muted = false
+    var strokeOutset: CGFloat = 0
 
     var body: some View {
         let fraction = max(0, min(1, (percent ?? 0) / 100))
+        let circle = Circle().inset(by: -strokeOutset)
         ZStack {
-            Circle().stroke(Color.primary.opacity(0.08), lineWidth: lineWidth)
+            circle.stroke(Color.primary.opacity(0.08), lineWidth: lineWidth)
             if percent != nil {
-                Circle()
+                circle
                     .trim(from: 0, to: fraction)
                     .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                     .rotationEffect(.degrees(-90))
@@ -817,14 +755,14 @@ struct QuotaRingTile: View {
     let cached: Bool
     let outlook: QuotaForecast?
     var diameter: CGFloat = 52
-    var lineWidth: CGFloat = 6
+    var lineWidth: CGFloat = 4.5
     var labelSpacing: CGFloat = 6
 
     var body: some View {
         let expired = quota?.hasEnded(at: now) ?? false
         let current = expired ? nil : quota
         let lastKnown = current?.isLastKnown(at: now, cached: cached) == true
-        let ringColor: Color = current == nil || lastKnown ? .secondary : tint
+        let ringColor: Color = current == nil ? .secondary : tint
         let tooltip: String = {
             guard let quota else { return lang.text("Unavailable") }
             var parts = [quota.remainingLabel(in: lang, at: now, cached: lastKnown), quota.observationLabel(in: lang)]
@@ -838,8 +776,9 @@ struct QuotaRingTile: View {
         }()
 
         VStack(spacing: labelSpacing) {
+            // Move the centerline out by half the 1.5 pt stroke reduction to preserve the outer edge.
             QuotaRing(percent: current?.remainingPercent, tint: ringColor, diameter: diameter,
-                      lineWidth: lineWidth, muted: lastKnown)
+                      lineWidth: lineWidth, strokeOutset: 0.75)
 
             VStack(spacing: 2) {
                 HStack(spacing: 3) {

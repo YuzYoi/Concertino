@@ -26,6 +26,11 @@ import AppKit
         library.projects = [Project(path: a, agents: [.codex, .antigravity], sessions: [peer, first]),
                             Project(path: b, agents: [.antigravity], sessions: [second])]
         library.codexProjectIDs = [a: ["a"], b: ["b"]]
+        for agent in Agent.allCases {
+            var profile = Profile()
+            profile.available = true
+            library.profiles[agent] = profile
+        }
         let store = AppStore(defaults: defaults)
         store.library = library
         store.syncSplitSelection(isSplit: true)
@@ -34,9 +39,17 @@ import AppKit
         try expect(store.route == .ensemble(a) && store.ensemble.selectedSession == first.id &&
                    store.activeReaderID == nil && store.ensemble.run == nil, "Only the named project opens, without a send")
         store.ensemble.draft = "A only"
+        store.openProject(b, designer: second)
+        try expect(store.route == .ensemble(a) && store.ensemble.selectedSession == first.id &&
+                   store.ensemble.draft == "A only", "A single-source folder cannot start a Designer draft")
         store.openProject(b)
-        try expect(store.ensemble.path == b && store.ensemble.draft.isEmpty && !store.ensemble.draftNeedsReview &&
-                   store.ensemble.selectedSession == nil, "No prompt, handoff or Designer can cross folders")
+        var prepared = false
+        store.openDetail(.ensemble(b)) { _ in prepared = true }
+        store.select(.ensemble(b), recordHistory: true)
+        store.route = .ensemble(b)
+        try expect(!prepared && store.route == .ensemble(a) && store.ensemble.path == a &&
+                   store.ensemble.draft == "A only" && store.ensemble.selectedSession == first.id && !store.canGoBack,
+                   "A registered directory without both sessions cannot replace the current workspace or prepare a draft")
         store.openProject(a)
         try expect(store.ensemble.draft == "A only" && store.ensemble.selectedSession == first.id &&
                    store.expandedFolders == initialFolders,
@@ -57,6 +70,11 @@ import AppKit
         store.toggleFolder(b)
         try expect(store.expandedFolders.isEmpty && store.activeReaderID == first.id && store.route == .project(a),
                    "Collapsing another project also keeps the current reader")
+        var paired = library
+        let partner = chat(.codex, "Partner", b)
+        paired.projects[1] = Project(path: b, agents: [.codex, .antigravity], sessions: [partner, second])
+        paired.sessions.append(partner)
+        store.library = paired
         store.openProject(b)
         try expect(store.expandedFolders.isEmpty && store.route == .ensemble(b) && store.ensemble.draft.isEmpty,
                    "The music note opens a collapsed project's own workspace without expanding it")
@@ -68,6 +86,20 @@ import AppKit
                    "Closing an expanded project must leave Ensemble visible")
         try expect(store.initialProjectPopoverFolders() == [b] && store.expandedFolders.isEmpty,
                    "The compact picker can reveal only its current project without writing sidebar state")
+        store.ensemble.draft = "Private B"
+        store.openDetail(.insights)
+        try expect(store.routeHistory.last == .ensemble(b), "A valid workspace should be in the back stack")
+        store.applyScannedLibrary(library)
+        store.back()
+        try expect(store.route == .insights && !store.canGoBack && store.ensemble.draft == "Private B",
+                   "Back must skip a workspace that lost a desktop session without destroying its draft")
+        store.library = paired
+        store.openProject(b)
+        store.openSettings(.general)
+        store.applyScannedLibrary(library)
+        store.closeProductPage()
+        try expect(store.route == .project(b) && store.ensemble.path == b && store.ensemble.draft == "Private B",
+                   "A refresh behind settings leaves the reader available without a stale workspace")
         let ungrouped = store.sessionList(for: .chats, treeFilter: store.treeFilter)
         try expect(ungrouped.rows.map(\.id) == [alone.id], "Standalone lists sessions directly even with all folders closed")
         store.readFromTree(alone, in: .chats, revealInSidebar: false)
@@ -92,6 +124,9 @@ import AppKit
         store.readFromTree(first, in: .project(a))
         store.renameProject(a, name: "  Strings  ")
         store.mergeProject(b, into: a)
+        store.openProject(b)
+        try expect(store.route == .project(a) && store.ensemble.path == a && store.activeReaderID == first.id,
+                   "A merged project must not borrow the workspace of its last active sibling")
         try expect(store.treeLabel(a) == "Strings" && store.treeLabel(b) == "Strings" &&
                    store.tree.projects.count == 1 && store.tree.list(a).count == 3 &&
                    store.sessionsByID[second.id]?.roots == [b] && store.activeReaderID == first.id,

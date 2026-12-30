@@ -54,15 +54,16 @@ public enum GroupRouter {
               !candidates.contains(where: { $0.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
         else { return .invalid }
         if prose.unicodeScalars.contains("@") { return mentions(in: prose, candidates: candidates) }
+        // A name at the start of a request takes precedence over both
+        // the previous speaker and keywords in the task that follows it.
+        if clauses.count > 1, !matches(group, in: prose), !matches(change, in: prose),
+           let address = addressedMember(in: clauses, candidates: candidates) { return address }
         if let topicOwner {
             guard let owner = candidates.first(where: { $0.id == topicOwner }), owner.available else { return .invalid }
             guard owner.automatic else { return .ask }
             guard !matches(group, in: prose) else { return .ask }
             if acknowledgment { return .nominated(owner.id) }
-            if !clauses.isEmpty, !matches(change, in: prose) {
-                if let address = addressedMember(in: clauses, candidates: candidates) { return address }
-                if clauses.allSatisfy(isReply) { return .nominated(owner.id) }
-            }
+            if !clauses.isEmpty, !matches(change, in: prose), clauses.allSatisfy(isReply) { return .nominated(owner.id) }
         }
 
         let request = affirmativeRequest(in: prose)
@@ -184,7 +185,7 @@ public enum GroupRouter {
     private static let note = try! NSRegularExpression(pattern: [
         #"^[请請]?(?:[仅僅只][记記][录錄]|先[记記](?:下|[录錄])|[备備]忘|メモだけ|記録のみ)"#,
         #"^(?:fyi|record only|note only|just a note|just logging|for the record)\b"#,
-        #"(?:[无無]需|不用|不必|不需要|不要|[别別])回(?:[复覆復應应答]|(?=[了啦。！!，,]|$))|(?:返信|返答|返事)(?:は?不要|しないで|はいりません)"#,
+        #"(?:[无無]需|不用|不必|不需要|不要|(?<!分)[别別])回(?:[复覆復應应答]|(?=[了啦。！!，,]|$))|(?:返信|返答|返事)(?:は?不要|しないで|はいりません)"#,
         #"\b(?:no (?:reply|response) (?:needed|required|necessary)|(?:no need to|do not|don't|don’t) (?:reply|respond))\b"#
     ].joined(separator: "|"))
 
@@ -243,9 +244,53 @@ public enum GroupRouter {
         return .nominated(addressee.id)
     }
 
-    // A recent speaker is evidence of continuity, not a default addressee.
-    // Collective requests need a choice. A new subject goes through normal
-    // role matching. Only an explicit @all can expand to the whole group.
+    // Keep the conservative direct-message router separate from opt-in
+    // group discussion. A hint about who should speak first never grants
+    // permission to share a private message or a local note.
+    public enum Discussion: Equatable, Sendable { case open, round, acknowledgment }
+
+    public static func discussion(_ text: String, candidates: [GroupCandidate],
+                                  route: GroupRoute) -> Discussion? {
+        guard let prose = visibleProse(text), !prose.isEmpty, !prose.unicodeScalars.contains("@"),
+              !matches(note, in: prose), !matches(restrictedAudience, in: prose) else { return nil }
+        switch route {
+        case .explicit, .invalid: return nil
+        case .record:
+            // A local stop and a simple thank-you both use .record in the
+            // direct router. Only courtesy may be heard by the group.
+            let clauses = conversationClauses(in: prose)
+            guard !clauses.isEmpty, clauses.allSatisfy({ matches(courtesy, in: $0) }) else { return nil }
+            return .acknowledgment
+        case .ask, .nominated: break
+        }
+        if isPersonalAcknowledgment(text), !reviewsPlan(text) { return .acknowledgment }
+        // A recognized bare name followed by a pause is a direct address
+        // even if automatic selection could not resolve the rest of it.
+        if addressedMember(in: conversationClauses(in: prose), candidates: candidates) != nil { return nil }
+        return matches(individualAnswers, in: prose) ? .round : .open
+    }
+
+    public static func isRestricted(_ text: String) -> Bool {
+        guard let prose = visibleProse(text) else { return true }
+        return matches(restrictedAudience, in: prose)
+    }
+
+    private static let restrictedAudience = try! NSRegularExpression(pattern: [
+        // “只能发送文本” describes a capability. Keep “只发验收” and
+        // “只能发送给验收” private even when the author omits the @.
+        #"(?:只|[仅僅]|[单單][独獨])(?:想|需|能|要|[请請])?(?:告[诉訴]|通知|分享|(?<!能)[发發](?![布佈]|送?\s*\d)|[发發]送?(?=[给給到至向他她你您]|\s*@)|[給给让讓問问限跟和向对對找供])"#,
+        #"(?:不要|[别別]|不可|禁止|勿)(?:(?:把|[将將])[^，。！？\n]{1,64}?)?(?:[转轉告]|[发發](?![布佈])|分享|通知|[给給让讓]|外[传傳])|私[聊信下]|排除|除了|保密"#,
+        #"\bonly (?:[\p{L}\p{N}_-]+ ){1,4}(?:should|can|may|must) (?:see|read|receive|hear|know)\b"#,
+        #"\b(?:only (?:send|share|tell|ask|for|to)|(?:do not|don['’]t|never) (?:share|tell|send|forward)|private(?:ly)?|exclude|except)\b"#,
+        #"だけに|以外には|共有しない|転送しない|[传傳]給.+就好"#
+    ].joined(separator: "|"))
+
+    private static let individualAnswers = try! NSRegularExpression(pattern: [
+        #"分[别別](?:[来來]|都)?[说說回讲講答提给給表聊列寫写看評评]|各自|每(?:[个個]人|人|位)|一人一|都[来來各]?[说說回讲講答提给給表]|各[说說讲講给給提回答]"#,
+        #"一人ずつ|それぞれ|各自|全員[がはで]?(?:答|返|一言)"#,
+        #"\b(?:one (?:by one|each)|each of you|individually|separately|everyone[,]? (?:please )?(?:answer|reply|respond|give|share))\b"#
+    ].joined(separator: "|"))
+
     private static let group = try! NSRegularExpression(
         pattern: #"大家|各位|你[们們]|[两兩]位|所有人|其他人|[谁誰](?:来|來|能|可以|有空)|み(?:なさん|んな)|全員|二人とも|ほかの人|\b(?:everyone|everybody|you all|you both|all of you|both of you|someone else|anyone|(?:thanks|thank you) all)\b"#
     )
@@ -276,6 +321,8 @@ public enum GroupRouter {
     ])
 
     private static let indirect = try! NSRegularExpression(pattern: "(?:" + [
+        #"(?:不要|不用|不必|[无無]需|[别別]|不可|禁止|勿)(?:再)?(?:(?:把|[将將])[^@，,。！？\r\n]{1,64}?)?(?:[转轉]?[发發]送?|分享|透露|[转轉]交|告[诉訴])[给給至到向]?"#,
+        #"\b(?:do not|don['’]t|never)\s+(?:share|tell|send|forward|show|disclose)\b[^@,;.!?\r\n]*+"#,
         #"(?:不要|不用|不必|[无無]需|[别別]|不想|不)(?:[让讓]|[转轉]?[发發]?[给給]|通知|打[扰擾]|叫|找|邀[请請])?"#,
         #"不是|除了?|排除|例如|示例|[举舉]例|例文|例え|(?:do not|don['’]t|never) (?:mention|ask|ping|tag|notify|invite|contact|(?:send|forward)(?: this| it)? to)"#,
         #"\b(?:not(?: to)?|except(?: for)?|excluding|exclude|instead of|example|e\.g\.)"#

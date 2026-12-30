@@ -13,11 +13,6 @@ import XCTest
         try expect(StudioDraft.isValid(limit) && !StudioDraft.isValid(limit + "a") &&
                    !StudioDraft.isValid(" \n") && !StudioDraft.isValid("a\0b"),
                    "Check the UTF-8 request limit, empty prompts and embedded NULs before handoff")
-        for language in AppLanguage.allCases {
-            let requests = StudioDraft.allCases.map { language.text($0.request) }
-            try expect(Set(requests).count == StudioDraft.allCases.count && requests.allSatisfy(StudioDraft.isValid),
-                       "Provide distinct, editable suggestions in every language")
-        }
     }
 
     private static func preparedDraft() throws {
@@ -40,13 +35,59 @@ import XCTest
             return Project(path: path, agents: Set(Agent.allCases), sessions: sessions)
         }
         library.sessions = library.projects.flatMap(\.sessions)
+        for agent in Agent.allCases {
+            var profile = Profile()
+            profile.available = true
+            library.profiles[agent] = profile
+        }
         store.library = library
         store.mergeProject(second, into: first)
         let old = library.projects[0].sessions[0], previous = library.projects[1].sessions[1]
         store.openProject(first, designer: old)
         store.ensemble.draft = "Keep this private"
+        guard let shared = store.ensembleDraftProject(at: first, designer: old),
+              let id = shared.reference(for: .antigravity)?.projectID else {
+            throw AppCheckFailure("The shared original folder must accept its own Designer")
+        }
+        var changed = old
+        changed.codexProjectID = UUID().uuidString
+        try expect(shared.matchesConnection(.connected(id)) && !shared.matchesConnection(.available(id)) &&
+                   !shared.matchesConnection(.connected(UUID().uuidString)) &&
+                   store.ensembleDraftProject(at: first, designer: changed) == nil &&
+                   store.ensembleDraftProject(at: first, designer: previous) == nil,
+                   "A connection or Designer from another native project cannot authorize a send")
+        store.openProject(second)
+        try expect(store.route == .ensemble(second) && store.ensemble.path == second &&
+                   store.ensemble.draft.isEmpty && store.ensemble.selectedSession == nil,
+                   "Merged folders must not reopen a sibling's active workspace or carry over its draft")
+        store.openProject(first)
+        for missing in Agent.allCases {
+            var reduced = library
+            let kept = library.projects[0].sessions.filter { $0.agent != missing }
+            reduced.projects[0] = Project(path: first, agents: Set(kept.map(\.agent)), sessions: kept)
+            reduced.sessions = reduced.projects.flatMap(\.sessions)
+            store.library = reduced
+            store.openEnsembleDraft("Do not insert", at: first)
+            try expect(store.route == .project(first) && store.canCollaborate && store.ensembleDraftProject(at: first) == nil &&
+                       store.ensembleDraftProject(at: second) != nil &&
+                       store.alert == "The calling project or session link has changed.",
+                       "A different folder in the same sidebar group cannot supply a missing desktop conversation")
+            store.alert = nil
+            reduced = library
+            reduced.profiles[missing] = nil
+            store.library = reduced
+            try expect(store.ensembleProject(at: first)?.ready == true && store.ensembleDraftProject(at: first) == nil,
+                       "A stale session index cannot stand in for a missing data source")
+            store.library = library
+            store.openProject(first)
+            try expect(store.ensembleDraftProject(at: first) != nil &&
+                       store.ensemble.selectedSession == old.id && store.ensemble.draft == "Keep this private" &&
+                       store.ensemble.run == nil,
+                       "Restore the unsent draft and its destination when both desktop conversations return")
+        }
         store.openProject(second, designer: previous)
-        store.select(.overview)
+        let entry = store.homeRoute
+        store.openHome()
         let folders = store.expandedFolders
         let brief = "Review only the public example.\nKeep all files unchanged."
         store.openEnsembleDraft(brief, at: second)
@@ -65,7 +106,8 @@ import XCTest
         try expect(store.alert == nil && store.ensemble.selectedSession == nil && store.ensemble.draftNeedsReview,
                    "Reopening an unchanged, unsent brief is harmless")
         store.back()
-        try expect(store.route == .overview, "Preserve the entry route across a draft and reader visit")
+        try expect(store.route == entry && store.trail.isEmpty && !store.canGoBack,
+                   "Preserve the entry route across a draft and reader visit")
         store.openEnsembleDraft("Do not overwrite", at: first)
         try expect(store.alert != nil && store.ensemble.draft == "Keep this private" &&
                    store.ensemble.selectedSession == old.id && !store.ensemble.draftNeedsReview && store.ensemble.run == nil,

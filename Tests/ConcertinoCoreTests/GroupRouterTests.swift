@@ -30,7 +30,45 @@ enum GroupRouterTests {
         try responsibilities()
         try recipients()
         try pastedText()
+        try discussions()
         try prompts()
+    }
+
+    private static func discussions() throws {
+        func check(_ expected: GroupRouter.Discussion?, _ texts: [String]) throws {
+            for text in texts {
+                let direct = GroupRouter.route(text, candidates: map)
+                let mode = GroupRouter.discussion(text, candidates: map, route: direct)
+                guard mode == expected else { throw Failure(reason: "Unexpected audience for \(text)") }
+            }
+        }
+        try check(.open, ["明天下午三点开会，可以吗？", "你好", "这个颜色合适吗？", "大家觉得呢？",
+                          "Is Friday a good time?", "みんなはどう思う？", "幫我測試這一版"])
+        try check(.round, ["大家分别回答一下", "兩位分別回覆", "请每人说一点", "一人ずつ答えてください", "Everyone, please share one idea."])
+        try check(.acknowledgment, ["谢谢大家", "Thanks everyone"])
+        let thanks = GroupRouter.route("谢谢", candidates: map, topicOwner: "d")
+        guard GroupRouter.discussion("谢谢", candidates: map, route: thanks) == .acknowledgment
+        else { throw Failure(reason: "A simple thank-you to the last speaker should not start a fresh discussion") }
+        try check(.open, ["这个目标只能发送 3 个字符", "这个按钮只能发送文本", "不要发布这个版本"])
+        let team = map + [GroupCandidate(id: "design", alias: "设计", role: "排版"),
+                          GroupCandidate(id: "qa", alias: "QA", role: "review")]
+        for owner in [nil, "q"] {
+            try expect(.ask, ["不要把这条消息发给 @验收", "請勿將這條訊息轉發給 ＠驗收", "别发给 @all",
+                              "Do not share this with @QA", "Don't forward the report to @QA"], in: team, topic: owner)
+            try expect(.explicit(["q"]), ["只发给 @验收", "只发送给 @验收"], in: team, topic: owner)
+            try expect(.nominated("design"), ["设计，请做回归测试"], in: team, topic: owner)
+            for text in ["不要再发了", "Please stop here.", "别继续了", "別繼續了，謝謝", "ここまでです。"] {
+                let route = GroupRouter.route(text, candidates: team, topicOwner: owner)
+                guard route == .record, GroupRouter.discussion(text, candidates: team, route: route) == nil
+                else { throw Failure(reason: "Closing a conversation must not contact a member: \(text)") }
+            }
+        }
+        try check(nil, ["不要把这条消息发给其他人", "請勿外傳", "请勿外传", "这条仅供测试查看", "只发验收", "只能发送给验收",
+                        "Only QA should see this", "Only the design team may read this"])
+        try check(nil, ["别回答", "不用回复", "先记下这个时间", "Just a note", "No reply needed.",
+                        "@验收 单独检查", "＠所有人 明天见", "@没这个人", "例如 @文案", "请不要转发", "私下问一下",
+                        "这句话请只告诉开发，可以吗？", "僅告訴驗收", "只跟他說", "Do not share this with the others",
+                        "　", "验收，继续"])
     }
 
     private static func nominations() throws {

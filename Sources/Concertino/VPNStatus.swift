@@ -61,18 +61,19 @@ extension VPNPreferences {
         }
     }
 
-    func applications(sockets: VPSSocketSnapshot?, controller: String?, managed: Bool = false,
-                      includeDetails: Bool = false) async -> VPSApplicationSnapshot? {
+    func trafficSocket(controller: String?, managed: Bool) -> String? {
         switch source {
-        case .system: return nil
-        case .automatic:
-            guard managed else { return nil }
-            return await VPSDiagnostics.applicationConnections(sockets: sockets, controller: controller,
-                                                              includeDetails: includeDetails)
-        case .mihomo:
-            guard let customPath else { return nil }
-            return await VPSDiagnostics.applicationConnections(sockets: sockets, controller: customPath,
-                                                              includeDetails: includeDetails)
+        case .system: nil
+        case .automatic: managed ? controller : nil
+        case .mihomo: customPath
         }
+    }
+
+    func applications(sockets: VPSSocketSnapshot?, controller: String?, managed: Bool = false,
+                      includeDetails: Bool = false, includeRuleMatches: Bool = false,
+                      outbounds: MihomoController.Outbounds? = nil) async -> VPSApplicationSnapshot? {
+        guard let path = trafficSocket(controller: controller, managed: managed) else { return nil }
+        return await VPSDiagnostics.applicationConnections(sockets: sockets, controller: path,
+            includeDetails: includeDetails, includeRuleMatches: includeRuleMatches, outbounds: outbounds)
     }
 }

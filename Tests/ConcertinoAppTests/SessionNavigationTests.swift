@@ -202,9 +202,9 @@ import SwiftUI
 
     private static func checkWideLayout() throws {
         let reader = LibraryView.Page.session("s", depth: 1)
-        let dashboard = LibraryView.Page.root(.overview)
+        let dashboard = LibraryView.Page.root(.profile(.codex))
         let collaboration = LibraryView.Page.root(.ensemble("/A"))
-        try expect(!LibraryView.Page.root(.ensemble("/A")).isReader && !dashboard.isReader &&
+        try expect(!collaboration.isReader && !dashboard.isReader && !LibraryView.Page.root(.insights).isReader &&
                    LibraryView.Page.root(.project("/A")).isReader &&
                    LibraryView.Page.root(.chats).isReader && reader.isReader,
                    "The top bar must use the width of its current page")
@@ -215,17 +215,17 @@ import SwiftUI
                     let inset = DetailLayout.readerInset(in: pane.detailWidth)
                     let transcript = pane.detailWidth - 2 * inset
                     let room = DetailLayout(viewport: CGSize(width: pane.detailWidth, height: 1080))
-                    let ensemble = EnsembleLayout(width: pane.ensemblePageWidth, gap: room.gap)
+                    let ensemble = EnsembleLayout(width: pane.dashboardPageWidth, gap: room.gap)
                     try expect(ensemble.pairedPreferences && !ensemble.stackedControls &&
-                               ensemble.columnWidth <= 351 &&
-                               pane.ensemblePageWidth == min(pane.detailWidth, 760 + 2 * DetailLayout.pageInset),
-                               "Keep the two columns compact and the composer aligned on wide displays")
+                               pane.gutter(for: collaboration) == pane.gutter(for: dashboard) &&
+                               ensemble.contentWidth == pane.dashboardPageWidth - 2 * DetailLayout.pageInset,
+                               "Ensemble should extend as far as the other dashboards, including its toolbar")
                     try expect(inset >= DetailLayout.pageInset && transcript >= pane.detailWidth * 0.8 &&
                                (pane.detailWidth > 900 || inset == DetailLayout.pageInset),
                                "Wide sessions should use the pane while compact sessions keep normal page margins")
                     for page in [reader, dashboard, collaboration] {
                         let used = page.isReader ? transcript + 2 * DetailLayout.pageInset
-                            : (page == collaboration ? pane.ensemblePageWidth : pane.dashboardPageWidth)
+                            : pane.dashboardPageWidth
                         let margin = pane.gutter(for: page)
                         try expect(margin.truncatingRemainder(dividingBy: pixel) == 0 &&
                                    abs(used + 2 * margin - pane.detailWidth) <= pixel,
@@ -267,15 +267,15 @@ import SwiftUI
             previousMeasure = measure
             previousIncrease = increase
         }
-        for (gap, split): (CGFloat, CGFloat) in [(14, 626), (18, 634)] {
+        for (gap, split): (CGFloat, CGFloat) in [(14, 596), (18, 604)] {
             for width: CGFloat in [420, 594.5, 595, 686, 694, split - 0.5, split, 749.5, 970, 1024, 1288] {
                 let layout = EnsembleLayout(width: width, gap: gap)
                 let expectedPair = width >= split
-                let used = expectedPair ? 2 * (layout.columnWidth + gap) : layout.cardContentWidth
-                try expect(used + 2 * DesignTokens.cardPadding == width - 2 * DetailLayout.pageInset &&
+                let used = expectedPair ? 2 * (layout.columnWidth + gap) : layout.contentWidth
+                try expect(used == width - 2 * DetailLayout.pageInset &&
                            layout.pairedPreferences == expectedPair && (expectedPair ? layout.columnWidth : used) >= 260 &&
                            layout.stackedControls == (width < 595),
-                           "Roles and models must fit inside one card without narrowing the editor below")
+                           "Roles and models must align with the editor below")
             }
         }
     }
@@ -643,8 +643,44 @@ import SwiftUI
                    "Reflow must keep the mounted bands and avoid measuring the band above the bookmark")
     }
 
+    private static func checkHomeNavigation() throws {
+        let suite = "io.github.idealstarry.concertino.home." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home))
+        var source = Profile()
+        source.available = true
+        try expect(store.usesHomeRoute && store.route == .insights && store.layout(hasServers: false).hasEntry(for: .insights),
+                   "An empty installation needs a reachable home page")
+        store.library.profiles[.antigravity] = source
+        try expect(store.route == .profile(.antigravity) && !store.canGoBack,
+                   "The first detected client should replace the initial fallback without adding history")
+        store.library.profiles[.codex] = source
+        try expect(store.route == .profile(.codex) && !store.canGoBack,
+                   "Codex takes priority at home regardless of discovery order")
+        store.select(.profile(.antigravity))
+        store.applyScannedLibrary(store.library)
+        try expect(store.route == .profile(.antigravity) && store.homeRoute == .profile(.codex),
+                   "A rescan must respect the explicitly selected client")
+        store.openWorkTimeline()
+        store.library.profiles[.antigravity] = nil
+        try expect(store.route == .insights && !store.canGoBack,
+                   "A removed client cannot remain in the return path from Insights")
+        store.openHome()
+        try expect(store.usesHomeRoute && store.route == .profile(.codex), "Open resolves the current available client")
+        store.library.profiles.removeAll()
+        try expect(store.route == .insights && !store.canGoBack,
+                   "Losing the last client should leave Insights available")
+        store.select(.insights)
+        store.library.profiles[.codex] = source
+        try expect(!store.usesHomeRoute && store.route == .insights && store.homeRoute == .profile(.codex),
+                   "Choosing Insights during discovery must keep it visible when a client arrives")
+    }
+
     static func run() throws {
         try ProjectOrganizationChecks.run()
+        try checkHomeNavigation()
         try checkQuitConfirmation()
         try checkInitialWindowSize()
         try checkWideLayout()
@@ -656,7 +692,7 @@ import SwiftUI
         let project = UUID().uuidString.lowercased()
         let codex = Session(agent: .codex, uuid: UUID().uuidString.lowercased(), title: "Source", roots: [path],
                             updated: Date(), archived: false, isChild: false, isSideChat: false,
-                            projectID: nil, sourceFile: root)
+                            projectID: nil, sourceFile: root, codexDirectory: path)
         var other = Session(agent: .antigravity, uuid: UUID().uuidString.lowercased(), title: "Peer", roots: [path],
                             updated: Date(), archived: false, isChild: false, isSideChat: false,
                             projectID: project, sourceFile: root, antigravityOrigin: .desktop)
@@ -675,11 +711,12 @@ import SwiftUI
         var library = Library()
         library.sessions = [other, codex]
         library.projects = [Project(path: path, agents: [.codex, .antigravity], sessions: library.sessions)]
+        for agent in Agent.allCases { library.profiles[agent, default: Profile()].available = true }
         store.library = library
         store.openProject(path)
         try expect(store.route == .ensemble(path) && store.ensemble.run == nil,
                    "The project card opens Ensemble without dispatching or starting a separate handoff")
-        store.select(.overview)
+        store.openHome()
         let route = Route.project(path)
         try expect(store.searchSessions("Peer").rows.map(\.id) == [other.id] && store.searchSessions("Peer").pending == nil
                    && store.searchSessions("Source").rows.map(\.id) == [codex.id] && store.searchSessions("").rows.isEmpty,
@@ -691,7 +728,8 @@ import SwiftUI
         try expect(store.searchSessions("Source").rows.isEmpty && store.sessionList(for: route).rows.isEmpty,
                    "A replacement library must invalidate lists and search even at the same timestamp")
         store.library = library
-        try expect(LibraryView.Page.root(.overview).quotaAgents == Set(Agent.allCases)
+        try expect(LibraryView.Page.root(.ensemble(path)).quotaAgents == Set(Agent.allCases)
+                   && LibraryView.Page.root(.groups(nil)).quotaAgents == Set(Agent.allCases)
                    && LibraryView.Page.root(.profile(.codex)).quotaAgents == [.codex]
                    && LibraryView.Page.root(.profile(.antigravity)).quotaAgents == [.antigravity]
                    && LibraryView.Page.root(route).quotaAgents.isEmpty
@@ -700,8 +738,9 @@ import SwiftUI
                    && LibraryView.Page.session(other.id, depth: 1).quotaAgents.isEmpty,
                    "Refreshing the current page would trigger an unrelated quota query")
 
-        try expect(Route.insights.sectionTitle == "Insights" && Route.profile(.codex).sectionTitle == "Usage"
-                   && Route.overview.sectionTitle == "Overview", "Insights inherited the usage heading")
+        try expect(Route.insights.sectionTitle == "Insights" &&
+                   Agent.allCases.allSatisfy { Route.profile($0).sectionTitle == "Usage" },
+                   "Each client shares the Usage heading while Insights has its own")
         try expect(ProductInfo.menuPages == [.about, .updates, .changes, .licenses, .settings],
                    "Manual update checks coexist with offline release notes")
         try expect(ProductInfo.about.panelTitle == "About" && ProductInfo.about.rawValue == "About Concertino",
@@ -734,7 +773,7 @@ import SwiftUI
             try expect(store.contentVisible && store.route == route && store.trail == savedTrail
                        && store.routeHistory == savedHistory, "Back consumed the underlying conversation history")
         }
-        store.openSettings(.layout)
+        store.openSettings(.appearance)
         store.openProductPage(.licenses)
         let request = store.updateRequest
         defaults.set("beta", forKey: "appUpdateChannel")
@@ -746,15 +785,15 @@ import SwiftUI
         try expect(store.productPage == .changes && store.updateRequest == request + 1,
                    "Opening What’s New reads the bundled notes without checking for updates")
         store.back()
-        try expect(store.trail == savedTrail && store.productPage == nil && store.settingsTab == .layout,
+        try expect(store.trail == savedTrail && store.productPage == nil && store.settingsTab == .appearance,
                    "The product menu built a second history or reset Settings")
         store.openProductPage(.about)
-        store.select(.overview)
+        store.select(.insights)
         try expect(!store.canGoBack && store.contentVisible, "Sidebar navigation left the product page open")
         store.openSettings(.sources)
         store.openSearchResult(other)
         try expect(store.productPage == nil, "A search result opened underneath Settings")
-        store.select(.overview)
+        store.openHome()
         store.libraryVisible = false
         store.select(route)
         store.syncSplitSelection(isSplit: false)
@@ -806,10 +845,11 @@ import SwiftUI
         store.applyScannedLibrary(archived)
         try expect(store.sessionList(for: route).summary(in: .english) == "1 session",
                    "The project tile counted a hidden transcript as visible")
-        store.select(.overview)
+        store.openHome()
         store.select(route, recordHistory: true)
         store.applyScannedLibrary(Library())
-        try expect(store.route == .overview && !store.canGoBack, "A removed project stranded navigation")
+        try expect(store.route == .insights && store.route == store.homeRoute && !store.canGoBack,
+                   "Removing the last project and source should return to Insights without a stale history entry")
         store.library = library
         try crossProjectNavigation(store, library: library)
         store.select(route)
@@ -899,10 +939,16 @@ import SwiftUI
                             projectID: nil, sourceFile: URL(fileURLWithPath: b))
         var snapshot = library
         snapshot.sessions += [original, found]
+        // Match LocalIndex's source counts so a rescan keeps both Usage pages available.
+        for agent in Agent.allCases {
+            snapshot.profiles[agent, default: Profile()].sessions = snapshot.sessions.filter {
+                $0.agent == agent && !$0.isChild
+            }.count
+        }
         snapshot.projects += [Project(path: b, agents: [.codex], sessions: [found, original]),
                               Project(path: a, agents: [.codex], sessions: [original])]
         store.library = snapshot
-        defer { store.select(.overview); store.library = library }
+        defer { store.library = library; store.openHome() }
         try expect(store.sessionProject(for: found, route: .profile(.codex)) == b &&
                    store.sessionProject(for: original, route: .profile(.codex)) == nil &&
                    store.sessionProject(for: original, route: .project(a)) == a,
@@ -927,11 +973,24 @@ import SwiftUI
         var filter = SessionFilter()
         filter.status = .archived
         store.sessionFilters[route] = filter
-        try expect(store.sessionList(for: route, overview: true).summary(in: .english) == "1 session"
-                   && store.sessionList(for: route).emptyReason == .noMatches && store.sessionFilter(for: route) == filter,
-                   "Overview should count default visible chats without changing a list's filters or search")
+        try expect(store.sessionList(for: route, treeFilter: SessionFilter()).summary(in: .english) == "1 session"
+                   && store.sessionList(for: route).emptyReason == .noMatches && store.sessionFilter(for: route) == filter
+                   && store.sessionSearches[route] == "missing",
+                   "The tree counts default visible sessions independently of the reader's filters and search")
         store.sessionSearches[route] = nil
         store.sessionFilters[route] = nil
+
+        store.openHome()
+        try expect(store.route == .profile(.codex)
+                   && store.recentSessionsByAgent[.codex]?.contains(where: { $0.id == found.id }) == true,
+                   "The default Usage page must offer the conversation before it can be opened")
+        store.show(found, fromProfile: true)
+        store.applyScannedLibrary(snapshot)
+        try expect(store.trail == [found.id], "A rescan must keep the conversation opened from the default page")
+        store.back()
+        try expect(store.usesHomeRoute && store.route == .profile(.codex) && !store.canGoBack,
+                   "A chat opened on launch should return to the default Usage page")
+
         store.select(.profile(.codex))
         store.show(found, fromProfile: true)
         store.openSearchResult(library.sessions[0])
@@ -942,6 +1001,22 @@ import SwiftUI
         try expect(store.route == .profile(.codex) && store.trail == [found.id],
                    "Back should return to the transcript in Usage")
         store.back()
-        try expect(store.route == .profile(.codex), "A chat opened in Usage should return to Usage")
+        try expect(store.route == .profile(.codex) && !store.usesHomeRoute && !store.canGoBack,
+                   "A chat opened in Usage should return to Usage")
+
+        guard let peer = store.recentSessionsByAgent[.antigravity]?.first else {
+            throw AppCheckFailure("Antigravity Usage should offer the peer conversation")
+        }
+        store.select(.profile(.antigravity))
+        store.show(peer, fromProfile: true)
+        store.applyScannedLibrary(snapshot)
+        try expect(store.trail == [peer.id], "A rescan lost the conversation opened from Antigravity Usage")
+        store.back()
+        try expect(store.route == .profile(.antigravity) && store.homeRoute == .profile(.codex) && !store.canGoBack,
+                   "Back must return to the selected client's Usage even when another client is the default")
+        store.show(peer, fromProfile: true)
+        store.applyScannedLibrary(Library())
+        try expect(store.usesHomeRoute && store.route == .insights && !store.canGoBack,
+                   "When the source and conversation disappear together, back must not retain a missing Usage page")
     }
 }

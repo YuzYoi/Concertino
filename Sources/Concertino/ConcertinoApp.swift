@@ -6,7 +6,7 @@ import ConcertinoCore
 @main @MainActor
 final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private let store = AppStore()
-    private lazy var vps = VPSStore(journal: store.networkJournal)
+    private lazy var vps = VPSStore()
     private var status: NSStatusItem?
     private var usageMenu: UsageMenu?
     private var libraryWindow: NSWindow?
@@ -68,9 +68,6 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             NSApp.activate()
             return MihomoDownload.alert(in: store.language).runModal() == .alertFirstButtonReturn
         }
-        vps.advisor.didSelect = { [weak self] in
-            Task { @MainActor in await self?.vps.network.syncChoices() }
-        }
         trafficObserver = store.$workspace.removeDuplicates().sink { [weak self] workspace in
             guard let self else { return }
             vps.vpn = workspace.vpn
@@ -121,6 +118,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                     store.refreshAppInstallations()
                 }
                 store.refreshInBackground(ifOlderThan: 45)
+                if self?.usageMenu?.panel?.isVisible == true { store.refreshMenuIfNeeded() }
             }
         }
         launched = true
@@ -319,38 +317,41 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                     openLibrary()
                     return
                 }
-                await finishTerminating(sender, cleanup: beginShutdown())
+                beginShutdown()
+                await finishTerminating(sender)
             }
             return .terminateLater
         }
-        let cleanup = beginShutdown()
-        guard cleanup != nil || vps.network.needsShutdown else {
+        beginShutdown()
+        guard vps.network.needsShutdown else {
             lifecycle.terminate()
             return .terminateNow
         }
-        Task { await finishTerminating(sender, cleanup: cleanup) }
+        Task { await finishTerminating(sender) }
         return .terminateLater
     }
 
-    private func beginShutdown() -> Task<Void, Never>? {
+    private func beginShutdown() {
         // Only after any settings save succeeds. Network cleanup can take long
         // enough for another wave to start if we wait for willTerminate.
         store.ensemble.suspendForQuit()
-        return vps.advisor.shutdown()
     }
 
-    private func finishTerminating(_ sender: NSApplication, cleanup: Task<Void, Never>?) async {
-        await cleanup?.value
+    private func finishTerminating(_ sender: NSApplication) async {
         let ready = await vps.network.shutdown()
         if ready { lifecycle.terminate() }
         else {
             store.ensemble.resumeAfterCancelledQuit()
-            vps.advisor.resumeAfterCancelledQuit()
         }
         sender.reply(toApplicationShouldTerminate: ready)
         if !ready {
-            store.networkTab = .proxy
-            store.select(.network)
+            if store.workspace.networkEnabled {
+                store.networkTab = .proxy
+                store.select(.network)
+            } else {
+                store.openSettings(.network)
+                store.alert = (vps.network.failure ?? .restore).message
+            }
             openLibrary()
         }
     }

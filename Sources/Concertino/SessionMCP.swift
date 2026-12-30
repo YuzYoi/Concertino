@@ -206,7 +206,7 @@ enum SessionMCP {
             let version = params["protocolVersion"] as? String ?? ""
             result = ["protocolVersion": protocols.contains(version) ? version : protocols[0],
                       "capabilities": ["tools": [:] as Object, "resources": [:] as Object],
-                      "serverInfo": ["name": "concertino", "version": AppRelease.current?.version ?? "0.1.0"],
+                      "serverInfo": ["name": "concertino", "version": AppRelease.current?.version ?? "unknown"],
                       "instructions": "When the user asks about a concertino://session/ link, call read_session with that link to retrieve the referenced conversation."]
         case "ping": result = [:]
         case "resources/list": result = ["resources": [EnsembleMCP.resource]]

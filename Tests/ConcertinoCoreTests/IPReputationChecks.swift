@@ -36,6 +36,15 @@ enum IPReputationChecks {
         try await verify(at: 181, listings: 3, requests: 4)
         try await verify(at: 182, listings: 3, requests: 4)
 
+        try await verify(at: 4 * 86400, listings: nil, requests: 5)
+        let exits: Set<String> = ["203.0.113.8", "203.0.113.9"]
+        await service.prepareManualRefresh(for: exits)
+        for ip in exits { _ = await service.lookup(ip: ip, using: session) }
+        guard IPReputationFixture.requests == 6 else {
+            throw Failure("A click can retry an unavailable IPsum feed only once across all exits")
+        }
+        try await verify(at: 4 * 86400 + 1, listings: nil, requests: 6)
+
         try await dropCacheExpiry()
         try await dropCancellation()
         try await cancellation()
@@ -146,6 +155,13 @@ enum IPReputationChecks {
         let cached = await service.lookup(ip: ip, using: session)
         guard cached.checkedAt == first.checkedAt, IPDropCacheFixture.requests == 1 else {
             throw Failure("The complete result should be reusable before DROP expires")
+        }
+
+        await service.prepareManualRefresh(for: [ip])
+        let refreshed = await service.lookup(ip: ip, using: session)
+        guard refreshed.checkedAt > first.checkedAt, refreshed.risk.dropped == true,
+              IPDropCacheFixture.requests == 1 else {
+            throw Failure("A click should renew per-IP evidence while reusing valid public feeds")
         }
 
         IPDropCacheFixture.setOffset(121)

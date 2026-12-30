@@ -146,7 +146,7 @@ private func remoteMotif(_ value: Int) -> Int? { (0..<12).contains(value) ? valu
             let writable = !audience.members.isEmpty
             let running = shelf.activePlans[room.id].flatMap(room.message)
             var topics = [RemoteRoom]()
-            for offset in 0...room.profile.topics.count {
+            for offset in 0...room.profile.topics.count where offset > 0 || room.profile.hasMainConversation {
                 let item = offset == 0 ? nil : room.profile.topics[offset - 1]
                 let topic = item?.id
                 let id = handle("room/\(room.id)/\(topic?.uuidString ?? "main")")

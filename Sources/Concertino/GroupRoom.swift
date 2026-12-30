@@ -9,8 +9,10 @@ struct GroupMember: Identifiable, Codable, Equatable, Sendable {
     let directory: String
     let projectID: String?
     let codexProjectID: String?
+    // Older memberships were always attached to an original project.
+    let standalone: Bool?
     let agent: Agent
-    let joinedAfter: Int
+    var joinedAfter: Int
     var alias: String
     var role: String
     var motif: Int
@@ -35,6 +37,7 @@ struct GroupMember: Identifiable, Codable, Equatable, Sendable {
         self.agent = session.agent
         self.projectID = session.projectID
         self.codexProjectID = session.codexProjectID
+        self.standalone = session.isProjectless ? true : nil
         self.alias = alias
         self.role = role
         self.motif = motif
@@ -44,7 +47,8 @@ struct GroupMember: Identifiable, Codable, Equatable, Sendable {
 
     func matches(_ session: Session) -> Bool {
         session.id == sessionID && session.agent == agent && projectID == session.projectID &&
-        codexProjectID == session.codexProjectID && session.supportsOriginalDesktop(in: directory)
+        codexProjectID == session.codexProjectID && (standalone == true) == session.isProjectless &&
+        session.supportsGroupReply(in: directory)
     }
 
     func sameAssignment(as other: GroupMember) -> Bool {
@@ -71,7 +75,7 @@ struct GroupMember: Identifiable, Codable, Equatable, Sendable {
     static func suggested(_ title: String, agent: Agent, excluding aliases: [String]) -> String {
         let allowed = title.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? String($0) : " " }.joined()
         let name = allowed.split(separator: " ").joined(separator: " ")
-        // Leave room for "-24" when every member suggested the same name.
+        // Leave room for a two-digit suffix when members share a name.
         var clipped = name.prefix(29)
         if let next = name.dropFirst(29).first, next.isASCII, next.isLetter,
            clipped.last?.isLetter == true, let split = clipped.lastIndex(of: " ") {
@@ -105,13 +109,45 @@ struct GroupProfile: Identifiable, Codable, Equatable, Sendable {
     var smart = true
     var members: [GroupMember] = []
     var topics: [GroupTopic] = []
+    // Older journals use nil as the ID of the original conversation.
+    var mainHidden: Bool?
+    var hasMainConversation: Bool { mainHidden != true || topics.isEmpty }
+    func mainConversationTitle(in language: AppLanguage) -> String {
+        let title = language.text("Main conversation")
+        guard !topics.isEmpty else { return title }
+        let used = Set(topics.map { GroupMember.key($0.title) })
+        var name = title
+        var suffix = 1
+        while used.contains(GroupMember.key(name)) {
+            name = "\(title) (\(suffix))"
+            suffix += 1
+        }
+        return name
+    }
     init(title: String, motif: Int) {
         self.id = UUID()
         self.title = title
         self.motif = motif
     }
     func member(_ id: UUID) -> GroupMember? { members.first { $0.id == id } }
-    func contains(topic: UUID?) -> Bool { topic == nil || topics.contains { $0.id == topic } }
+    func contains(topic: UUID?) -> Bool {
+        guard let topic else { return hasMainConversation }
+        return topics.contains { $0.id == topic }
+    }
+    var isFull: Bool { members.count >= ScoreTheme.count }
+
+    func occupiedMotifs(excluding id: UUID? = nil) -> Set<Int> {
+        Set(members.compactMap { $0.id == id ? nil : ScoreTheme.slot($0.motif) })
+    }
+
+    // Reserve every first choice before filling gaps. Older groups can have
+    // more people than portraits. Keep those memberships intact on load.
+    mutating func repairMemberMotifs() {
+        var used = Set<Int>()
+        let repeats = members.indices.filter { !used.insert(ScoreTheme.slot(members[$0].motif)).inserted }
+        let free = (0..<ScoreTheme.count).filter { !used.contains($0) }
+        for (index, slot) in zip(repeats, free) { members[index].motif = slot }
+    }
 
     func sameWork(as other: GroupProfile) -> Bool {
         var copy = self
@@ -120,16 +156,21 @@ struct GroupProfile: Identifiable, Codable, Equatable, Sendable {
         return copy == other && members.elementsEqual(other.members) { $0.sameAssignment(as: $1) }
     }
 
-    mutating func set(_ member: GroupMember) {
+    @discardableResult
+    mutating func set(_ member: GroupMember) -> Bool {
+        guard self.member(member.id)?.motif == member.motif ||
+              !occupiedMotifs(excluding: member.id).contains(ScoreTheme.slot(member.motif)) else { return false }
         if let index = members.firstIndex(where: { $0.id == member.id }) {
             members[index] = member
         } else {
+            guard !isFull else { return false }
             if directory == nil { directory = member.directory }
             if directory == member.directory, let key = member.projectKey, projectKeys[member.agent.rawValue] == nil {
                 projectKeys[member.agent.rawValue] = key
             }
             members.append(member)
         }
+        return true
     }
 
     func usesAnotherProject(_ member: GroupMember) -> Bool {
@@ -167,11 +208,21 @@ struct GroupReceipt: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
     let memberID: UUID
     let alias: String
-    let context: [UUID]
+    var context: [UUID]
     var phase: Phase
+    // A quiet reader returned a verified native result. Preserve the transport
+    // state for older journals without claiming they spoke in the group.
+    var quiet: Bool?
+    var title: String { quiet == true && phase == .replied ? "Read without replying" : phase.title }
 }
 
 struct GroupMessage: Identifiable, Codable, Equatable, Sendable {
+    struct Departure: Codable, Equatable, Sendable {
+        let memberID: UUID
+        let alias: String
+        let motif: Int
+    }
+
     let id: UUID
     let topic: UUID?
     let date: Date
@@ -180,7 +231,9 @@ struct GroupMessage: Identifiable, Codable, Equatable, Sendable {
     let replyTo: UUID?
     var receipts: [GroupReceipt]
     var proposal: GroupProposal?
-    var isNote: Bool { author == nil && receipts.isEmpty }
+    let departure: Departure?
+    var isNote: Bool { departure == nil && author == nil && receipts.isEmpty }
+    var isExchange: Bool { author != nil || !receipts.isEmpty }
 
     // Summaries are for display only. Keep user text literal, strip inline
     // markup from agent replies, never follow a link or change the payload.
@@ -205,6 +258,20 @@ struct GroupMessage: Identifiable, Codable, Equatable, Sendable {
         self.author = author
         self.replyTo = replyTo
         self.receipts = receipts
+        self.departure = nil
+    }
+
+    // One group-wide event, rendered in the current language. Never send
+    // it as a message or retain a second copy of the session or its path.
+    init(archived member: GroupMember, date: Date = Date()) {
+        self.id = UUID()
+        self.topic = nil
+        self.date = date
+        self.text = ""
+        self.author = nil
+        self.replyTo = nil
+        self.receipts = []
+        self.departure = Departure(memberID: member.id, alias: member.alias, motif: member.motif)
     }
 }
 
@@ -213,6 +280,7 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
     private(set) var messages: [GroupMessage] = []
     private var index: [UUID: Int] = [:]
     private var latest: [UUID?: Int] = [:]
+    private var departedMotifs: [UUID: Int] = [:]
     var revision = 0
     // Editors use the full journal revision. Reviews survive artwork-only writes.
     var workRevision = 0
@@ -220,29 +288,71 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
     init(_ profile: GroupProfile) { self.profile = profile }
     func message(_ id: UUID) -> GroupMessage? { index[id].map { messages[$0] } }
     func position(_ id: UUID) -> Int? { index[id] }
+    func motif(for member: GroupMember) -> Int {
+        profile.member(member.id)?.motif ?? departedMotifs[member.id] ?? member.motif
+    }
+
+    func timeline(topic: UUID?) -> [GroupMessage] {
+        guard profile.contains(topic: topic) else { return [] }
+        return profile.topics.isEmpty ? messages : messages.filter { $0.topic == topic || $0.departure != nil }
+    }
+
+    func deletingConversation(_ topic: UUID?) -> (room: GroupRoom, removed: [UUID]) {
+        var next = GroupRoom(profile)
+        next.revision = revision
+        next.workRevision = workRevision
+        next.profile.topics.removeAll { $0.id == topic }
+        if topic == nil { next.profile.mainHidden = true }
+        if next.profile.topics.isEmpty { next.profile.mainHidden = nil }
+        // joinedAfter is an offset into the shared journal, not a per-topic
+        // count. Map each original boundary to the same surviving history.
+        let boundaries = Dictionary(grouping: profile.members.indices, by: { profile.members[$0].joinedAfter })
+        var removed: [UUID] = []
+        for (offset, message) in messages.enumerated() {
+            for member in boundaries[offset] ?? [] { next.profile.members[member].joinedAfter = next.messages.count }
+            if message.topic == topic, message.departure == nil { removed.append(message.id) }
+            else { next.append(message) }
+        }
+        for member in boundaries[messages.count] ?? [] { next.profile.members[member].joinedAfter = next.messages.count }
+        return (next, removed)
+    }
     func latestProposal(in topic: UUID?) -> GroupMessage? {
         guard let offset = latest[topic], messages[offset].proposal != nil else { return nil }
         return messages[offset]
     }
 
     mutating func append(_ message: GroupMessage) {
-        latest[message.topic] = messages.count
+        if let departure = message.departure {
+            departedMotifs[departure.memberID] = departure.motif
+        } else {
+            latest[message.topic] = messages.count
+        }
         index[message.id] = messages.count
         messages.append(message)
     }
 
-    mutating func setPhase(_ phase: GroupReceipt.Phase, request: UUID, messageID: UUID) -> GroupMessage? {
+    mutating func setPhase(_ phase: GroupReceipt.Phase, request: UUID, messageID: UUID,
+                           including context: [UUID] = [], quiet: Bool = false) -> GroupMessage? {
         guard let i = index[messageID],
               let j = messages[i].receipts.firstIndex(where: { $0.id == request }),
               messages[i].receipts[j].phase.inProgress else { return nil }
         messages[i].receipts[j].phase = phase
+        messages[i].receipts[j].context.append(contentsOf: context)
+        if quiet { messages[i].receipts[j].quiet = true }
         return messages[i]
     }
 
-    func valid(in others: [GroupRoom]) -> Bool {
+    func valid(in others: [GroupRoom], restoring: Bool = false) -> Bool {
         let members = profile.members
+        if !restoring {
+            // A pre-limit roster can shrink without replacing or losing people.
+            if let previous = others.first(where: { $0.id == id })?.profile, previous.isFull {
+                guard members.allSatisfy({ previous.member($0.id)?.sessionID == $0.sessionID }) else { return false }
+            } else if members.count > ScoreTheme.count { return false }
+        }
         guard !profile.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               profile.title.count <= 80, members.count <= 24,
+              profile.occupiedMotifs().count == min(ScoreTheme.count, members.count),
               Set(members.map(\.id)).count == members.count,
               Set(members.map(\.sessionID)).count == members.count,
               Set(members.map { GroupMember.key($0.alias) }).count == members.count,
@@ -250,7 +360,7 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
               profile.topics.allSatisfy({ !$0.title.isEmpty && $0.title.count <= 80 }) else { return false }
         let excluded = Set(others.filter { $0.id != id }.flatMap { $0.profile.members.map(\.sessionID) })
         return members.allSatisfy { member in
-            GroupMember.valid(member.alias) && member.role.count <= 120 &&
+            departedMotifs[member.id] == nil && GroupMember.valid(member.alias) && member.role.count <= 120 &&
             member.joinedAfter >= 0 && member.joinedAfter <= messages.count &&
             !excluded.contains(member.sessionID) &&
             member.directory.hasPrefix("/") && !member.directory.utf8.contains(0) &&
@@ -358,17 +468,28 @@ struct GroupPlan: Identifiable, Sendable {
     let language: String
     let planning: [GroupMember]
     let sequence: GroupProposal?
+    let discussion: GroupRouter.Discussion?
     let goal: String
     var id: UUID { message.id }
 
     @MainActor init(room: GroupRoom, draft: GroupDraft, topic: UUID?, recipientIDs: [UUID],
                     language: String, store: AppStore, settings: [UUID: Settings] = [:],
-                    planning: [GroupMember] = [], executing: GroupMessage? = nil) throws {
-        guard room.profile.contains(topic: topic), !draft.trimmed.isEmpty, draft.text.utf8.count <= 64_000,
+                    planning: [GroupMember] = [], executing: GroupMessage? = nil,
+                    discussion: GroupRouter.Discussion? = nil) throws {
+        guard !room.profile.members.isEmpty, !draft.namesChanged(in: room.profile),
+              room.profile.contains(topic: topic), !draft.trimmed.isEmpty, draft.text.utf8.count <= 64_000,
               !draft.text.utf8.contains(0), Set(recipientIDs).count == recipientIDs.count else { throw GroupIssue.invalid }
         let shared = draft.quoting.flatMap(room.message)
-        guard draft.quoting == nil || (shared != nil && shared?.topic == topic) else { throw GroupIssue.invalid }
+        guard draft.quoting == nil || (shared != nil && shared?.topic == topic && shared?.departure == nil)
+        else { throw GroupIssue.invalid }
         let proposal = executing?.proposal
+        if discussion != nil {
+            guard room.profile.smart, draft.quoting == nil, planning.isEmpty, executing == nil, !recipientIDs.isEmpty,
+                  recipientIDs.allSatisfy({ id in
+                      guard let member = room.profile.member(id) else { return false }
+                      return member.participation == .smart && !room.profile.usesAnotherProject(member)
+                  }) else { throw GroupIssue.invalid }
+        }
         var goal = draft.trimmed
         if let executing {
             guard let proposal, planning.isEmpty, shared == nil, room.lastReply(topic: topic)?.id == executing.id,
@@ -387,7 +508,7 @@ struct GroupPlan: Identifiable, Sendable {
         }
         let targets = try recipientIDs.enumerated().map { index, id -> Target in
             guard let member = room.profile.member(id), member.participation != .paused,
-                  let session = store.sessionsByID[member.sessionID], member.matches(session) else { throw GroupIssue.stale }
+                  let session = store.groupCandidate(member.sessionID), member.matches(session) else { throw GroupIssue.stale }
             let context = shared.map { [$0] } ?? []
             // A native conversation can't infer its name from the group UI.
             // Only disclose this recipient's alias, never the rest of the roster.
@@ -398,6 +519,9 @@ struct GroupPlan: Identifiable, Sendable {
                 }, language: language)
             } else if let proposal {
                 request = try proposal.prompt(goal, at: index, previous: nil, language: language)
+            } else if let discussion {
+                request = try GroupConversation.prompt(request, for: member, mode: discussion, first: index == 0,
+                                                       last: index == recipientIDs.count - 1, language: language)
             } else if recipientIDs.count > 1 {
                 let lang = AppLanguage(rawValue: language) ?? .english
                 let role = lang.text("You are @%@ in this group. Answer your part of the request. Other recipients get their own copy.", member.alias)
@@ -416,6 +540,7 @@ struct GroupPlan: Identifiable, Sendable {
         self.language = language
         self.planning = planning
         self.sequence = proposal
+        self.discussion = discussion
         self.goal = goal
         let text = proposal == nil ? draft.trimmed : (AppLanguage(rawValue: language) ?? .english).text("Start work")
         self.message = GroupMessage(topic: topic, text: text, replyTo: executing?.id ?? draft.quoting,

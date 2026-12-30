@@ -137,6 +137,14 @@ enum ProxyBackgroundChecks {
         typealias Change = BackgroundProxyChange
         let adapter = Adapter(), port = adapter.port, service = adapter.service
         let record = try adapter.capture()
+        let live = SystemProxy.applying(to: adapter.settings, port: port)
+        let initiallyOff = try SystemProxy.capture(adapter.settings, service: service, enabled: false, port: port)
+        try expect(SystemProxy.quotaPort(record, service: service, settings: live, owner: { _ in getpid() }) == port &&
+                   SystemProxy.quotaPort(initiallyOff, service: service, settings: live, owner: { _ in getpid() }) == port &&
+                   SystemProxy.quotaPort(record, service: service, settings: live, owner: { _ in 1 }) == nil &&
+                   SystemProxy.quotaPort(record, service: nil, settings: live, owner: { _ in getpid() }) == nil &&
+                   SystemProxy.quotaPort(record, service: service, settings: adapter.settings, owner: { _ in getpid() }) == nil,
+                   "Quota requests may inherit only this app's current system proxy")
         try expect(Change.eligible(record) && !Change.inactive(adapter.settings, port: port, requireEndpoint: true),
                    "Blank settings are eligible only for an explicit first connection")
         for key in SystemProxy.keys {

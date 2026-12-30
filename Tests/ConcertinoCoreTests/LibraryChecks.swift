@@ -536,8 +536,9 @@ private enum LibraryChecks {
         var ignored = unknown
         ignored["id"] = ""
         let data = try JSONSerialization.data(withJSONObject: ["connections": [direct, unknown, system, proxy, duplicate, ignored]])
-        guard let summary = VPSApplicationSnapshot(data: data, sockets: sockets),
-              let full = VPSApplicationSnapshot(data: data, sockets: sockets, includeDetails: true,
+        let kinds: [String: MihomoConnection.Kind] = [node: .proxy]
+        guard let summary = VPSApplicationSnapshot(data: data, sockets: sockets, kinds: kinds),
+              let full = VPSApplicationSnapshot(data: data, sockets: sockets, includeDetails: true, kinds: kinds,
                                                 resolve: { $0 == 112 ? helper : nil }),
               let rows = full.details, rows.count == 4 else { throw CheckFailed("decode per-connection details") }
         try check(summary.details == nil && summary.count == 4 && full.count == summary.count,
@@ -585,7 +586,8 @@ private enum LibraryChecks {
         func sample(_ second: Double, _ entries: [[String: Any]]) throws -> VPSApplicationSnapshot {
             let data = try JSONSerialization.data(withJSONObject: ["connections": entries])
             guard let snapshot = VPSApplicationSnapshot(data: data, sockets: nil, time: second,
-                requestStartedAt: Date(timeIntervalSince1970: second - 0.1), sampledAt: Date(timeIntervalSince1970: second))
+                requestStartedAt: Date(timeIntervalSince1970: second - 0.1), sampledAt: Date(timeIntervalSince1970: second),
+                kinds: [proxy: .proxy])
             else { throw CheckFailed("decode short connection sample") }
             return snapshot
         }
@@ -613,6 +615,7 @@ private enum LibraryChecks {
         try shortApplicationConnections()
         try passiveProjectIndex()
         try connectionDetails()
+        try MihomoRuleChecks.run()
         let table = ",state,bytes_in,bytes_out,\nGoogle Chrome H.112,,5,2,\n" +
             "tcp4 127.0.0.1:50102<->127.0.0.1:7897,Established,12,34,\n"
         let chrome = "/Applications/Google Chrome.app"
@@ -636,7 +639,8 @@ private enum LibraryChecks {
                         row("j", "", ["node1"], 7897 + 65536)]
             let data = try JSONSerialization.data(withJSONObject: ["connections": rows])
             let sockets = VPSSocketSnapshot(table: socketTable ?? table, addresses: [])
-            guard let snapshot = VPSApplicationSnapshot(data: data, sockets: sockets, time: time, resolve: { $0 == 112 ? helper : nil })
+            guard let snapshot = VPSApplicationSnapshot(data: data, sockets: sockets, time: time,
+                kinds: ["node1": .proxy, "node2": .proxy], resolve: { $0 == 112 ? helper : nil })
             else { throw CheckFailed("read current app connections") }
             return snapshot
         }
@@ -1578,6 +1582,8 @@ private enum LibraryChecks {
     }
 
     static func codexUsageAfterIndexChanges() async throws {
+        try await codexCounterReplay()
+        try await olderCodexQuotaReport()
         let fm = FileManager.default
         let home = fm.temporaryDirectory.appendingPathComponent("concertino-index-" + UUID().uuidString)
         defer { try? fm.removeItem(at: home) }
@@ -1655,6 +1661,129 @@ private enum LibraryChecks {
         try check(after.profiles[.codex]?.hasIncompleteUsage(since: day, through: now, includingStart: true) == true &&
                   calendar.coverage(on: day) == .incomplete,
                   "mark today's coverage incomplete when a recently written rollout fails to load despite a stale index")
+    }
+
+    private static func olderCodexQuotaReport() async throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: home) }
+        let directory = home.appendingPathComponent(".codex/sessions")
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let observed = now.addingTimeInterval(-10 * 86400), reset = now.addingTimeInterval(20 * 86400)
+        let monthly = #"{"window_minutes":43200,"used_percent":25.5,"resets_at":\#(Int(reset.timeIntervalSince1970))}"#
+        let weekly = #"{"window_minutes":10080,"used_percent":80}"#
+        func report(_ date: Date, _ primary: String, _ secondary: String) throws {
+            let id = UUID().uuidString.lowercased(), stamp = ISO8601DateFormatter().string(from: date)
+            let file = directory.appendingPathComponent("rollout-\(id).jsonl")
+            let header = #"{"type":"session_meta","payload":{"id":"\#(id)","timestamp":"\#(stamp)"}}"#
+            let row = #"{"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"primary":\#(primary),"secondary":\#(secondary)}}}"#
+            try (header + "\n" + row).write(to: file, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+        }
+        try report(observed.addingTimeInterval(-86400), weekly, "null")
+        try report(observed, monthly, "null")
+        func scanner() -> LocalIndex { LocalIndex(home: home, activityCacheDirectory: home.appendingPathComponent("cache")) }
+        let reader = scanner()
+        for index in [reader, scanner()] {
+            let result = await index.scan(now: now, agents: [.codex])
+            let profile = result.profiles[.codex]
+            try check(profile?.quotas == [Quota(minutes: 43200, usedPercent: 25.5, resets: reset, observed: observed)] &&
+                      profile?.quotaReportDate == observed && profile?.quotaChanges.isEmpty == true,
+                      "keep a ten-day-old monthly report with its actual age outside the seven-day calibration interval")
+        }
+        let cleared = observed.addingTimeInterval(86400)
+        try report(cleared, "null", "null")
+        let empty = await reader.scan(now: now, agents: [.codex])
+        try check(empty.profiles[.codex]?.quotaReportDate == cleared && empty.profiles[.codex]?.quotas.isEmpty == true,
+                  "an explicit empty report outside the calibration interval still supersedes the older month")
+    }
+
+    private static func codexCounterReplay() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = home.appendingPathComponent(".codex")
+        let folder = root.appendingPathComponent("sessions")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let id = UUID().uuidString.lowercased(), file = folder.appendingPathComponent("rollout-\(id).jsonl")
+        let start = Date(timeIntervalSince1970: 1_750_000_000), now = start.addingTimeInterval(60)
+        let iso = ISO8601DateFormatter()
+        func stamp(_ i: Int) -> String { iso.string(from: start.addingTimeInterval(Double(i))) }
+        func line(_ i: Int, _ total: Int?, _ last: Int) -> String {
+            let cumulative = total.map { #"{"total_tokens":\#($0)}"# } ?? "null"
+            return #"{"timestamp":"\#(stamp(i))","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":\#(cumulative),"last_token_usage":{"total_tokens":\#(last)}}}}"#
+        }
+        func write(_ lines: [String]) throws {
+            try (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
+        }
+        let first = line(1, 100, 100), increment = line(2, nil, 10)
+        let prefix = [#"{"type":"session_meta","payload":{"id":"\#(id)","timestamp":"\#(stamp(0))"}}"#, first, increment]
+        let middle = line(2, 120, 20), closing = line(3, 140, 20)
+        let gapHistory = home.appendingPathComponent("gap-history")
+        for body in [[first, middle, closing], [first, closing], [first, closing], [first, middle, closing]] {
+            try write([prefix[0]] + body)
+            let reader = LocalIndex(home: home, usageHistoryDirectory: gapHistory)
+            let result = await reader.scan(now: now, agents: [.codex])
+            let calendar = await reader.tokenActivity(for: .codex, in: result)
+            let reloaded = await LocalIndex(home: home, usageHistoryDirectory: gapHistory).tokenActivity(for: .codex, in: result)
+            try check(result.profiles[.codex]?.events.map(\.tokens) == [100, 20, 20] &&
+                      result.profiles[.codex]?.retainedEvents.count == (body.count == 2 ? 1 : 0) &&
+                      calendar.tokens.values.reduce(0, +) == 140 && reloaded.tokens == calendar.tokens,
+                      "a missing interior request must not be counted twice inside the next cumulative difference")
+        }
+        try write(prefix)
+        let cache = home.appendingPathComponent("cache")
+        let history = home.appendingPathComponent("history")
+        func reader() -> LocalIndex { LocalIndex(home: home, activityCacheDirectory: cache, usageHistoryDirectory: history) }
+        let index = reader()
+        let initial = await index.scan(now: now, agents: [.codex])
+        guard let session = initial.sessions.first else { throw CheckFailed("missing counter fixture") }
+        // A pre-fix cache double-applied the replayed increment to the next total.
+        var prior = [UsageEvent(date: start.addingTimeInterval(3), tokens: 10, requestID: "\(stamp(3))/130/10")]
+        UsageHistory.deidentify(&prior)
+        try UsageHistory(agent: .codex, root: root, directory: history).remember(prior, for: id, onlyIfNew: false)
+        let rows = prefix + [increment, line(3, 130, 20), first, line(4, 140, 10), line(5, 10, 10), line(5, 20, 10)]
+        try write(rows)
+        let clean = try CodexSource.usage(in: session)
+        try check(clean.events.map(\.tokens) == [100, 10, 20, 10, 10, 10],
+                  "ignore replays before advancing counters, but keep a real reset and equal requests at distinct totals")
+        for scan in [index, reader()] {
+            let result = await scan.scan(now: now, agents: [.codex])
+            let activity = await scan.tokenActivity(for: .codex, in: result)
+            try check(result.profiles[.codex]?.recordedWeekTokens == 160 &&
+                      result.profiles[.codex]?.retainedEvents.isEmpty == true &&
+                      activity.tokens.values.reduce(0, +) == 160,
+                      "a cached prefix and corrected historical increment must agree with a clean replay")
+        }
+        let millis = Int(start.timeIntervalSince1970) * 1000
+        try database(root.appendingPathComponent("state_9.sqlite"), """
+            CREATE TABLE threads (id TEXT, title TEXT, cwd TEXT, created_at_ms INTEGER, updated_at_ms INTEGER, rollout_path TEXT, source TEXT);
+            INSERT INTO threads VALUES ('\(id)','Fork',\(sqlString(home.path)),\(millis + 1500),\(millis + 59001),\(sqlString(file.path)),'cli');
+            """)
+        let fork = await index.scan(now: now, agents: [.codex])
+        let linked = CodexSource.session(uuid: id, at: root)
+        try check(linked?.created == start.addingTimeInterval(1.5) &&
+                  linked?.updated == fork.sessions.first?.updated && fork.profiles[.codex]?.recordedWeekTokens == 60,
+                  "a millisecond cutoff must exclude the parent's earlier usage from live and remembered counts")
+        let next = #"{"timestamp":"\#(stamp(6))","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":35}}}}"#
+        try write(rows + [first, next])
+        let appended = await index.scan(now: now, agents: [.codex])
+        try check(appended.profiles[.codex]?.recordedWeekTokens == 75,
+                  "appending a replay of the parent's hidden counter must not change the fork's baseline")
+        try write(prefix)
+        let partial = await reader().scan(now: now, agents: [.codex])
+        try check(partial.profiles[.codex]?.recordedWeekTokens == 75 &&
+                  partial.profiles[.codex]?.retainedEvents.map(\.tokens).sorted() == [10, 10, 10, 15, 20],
+                  "missing requests survive a partial restore without bringing back parent usage")
+
+        let invalid = line(2, 1, 1).replacingOccurrences(of: #""total_tokens":1"#, with: #""total_tokens":true"#)
+        let split = line(4, 240, 100).replacingOccurrences(of: #""total_tokens":100"#,
+            with: #""total_tokens":100,"input_tokens":90,"cached_input_tokens":10,"output_tokens":60"#)
+        try write([first, invalid, line(3, 140, 40), split])
+        let damaged = try CodexSource.usage(in: session)
+        try check(damaged.invalidUsage == true && damaged.events.map(\.tokens) == [100, 40, 100] &&
+                  damaged.events.last?.inputTokens == nil && damaged.events.last?.outputTokens == nil,
+                  "booleans cannot reset counters and an inconsistent breakdown cannot override the measured total")
     }
 
     static func portableHistory() async throws {
@@ -2187,6 +2316,8 @@ private enum LibraryChecks {
         let standalone = AntigravitySource.index(at: ag)
         try check(standalone.sessions.filter(\.isProjectless).map(\.uuid) == [chat], "only the native Antigravity marker identifies a chat")
         try check(standalone.sessions.first { $0.uuid == chat }?.roots == [], "a chat's working directory must not create a project membership")
+        try check(standalone.sessions.first { $0.uuid == chat }?.supportsGroupReply(in: home.path) == false,
+                  "An Antigravity outside-of-project chat has no authorized desktop target")
 
         // The CLI and Desktop can use the exact same native project ID and working directory.
         try JSONSerialization.data(withJSONObject: agProject).write(to: registration)
@@ -2490,6 +2621,64 @@ private enum LibraryChecks {
         _ = try writeLog(child, metadata: ["id": child, "cwd": root.path, "thread_source": "subagent", "source": "vscode"])
         try check(CodexSource.index(at: root).sessions.first { $0.uuid == child }?.isChild == true,
                   "a subagent identified only by rollout thread_source is still a child")
+
+        guard let standalone = chats.first(where: { $0.uuid == main }), let cwd = standalone.replyDirectory() else {
+            throw CheckFailed("Missing the native standalone process directory")
+        }
+        try check(chats.filter { $0.supportsGroupReply(in: cwd) }.map(\.uuid) == [main] &&
+                  !standalone.supportsGroupReply(in: day) && !standalone.supportsOriginalDesktop(in: cwd) &&
+                  !standalone.canLink && !standalone.allowsStoredLink,
+                  "Only the original independent desktop thread can reply, without becoming a project")
+        let turn = try ConversationTurn(original: standalone, directory: cwd, prompt: "Question", requestID: UUID())
+        func recheck() throws -> Session {
+            try CodexSource.standaloneSession(main, at: root, directory: cwd, file: standalone.sourceFile)
+        }
+        try check((try? recheck()) == nil, "Do not invent a directory for a detached thread")
+        try fm.createDirectory(atPath: cwd, withIntermediateDirectories: true)
+        let fresh = try recheck()
+        try check(fresh.isProjectless && fresh.roots.isEmpty && turn.matchesOriginalSource(fresh),
+                  "Single-thread lookup must preserve the original standalone identity")
+        let progress: [String: Any] = ["thread": main, "turn": "group", "answer": "ok",
+                                       "creating": false, "submitting": true]
+        try JSONSerialization.data(withJSONObject: progress).write(to: root.appendingPathComponent("progress.json"))
+        var body = try Data(contentsOf: standalone.sourceFile)
+        body.append(Data("""
+
+        {"type":"turn_context","payload":{"turn_id":"group"}}
+        {"type":"event_msg","payload":{"type":"agent_message","message":"ok"}}
+        {"type":"turn_context","payload":{"turn_id":"later"}}
+        {"type":"event_msg","payload":{"type":"agent_message","message":"different"}}
+
+        """.utf8))
+        try body.write(to: standalone.sourceFile)
+        guard let receipt = try CodexWorkflow.syncedOriginalReceipt(turn, in: root, session: recheck()) else {
+            throw CheckFailed("Missing the independent thread receipt")
+        }
+        let answer = try turn.originalReply(receipt, in: recheck())
+        try check(receipt.projectID == nil && answer == "ok", "Resolve the exact reply in a thread with no project")
+        for mutation in ["archived=1", "cwd=''", "cwd=" + sqlString(day + "/other"), "source='cli'", "source='exec'",
+                         "thread_source='subagent'", "attached_thread_parent_id='parent'", "project_id='registered'",
+                         "rollout_path=" + sqlString(forkLog.path)] {
+            try database(state, "UPDATE threads SET \(mutation) WHERE id='\(main)'")
+            let current = CodexSource.session(uuid: main, at: root)
+            try check((try? recheck()) == nil && current.map(turn.matchesOriginalSource) != true,
+                      "Revalidate the original standalone member after a change to " + mutation)
+            try database(state, """
+                UPDATE threads SET archived=0, cwd=\(sqlString(cwd)), source='vscode', thread_source='user',
+                    attached_thread_parent_id=NULL, project_id=NULL, rollout_path=\(sqlString(standalone.sourceFile.path))
+                    WHERE id='\(main)'
+                """)
+        }
+        try database(state, "INSERT INTO project_roots VALUES ('registered',\(sqlString(cwd)),1)")
+        let reclassified = CodexSource.session(uuid: main, at: root)
+        try check(reclassified?.supportsOriginalDesktop(in: cwd) == true &&
+                  reclassified.map(turn.matchesOriginalSource) == false && (try? recheck()) == nil,
+                  "The same thread and cwd cannot silently change from standalone to a project")
+        try database(state, "DELETE FROM project_roots WHERE position=1")
+        _ = try writeLog(main, metadata: ["id": main, "cwd": day + "/elsewhere", "runtime_workspace_roots": [workspace]])
+        try check((try? recheck()) == nil, "Reject a conflicting native working directory")
+        _ = try writeLog(main, metadata: ["id": parent, "cwd": cwd, "runtime_workspace_roots": [workspace]])
+        try check((try? recheck()) == nil, "A conflicting rollout ID must stop before invoking the original desktop")
     }
 
     static func projectMembershipAndRecents() throws {
@@ -2844,6 +3033,25 @@ private enum LibraryChecks {
         guard let next = UsageFileStamp(file) else { throw CheckFailed("missing extended quota fixture") }
         let more = try cache.read(session, stamp: next, quotaSince: base)
         try check(more.quotaChanges.map(\.usedPercent) == [0, 2, 4, 6, 8], "retain observations once when the session grows")
+
+        let valid = line(0).replacingOccurrences(of: #""used_percent":0"#, with: #""used_percent":0.5"#)
+        let malformed = [
+            (#""limit_id":"codex""#, #""limit_id":true"#),
+            (#""window_minutes":10080"#, #""window_minutes":true"#),
+            (#""window_minutes":10080"#, #""window_minutes":9223372036854775807"#),
+            (#""used_percent":2"#, #""used_percent":false"#),
+            (#""resets_at":1800604800"#, #""resets_at":true"#),
+            (#""resets_at":1800604800"#, #""resets_at":-1"#)
+        ]
+        for (field, invalid) in malformed {
+            let fixture = valid + line(1).replacingOccurrences(of: field, with: invalid)
+            try fixture.write(to: file, atomically: true, encoding: .utf8)
+            let parsed = try CodexSource.usage(in: session)
+            let replayed = try CodexSource.recentQuotas(in: session, size: fixture.utf8.count, since: base)
+            try check(parsed.quotas[10_080]?.usedPercent == 0.5 && parsed.latestQuotaReport == base &&
+                      replayed.quotas == parsed.quotas && replayed.quotaChanges == parsed.quotaChanges,
+                      "invalid quota field \(invalid) must not overwrite measured usage on a scan or replay")
+        }
     }
 
     static func codexQuotaRefresh() throws {
@@ -2863,6 +3071,18 @@ private enum LibraryChecks {
         let codex: [String: Any] = ["limitId": "codex", "primary": week, "secondary": NSNull()]
         let other: [String: Any] = ["limitId": "other", "primary": week, "secondary": NSNull()]
         func read(_ reply: [String: Any]) -> CodexQuotaReport? { CodexQuotaReport(reply: reply, observed: time) }
+        for length in [1, 1440, 43200] {
+            let custom = ["windowDurationMins": length, "usedPercent": 25]
+            try check(read(["rateLimits": ["primary": custom]])?.windows.first?.minutes == length,
+                      "Use the actual account period, including nonstandard windows")
+        }
+        for broken: [String: Any] in [
+            ["windowDurationMins": Int.max, "usedPercent": 25],
+            ["windowDurationMins": 300, "usedPercent": 25, "resetsAt": -1],
+            ["windowDurationMins": true, "usedPercent": false]
+        ] {
+            try check(read(["rateLimits": ["primary": broken]]) == nil, "Reject malformed live quotas")
+        }
         guard let live = read(["rateLimits": other, "rateLimitsByLimitId": ["codex": codex]]) else {
             throw CheckFailed("missing account quota")
         }
@@ -3095,6 +3315,35 @@ private enum LibraryChecks {
         let q = QuotaHistory.read(file, through: Date(timeIntervalSince1970: 1_750_000_000))
         try check(q.count == 1 && q.first?.usedPercent == 15 && q.first?.group == "group A", "quota records preserve account and model")
         try check(q.first?.remainingPercent == 85, "saved usage records yield the remaining quota")
+        let sample = #"{"capturedAt":"2025-01-01T00:00:00Z","usedPercent":15}"#
+        let saved = """
+        {"preferredAccountKey":"__unscoped__","accounts":{"renamed":[{"name":"other","windowMinutes":300,"entries":[\(sample)]}]},
+         "unscoped":[
+          {"name":"monthly","windowMinutes":43200,"entries":[
+            {"capturedAt":"2025-02-01T00:00:00.500Z","resetsAt":"2025-02-28T00:00:00Z","usedPercent":29},
+            \(sample),{"capturedAt":"2026-01-01T00:00:00Z","usedPercent":99},
+            {"capturedAt":"2025-02-02T00:00:00Z","usedPercent":false},
+            {"capturedAt":"2025-02-03T00:00:00Z","usedPercent":101}]},
+          {"name":"Gemini","windowMinutes":120,"entries":[\(sample)]},
+          {"name":"Claude","windowMinutes":120,"entries":[{"capturedAt":"2025-01-01T00:00:00Z","usedPercent":73}]},
+          {"name":"unknown","windowMinutes":0,"entries":[\(sample)]},
+          {"windowMinutes":-10,"entries":[\(sample)]},{"windowMinutes":\(Int.max),"entries":[\(sample)]},
+          {"windowMinutes":true,"entries":[\(sample)]},{"windowMinutes":5.7,"entries":[\(sample)]},
+          {"windowMinutes":9223372036854775808,"entries":[\(sample)]}]}
+        """
+        func imported(_ document: String) throws -> [Quota] {
+            try Data(document.utf8).write(to: file)
+            return QuotaHistory.read(file, through: Date(timeIntervalSince1970: 1_750_000_000))
+        }
+        let anonymous = try imported(saved)
+        try check(anonymous.map(\.group) == ["monthly", "Gemini", "Claude"] &&
+                  anonymous.map(\.minutes) == [43_200, 120, 120] && anonymous.map(\.remainingPercent) == [71, 85, 27] &&
+                  anonymous.first?.resets == ISO8601DateFormatter().date(from: "2025-02-28T00:00:00Z"),
+                  "an explicit unscoped report keeps each valid model window and its latest eligible reading")
+        for preference in [#""preferredAccountKey":"old","#, ""] {
+            let legacy = try imported(saved.replacingOccurrences(of: #""preferredAccountKey":"__unscoped__","#, with: preference))
+            try check(legacy.map(\.group) == ["other"], "old or absent keys retain the single-account fallback")
+        }
         let suite = "ConcertinoQuotaChecks." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -3773,8 +4022,30 @@ private enum LibraryChecks {
 
     static func main() async {
         do {
-            if try ConversationTurnChecks.handle(Array(CommandLine.arguments.dropFirst())) { return }
-            if Array(CommandLine.arguments.dropFirst()) == ["--log-file", "/dev/null"] {
+            let arguments = Array(CommandLine.arguments.dropFirst())
+            if try ConversationTurnChecks.handle(arguments) { return }
+            let runner = URL(fileURLWithPath: CommandLine.arguments[0])
+            if runner.lastPathComponent == "quota-modern" {
+                let fm = FileManager.default
+                guard try fm.contentsOfDirectory(atPath: fm.currentDirectoryPath).isEmpty else {
+                    throw CheckFailed("Quota probes must run in an empty directory")
+                }
+                switch arguments {
+                case ["--help"]: print(AntigravityReportChecks.commands)
+                case ["usage", "--help"]: FileHandle.standardError.write(Data(AntigravityReportChecks.usageHelp.utf8))
+                case ["usage", "--output-format", "json"]:
+                    print(#"{"groups":[{"name":"Gemini","buckets":[{"window":"5h","remaining_fraction":0.75}]}]}"#)
+                default: throw CheckFailed("Unexpected modern quota command")
+                }
+                return
+            }
+            if arguments == ["--help"] {
+                if runner.lastPathComponent == "quota-stalled-help" { try await Task.sleep(for: .seconds(3)) }
+                print("Usage: agy [prompt]\nExamples:\n  usage           Show account quota usage")
+                return
+            }
+            if arguments.first == "usage" { throw CheckFailed("Older clients must never receive positional usage") }
+            if arguments == ["--log-file", "/dev/null"] {
                 guard isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1,
                       !FileManager.default.createFile(atPath: "forbidden-history", contents: Data()) else { return }
                 let output = FileHandle.standardOutput
@@ -3788,11 +4059,19 @@ private enum LibraryChecks {
                 output.write(Data("\r\u{1b}[24C (Google AI Pro)\r\n".utf8))
                 return
             }
-            if CommandLine.arguments.last == "/usage" {
+            if arguments.last == "/usage" {
+                guard arguments.suffix(2) == ["-p", "/usage"] else { throw CheckFailed("Expected a slash command") }
+                if runner.lastPathComponent == "quota-expired" {
+                    print("Gemini\tWeekly Limit Remaining\t61%\t2020-01-01T00:00:00Z")
+                    return
+                }
+                if runner.lastPathComponent == "quota-delay" {
+                    try await Task.sleep(for: .milliseconds(450))
+                    if arguments.contains("--output-format") { exit(2) }
+                }
                 try quotaFixture()
                 return
             }
-            let runner = URL(fileURLWithPath: CommandLine.arguments[0])
             let quotas = AntigravityCLI.fetch(using: runner)
             try check(quotas?.gemini.map(\.remainingPercent) == [61] && quotas?.claude.map(\.remainingPercent) == [45],
                       "read both quotas in the same call while blocking the browser launcher")
@@ -3812,6 +4091,25 @@ private enum LibraryChecks {
                           start.duration(to: .now) < .seconds(3), "stop instead of answering an interactive question")
                 let report = AntigravityCLI.fetch(using: cli)
                 try check(report?.gemini.map(\.remainingPercent) == [61], "read quota through the /tmp alias without allowing URL launches")
+                let modern = directory.appendingPathComponent("quota-modern")
+                try fm.copyItem(at: runner, to: modern)
+                try check(AntigravityCLI.fetch(using: modern)?.gemini.map(\.remainingPercent) == [75],
+                          "Use a confirmed usage subcommand with structured output")
+                let expired = directory.appendingPathComponent("quota-expired")
+                try fm.copyItem(at: runner, to: expired)
+                try check(AntigravityCLI.fetch(using: expired) == nil, "An expired report cannot refresh a saved reading")
+                let stalled = directory.appendingPathComponent("quota-stalled-help")
+                try fm.copyItem(at: runner, to: stalled)
+                let probe = ContinuousClock.now
+                try check(AntigravityCLI.fetch(using: stalled, timeout: 0.25) == nil &&
+                          probe.duration(to: .now) < .seconds(1.5), "Capability checks must respect the same deadline")
+                let delayed = directory.appendingPathComponent("quota-delay")
+                try fm.copyItem(at: runner, to: delayed)
+                try check(AntigravityCLI.fetch(using: delayed, timeout: 4)?.gemini.map(\.remainingPercent) == [61],
+                          "An older CLI can reject JSON and still provide a plain report")
+                let before = ContinuousClock.now
+                try check(AntigravityCLI.fetch(using: delayed, timeout: 0.7) == nil &&
+                          before.duration(to: .now) < .seconds(1.6), "All attempts must share one quota deadline")
             }
             try await LibraryChecks.network()
             try await LibraryChecks.networkRecovery()
@@ -3829,6 +4127,7 @@ private enum LibraryChecks {
             try LibraryChecks.projectMembershipAndRecents()
             try LibraryChecks.linkCandidates()
             try LibraryChecks.linksAndHistory()
+            try AntigravityReportChecks.run()
             try LibraryChecks.mcpActivity()
             try LibraryChecks.hookReadiness()
             try await LibraryChecks.hookQueryRecovery()

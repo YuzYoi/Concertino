@@ -63,6 +63,7 @@ import Foundation
             store.library = library
         }
         index([source, other])
+        let desktopRoute = store.route
         let long = String(repeating: "远程🎻\n\\\"\u{1}", count: 23_000)
         let texts = (0..<149).map { "Line \($0)" } + [long, "end"]
         try write(texts, to: source)
@@ -241,7 +242,8 @@ import Foundation
         try await wrong(.notFound) { _ = try await page(second.id) }
         let final = try await page(result.room)
         try expect(result.state == .completed && result.room != create.id && result.room != original.id &&
-                   final.messages.last?.text == "OK" && store.trail.isEmpty && store.route == .overview,
+                   final.messages.last?.text == "OK" && store.trail.isEmpty && store.route == desktopRoute &&
+                   store.routeHistory.isEmpty,
                    "Switch only to the verified new session, without navigating the Mac")
         index([source, other])
         try await wrong(.stale) { _ = try await page(result.room) }

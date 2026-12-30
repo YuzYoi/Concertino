@@ -31,6 +31,39 @@ import ConcertinoCore
     }
 }
 
+/// A running core can remove members, but cannot add a route to the
+/// imported profile. A missing or invalid selection is never a new default.
+struct ManagedSelectors: Equatable, Sendable {
+    let manual: [ProxyGroup]
+    let global: ProxyGroup?
+    var selected: [String: String]
+
+    static func globalGroup(_ profile: ProxyProfile) -> ProxyGroup {
+        let groups = profile.groups.filter { $0.hidden != true }.map(\.name)
+        return ProxyGroup(name: "GLOBAL", type: "select", proxies: groups + profile.nodes + ["DIRECT", "REJECT"])
+    }
+
+    init(_ profile: ProxyProfile, groups: [MihomoController.Group]) {
+        let live = Dictionary(uniqueKeysWithValues: groups.map { ($0.name, $0) })
+        var choices: [String: String] = [:]
+        func available(_ local: ProxyGroup) -> ProxyGroup? {
+            guard let group = live[local.name] else { return nil }
+            var allowed = Set(local.proxies)
+            let members = group.options.filter { allowed.remove($0) != nil }
+            guard !members.isEmpty else { return nil }
+            if members.contains(group.selected) { choices[group.name] = group.selected }
+            return ProxyGroup(name: local.name, type: local.type, proxies: members, hidden: local.hidden)
+        }
+        manual = profile.manual.compactMap(available)
+        global = profile.mode == .global ? available(Self.globalGroup(profile)) : nil
+        selected = choices
+    }
+
+    func group(named name: String) -> ProxyGroup? {
+        name == "GLOBAL" ? global : manual.first { $0.name == name }
+    }
+}
+
 @MainActor @Observable final class NetworkProxy {
     private(set) var library = ProxyLibrary()
     private(set) var running = false
@@ -38,7 +71,7 @@ import ConcertinoCore
     private(set) var systemMatches = false
     private(set) var bridge: TunnelBridge?
     private(set) var api: MihomoController?
-    private(set) var liveGroups: [MihomoController.Group] = []
+    private var liveSelectors: ManagedSelectors?
     let measurements = NodeMeasurements()
     let trafficMonitor: ProxyTrafficMonitor
     var delays: [String: MihomoController.Delay] { measurements.results }
@@ -63,22 +96,14 @@ import ConcertinoCore
     private var usageNotice: (id: UUID, phase: UsagePhase)?
     private(set) var revision = 0
     var current: ProxyProfile? { library.current }
-    var locked: Bool { busy || damaged || quitting || advisor.committing || (testing && !running) }
+    var locked: Bool { busy || damaged || quitting || (testing && !running) }
     var active: Bool { running || busy || testing || bridge != nil || ownsSystemProxy }
     var needsShutdown: Bool { active || refreshingUsage != nil || !drainingRelays.isEmpty }
     var tunEnabled: Bool { bridge != nil }
-    var comparisonSite: RouteTarget { advisor.target }
-    var canSelectComparisonSite: Bool { !locked && !advisor.busy && !advisor.automaticRequested }
-
-    func selectComparisonSite(_ site: RouteTarget) {
-        guard canSelectComparisonSite else { return }
-        advisor.selectTarget(site)
-    }
 
     let files: MihomoFiles
     private let script: URL
     private let engine: MihomoRuntime
-    private let advisor: RouteAdvisor
     private let access: Access
     private let coreUpdate: CoreUpdateHandoff
 
@@ -108,7 +133,7 @@ import ConcertinoCore
     private var managedPort: Int?
     var listeningCompatibilityPort: Int? { running ? managedPort : nil }
 
-    init(files: MihomoFiles = .shared, script: URL, advisor: RouteAdvisor,
+    init(files: MihomoFiles = .shared, script: URL,
          access: Access = Access(), coreUpdate: CoreUpdateHandoff = CoreUpdateHandoff(),
          changed: @escaping (Bool) -> Void) {
         self.access = access
@@ -117,12 +142,7 @@ import ConcertinoCore
         trafficMonitor = ProxyTrafficMonitor(files: files)
         engine = MihomoRuntime(files: files)
         self.script = script
-        self.advisor = advisor
         self.changed = changed
-        advisor.canMeasure = { [weak self] in
-            guard let self else { return false }
-            return !self.busy && !self.testing && !self.quitting
-        }
         do {
             ownsSystemProxy = FileManager.default.fileExists(atPath: files.receipt.path)
             library = try files.load()
@@ -197,7 +217,7 @@ import ConcertinoCore
 
     @discardableResult
     private func perform(_ task: @escaping @MainActor () async throws -> Void) -> Task<Void, Never>? {
-        guard !busy, !quitting, !advisor.committing, running || !testing else { return nil }
+        guard !busy, !quitting, running || !testing else { return nil }
         busy = true
         failure = nil
         operation = Task {
@@ -235,8 +255,6 @@ import ConcertinoCore
     }
 
     private func interruptDiagnostics() {
-        advisor.suspendAutomatic()
-        advisor.cancelRead()
         testID = UUID()
         latency?.cancel()
         latency = nil
@@ -245,12 +263,13 @@ import ConcertinoCore
 
     private func publish() async {
         api = await engine.controller
+        liveSelectors = nil
         trafficMonitor.updateController(api, profile: current?.trafficScope, nodes: current?.nodes)
         managedPort = await engine.managedPort
         running = api != nil
-        liveGroups = (try? await api?.groups()) ?? []
-        advisor.setManagedSocket(running ? files.socket : nil, api: api, profile: running ? current?.automaticScope : nil,
-                                 groupNames: liveGroups.map(\.name))
+        if let current, let groups = try? await api?.groups() {
+            liveSelectors = ManagedSelectors(current, groups: groups)
+        }
         revision += 1
         changed(running)
         if running { watch() }
@@ -848,7 +867,6 @@ import ConcertinoCore
                 let value = try await read(url)
                 // Wait within the same budget without cancelling a route switch.
                 await proxy?.operation?.value
-                await proxy?.advisor.pendingCommit?.value
                 return value
             }
             // A superseded response is not a failed network request.
@@ -932,11 +950,14 @@ import ConcertinoCore
             profile.selected[group.name] = name
             next.update(profile)
             if self.running {
-                self.advisor.pauseForManualChoice()
-                self.advisor.cancelRead()
                 try await self.engine.choose(name, group: group.name, library: next)
                 self.library = next
-                self.liveGroups = (try? await self.api?.groups()) ?? []
+                if let groups = try? await self.api?.groups() {
+                    self.liveSelectors = ManagedSelectors(profile, groups: groups)
+                } else {
+                    // The runtime already verified the manual change before saving it.
+                    self.liveSelectors?.selected[group.name] = name
+                }
                 self.revision += 1
             } else { try await self.commit(next) }
         }
@@ -945,11 +966,9 @@ import ConcertinoCore
     var selectors: [ProxyGroup] {
         guard let current else { return [] }
         if current.mode == .direct { return [] }
-        if current.mode == .rule { return current.manual }
-        let options = liveGroups.first { $0.name == "GLOBAL" }?.options ??
-            current.groups.map(\.name) + current.nodes + ["DIRECT", "REJECT"]
-        let hidden = Set(current.groups.filter { $0.hidden == true }.map(\.name))
-        return [ProxyGroup(name: "GLOBAL", type: "select", proxies: options.filter { !hidden.contains($0) })]
+        if current.mode == .rule { return liveSelectors?.manual ?? current.manual }
+        guard let liveSelectors else { return [ManagedSelectors.globalGroup(current)] }
+        return liveSelectors.global.map { [$0] } ?? []
     }
 
     /// A merged profile can put a one-option forwarding group first. Open
@@ -960,8 +979,9 @@ import ConcertinoCore
     }
 
     func choice(_ group: ProxyGroup) -> String {
-        liveGroups.first { $0.name == group.name }?.selected ?? current?.selected[group.name]
-            ?? group.proxies.first ?? ""
+        if let liveSelectors { return liveSelectors.selected[group.name] ?? "" }
+        if let stored = current?.selected[group.name], group.proxies.contains(stored) { return stored }
+        return group.proxies.first ?? ""
     }
 
     // Policy names aren't necessarily nodes. Only show a result for a
@@ -977,37 +997,8 @@ import ConcertinoCore
         return current.nodes.contains(name) ? name : nil
     }
 
-    var automaticGroup: String? { advisor.monitors(api) ? advisor.groupName : advisor.pendingGroup }
-    var acceptsAutomatic: Bool { advisor.acceptsManagedSource }
-
-    func automaticSelector(_ group: ProxyGroup?) -> ProxyGroup? {
-        guard let current, let group, selectors.contains(group), current.mode != .direct else { return nil }
-        // A global leaf, a policy and a service-managed automatic group
-        // must never be treated as a list of interchangeable manual nodes.
-        let selected = choice(group)
-        let manual = group.name == "GLOBAL" ? current.manual.first { $0.name == selected } : group
-        guard let manual, current.nodes.contains(choice(manual)),
-              Set(manual.proxies).intersection(current.nodes).count >= 2 else { return nil }
-        return manual
-    }
-
-    func canStartAutomatic(_ group: ProxyGroup?) -> Bool {
-        running && !locked && !testing && !advisor.busy && !advisor.automaticRequested &&
-            acceptsAutomatic && automaticSelector(group) != nil && api?.isCurrent == true
-    }
-
-    @discardableResult
-    func setAutomatic(_ enabled: Bool, in group: ProxyGroup?) -> Task<Void, Never>? {
-        if !enabled {
-            if automaticGroup != nil { advisor.stopAutomatic() }
-            return nil
-        }
-        guard canStartAutomatic(group), let api, let target = automaticSelector(group) else { return nil }
-        return advisor.startManaged(api, group: target.name, selected: choice(target))
-    }
-
     var canTestNodes: Bool {
-        !locked && !testing && !advisor.busy && current?.nodes.isEmpty == false &&
+        !locked && !testing && current?.nodes.isEmpty == false &&
             (running || (!ownsSystemProxy && bridge == nil))
     }
 
@@ -1076,25 +1067,6 @@ import ConcertinoCore
         }
     }
 
-    // Persist selections made by the existing verified route advisor. Only
-    // sample an owned controller, and never overwrite a newer foreground edit.
-    func syncChoices() async {
-        guard let api, !busy, !advisor.committing, let profile = current else { return }
-        let token = revision
-        guard let groups = try? await api.groups(), !busy, !advisor.committing,
-              token == revision, profile == current, api == self.api else { return }
-        if liveGroups != groups { liveGroups = groups }
-        var next = profile
-        for group in groups where group.name != "GLOBAL" || profile.mode == .global {
-            next.selected[group.name] = group.selected
-        }
-        if next != profile {
-            var value = library
-            value.update(next)
-            do { try files.save(value); library = value } catch { failure = .save }
-        }
-    }
-
     // One attempt per minute, only for a previously running child. Never
     // start a relay, change macOS preferences or fetch a binary on this path.
     private func recoverChild() async -> Bool {
@@ -1123,7 +1095,7 @@ import ConcertinoCore
         monitor = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
-                guard let self, !self.quitting, !self.busy, !self.advisor.committing else { continue }
+                guard let self, !self.quitting, !self.busy else { continue }
                 self.updateSystemStatus()
                 if await !self.engine.running {
                     self.perform {
@@ -1143,7 +1115,7 @@ import ConcertinoCore
                         try await self.stopTunnel()
                         throw ProxyFailure.tunnel
                     }
-                } else if !self.advisor.busy && !self.advisor.awaitingConfirmation && !self.testing,
+                } else if !self.testing,
                           self.refreshingUsage == nil,
                           let stale = self.library.profiles.first(where: {
                               guard let minutes = $0.interval, minutes >= 15, $0.subscription != nil else { return false }
@@ -1151,8 +1123,6 @@ import ConcertinoCore
                                   (self.retry[$0.id] ?? .distantPast) < Date()
                           }) {
                     self.refresh(stale.id, automatic: true)
-                } else if let api = self.api {
-                    self.advisor.resumeManagedIfNeeded(api)
                 }
             }
         }

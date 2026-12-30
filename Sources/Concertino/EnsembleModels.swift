@@ -1,18 +1,23 @@
 import ConcertinoCore
 import SwiftUI
 
+private extension EnsembleRules.Effort {
+    var displayID: String { self == .maximum ? "max" : rawValue }
+}
+
 struct EnsembleModelContext {
     let agent: Agent
     let session: Session?
     let designWork: Bool
 
-    func summary(_ rules: EnsembleRules, in lang: AppLanguage) -> (model: String, effort: String) {
+    func summary(_ rules: EnsembleRules, in lang: AppLanguage,
+                 inherited: RecordedReplySettings? = nil) -> (model: String, effort: String) {
         if let selected = rules.models?[agent] {
             return (ReplySummary.displayName(selected.title), selected.effort.map(lang.replyEffort) ?? lang.text("Default"))
         }
         let inherit = session?.isAntigravityDesktop == true
         let recorded = session.map {
-            ReplySummary(session: $0, recorded: nil, catalog: nil, selection: ReplySelection())
+            ReplySummary(session: $0, recorded: inherited, catalog: nil, selection: ReplySelection())
         }
         let model = recorded?.model ?? lang.text(inherit ? "Use session settings" : "Automatic")
         let level = rules.defaultEffort(for: agent)
@@ -21,7 +26,7 @@ struct EnsembleModelContext {
         if inherit || !designWork || level == .inherited {
             return (model, recorded?.effort.map(lang.replyEffort) ?? lang.text("Default"))
         }
-        return (model, lang.text(level == .high ? "High" : "Max"))
+        return (model, lang.replyEffort(level.displayID))
     }
 }
 
@@ -40,15 +45,17 @@ struct EnsembleModelButton: View {
     var body: some View {
         let agent = client.agent
         let session = client.session
-        let (label, effort) = client.summary(coordinator.rules, in: lang)
+        let (label, effort) = client.summary(coordinator.rules, in: lang, inherited: store.ensembleSettings(for: session))
         let title = agent.name + " · " + lang.text("Models & effort")
         let details = label + " · " + effort
         Button { showing.toggle() } label: {
             ModelChoiceLabel(presented: showing, compact: composer) {
                 Text(verbatim: label).truncationMode(.middle)
+                    .lineLimit(composer ? 1 : nil)
                 ZStack(alignment: .trailing) {
                     if let peer {
-                        Text(verbatim: peer.summary(coordinator.rules, in: lang).effort)
+                        Text(verbatim: peer.summary(coordinator.rules, in: lang,
+                                                    inherited: store.ensembleSettings(for: peer.session)).effort)
                             .hidden().accessibilityHidden(true)
                     }
                     Text(verbatim: effort)
@@ -110,7 +117,7 @@ private struct EnsembleModels: View {
             guard let project, let source = session ?? project.reference(for: agent) else { failed = true; return }
             failed = false
             do {
-                let value = try await EnsembleDelivery().catalog(source, project.path)
+                let value = try await EnsembleDelivery().catalog(source, project.path, session == nil)
                 if !Task.isCancelled { catalog = value }
             } catch {
                 if !Task.isCancelled { failed = true }
@@ -162,7 +169,10 @@ private struct EnsembleModels: View {
                 let title = selected.effort.map(lang.replyEffort) ?? lang.text("Default")
                 ModelSettingRow(title: field, value: title, menuTitle: label) {
                     if current.requiredEffort == nil {
-                        Button(lang.text("Client default")) { coordinator.rules.select(.init(current), for: agent) }
+                        Button { coordinator.rules.select(.init(current), for: agent) } label: {
+                            if selected.effort == nil { Label(lang.text("Client default"), systemImage: "checkmark") }
+                            else { Text(lang.text("Client default")) }
+                        }
                     }
                     ForEach(current.efforts, id: \.self) { level in
                         Button {
@@ -183,25 +193,25 @@ private struct EnsembleModels: View {
                             menuTitle: label, locked: true) { EmptyView() }
         } else {
             let effort = coordinator.rules.defaultEffort(for: agent)
-            let title = effort == .inherited ? lang.text("Default") : level(effort)
+            let levels = catalog.map { EnsembleDelivery.automaticEfforts(from: $0, agent: agent, resuming: session) } ?? []
+            let loading = catalog == nil && !failed
+            let current = loading ? effort.displayID : effort.resolve(in: levels)
+            let title = effort == .inherited ? lang.text("Default") : current.map(lang.replyEffort) ?? lang.text("Unavailable")
             let scope = lang.text("Design and planning")
-            ModelSettingRow(title: field, value: title, menuTitle: label + " · " + scope) {
-                ForEach(EnsembleRules.Effort.allCases, id: \.self) { value in
+            ModelSettingRow(title: field, value: title, menuTitle: label + " · " + scope, locked: loading) {
+                Button { coordinator.rules.setEffort(.inherited, for: agent) } label: {
+                    if effort == .inherited { Label(lang.text("Client default"), systemImage: "checkmark") }
+                    else { Text(lang.text("Client default")) }
+                }
+                ForEach(levels.compactMap(EnsembleRules.Effort.init(rawValue:)), id: \.self) { value in
                     Button { coordinator.rules.setEffort(value, for: agent) } label: {
-                        if value == effort { Label(level(value), systemImage: "checkmark") }
-                        else { Text(level(value)) }
+                        let name = lang.replyEffort(value.rawValue)
+                        if value.rawValue == current { Label(name, systemImage: "checkmark") }
+                        else { Text(name) }
                     }
                 }
             }
             .help(label + " · " + scope)
-        }
-    }
-
-    private func level(_ value: EnsembleRules.Effort) -> String {
-        switch value {
-        case .inherited: lang.text("Client default")
-        case .high: lang.text("High")
-        case .maximum: lang.text("Max")
         }
     }
 }

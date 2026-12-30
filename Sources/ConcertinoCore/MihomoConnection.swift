@@ -18,16 +18,13 @@ public struct MihomoConnection: Identifiable, Equatable, Sendable {
     public let upload: UInt64
     public let download: UInt64
 
-    public var kind: Kind {
-        Self.kind(of: route)
-    }
+    public let kind: Kind
 
-    static func kind(of route: String?) -> Kind {
-        switch route {
-        case "DIRECT": .direct
-        case nil, "REJECT", "REJECT-DROP", "PASS": .other
-        default: .proxy
-        }
+    // A user-defined name alone says nothing about the outbound. Keep an
+    // unclassified connection visible in All without billing it as a proxy.
+    static func kind(of route: String?, in kinds: [String: Kind] = [:]) -> Kind {
+        guard let route else { return .other }
+        return kinds[route] ?? (route == "DIRECT" ? .direct : .other)
     }
 
     public var transport: String? {

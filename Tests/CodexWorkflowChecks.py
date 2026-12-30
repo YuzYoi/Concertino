@@ -100,6 +100,9 @@ def fake_app_server():
                     assert "serviceTier" not in params and "serviceTierForTurn" not in params
                     with (home / "resume-options").open("a") as log:
                         log.write(json.dumps(params) + "\n")
+                    if (home / "archive-on-resume").exists():
+                        with sqlite3.connect(home / ".codex/state_1.sqlite") as db:
+                            db.execute("UPDATE threads SET archived=1 WHERE id=?", (state["id"],))
             elif method == "thread/turns/list":
                 if (home / "busy-on-history").exists():
                     (home / "busy-on-history").unlink()
@@ -138,6 +141,8 @@ def fake_app_server():
                 items = turn["items"][::-1] if params.get("sortDirection") == "desc" else turn["items"]
                 result = {"data": [{"turnId": turn["id"], "item": item} for item in items]}
             elif method == "turn/start":
+                if (home / "archive-on-resume").exists():
+                    (home / "unexpected-turn-start").touch()
                 prompt = params["input"][0]["text"]
                 if prompt == "Request test approval":
                     send({"id": "user-decision", "method": "item/commandExecution/requestApproval", "params": {}})

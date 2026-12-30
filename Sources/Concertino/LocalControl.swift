@@ -110,23 +110,34 @@ import ConcertinoCore
     }
 
     private func open(_ command: LocalCommand) throws {
+        if let tab = NetworkTab.sections.first(where: { $0.rawValue.lowercased() == command.target }) {
+            guard store.workspace.networkEnabled else { throw Failure("Network is hidden.") }
+            store.openNetwork(tab)
+            return
+        }
         switch command.target {
-        case "overview": store.select(.overview)
+        case "overview": store.openHome()
         case "insights": store.select(.insights)
         case "settings": store.openSettings(.general)
-        case "proxy": store.openNetwork(.proxy)
-        case "ip": store.openNetwork(.ip)
-        case "vps": store.openNetwork(.vps)
         case "codex", "antigravity":
             guard let agent = Agent(rawValue: command.target), store.workspace.enabledAgents.contains(agent) else {
                 throw Failure("This data source is disabled.")
+            }
+            guard !store.ready || store.detectedAgents.contains(agent) else {
+                throw Failure("This data source is unavailable.")
             }
             store.select(.profile(agent))
         case "standalone": store.select(.chats)
         case "session": store.openInLibrary(try session(command.session).id)
         case "project", "ensemble":
             guard let path = command.project, store.tree.group[path] != nil else { throw Failure("Unknown project.") }
-            store.select(.ensemble(path))
+            if store.ensembleDraftProject(at: path) != nil {
+                store.select(.ensemble(path))
+            } else if command.target == "project" {
+                store.select(.project(path))
+            } else {
+                throw Failure("This data source is unavailable.")
+            }
         default: throw Failure(command.action.hint)
         }
     }

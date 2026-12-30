@@ -11,7 +11,7 @@ enum SourceError: LocalizedError {
 final class ReadDatabase {
     private let connection: OpaquePointer
 
-    init(_ file: URL) throws {
+    init(_ file: URL, waitIfBusy: Bool = true) throws {
         let file = file.resolvingSymlinksInPath()
         // In particular, never let SQLite block a refresh opening a named pipe.
         var info = stat()
@@ -25,7 +25,7 @@ final class ReadDatabase {
             let result = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOMUTEX, nil)
             guard result == SQLITE_OK, let handle else { return result }
             // Validate the schema under the same busy timeout as normal reads.
-            sqlite3_busy_timeout(handle, 1500)
+            sqlite3_busy_timeout(handle, waitIfBusy ? 1500 : 0)
             return sqlite3_exec(handle, "SELECT count(*) FROM sqlite_schema", nil, nil, nil)
         }
         let fm = FileManager.default

@@ -267,19 +267,22 @@ import ConcertinoCore
 }
 
 private struct ProxyPortField: View {
+    @Environment(\.appLanguage) private var lang
     @Binding var text: String
     let placeholder: String
     let title: String
     @FocusState private var focused: Bool
 
     var body: some View {
+        let metrics = SettingsMetrics.actionStyle(in: lang)
         TextField(placeholder, text: $text)
             .textFieldStyle(.plain)
+            .font(.callout)
             .multilineTextAlignment(.center)
             .monospacedDigit()
             .focused($focused)
-            .padding(.horizontal, 10)
-            .frame(width: SettingsMenuLabel.columnWidth, height: SettingsMetrics.controlHeight)
+            .padding(.horizontal, metrics.inset)
+            .frame(width: metrics.minimumWidth, height: metrics.minimumHeight)
             .background {
                 FieldSurface().contentShape(Capsule()).onTapGesture { focused = true }
             }
@@ -393,7 +396,6 @@ struct ProxySettingsView: View {
             .frame(minHeight: metrics.rowHeight)
             .toggleStyle(AppSwitchStyle(labeled: true))
             metrics.divider
-            comparisonSite.frame(minHeight: metrics.rowHeight)
             ports
             metrics.divider
             updates
@@ -406,29 +408,6 @@ struct ProxySettingsView: View {
         Button(lang.text("Allow in Login Items & Extensions")) { SMAppService.openSystemSettingsLoginItems() }
             .buttonStyle(TextActionStyle(color: .accentColor))
             .frame(minHeight: metrics.rowHeight)
-    }
-
-    private var comparisonSite: some View {
-        let title = lang.text("Node comparison site")
-        let target = proxy.comparisonSite
-        return HStack {
-            Text(title)
-            Spacer(minLength: 6)
-            Menu {
-                Picker(title, selection: Binding(get: { proxy.comparisonSite }, set: proxy.selectComparisonSite)) {
-                    ForEach(RouteTarget.allCases, id: \.self) { site in Text(verbatim: site.rawValue).tag(site) }
-                }.pickerStyle(.inline).labelsHidden()
-            } label: {
-                SettingsMenuLabel(title: target.rawValue, width: SettingsMenuLabel.columnWidth,
-                                  height: SettingsMetrics.controlHeight)
-            }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-            .disabled(!proxy.canSelectComparisonSite)
-            .accessibilityLabel(title).accessibilityValue(target.rawValue)
-        }
-        .help(lang.text(proxy.canSelectComparisonSite
-            ? "Compare nodes on this site and a second reference site."
-            : "Wait for the comparison to finish and turn off auto-switch to change sites."))
     }
 
     private func componentRow<Title: View, Actions: View>(
@@ -521,8 +500,8 @@ struct ProxySettingsView: View {
                         Text(verbatim: "·  \(additional)").help(lang.text("Additional local port"))
                     }
                 }
-                .monospacedDigit().foregroundStyle(.secondary)
-                .frame(minWidth: SettingsMenuLabel.columnWidth)
+                .font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                .frame(minWidth: SettingsMetrics.actionStyle(in: lang).minimumWidth)
             }
         }.frame(minHeight: metrics.rowHeight)
         if draft.editablePorts, proxy.library.additionalPort != nil {

@@ -19,9 +19,9 @@ struct GroupLongRequest: Equatable, Sendable {
         self.topic = topic
     }
 
-    nonisolated func resolve(in room: GroupRoom) async -> GroupChoice? {
+    nonisolated func resolve(in room: GroupRoom, discussion: Bool = false) async -> GroupChoice? {
         guard group == room.id, revision == room.workRevision, !Task.isCancelled else { return nil }
-        return GroupChoice.choose(draft, in: room, available: available, topic: topic)
+        return GroupChoice.choose(draft, in: room, available: available, topic: topic, discussion: discussion)
     }
 
     fileprivate nonisolated func mentions(in profile: GroupProfile) async -> GroupMentionPreview? {
@@ -30,7 +30,7 @@ struct GroupLongRequest: Equatable, Sendable {
 }
 
 private struct GroupMentionPreview: Sendable {
-    let ranges: [NSRange]
+    let ranges: [GroupMentionSpan]
     let completion: String?
 
     init?(_ draft: GroupDraft, in profile: GroupProfile) {
@@ -38,7 +38,7 @@ private struct GroupMentionPreview: Sendable {
         guard text.utf8.count <= 64_000, text.contains("@") || text.contains("＠"),
               !draft.namesChanged(in: profile) else { return nil }
         ranges = GroupMentions.matches(in: text, aliases: profile.members.map(\.alias))
-            .map { NSRange($0.range, in: text) }
+            .map { GroupMentionSpan(alias: $0.alias, range: NSRange($0.range, in: text)) }
         completion = GroupMentions.completion(in: text)
     }
 }
@@ -48,21 +48,42 @@ struct GroupChoice: Equatable, Sendable {
     var kind: Kind
     var ids: [UUID] = []
     var roster: [GroupMember] = []
-    var ready: Bool { kind == .note || !ids.isEmpty }
+    var discussion: GroupRouter.Discussion?
+    var ready: Bool { kind == .note || (!ids.isEmpty && (kind != .arrange || roster.count >= 2)) }
 
-    static func choose(_ draft: GroupDraft, in room: GroupRoom, available: Set<UUID>, topic: UUID? = nil) -> Self {
+    static func choose(_ draft: GroupDraft, in room: GroupRoom, available: Set<UUID>, topic: UUID? = nil,
+                       discussion: Bool = false) -> Self {
         let members = room.profile.members
-        if draft.namesChanged(in: room.profile) { return .init(kind: .invalid) }
-        if members.isEmpty {
-            return .init(kind: draft.text.contains("@") || draft.text.contains("＠") ? .invalid : .note)
-        }
-        if draft.reviewsPlan, let proposal = room.latestProposal(in: topic)?.proposal {
+        guard draft.text.utf8.count <= 64_000, !draft.namesChanged(in: room.profile) else { return .init(kind: .invalid) }
+        guard !members.isEmpty else { return .init(kind: .invalid) }
+        if draft.reviewsPlan, let reply = room.latestProposal(in: topic), let proposal = reply.proposal {
+            guard room.lastReply(topic: topic)?.id == reply.id, proposal.matches(room.profile) else {
+                return .init(kind: .review)
+            }
             return .init(kind: .review, ids: proposal.parts.map(\.memberID))
         }
         let previous = draft.quoting.map { room.message($0) } ?? room.lastReply(topic: topic)
+        if draft.quoting != nil, previous == nil || previous?.topic != topic || previous?.departure != nil {
+            return .init(kind: .invalid)
+        }
         let original = previous?.topic == topic ? previous?.author : nil
-        let people = candidates(room, available)
+        // Resolve names and @all against the configured roster. A busy
+        // member can be skipped in an open discussion, never in an address.
+        let people = candidates(room, discussion ? nil : available)
         let route = GroupRouter.route(draft.text, candidates: people, topicOwner: original?.id.uuidString)
+        if case .explicit(let ids) = route {
+            guard ids.allSatisfy({ UUID(uuidString: $0).map(available.contains) == true }) else {
+                return .init(kind: .invalid)
+            }
+        } else if draft.quoting != nil, let original, !available.contains(original.id), route != .record {
+            return .init(kind: .invalid)
+        }
+        if discussion, route != .record, route != .invalid, GroupRouter.isRestricted(draft.text) {
+            if case .explicit(let ids) = route, ids.count == 1, let id = UUID(uuidString: ids[0]) {
+                return .init(kind: .named, ids: [id])
+            }
+            return .init(kind: .ask)
+        }
         if room.profile.smart, route != .record, route != .invalid,
            let audience = GroupArrangement.audience(for: draft.text, candidates: people) {
             var roster = members.filter {
@@ -86,12 +107,27 @@ struct GroupChoice: Equatable, Sendable {
             }
             return .init(kind: .arrange, ids: roster.prefix(1).map(\.id), roster: roster)
         }
+        // Only the desktop group composer opts in. Remote previews, explicit
+        // mentions, quotes, plans and notes keep their existing audiences.
+        if discussion, room.profile.smart, draft.quoting == nil,
+           let mode = GroupRouter.discussion(draft.text, candidates: people, route: route) {
+            var ids = members.filter {
+                $0.participation == .smart && available.contains($0.id) && !room.profile.usesAnotherProject($0)
+            }.map(\.id)
+            let first: UUID?
+            if case .nominated(let id) = route { first = UUID(uuidString: id) }
+            else { first = original?.id }
+            if let first, let i = ids.firstIndex(of: first), i > 0 { ids.insert(ids.remove(at: i), at: 0) }
+            guard !ids.isEmpty else { return .init(kind: .ask) }
+            let group = ids.count > 1 || mode == .acknowledgment || (original != nil && original?.id != ids.first)
+            return .init(kind: .smart, ids: ids, discussion: group ? mode : nil)
+        }
         switch route {
         case .record: return .init(kind: .note)
         case .invalid: return .init(kind: .invalid)
         case .ask: return .init(kind: .ask)
         case .nominated(let id):
-            guard let uuid = UUID(uuidString: id) else { return .init(kind: .ask) }
+            guard let uuid = UUID(uuidString: id), available.contains(uuid) else { return .init(kind: .ask) }
             return .init(kind: .smart, ids: [uuid])
         case .explicit(let ids):
             let resolved = ids.compactMap(UUID.init(uuidString:))
@@ -100,22 +136,31 @@ struct GroupChoice: Equatable, Sendable {
         }
     }
 
-    static func completions(matching term: String, members: [GroupMember], available: Set<UUID>) -> [GroupMember] {
+    static func completions(matching term: String, members: [GroupMember], available: Set<UUID>,
+                            titles: [UUID: String] = [:]) -> [GroupMember] {
         var results = members.filter {
             available.contains($0.id) && $0.participation != .paused &&
-            (term.isEmpty || $0.alias.localizedCaseInsensitiveContains(term))
+            (term.isEmpty || $0.alias.localizedCaseInsensitiveContains(term) ||
+                titles[$0.id]?.localizedCaseInsensitiveContains(term) == true)
         }
-        if !term.isEmpty, let exact = results.firstIndex(where: { GroupMember.key($0.alias) == GroupMember.key(term) }),
-           exact > 0 { results.insert(results.remove(at: exact), at: 0) }
+        guard !term.isEmpty else { return results }
+        let key = GroupMember.key(term)
+        func rank(_ member: GroupMember) -> Int {
+            let alias = GroupMember.key(member.alias)
+            if alias == key { return 0 }
+            if alias.hasPrefix(key) { return 1 }
+            return 2
+        }
+        results.sort { rank($0) < rank($1) }
         return results
     }
 
-    private static func candidates(_ room: GroupRoom, _ available: Set<UUID>) -> [GroupCandidate] {
+    private static func candidates(_ room: GroupRoom, _ available: Set<UUID>?) -> [GroupCandidate] {
         room.profile.members.map { member in
             GroupCandidate(id: member.id.uuidString, alias: member.alias, role: member.role,
                            automatic: room.profile.smart && member.participation == .smart &&
                                !room.profile.usesAnotherProject(member),
-                           available: member.participation != .paused && available.contains(member.id),
+                           available: member.participation != .paused && available?.contains(member.id) != false,
                            receivesBroadcasts: member.participation == .smart && !room.profile.usesAnotherProject(member))
         }
     }
@@ -126,64 +171,66 @@ struct GroupComposer: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var shelf: GroupShelf
+    @ObservedObject var outbox: ConversationOutbox
+    @ObservedObject var ensemble: EnsembleStore
     let room: GroupRoom
     let topic: UUID?
     @Binding var mention: UUID?
     @Binding var quote: UUID?
     @Binding var jump: UUID?
     @ViewState private var draft = GroupDraft()
-    @ViewState private var reviewing: GroupPlan?
-    @ViewState private var returningDraft: String?
-    @ViewState private var resolved: (GroupLongRequest, GroupChoice, GroupMentionPreview?)?
+    @ViewState private var reviewing: (plan: GroupPlan, draft: GroupDraft)?
+    @ViewState private var resolved: (request: GroupLongRequest, choice: GroupChoice, preview: GroupMentionPreview?, model: String?)?
     @ViewState private var showingMembers = false
-    @ViewState private var matchingMembers = false
-    @ViewState private var memberStrip = NSView()
-    @ViewState private var memberToggle = NSView()
+    @ViewState private var field = GroupMentionField.Handle()
+    @ViewState private var cursor: Int?
     @ViewState private var sending = false
     @ViewState private var errorKey: String?
     @ViewState private var cancelledHint: String?
     @ViewState private var highlighted: UUID?
-    @FocusState private var focused: Bool
+    @ViewState private var focused = false
 
     private var key: GroupDraftKey { GroupDraftKey(group: room.id, topic: topic) }
     private var message: Binding<String> {
         Binding(get: { draft.text }, set: { draft.replaceText($0, members: room.profile.members) })
     }
     private var overLimit: Bool { draft.text.utf8.count > 64_000 }
-    private var available: Set<UUID> {
-        Set(room.profile.members.compactMap { member in
-            shelf.session(member, store: store) == nil ? nil : member.id
-        })
+
+    private func available(in room: GroupRoom) -> Set<UUID> {
+        // Antigravity can switch quota pools on this turn. Long directives
+        // are parsed along with the rest of the paste off the main actor.
+        var model: String?
+        if room.profile.members.contains(where: { $0.agent == .antigravity }) {
+            if draft.text.utf8.count < 4096 { model = GroupDirection.parse(draft.text)?.requestedModel }
+            else if resolved?.request.draft == draft { model = resolved?.model }
+        }
+        return shelf.available(in: room, store: store, model: model)
+    }
+
+    private func title(_ member: GroupMember) -> String {
+        store.sessionsByID[member.sessionID]?.displayTitle(in: lang) ?? member.alias
     }
 
     private func completions(_ eligible: Set<UUID>, term: String?) -> [GroupMember] {
-        guard showingMembers || matchingMembers, cancelledHint != draft.text,
+        guard showingMembers || focused, cancelledHint != draft.text,
               let term = term ?? (showingMembers ? "" : nil) else { return [] }
-        return GroupChoice.completions(matching: term, members: room.profile.members, available: eligible)
+        let members = room.profile.members
+        let titles = Dictionary(uniqueKeysWithValues: members.map { ($0.id, title($0)) })
+        return GroupChoice.completions(matching: term, members: members, available: eligible, titles: titles)
     }
 
-    // The library window ends field editing on mouse-down, before SwiftUI
-    // delivers a button's mouse-up. Keep both the picker and its toggle alive
-    // across that click, including for a typed @ with no explicit toggle.
-    private var clickingMembers: Bool {
-        guard let window = memberStrip.window, let event = NSApp.currentEvent,
-              event.window === window, event.type == .leftMouseDown || event.type == .leftMouseUp else { return false }
-        return [memberStrip, memberToggle].contains { view in
-            view.window === window &&
-                view.bounds.intersection(view.visibleRect).contains(view.convert(event.locationInWindow, from: nil))
-        }
-    }
-
-    private func suggestions(_ matches: [GroupMember]) -> some View {
+    private func suggestions(_ matches: [GroupMember], query: String?) -> some View {
         let selected = matches.first { $0.id == highlighted }?.id ?? matches.first?.id
         return ScrollViewReader { scroll in
             ScrollView(.horizontal) {
                 HStack(spacing: 4) {
                     ForEach(matches) { member in
-                        Button { address(member, replacingHint: true) } label: {
+                        Button { address(member, query: query) } label: {
                             HStack(spacing: 6) {
                                 PlayerFace(member.motif, size: 24)
-                                Text(verbatim: member.alias)
+                                let session = title(member)
+                                Text(verbatim: session).lineLimit(1).frame(maxWidth: 200)
+                                if session != member.alias { Text(verbatim: "@" + member.alias).foregroundStyle(.secondary) }
                                 Text(member.agent.name).foregroundStyle(.secondary)
                             }
                             .padding(.horizontal, 9).frame(minHeight: 29).contentShape(Rectangle())
@@ -195,7 +242,6 @@ struct GroupComposer: View {
                     }
                 }
             }.scrollIndicators(.hidden).frame(height: 32)
-                .background { MemberAnchor(view: memberStrip).allowsHitTesting(false).accessibilityHidden(true) }
                 .help(lang.text("Use ↑↓ to choose and Tab to complete a name."))
                 .onChange(of: selected) { _, id in
                     if let id { scroll.scrollTo(id) }
@@ -203,25 +249,29 @@ struct GroupComposer: View {
         }
     }
 
-    // Let the text system own the caret, marked text and selection. The
-    // completions above only ever replace a suffix at the end of the input.
-    private var canComplete: Bool {
-        let window = NSApp.keyWindow ?? NSApp.currentEvent?.window
-        guard let editor = window?.firstResponder as? NSTextView, !editor.hasMarkedText(),
-              editor.string == draft.text else { return false }
-        return editor.selectedRange() == NSRange(location: draft.text.utf16.count, length: 0)
-    }
-
-    private func address(_ member: GroupMember, replacingHint: Bool) {
-        if focused, let editor = (NSApp.keyWindow ?? NSApp.currentEvent?.window)?.firstResponder as? NSTextView,
-           editor.hasMarkedText() { return }
-        draft.mention(member, in: room.profile, completing: replacingHint)
-        returningDraft = draft.text
+    private func address(_ member: GroupMember, query: String?) {
+        guard let editor = field.view, !sending, room.profile.member(member.id) != nil else { return }
+        let marked = editor.markedRange()
+        let caret: Int
+        if editor.hasMarkedText() {
+            // A deliberate click may complete an active @ whose uncommitted
+            // IME suffix is still visible only in the native editor.
+            guard query != nil, marked.location != NSNotFound,
+                  (editor.string as NSString).replacingCharacters(in: marked, with: "") == draft.text else { return }
+            caret = marked.location
+        } else {
+            guard editor.string == draft.text else { return }
+            caret = NSMaxRange(editor.selectedRange())
+        }
+        guard let edit = GroupMentionEdit(alias: member.alias, text: draft.text, caret: caret, query: query,
+                                          aliases: room.profile.members.map(\.alias)) else { return }
+        editor.complete(edit, markedLength: editor.hasMarkedText() ? marked.length : 0)
         showingMembers = false
         focused = true
     }
 
     private func label(_ choice: GroupChoice) -> String {
+        if choice.discussion != nil { return lang.text("Smart") }
         let names = choice.ids.compactMap { room.profile.member($0)?.alias }.joined(separator: " · ")
         switch choice.kind {
         case .ask, .note: return lang.text(room.profile.smart ? "Smart" : "Mentions only")
@@ -234,23 +284,30 @@ struct GroupComposer: View {
     }
 
     var body: some View {
-        let eligible = available
+        let eligible = available(in: room)
         let request = GroupLongRequest(draft, in: room, available: eligible, topic: topic)
-        let pending = request != nil && request != resolved?.0
-        let choice = request == nil ? GroupChoice.choose(draft, in: room, available: eligible, topic: topic)
-            : (!pending ? resolved?.1 : nil) ?? GroupChoice(kind: .ask)
-        let preview = request == nil ? GroupMentionPreview(draft, in: room.profile) : (pending ? nil : resolved?.2)
-        let matches = completions(eligible, term: preview?.completion)
-        let enabled = !room.profile.members.isEmpty && !pending && !overLimit && !draft.trimmed.isEmpty && !sending && shelf.ready &&
+        let pending = request != nil && request != resolved?.request
+        let choice = request == nil ? GroupChoice.choose(draft, in: room, available: eligible, topic: topic, discussion: true)
+            : (!pending ? resolved?.choice : nil) ?? GroupChoice(kind: .ask)
+        let preview = request == nil ? GroupMentionPreview(draft, in: room.profile) : (pending ? nil : resolved?.preview)
+        let suffix: String?
+        if let cursor, preview != nil, let split = Range(NSRange(location: cursor, length: 0), in: draft.text) {
+            suffix = GroupMentions.completion(in: String(draft.text[..<split.lowerBound]))
+        } else { suffix = preview?.completion }
+        let length = draft.text.utf16.count
+        let query = showingMembers ? nil : GroupMentionQuery(suffix, in: preview?.ranges ?? [],
+            caret: cursor ?? length, length: length, editingAt: field.view?.editingAt)
+        let matches = completions(eligible, term: query?.term)
+        let enabled = choice.ready && !room.profile.members.isEmpty && !pending && !overLimit && !draft.trimmed.isEmpty && !sending && shelf.ready &&
             shelf.issue == nil && !shelf.workLocked(room.id) && !shelf.running.contains(room.id)
-        let suggestion = choice.kind != .arrange && choice.ids.count == 1 ? choice.ids.first.flatMap {
+        let suggestion = choice.discussion == nil && choice.kind != .arrange && choice.ids.count == 1 ? choice.ids.first.flatMap {
             room.suggestedQuote(for: $0, topic: topic, draft: draft)
         } : nil
         return VStack(alignment: .leading, spacing: 7) {
             if let problem = overLimit ? "Enter a message of up to 64 KB." : errorKey {
                 Text(lang.text(problem)).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
-            if reviewing == nil && !matches.isEmpty { suggestions(matches) }
+            if reviewing == nil && !matches.isEmpty { suggestions(matches, query: query?.term) }
             VStack(alignment: .leading, spacing: 8) {
                 if let parent = draft.quoting.flatMap(room.message) ?? suggestion {
                     HStack {
@@ -262,49 +319,11 @@ struct GroupComposer: View {
                     }.font(.callout).foregroundStyle(.secondary).padding(7)
                         .background(Surface.rule, in: RoundedRectangle(cornerRadius: 8))
                 }
-                if let plan = reviewing {
-                    let message = Text(verbatim: draft.text).font(.system(size: 14))
-                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                    ViewThatFits(in: .vertical) {
-                        message.fixedSize(horizontal: false, vertical: true)
-                        ScrollView { message }
-                    }
-                    .frame(maxHeight: 85, alignment: .topLeading) // Five full lines at 14 pt.
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 6).padding(.top, 5)
-                    GroupSendReview(plan: plan, room: room, shelf: shelf, cancel: {
-                        returningDraft = draft.text
-                        reviewing = nil
-                        focused = true
-                    }, send: { launch(plan) })
+                if let (plan, original) = reviewing {
+                    review(plan, original: original)
                 } else {
-                    input(enabled: enabled, choice: choice, matches: matches, ranges: preview?.ranges ?? []).disabled(sending)
-                    HStack(spacing: 6) {
-                        Button {
-                            cancelledHint = matches.isEmpty ? nil : draft.text
-                            showingMembers = matches.isEmpty
-                            returningDraft = draft.text
-                            focused = true
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "at")
-                                if choice.kind != .named {
-                                    Text(verbatim: pending ? lang.text("Checking…") : label(choice)).lineLimit(1)
-                                }
-                            }.font(.callout)
-                        }
-                        .buttonStyle(InlineActionStyle(inset: 7, minimumHeight: 27))
-                        .background { MemberAnchor(view: memberToggle).allowsHitTesting(false).accessibilityHidden(true) }
-                        .disabled(eligible.isEmpty)
-                        .help(lang.text("Choose a member"))
-                        Spacer(minLength: 4)
-                        let action = lang.text(choice.ready ? "Send" : "Choose a member")
-                        Button { submit(choice) } label: {
-                            SendGlyph(agent: nil)
-                        }
-                        .buttonStyle(.plain).disabled(!enabled).keyboardShortcut(.return, modifiers: .command)
-                        .help(action).accessibilityLabel(action)
-                    }
+                    input(enabled: enabled, matches: matches, query: query, ranges: preview?.ranges ?? []).disabled(sending)
+                    actions(choice, pending: pending, enabled: enabled, hasMembers: !eligible.isEmpty, matchesEmpty: matches.isEmpty)
                 }
             }
             .padding(9)
@@ -315,34 +334,31 @@ struct GroupComposer: View {
                     .allowsHitTesting(false)
             }
         }
+        .background { GroupMentionField.Bounds(handle: field).allowsHitTesting(false).accessibilityHidden(true) }
         .onAppear { draft = shelf.draft(key) }
         .onReceive(shelf.inserted) { destination in
             guard destination == key else { return }
+            reviewing = nil
             draft = shelf.draft(key)
             focused = true
         }
         .task(id: request) {
             guard let request else { resolved = nil; return }
-            guard request != resolved?.0 else { return }
+            guard request != resolved?.request else { return }
             do { try await Task.sleep(for: .milliseconds(35)) } catch { return }
-            guard let result = await request.resolve(in: room), !Task.isCancelled else { return }
-            let preview = await request.mentions(in: room.profile)
+            let model = await GroupDirection.read(request.draft.text)?.requestedModel
             guard !Task.isCancelled else { return }
-            resolved = (request, result, preview)
+            let eligible = shelf.available(in: room, store: store, model: model)
+            guard let current = GroupLongRequest(request.draft, in: room, available: eligible, topic: topic),
+                  let result = await current.resolve(in: room, discussion: true), !Task.isCancelled else { return }
+            let preview = await current.mentions(in: room.profile)
+            guard !Task.isCancelled else { return }
+            resolved = (current, result, preview, model)
         }
         .onChange(of: draft) { _, value in shelf.edit(value, at: key); errorKey = nil; reviewing = nil }
         .onChange(of: draft.text) { _, _ in highlighted = nil; cancelledHint = nil; showingMembers = false }
         .onChange(of: focused) { _, active in
-            if active { matchingMembers = true }
-            else if clickingMembers {
-                // A press in a gap or a drag off a button has no action to
-                // restore focus. Keep the next outside click dismissible too.
-                returningDraft = draft.text
-                focused = true
-            } else {
-                matchingMembers = false
-                showingMembers = false
-            }
+            if !active { showingMembers = false }
         }
         .onChange(of: quote) { _, value in
             guard let value else { return }
@@ -352,68 +368,109 @@ struct GroupComposer: View {
             quote = nil
         }
         .onChange(of: mention) { _, value in
-            if let value, let member = room.profile.member(value) { address(member, replacingHint: false) }
+            // Forwarding a message can also arrive while the review replaces
+            // the editor. Append to the draft without consuming its last word.
+            if let value, let member = room.profile.member(value) {
+                draft.mention(member, in: room.profile, completing: false)
+                showingMembers = false
+                focused = true
+            }
             mention = nil
         }
     }
 
-    private func input(enabled: Bool, choice: GroupChoice, matches: [GroupMember], ranges: [NSRange]) -> some View {
-        TextField("", text: message,
-            prompt: Text(lang.text("Write a message or @mention a member")).foregroundColor(.secondary),
-            axis: .vertical)
-            .font(.system(size: 14, weight: .regular)).foregroundStyle(.primary)
-            .textFieldStyle(.plain).lineLimit(1...5)
-            .focused($focused)
-            .composerReturn(enabled: enabled) {
-                if !matches.isEmpty && canComplete {
-                    address(matches.first(where: { $0.id == highlighted }) ?? matches[0], replacingHint: true)
-                } else { submit(choice) }
-            }
-            .onKeyPress(keys: [.escape, .tab, .upArrow, .downArrow], phases: [.down, .repeat]) { press in
-                guard !matches.isEmpty, canComplete,
-                      press.modifiers.intersection([.control, .command, .option, .shift]).isEmpty else { return .ignored }
-                let index = matches.firstIndex(where: { $0.id == highlighted }) ?? 0
-                if press.key == .escape { cancelledHint = draft.text; showingMembers = false }
-                else if press.key == .tab {
-                    if press.phase == .down { address(matches[index], replacingHint: true) }
-                } else {
-                    let direction = press.key == .downArrow ? 1 : -1
-                    highlighted = matches[(index + direction + matches.count) % matches.count].id
-                }
-                return .handled
-            }
-            .background {
-                MentionBackground(text: message, ranges: ranges, focused: focused)
-                    .allowsHitTesting(false).accessibilityHidden(true)
-                if returningDraft != nil && focused {
-                    ReviewCaret(returningDraft: $returningDraft).allowsHitTesting(false).accessibilityHidden(true)
-                }
-            }
-            .padding(.horizontal, 6).padding(.top, 5)
-            .help(lang.text("Return to send, Shift-Return for a new line"))
-            .accessibilityLabel(lang.text("Group message"))
+    @ViewBuilder private func review(_ plan: GroupPlan, original: GroupDraft) -> some View {
+        let message = Text(verbatim: original.text).font(.system(size: 14))
+            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+        ViewThatFits(in: .vertical) {
+            message.fixedSize(horizontal: false, vertical: true)
+            ScrollView { message }
+        }
+        .frame(maxHeight: 85, alignment: .topLeading) // Five full lines at 14 pt.
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 6).padding(.top, 5)
+        GroupSendReview(plan: plan, room: room, shelf: shelf, issue: shelf.validationIssue(plan, store: store), cancel: {
+            reviewing = nil
+            focused = true
+        }, send: { launch(plan) })
     }
 
-    private func submit(_ choice: GroupChoice) {
-        guard !sending, reviewing == nil, !draft.trimmed.isEmpty else { return }
-        if choice.kind == .review {
-            guard let proposal = room.latestProposal(in: topic) else { errorKey = GroupIssue.stale.rawValue; return }
-            jump = proposal.id
-            if room.lastReply(topic: topic)?.id == proposal.id, proposal.proposal?.matches(room.profile) == true {
-                draft = .init()
-            } else { errorKey = GroupIssue.stale.rawValue }
-            return
-        }
-        if choice.kind == .arrange && choice.roster.count < 2 { errorKey = GroupIssue.roster.rawValue; return }
-        guard choice.ready else {
-            if choice.kind == .invalid {
-                errorKey = draft.namesChanged(in: room.profile)
-                    ? "Names changed. Remove the old mentions and select members again."
-                    : "Check recipients"
+    private func actions(_ choice: GroupChoice, pending: Bool, enabled: Bool, hasMembers: Bool, matchesEmpty: Bool) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                cancelledHint = matchesEmpty ? nil : draft.text
+                showingMembers = matchesEmpty
+                focused = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "at")
+                    if choice.kind != .named {
+                        Text(verbatim: pending ? lang.text("Checking…") : label(choice)).lineLimit(1)
+                    }
+                }.font(.callout)
             }
-            cancelledHint = nil
-            showingMembers = true
-            focused = true
+            .buttonStyle(InlineActionStyle(inset: 7, minimumHeight: 27))
+            .disabled(!hasMembers)
+            .help(lang.text("Choose a member"))
+            Spacer(minLength: 4)
+            let action = lang.text(choice.ready ? "Send" : "Choose a member")
+            Button { submit() } label: {
+                SendGlyph(agent: nil)
+            }
+            .buttonStyle(.plain).disabled(!enabled).keyboardShortcut(.return, modifiers: .command)
+            .help(action).accessibilityLabel(action)
+        }
+    }
+
+    private func input(enabled: Bool, matches: [GroupMember], query: GroupMentionQuery?, ranges: [GroupMentionSpan]) -> some View {
+        let members = room.profile.members
+        var seen = Set<String>()
+        let badges = ranges.compactMap { span -> GroupMentionBadge? in
+            guard seen.insert(span.alias).inserted, let member = members.first(where: { $0.alias == span.alias }) else { return nil }
+            return GroupMentionBadge(span: span, title: title(member), motif: member.motif)
+        }
+        return GroupMentionField(text: message, focused: $focused, cursor: $cursor, handle: field,
+                                 label: lang.text("Group message"), badges: badges, aliases: members.map(\.alias)) { code in
+            let enter = code == 36 || code == 76
+            guard !matches.isEmpty, field.view?.selectedRange().length == 0, !(enter && query?.hasBody == true) else {
+                if enter && enabled { submit() }
+                return enter
+            }
+            let index = matches.firstIndex(where: { $0.id == highlighted }) ?? 0
+            if code == 53 { cancelledHint = draft.text; showingMembers = false }
+            else if enter || code == 48 { address(matches[index], query: query?.term) }
+            else { highlighted = matches[(index + (code == 125 ? 1 : -1) + matches.count) % matches.count].id }
+            return true
+        }
+        .overlay(alignment: .topLeading) {
+            if draft.text.isEmpty {
+                Text(lang.text("Write a message or @mention a member")).font(.system(size: 14))
+                    .foregroundStyle(.secondary).frame(height: 22).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 6).padding(.top, 5)
+        .help(lang.text("Return to send, Shift-Return for a new line"))
+    }
+
+    private func submit() {
+        // AppKit can retain the shortcut action from an earlier edit.
+        // Resolve recipients against the live draft and roster on every send.
+        guard !sending, reviewing == nil, !overLimit, !draft.trimmed.isEmpty,
+              let room = shelf.room(self.room.id), topic == shelf.lastTopic[room.id],
+              !room.profile.members.isEmpty else { return }
+        let eligible = available(in: room)
+        let choice: GroupChoice
+        if let request = GroupLongRequest(draft, in: room, available: eligible, topic: topic) {
+            guard let resolved, resolved.request == request else { return }
+            choice = resolved.choice
+        } else {
+            choice = GroupChoice.choose(draft, in: room, available: eligible, topic: topic, discussion: true)
+        }
+        guard choice.ready else { return }
+        if choice.kind == .review {
+            guard let proposal = room.latestProposal(in: topic) else { return }
+            jump = proposal.id
+            draft = .init()
             return
         }
         let original = draft
@@ -429,7 +486,7 @@ struct GroupComposer: View {
                     sending = false
                     launch(plan)
                 } else {
-                    reviewing = plan
+                    reviewing = (plan, original)
                 }
             } catch is GroupRouter.PromptError {
                 errorKey = choice.kind == .arrange ? GroupIssue.workSize.rawValue : GroupIssue.context.rawValue
@@ -439,8 +496,12 @@ struct GroupComposer: View {
     }
 
     private func launch(_ plan: GroupPlan) {
-        guard !sending, plan.sequence == nil else { return }
+        guard !sending, plan.sequence == nil, topic == shelf.lastTopic[room.id] else { return }
         let original = draft
+        if !plan.targets.isEmpty {
+            guard let reviewing, reviewing.plan.id == plan.id, reviewing.draft == original,
+                  shelf.draft(key) == original else { return }
+        }
         sending = true
         reviewing = nil
         Task {
@@ -455,223 +516,46 @@ struct GroupComposer: View {
     }
 }
 
-private struct MemberAnchor: NSViewRepresentable {
-    let view: NSView
-    func makeNSView(context: Context) -> NSView { view }
-    func updateNSView(_ view: NSView, context: Context) {}
-}
-
-// Draw only the ink behind the native field. Text, selection, input methods
-// and undo stay with the same plain SwiftUI TextField throughout the edit.
-private struct MentionBackground: NSViewRepresentable {
-    @Binding var text: String
-    let ranges: [NSRange]
-    let focused: Bool
-
-    func makeNSView(context: Context) -> Ink { Ink() }
-
-    func updateNSView(_ view: Ink, context: Context) {
-        view.input = self
-        view.schedule()
-    }
-
-    static func dismantleNSView(_ view: Ink, coordinator: ()) {
-        view.input = nil
-        view.observe(nil)
-    }
-
-    final class Ink: NSView {
-        var input: MentionBackground?
-        private weak var observed: NSTextView?
-        private weak var clip: NSView?
-        private var pending = false
-        private var rects: [CGRect] = []
-        override var isFlipped: Bool { true }
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func layout() { super.layout(); schedule() }
-        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); schedule() }
-
-        private var fieldEditor: NSTextView? {
-            guard input?.focused == true, let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor,
-                  bounds.intersects(convert(editor.visibleRect, from: editor)) else { return nil }
-            return editor
-        }
-
-        func observe(_ editor: NSTextView?) {
-            guard observed !== editor || clip !== editor?.superview else { return }
-            let center = NotificationCenter.default
-            center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: clip)
-            center.removeObserver(self, name: .NSUndoManagerDidUndoChange, object: nil)
-            center.removeObserver(self, name: .NSUndoManagerDidRedoChange, object: nil)
-            observed = editor
-            clip = editor?.superview
-            if let clip {
-                center.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: clip)
-            }
-            if let undo = editor?.undoManager {
-                center.addObserver(self, selector: #selector(restored), name: .NSUndoManagerDidUndoChange, object: undo)
-                center.addObserver(self, selector: #selector(restored), name: .NSUndoManagerDidRedoChange, object: undo)
-            }
-        }
-
-        @objc private func scrolled(_ notification: Notification) {
-            needsDisplay = true
-            if let input, input.ranges.count > 64 { schedule() }
-        }
-
-        // An undo can restore the editor without notifying its field. Let
-        // AppKit publish that change. Assigning the binding here clears redo.
-        @objc private func restored(_ notification: Notification) {
-            guard let input, let editor = fieldEditor, editor === observed,
-                  !editor.hasMarkedText(), input.text != editor.string else { return }
-            editor.didChangeText()
-        }
-
-        // The field editor updates its text and scroll position after SwiftUI's view update.
-        func schedule() {
-            guard !pending else { return }
-            pending = true
-            DispatchQueue.main.async { [weak self] in
-                self?.pending = false
-                self?.refresh()
-            }
-        }
-
-        private func refresh() {
-            rects.removeAll(keepingCapacity: true)
-            needsDisplay = true
-            let editor = fieldEditor
-            observe(editor)
-            guard let input, !input.ranges.isEmpty, window != nil, bounds.width > 0 else { return }
-            if let editor {
-                guard !editor.hasMarkedText(), editor.string == input.text, let layout = editor.textLayoutManager else { return }
-                var ranges = input.ranges[...]
-                // A large paste can contain thousands of names. Ask TextKit
-                // for geometry only near the viewport, with one screen extra.
-                if ranges.count > 64 {
-                    let area = editor.visibleRect.insetBy(dx: 0, dy: -bounds.height)
-                    if area.minY > 0 {
-                        let top = editor.characterIndexForInsertion(at: CGPoint(x: area.midX, y: area.minY))
-                        ranges = ranges.drop(while: { NSMaxRange($0) < top })
-                    }
-                    measure(ranges, in: layout, through: area.maxY)
-                } else {
-                    measure(ranges, in: layout)
-                }
-                return
-            }
-
-            // On blur AppKit removes the shared editor and shows the first
-            // lines again, regardless of the previous scroll position.
-            let storage = NSTextContentStorage()
-            let layout = NSTextLayoutManager()
-            let container = NSTextContainer(size: bounds.size)
-            container.maximumNumberOfLines = 5
-            container.lineFragmentPadding = 0
-            storage.addTextLayoutManager(layout)
-            layout.textContainer = container
-            storage.attributedString = NSAttributedString(string: input.text, attributes: [.font: NSFont.systemFont(ofSize: 14)])
-            withExtendedLifetime(storage) { measure(input.ranges[...], in: layout) }
-        }
-
-        private func measure(_ ranges: ArraySlice<NSRange>, in layout: NSTextLayoutManager,
-                             through bottom: CGFloat = .greatestFiniteMagnitude) {
-            guard let content = layout.textContentManager else { return }
-            for range in ranges {
-                guard let start = content.location(content.documentRange.location, offsetBy: range.location),
-                      let end = content.location(start, offsetBy: range.length),
-                      let span = NSTextRange(location: start, end: end) else { continue }
-                let count = rects.count
-                layout.enumerateTextSegments(in: span, type: .standard, options: .rangeNotRequired) { _, frame, _, _ in
-                    self.rects.append(frame.insetBy(dx: -1.5, dy: 0.5))
-                    return true
-                }
-                if observed == nil, rects.count == count { break } // Past the last visible line.
-                if let last = rects.last, last.minY > bottom { break }
-            }
-        }
-
-        override func draw(_ dirtyRect: NSRect) {
-            // Scrolling moves the text container without changing the line breaks.
-            let origin = fieldEditor.map { convert($0.textContainerOrigin, from: $0) } ?? .zero
-            NSBezierPath(rect: bounds.insetBy(dx: -1.5, dy: 0)).addClip()
-            NSColor.labelColor.withAlphaComponent(0.045).setFill()
-            for frame in rects {
-                let rect = frame.offsetBy(dx: origin.x, dy: origin.y)
-                guard rect.intersects(dirtyRect) else { continue }
-                NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
-            }
-        }
-    }
-}
-
-// A member click or a cancelled review can cause AppKit to select the whole
-// draft on focus. Consume this one request before checking the selection so
-// later user actions (including Select All) stay with the field editor.
-private struct ReviewCaret: NSViewRepresentable {
-    @Binding var returningDraft: String?
-
-    func makeNSView(context: Context) -> NSView {
-        let anchor = NSView()
-        DispatchQueue.main.async { [weak anchor] in
-            guard let text = returningDraft else { return }
-            returningDraft = nil
-            guard let anchor, let editor = anchor.window?.firstResponder as? NSTextView, editor.isFieldEditor,
-                  !editor.hasMarkedText(), editor.string == text,
-                  anchor.bounds.intersects(anchor.convert(editor.bounds.intersection(editor.visibleRect), from: editor))
-            else { return }
-            let selection = editor.selectedRange()
-            let length = text.utf16.count
-            // AppKit's initial field selection can stop at 32,000 UTF-16 units.
-            guard selection.location == 0, selection.length == length || selection.length == min(32_000, length) else { return }
-            let end = NSRange(location: length, length: 0)
-            editor.setSelectedRange(end)
-            editor.scrollRangeToVisible(end)
-        }
-        return anchor
-    }
-
-    func updateNSView(_ view: NSView, context: Context) {}
-}
-
 /// Keep the draft in place. The explicit send action is attached to the
 /// actual recipient list; session identifiers and payloads are opt-in.
 struct GroupSendReview: View {
-    @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
     let plan: GroupPlan
     let room: GroupRoom
-    @ObservedObject var shelf: GroupShelf
+    let shelf: GroupShelf
+    let issue: String?
     var cancel: () -> Void = {}
     let send: () -> Void
 
+    private var actionTitle: String {
+        if !plan.planning.isEmpty { return lang.text("Request plan") }
+        if plan.targets.count > 1 { return lang.text("Send to %@", String(plan.targets.count)) }
+        return lang.text("Send")
+    }
+
     var body: some View {
-        let issue = shelf.validationIssue(plan, store: store)
-        VStack(alignment: .leading, spacing: 8) {
-            if let issue {
-                Text(lang.text(issue)).foregroundStyle(.red).font(.callout)
+        let reason = issue.map { lang.text($0) } ?? ""
+        HStack(spacing: 5) {
+            if plan.targets.count == 1, let target = plan.targets.first {
+                recipient(target)
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(plan.targets) { recipient($0) }
+                    }
+                }.scrollIndicators(.hidden)
             }
-            HStack(spacing: 5) {
-                if plan.targets.count == 1, let target = plan.targets.first {
-                    recipient(target)
-                } else {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 8) {
-                            ForEach(plan.targets) { recipient($0) }
-                        }
-                    }.scrollIndicators(.hidden)
-                }
-                Spacer(minLength: 0)
-                Button(lang.text("Cancel"), action: cancel)
-                    .buttonStyle(InlineActionStyle(inset: 10, minimumHeight: 30))
-                    .keyboardShortcut(.cancelAction)
-                Button(lang.text(plan.planning.isEmpty ? "Send" : "Request plan"), action: send)
-                    .buttonStyle(InlineActionStyle(appearance: .primary, inset: 14, minimumHeight: 30))
-                    .disabled(issue != nil)
-            }
-            .font(.system(size: 13))
-            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button(lang.text("Cancel"), action: cancel)
+                .buttonStyle(InlineActionStyle(inset: 10, minimumHeight: 30))
+                .keyboardShortcut(.cancelAction)
+            Button(actionTitle, action: send)
+                .buttonStyle(InlineActionStyle(appearance: .primary, inset: 14, minimumHeight: 30))
+                .disabled(issue != nil)
+                .help(reason).accessibilityHint(reason)
         }
+        .font(.system(size: 13))
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func recipient(_ target: GroupPlan.Target) -> some View {

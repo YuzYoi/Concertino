@@ -42,7 +42,7 @@ struct QuotaTrends {
             if let last = points.last {
                 if q.observed < last.observed { continue }
                 // Some providers vary reset timestamps by a second or two.
-                if q.source != last.source || q.usedPercent < last.usedPercent ||
+                if q.source != last.source || q.planName != last.planName || q.usedPercent < last.usedPercent ||
                     abs(reset.timeIntervalSince(last.resets ?? .distantPast)) > 5 {
                     points.removeAll(keepingCapacity: true)
                 } else if q.observed.timeIntervalSince(last.observed) < 60 {
@@ -72,7 +72,7 @@ struct QuotaTrends {
 
     func baseline(for q: Quota, agent: Agent) -> Quota? {
         let span = Self.span(q.minutes)
-        guard let first = samples[agent]?[Window(q)]?.first, q.source == first.source,
+        guard let first = samples[agent]?[Window(q)]?.first, q.source == first.source, q.planName == first.planName,
               (span...2 * span).contains(q.observed.timeIntervalSince(first.observed)) else { return nil }
         return first
     }
@@ -142,7 +142,7 @@ enum QuotaForecast: Equatable {
         var recentRate = longRate
         let lookback = QuotaTrends.span(quota.minutes)
         if let start = baseline, start.minutes == quota.minutes, quota.group == start.group,
-           quota.source == start.source, let previousReset = start.resets,
+           quota.source == start.source, quota.planName == start.planName, let previousReset = start.resets,
            abs(previousReset.timeIntervalSince(reset)) <= 5, start.usedPercent <= used,
            start.usedPercent >= 0, (lookback...2 * lookback).contains(quota.observed.timeIntervalSince(start.observed)),
            reset.timeIntervalSince(start.observed) <= duration + 5 {

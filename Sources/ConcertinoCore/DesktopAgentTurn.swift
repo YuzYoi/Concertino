@@ -152,7 +152,8 @@ enum DesktopAgentTurn {
         return info.revision
     }
 
-    static func send(_ turn: Request, source: Session, request: String) throws -> Acknowledgement {
+    static func send(_ turn: Request, source: Session, request: String,
+                     validateTarget: (String) throws -> Void) throws -> Acknowledgement {
         let override = turn.target != nil && turn.model != nil
         guard !override || (source.agent == .antigravity && source.uuid == turn.target) else {
             throw SourceError.unavailable("Reply settings apply only to the original conversation.")
@@ -180,6 +181,7 @@ enum DesktopAgentTurn {
                     throw SourceError.unavailable("The earlier desktop delivery is uncertain. Inspect the original conversation before sending again.")
                 }
                 try SessionLinks.dispatch(from: source, to: turn.target) {
+                    if let target = turn.target { try validateTarget(target) }
                     try JSONEncoder().encode(turn).write(to: file("request"), options: .atomic)
                 }
             }

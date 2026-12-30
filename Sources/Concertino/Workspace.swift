@@ -2,76 +2,22 @@ import Foundation
 import ConcertinoCore
 
 enum SettingsTab: String, CaseIterable {
-    case general = "General", appearance = "Appearance", layout = "Layout", sources = "Data sources", network = "Network"
+    case general = "General", appearance = "Appearance", sources = "Data sources", network = "Network"
 
     var symbol: String {
         switch self {
         case .general: "gearshape"
         case .appearance: "swatchpalette"
-        case .layout: "rectangle.3.group"
         case .sources: "externaldrive"
         case .network: NetworkTab.symbol
         }
     }
 }
 
-enum WorkspaceSurface: String, CaseIterable {
-    case sidebar, overview, menu
+enum WorkspaceSurface { case sidebar, menu }
 
-    var title: String {
-        switch self {
-        case .sidebar: "Sidebar"
-        case .overview: "Overview"
-        case .menu: "Menu bar"
-        }
-    }
-}
-
-/// Preferences contain explicit choices only. Unchanged rows follow the local setup.
 enum WorkspaceItem: Hashable {
-    case agent(Agent), groups, projects, chats, activity, insights
-    case network
-
-    var key: String {
-        switch self {
-        case .agent(let agent): "agent." + agent.rawValue
-        case .network: "network"
-        case .groups: "groups"
-        case .projects: "projects"
-        case .chats: "chats"
-        case .activity: "activity"
-        case .insights: "insights"
-        }
-    }
-
-    func title(in lang: AppLanguage) -> String {
-        switch self {
-        case .agent(let agent): agent.name
-        case .network: lang.text("Network")
-        case .groups: lang.text("Groups")
-        case .projects: lang.text("Projects")
-        case .chats: lang.text("Standalone")
-        case .activity: lang.text("Token activity calendar")
-        case .insights: lang.text("Insights")
-        }
-    }
-
-    func surfaces(in preferences: WorkspacePreferences) -> [WorkspaceSurface] {
-        switch self {
-        case .network: WorkspaceSurface.allCases
-        case .groups, .chats: [.sidebar]
-        case .insights: preferences.hasTimeSources ? [.sidebar, .overview] : [.sidebar]
-        case .activity: [.overview]
-        case .agent, .projects: [.sidebar, .overview]
-        }
-    }
-
-    func visibilityKey(on surface: WorkspaceSurface) -> String {
-        // The Overview placement still controls the existing Time card. Keep
-        // its saved choice independent of the sidebar and retired Insights card.
-        if self == .insights && surface == .overview { return "overview.appActivity" }
-        return surface.rawValue + "." + key
-    }
+    case agent(Agent), groups, projects, chats, insights, network
 }
 
 enum VPNSource: String, CaseIterable, Codable {
@@ -110,22 +56,16 @@ struct WorkspacePreferences: Equatable, Codable {
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         visibility = (try? fields.decode([String: Bool].self, forKey: .visibility)) ?? [:]
-        // Retired placements must not override the surviving sidebar and card choices.
-        visibility.removeValue(forKey: "overview.handoffs")
-        visibility.removeValue(forKey: "overview.linked")
-        visibility.removeValue(forKey: "overview.insights")
-        visibility.removeValue(forKey: "sidebar.appActivity")
-        // A visible legacy card keeps Network available. Never resume a hidden IP lookup.
-        for surface in ["sidebar", "overview"] {
-            let key = surface + ".network"
-            let ip = visibility.removeValue(forKey: key + ".IP")
-            let vpn = visibility.removeValue(forKey: key + ".VPN")
-            let vps = visibility.removeValue(forKey: key + ".VPS")
-            if visibility[key] == nil, ip != nil || vpn != nil || vps != nil {
-                visibility[key] = ip != false || (vpn ?? (surface == "sidebar")) || vps == true
+        // Preserve an explicit choice to hide Network, including the old
+        // per-tool keys. Other placements now follow the fixed sidebar.
+        if visibility["sidebar.network"] == nil {
+            let legacy = ["IP", "VPN", "VPS"].map { visibility["sidebar.network." + $0] }
+            if legacy.contains(where: { $0 != nil }) {
+                visibility["sidebar.network"] = legacy[0] != false || legacy[1] != false || legacy[2] == true
             }
-            if surface == "overview", ip == false { visibility["overview.lookupIP"] = false }
         }
+        let enabled = visibility["sidebar.network"] ?? visibility["menu.network"] ?? true
+        networkEnabled = enabled
         if let disabled = try? fields.decode([String].self, forKey: .disabledAgents) {
             disabledAgents = Set(disabled.compactMap(Agent.init(rawValue:)))
         } else {
@@ -156,85 +96,45 @@ struct WorkspacePreferences: Equatable, Codable {
         if let data = try? JSONEncoder().encode(saved) { defaults.set(data, forKey: Self.key) }
     }
 
-    mutating func set(_ item: WorkspaceItem, on surface: WorkspaceSurface, visible: Bool) {
-        guard item.surfaces(in: self).contains(surface) else { return }
-        if surface == .menu {
-            // Keep using menu.network, including its default-on encoding.
-            showNetworkMenu = visible
-            return
+    // One switch controls the tool in both locations. Keep the persisted
+    // keys compatible with installations using the previous workspace format.
+    var networkEnabled: Bool {
+        get { visibility["sidebar.network"] ?? true }
+        set {
+            visibility = newValue ? [:] : ["sidebar.network": false, "menu.network": false, "overview.network": false]
         }
-        visibility[item.visibilityKey(on: surface)] = visible
     }
 
-    mutating func hideNetwork() {
-        for surface in WorkspaceSurface.allCases { set(.network, on: surface, visible: false) }
-    }
-
-    var showNetworkMenu: Bool {
-        get { visibility["menu.network"] ?? true }
-        set { visibility["menu.network"] = newValue ? nil : false }
-    }
-
-    var lookupOverviewIP: Bool {
-        get { visibility["overview.lookupIP"] ?? true }
-        set { visibility["overview.lookupIP"] = newValue ? nil : false }
-    }
-
-    mutating func resetLayout() {
-        visibility.removeAll()
-    }
-
-    var isAutomaticLayout: Bool { visibility.isEmpty }
-
-    func choice(_ item: WorkspaceItem, on surface: WorkspaceSurface) -> Bool? {
-        visibility[item.visibilityKey(on: surface)]
-    }
+    var showNetworkMenu: Bool { networkEnabled }
 }
 
-/// One model drives both sidebar widths, the Overview cards, and the settings preview.
 struct WorkspaceLayout {
     let preferences: WorkspacePreferences
     let agents: [Agent]
     let hasProjects: Bool
     let hasServers: Bool
 
-    var items: [WorkspaceItem] {
-        var result = agents.map(WorkspaceItem.agent)
-        if !agents.isEmpty || preferences.hasTimeSources { result.append(.insights) }
-        result.append(.network)
-        if !agents.isEmpty { result += [.groups, .projects, .chats, .activity] }
-        return result
-    }
-
     func shows(_ item: WorkspaceItem, on surface: WorkspaceSurface) -> Bool {
-        guard item.surfaces(in: preferences).contains(surface) else { return false }
+        if surface == .menu { return item == .network && preferences.networkEnabled }
         switch item {
-        case .agent(let agent): guard agents.contains(agent) else { return false }
-        case .insights: guard !agents.isEmpty || preferences.hasTimeSources else { return false }
-        case .groups, .projects, .chats, .activity: guard !agents.isEmpty else { return false }
-        case .network: break
-        }
-        if let explicit = preferences.choice(item, on: surface) { return explicit }
-        switch item {
-        case .projects: return hasProjects
-        default: return true
+        case .agent(let agent): return agents.contains(agent)
+        case .projects: return hasProjects && !agents.isEmpty
+        case .groups, .chats: return !agents.isEmpty
+        case .insights: return true
+        case .network: return preferences.networkEnabled
         }
     }
 
     func agents(on surface: WorkspaceSurface) -> [Agent] { agents.filter { shows(.agent($0), on: surface) } }
+
     func hasEntry(for route: Route?) -> Bool {
-        let item: WorkspaceItem
         switch route {
-        case .overview, nil: return true
-        case .profile(let agent): item = .agent(agent)
-        case .insights: item = .insights
-        case .groups: item = .groups
-        case .project, .ensemble: item = .projects
-        case .chats: item = .chats
-        case .network:
-            if preferences.showNetworkMenu { return true }
-            item = .network
+        case nil, .insights: true
+        case .profile(let agent): shows(.agent(agent), on: .sidebar)
+        case .groups: shows(.groups, on: .sidebar)
+        case .project, .ensemble: shows(.projects, on: .sidebar)
+        case .chats: shows(.chats, on: .sidebar)
+        case .network: preferences.networkEnabled
         }
-        return shows(item, on: .sidebar) || shows(item, on: .overview)
     }
 }

@@ -98,7 +98,8 @@ struct TranscriptVisibility: NSViewRepresentable {
             guard let clip else { return kind != .messages }
             let height = clip.bounds.height
             let preload: CGFloat = switch kind {
-            case .messages: min(1560, max(1000, height * 2.4))
+            // Keep one screen in reserve. A fast swipe extends just its leading edge.
+            case .messages: min(780, max(460, height * 1.05))
             case .math: min(1100, max(620, height * 1.65))
             case .preview: min(720, max(380, height * 1.2))
             }

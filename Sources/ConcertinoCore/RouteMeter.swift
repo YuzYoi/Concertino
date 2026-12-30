@@ -41,7 +41,7 @@ struct RouteMeter {
         let all: [String]?
     }
     private struct Catalog: Decodable { let proxies: [String: Leaf] }
-    private let leaves: [String: MihomoConnection.Kind]
+    let leaves: [String: MihomoConnection.Kind]
 
     private let since: Date?
     private var excluded = Set<String>()
@@ -50,10 +50,10 @@ struct RouteMeter {
         self.since = since
         let catalog = try JSONDecoder().decode(Catalog.self, from: catalog)
         var kinds: [String: MihomoConnection.Kind] = ["DIRECT": .direct]
-        for (name, item) in catalog.proxies where item.all == nil && MihomoConnection.kind(of: name) == .proxy {
+        for (name, item) in catalog.proxies where item.all == nil {
             switch item.type.lowercased() {
             case "direct": kinds[name] = .direct
-            case "", "reject", "rejectdrop", "reject-drop", "pass", "dns", "compatible",
+            case "", "unknown", "reject", "rejectdrop", "reject-drop", "pass", "dns", "compatible",
                  "selector", "urltest", "fallback", "loadbalance", "relay", "global": continue
             default:
                 if nodes?.contains(name) != false { kinds[name] = .proxy }

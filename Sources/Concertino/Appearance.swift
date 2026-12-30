@@ -92,7 +92,6 @@ struct SettingsView: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
     @ViewState private var editingPalette: ProfileAccent.Target?
-    var hasServers = false
 
     private static func sidebarWidth(for language: AppLanguage) -> CGFloat {
         switch language {
@@ -149,10 +148,21 @@ struct SettingsView: View {
         switch store.settingsTab {
         case .general: general(metrics)
         case .appearance: appearance(metrics)
-        case .layout: LayoutSettings(layout: store.layout(hasServers: hasServers), metrics: metrics)
         case .sources: SourceSettings(metrics: metrics)
         case .network:
-            if let draft = store.proxySettings { ProxySettingsView(draft: draft, metrics: metrics) }
+            VStack(alignment: .leading, spacing: 0) {
+                Toggle(lang.text("Enable Network"), isOn: Binding(
+                    get: { store.workspace.networkEnabled }, set: store.setNetworkEnabled
+                ))
+                .toggleStyle(AppSwitchStyle(labeled: true))
+                .frame(minHeight: metrics.rowHeight)
+                .disabled(store.proxySettings?.saving == true)
+                .help(lang.text("Turning Network off keeps your profiles and any active proxy."))
+                if store.workspace.networkEnabled, let draft = store.proxySettings {
+                    metrics.divider
+                    ProxySettingsView(draft: draft, metrics: metrics)
+                }
+            }
         }
     }
 
@@ -266,7 +276,7 @@ struct SettingsMenuLabel: View {
     let width: CGFloat?
     let height: CGFloat
     static let columnWidth = max(106, controlWidth(
-        fitting: AppLanguage.allCases.map(\.name) + RouteTarget.allCases.map(\.rawValue),
+        fitting: AppLanguage.allCases.map(\.name),
         font: .preferredFont(forTextStyle: .body)
     ))
 
@@ -373,6 +383,7 @@ enum SettingsPickerIcon: View {
 struct SettingsModePicker<Mode: Hashable>: View {
     enum Presentation { case segmented, plain }
 
+    @Environment(\.isEnabled) private var enabled
     @Environment(\.font) private var inheritedFont
     @Environment(\.controlSize) private var controlSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -383,18 +394,24 @@ struct SettingsModePicker<Mode: Hashable>: View {
     let label: String
     let symbol: ((Mode) -> SettingsPickerIcon)?
     var presentation: Presentation = .segmented
+    var locked = false
+    var onLastLabelInset: ((CGFloat) -> Void)?
     let title: (Mode) -> String
+    @Namespace private var pickerBounds
     @FocusState private var focused: Mode?
+    @ViewState private var hovered: Mode?
+    private var canSelect: Bool { enabled && !locked }
     private var mini: Bool { controlSize == .mini && presentation == .plain }
+    private var labeledIcons: Bool { presentation == .plain && symbol != nil }
     private var height: CGFloat {
         if mini { return 21 }
-        return controlSize == .small && symbol == nil ? 26 : SettingsMetrics.controlHeight
+        return controlSize == .small && (presentation == .plain || symbol == nil) ? 26 : SettingsMetrics.controlHeight
     }
 
     var body: some View {
         Group {
             if presentation != .segmented {
-                options.frame(height: height)
+                options.frame(height: height).coordinateSpace(name: pickerBounds)
             } else {
                 options
                     .background { selectionTrack }
@@ -415,11 +432,18 @@ struct SettingsModePicker<Mode: Hashable>: View {
                 Button {
                     selection = mode
                 } label: {
-                    Group {
-                        if mini, let symbol {
+                    let option = Group {
+                        if presentation == .plain, let symbol {
                             HStack(spacing: 6) {
                                 symbol(mode).accessibilityHidden(true)
-                                Text(name).font(inheritedFont).lineLimit(1)
+                                Text(name).font(mini ? inheritedFont : .body).lineLimit(1)
+                            }
+                            .background {
+                                if mini, mode == modes.last, let onLastLabelInset {
+                                    Color.clear.onGeometryChange(for: CGFloat.self) { frame in
+                                        (frame.bounds(of: .named(pickerBounds))?.maxX ?? frame.size.width) - frame.size.width
+                                    } action: { onLastLabelInset($0) }
+                                }
                             }
                             .padding(.trailing, mode == modes.last ? 0 : 14)
                             .fixedSize(horizontal: true, vertical: false)
@@ -432,22 +456,36 @@ struct SettingsModePicker<Mode: Hashable>: View {
                                 .padding(.horizontal, mini ? 3 : (presentation == .segmented ? 0 : 11))
                         }
                     }
-                    .foregroundStyle(selection == mode ? Color.primary : .secondary)
+                    .foregroundStyle(selection == mode || (canSelect && hovered == mode) ? Color.primary : .secondary)
                     .frame(maxWidth: presentation == .plain && !mini ? nil : .infinity,
                            maxHeight: .infinity,
-                           alignment: mini && symbol != nil ? .leading : .center)
+                           alignment: labeledIcons ? .leading : .center)
                     .contentShape(Rectangle())
+                    if labeledIcons {
+                        option.onHover { inside in
+                            if inside { hovered = mode }
+                            else if hovered == mode { hovered = nil }
+                        }
+                    } else {
+                        option
+                    }
                 }
                 .buttonStyle(.plain)
+                // Keep the focus target in place while a mode change is in flight.
+                .disabled(locked)
                 .focusable(interactions: presentation == .segmented ? .activate : .automatic)
                 .focusEffectDisabled(presentation != .segmented && !NSApplication.shared.isFullKeyboardAccessEnabled)
                 .focused($focused, equals: mode)
                 .help(name).accessibilityLabel(name)
                 .accessibilityAddTraits(selection == mode ? .isSelected : [])
+                if labeledIcons, !mini, mode != modes.last {
+                    // Extend the 14 pt label inset equally when the dashboard has room.
+                    Spacer(minLength: 0).frame(maxWidth: 22)
+                }
             }
         }
         .onMoveCommand { move in
-            guard let focused, let i = modes.firstIndex(of: focused) else { return }
+            guard canSelect, let focused, let i = modes.firstIndex(of: focused) else { return }
             let step = direction == .rightToLeft ? -1 : 1
             let next: Int
             switch move {

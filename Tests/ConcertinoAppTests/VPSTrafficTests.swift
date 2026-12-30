@@ -304,7 +304,7 @@ enum VPSTrafficChecks {
         func height(_ width: CGFloat, _ height: CGFloat, weekly: Bool) -> CGFloat {
             meter.weekly = weekly
             let layout = DetailLayout(viewport: CGSize(width: width + 2 * DetailLayout.pageInset, height: height))
-            let panel = ProxyTrafficPanel(monitor: meter, automatic: false)
+            let panel = ProxyTrafficPanel(monitor: meter)
                 .environment(\.detailLayout, layout).frame(width: width)
             return NSHostingView(rootView: panel).fittingSize.height
         }
@@ -342,7 +342,7 @@ enum VPSTrafficChecks {
                                       "metadata": ["processPath": app + "/Contents/MacOS/ChatGPT"]]
             let data = try JSONSerialization.data(withJSONObject: ["connections": [row]])
             let table = ",state,bytes_in,bytes_out,\ntcp4 192.0.2.1:50000<->\(host):9443,Established,0,\(bytes),\n"
-            guard let apps = VPSApplicationSnapshot(data: data, sockets: nil, time: time),
+            guard let apps = VPSApplicationSnapshot(data: data, sockets: nil, time: time, kinds: ["route": .proxy]),
                   let sockets = VPSSocketSnapshot(table: table, addresses: [host], sampledAt: time) else {
                 throw AppCheckFailure("Invalid traffic fixture")
             }

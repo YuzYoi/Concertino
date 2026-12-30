@@ -92,7 +92,7 @@ struct ProfileView: View {
         .task(id: agent) {
             switch agent {
             case .codex: store.refreshCodexQuotaIfStale()
-            case .antigravity: store.refreshGeminiQuotaIfStale(maxAge: 90)
+            case .antigravity: store.refreshGeminiQuotaIfStale()
             }
         }
     }
@@ -141,10 +141,9 @@ struct ProfileView: View {
 
     private func usageWindowsCard(tint: Color, now: Date) -> some View {
         let quotas = store.readings(for: agent, at: now)
-        let windows = agent.usageWindowMinutes(for: quotas)
         let cached = store.usesCachedQuota(for: agent)
         let refreshing = (agent == .antigravity && store.refreshingGeminiQuota) || (agent == .codex && store.refreshingCodexQuota)
-        let displayed = windows.compactMap { minutes in quotas.first { $0.minutes == minutes } }
+        let displayed = Quota.currentWindows(quotas, at: now)
 
         return SectionCard {
             VStack(alignment: .leading, spacing: 0) {
@@ -155,22 +154,14 @@ struct ProfileView: View {
                     Spacer(minLength: 6)
                 }
 
-                // Center the group between header and footer, keeping both rings on one baseline.
-                HStack(alignment: .top, spacing: 16) {
-                    ForEach(windows, id: \.self) { minutes in
-                        let quota = displayed.first { $0.minutes == minutes }
-                        let outlook = quota.map { store.forecast($0, for: agent, at: now) }
-                        VStack(spacing: 6) {
-                            QuotaRingTile(
-                                label: lang.quotaWindow(minutes), quota: quota, tint: tint, now: now,
-                                cached: cached, outlook: outlook, diameter: 60, lineWidth: 6.5, labelSpacing: 11
-                            )
-                            if let quota, let outlook {
-                                QuotaOutlook(quota: quota, now: now, outlook: outlook,
-                                             budget: store.usageBudget(for: quota, agent: agent, at: now))
+                VStack(spacing: 16) {
+                    if displayed.isEmpty { usageRing(nil, tint: tint, now: now, cached: cached) }
+                    ForEach(0..<((displayed.count + 1) / 2), id: \.self) { row in
+                        HStack(alignment: .top, spacing: 16) {
+                            ForEach(displayed.dropFirst(2 * row).prefix(2), id: \.minutes) { quota in
+                                usageRing(quota, tint: tint, now: now, cached: cached)
                             }
                         }
-                        .frame(maxWidth: .infinity, alignment: .top)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -193,6 +184,22 @@ struct ProfileView: View {
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private func usageRing(_ quota: Quota?, tint: Color, now: Date, cached: Bool) -> some View {
+        let outlook = quota.map { store.forecast($0, for: agent, at: now) }
+        return VStack(spacing: 6) {
+            QuotaRingTile(
+                label: quota.map { lang.quotaWindow($0.minutes) } ?? lang.text("Unavailable"),
+                quota: quota, tint: tint, now: now, cached: cached, outlook: outlook,
+                diameter: 60, lineWidth: 5, labelSpacing: 11
+            )
+            if let quota, let outlook {
+                QuotaOutlook(quota: quota, now: now, outlook: outlook,
+                             budget: store.usageBudget(for: quota, agent: agent, at: now))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .top)
     }
 
     // MARK: - Usage rankings

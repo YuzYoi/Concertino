@@ -61,13 +61,16 @@ struct ReplySummary {
             ?? (recorded?.model == id ? recorded?.effort : nil)
         inheritedMode = catalog?.currentMode ?? indexed.mode ?? recorded?.mode
         if let chosen = selection.model {
-            effectiveModel = catalog?.models.first { $0.id == chosen.id }
-            inheritedEffort = chosen.id == (matching?.id ?? id) ? recordedEffort.flatMap { chosen.efforts.contains($0) ? $0 : nil } : nil
+            let live = catalog?.models.first { $0.id == chosen.id }
+            effectiveModel = live
+            model = Self.displayName(live?.title ?? chosen.title)
+            let offered = live?.efforts ?? (catalog == nil ? chosen.efforts : [])
+            inheritedEffort = chosen.id == (matching?.id ?? id) ? recordedEffort.flatMap { offered.contains($0) ? $0 : nil } : nil
         } else {
             effectiveModel = matching
+            model = inheritedTitle
             inheritedEffort = recordedEffort
         }
-        model = selection.model.map { Self.displayName($0.title) } ?? inheritedTitle
         effort = selection.effort ?? inheritedEffort
         mode = selection.mode ?? inheritedMode
         let threadSpeed = catalog?.currentSpeed ?? (indexed.model == id ? indexed.speed : nil)
@@ -347,7 +350,7 @@ struct ReplySettingsPanel: View {
                 let needsModel = catalog != nil && current.effectiveModel == nil
                 let value = current.effort.map(lang.replyEffort) ?? (needsModel ? lang.text("Choose a model first") : nil)
                 row("Reasoning effort", value, locked: choices.isEmpty) {
-                    if selection.model?.requiredEffort == nil {
+                    if selection.model == nil || current.effectiveModel?.requiredEffort == nil {
                         inherit(current.inheritedEffort.map(lang.replyEffort),
                                 selected: selection.effort == nil) { selection.effort = nil }
                     }

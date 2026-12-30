@@ -15,6 +15,7 @@ struct GroupDirection: Equatable, Sendable {
     private var model: String?
     private var effort: String?
     private var issue: Issue?
+    var requestedModel: String? { issue == nil ? model : nil }
 
     nonisolated func resolve(in catalog: ReplyCatalog, agent: Agent, currentModel: String? = nil) throws -> ReplyOptions {
         if let issue { throw issue }

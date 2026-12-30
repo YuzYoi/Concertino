@@ -208,13 +208,17 @@ actor MihomoRuntime {
                let state = try? await api.state(), state.port == port, state.mode == profile.mode.rawValue,
                !state.allowLAN, state.tun?.enable != true, !Self.portFree(port) {
                 let groups = try await api.groups()
+                let available = ManagedSelectors(profile, groups: groups)
                 for group in groups {
+                    guard let members = available.group(named: group.name)?.proxies else { continue }
                     let name = profile.selected[group.name] ?? (group.name == "GLOBAL" && profile.mode == .global
                         ? profile.manual.first?.name ?? profile.nodes.first : nil)
-                    if let name, name != group.selected {
+                    if let name, members.contains(name), name != group.selected {
                         try await api.choose(name, in: group)
                         let after = try await api.groups()
-                        guard after.contains(where: { $0.name == group.name && $0.selected == name }) else {
+                        guard after.contains(where: {
+                            $0.name == group.name && $0.selected == name && $0.options.contains(name)
+                        }) else {
                             throw ProxyFailure.changed
                         }
                     }
@@ -323,10 +327,13 @@ actor MihomoRuntime {
 
     func choose(_ route: String, group: String, library: ProxyLibrary) async throws {
         guard let api = controller,
-              let options = try await api.groups().first(where: { $0.name == group }) else { throw ProxyFailure.changed }
+              let options = try await api.groups().first(where: { $0.name == group }),
+              options.options.contains(route) else { throw ProxyFailure.changed }
         do {
             try await api.choose(route, in: options)
-            guard try await api.groups().first(where: { $0.name == group })?.selected == route else {
+            guard try await api.groups().contains(where: {
+                $0.name == group && $0.selected == route && $0.options.contains(route)
+            }) else {
                 throw ProxyFailure.changed
             }
             try files.save(library)

@@ -18,6 +18,7 @@ import Darwin
         try await ruleSearch()
         try editedRules(files: MihomoFiles(root: folder.appendingPathComponent("edit-rules")))
         try await connections()
+        try managedSelectors()
         try usage()
         try await refreshUsage(MihomoFiles(root: folder.appendingPathComponent("usage", isDirectory: true)))
         try hiddenGroups(files)
@@ -63,7 +64,7 @@ import Darwin
             startTunnel: { _, _, _ in throw ProxyFailure.tunnel })
         var prompts = 0
         func makeProxy() -> NetworkProxy {
-            let proxy = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor(), access: access) { _ in }
+            let proxy = NetworkProxy(files: files, script: files.root, access: access) { _ in }
             proxy.confirmCoreDownload = { prompts += 1; return false }
             return proxy
         }
@@ -189,20 +190,33 @@ import Darwin
 
     private static func connections() async throws {
         func item(_ id: String, _ outbound: [String], _ host: String) -> [String: Any] {
-            ["id": id, "chains": outbound, "metadata": ["host": host], "upload": 0, "download": 0]
+            ["id": id, "chains": outbound, "metadata": ["host": host, "processPath": "/Applications/Reader.app/Contents/MacOS/Reader"],
+             "upload": 0, "download": 0]
         }
+        let catalog = Data(#"""
+        {"proxies":{"Asia | 01":{"type":"Shadowsocks"},"Local break":{"type":"Direct"},
+                    "No access":{"type":"Reject"},"Auto":{"type":"Selector","all":["Asia | 01"]}}}
+        """#.utf8)
+        let meter = try RouteMeter(catalog: catalog, nodes: nil)
         let data = try JSONSerialization.data(withJSONObject: ["connections": [
             item("a", ["Asia | 01", "Auto"], "video.example.org"), item("b", ["DIRECT"], "www.example.org"),
-            item("c", [], "api.example.org"), item("d", ["REJECT"], "video.example.net")
+            item("c", [], "api.example.org"), item("d", ["REJECT"], "video.example.net"),
+            item("e", ["Local break", "Auto"], "docs.example.org"), item("f", ["No access"], "test.example.org"),
+            item("g", ["Not in catalog"], "news.example.org"), item("h", ["Auto"], "news.example.com")
         ]])
-        guard let rows = VPSApplicationSnapshot(data: data, sockets: nil, includeDetails: true)?.details else {
+        guard let rows = VPSApplicationSnapshot(data: data, sockets: nil, includeDetails: true, kinds: meter.leaves)?.details,
+              let summary = VPSApplicationSnapshot(data: data, sockets: nil, kinds: meter.leaves),
+              let missingCatalog = VPSApplicationSnapshot(data: data, sockets: nil, includeDetails: true) else {
             throw ProxyFailure.invalid
         }
         func ids(_ scope: ConnectionScope, _ query: String, _ lang: AppLanguage = .english) -> [String] {
             scope.filtered(rows, query: query, language: lang).map(\.id)
         }
-        try expect(ids(.all, " ") == ["a", "b", "c", "d"] && ids(.proxy, "") == ["a"] &&
-                   ids(.direct, "") == ["b"], "connection filters must handle unknown and rejected routes")
+        try expect(ids(.all, " ") == ["a", "b", "c", "d", "e", "f", "g", "h"] && ids(.proxy, "") == ["a"] &&
+                   ids(.direct, "") == ["b", "e"], "Use the meter's outbound types for renamed routes and unknowns")
+        try expect(summary.applicationsByRoute == ["Asia | 01": ["/Applications/Reader.app"]] &&
+                   missingCatalog.applicationsByRoute.isEmpty && missingCatalog.details?.first?.kind == .other,
+                   "Unclassified, direct and rejected connections must not appear in proxy app traffic")
         try expect(ids(.proxy, "  viDEO ") == ["a"] && ids(.direct, "video") == [] &&
                    ids(.all, "video") == ["a", "d"] && ids(.all, "Asia |") == ["a"],
                    "connection search and route filters apply together")
@@ -217,7 +231,49 @@ import Darwin
                    "system-only, unavailable managed and non-local sources must not discover another client")
     }
 
+    private static func managedSelectors() throws {
+        typealias Group = MihomoController.Group
+        var item = try profile("Selectors", changes: ["proxy-groups": [
+            ["name": "Routes", "type": "select", "proxies": ["Alpha", "Beta"]],
+            ["name": "Hidden", "type": "select", "proxies": ["Beta"], "hidden": true],
+            ["name": "Linked", "type": "select", "proxies": ["Routes"]]
+        ] as [[String: Any]]])
+        let routes = Group(name: "Routes", selected: "Alpha", options: ["Beta", "Foreign", "Alpha", "Beta"])
+        let all = Group(name: "GLOBAL", selected: "Routes", options: ["Hidden", "Routes", "Foreign", "Alpha", "DIRECT"])
+        let valid = ManagedSelectors(item, groups: [routes, all, .init(name: "Extra", selected: "Beta", options: ["Beta"])])
+        try expect(valid.manual.map(\.name) == ["Routes"] && valid.manual.first?.proxies == ["Beta", "Alpha"] &&
+                   valid.global == nil && valid.selected == ["Routes": "Alpha"],
+                   "Only declared, live members in visible groups may be offered and saved")
+        let other = Group(name: "Linked", selected: "Beta", options: ["Beta", "Routes"])
+        let stale = Group(name: "Routes", selected: "Alpha", options: ["Beta"])
+        let filtered = ManagedSelectors(item, groups: [other, stale])
+        try expect(filtered.manual.map(\.proxies) == [["Beta"], ["Routes"]] && filtered.selected.isEmpty,
+                   "Never select a filtered-out node or a local node belonging to another group")
+        let empty = ManagedSelectors(item, groups: [])
+        try expect(empty.manual.isEmpty && item.selected.merging(empty.selected) { _, live in live } == ["Routes": "Beta"],
+                   "A successful empty read must not restore absent groups or erase saved choices")
+        item.mode = .global
+        let global = ManagedSelectors(item, groups: [routes, all])
+        let bad = ManagedSelectors(item, groups: [.init(name: "GLOBAL", selected: "Foreign", options: all.options)])
+        try expect(global.global?.proxies == ["Routes", "Alpha", "DIRECT"] && global.selected["GLOBAL"] == "Routes" &&
+                   bad.selected["GLOBAL"] == nil && ManagedSelectors(item, groups: [routes]).global == nil,
+                   "Global mode also excludes hidden groups, unlisted policies and missing selectors")
+    }
+
     private static func profiles() throws {
+        for (raw, expected) in [("Global", ProxyMode.global), (" DIRECT ", .direct), ("Rule", .rule)] {
+            let imported = try profile("Mode", changes: ["mode": raw])
+            let data = try imported.render(port: 17897, socket: "/private/tmp/example.sock")
+            let rendered = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            try expect(imported.mode == expected && rendered?["mode"] as? String == expected.rawValue,
+                       "A supplied mode must round-trip into the running core's configuration")
+        }
+        for unsupported: Any in ["Future mode", false] {
+            do {
+                _ = try profile("Invalid", changes: ["mode": unsupported])
+                throw AppCheckFailure("Unknown modes must not silently become rule mode")
+            } catch ProxyFailure.invalid {}
+        }
         var item = try profile("A")
         let oldID = item.id
         let mixed = ProxyGroup(name: "All", type: "select", proxies: ["Linked", "DIRECT", "Alpha", "Beta", "Routes"])
@@ -279,7 +335,7 @@ import Darwin
         let other = try profile("Local")
         saved.update(other)
         try files.save(saved)
-        let proxy = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor()) { _ in
+        let proxy = NetworkProxy(files: files, script: files.root) { _ in
             preconditionFailure("A usage check must not start, reconfigure or stop the core")
         }
         func check(_ id: UUID, _ read: @escaping (URL) async throws -> ProxyQuota?) async throws -> Bool {
@@ -556,14 +612,14 @@ import Darwin
         let bytes = try JSONSerialization.data(withJSONObject: legacy)
         try files.write(bytes, to: files.library)
         defer { try? FileManager.default.removeItem(at: files.library) }
-        let client = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor()) { _ in }
+        let client = NetworkProxy(files: files, script: files.root) { _ in }
         try expect(client.library == library && client.selector(named: "Routes")?.name == "Visible" &&
                    client.selectors.count == 1 && !client.active, "Recover hidden groups from older profiles on load")
         try expect(try Data(contentsOf: files.library) == bytes, "Recovery must not rewrite a user's profile")
         profile.mode = .global
         library.update(profile)
         try files.save(library)
-        let global = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor()) { _ in }
+        let global = NetworkProxy(files: files, script: files.root) { _ in }
         try expect(global.selectors.first?.proxies.contains("Routes") == false &&
                    global.selectors.first?.proxies.contains("Visible") == true,
                    "Do not synthesize hidden groups in the global selector")
@@ -645,7 +701,7 @@ import Darwin
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = AppStore(defaults: defaults, localIndex: LocalIndex())
-        let proxy = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor(defaults: defaults)) { _ in }
+        let proxy = NetworkProxy(files: files, script: files.root) { _ in }
         var login = SMAppService.Status.notRegistered
         var service = SMAppService.Status.notRegistered
         var writes = 0
@@ -655,26 +711,24 @@ import Darwin
             if reject { throw ProxyFailure.authorization }
             if item == .login { login = enabled ? .enabled : .notRegistered }
             else { service = enabled ? .enabled : .notRegistered }
-        })
+        }, tunnel: { .absent })
         let draft = ProxySettingsDraft(proxy: proxy, items: items)
         store.libraryVisible = true
         var visits = 0
         store.makeProxySettings = { visits += 1; return draft }
         store.openProductPage(.settings)
-        store.openSettings(.layout)
-        try expect(store.productPage == .settings && store.settingsTab == .layout && visits == 0,
-                   "Overview layout shares Settings without touching network services")
+        store.openSettings(.appearance)
+        try expect(store.productPage == .settings && store.settingsTab == .appearance && visits == 0,
+                   "Appearance shares Settings without touching network services")
         store.openSettings(.network)
         try expect(store.productPage == .settings && store.settingsTab == .network && !store.contentVisible && !draft.canResume &&
                    visits == 1 && store.proxySettings === draft, "Use the Network tab inside the standard panel")
-        try expect(proxy.comparisonSite == .cloudflare, "Keep the default comparison site")
-        proxy.selectComparisonSite(.github)
-        try expect(proxy.comparisonSite == .github && RouteAdvisor(defaults: defaults).target == .github &&
-                   !draft.edited && writes == 0, "Remember only the preferred site without starting any network operation")
+        try expect(!draft.edited && writes == 0, "Inspect network settings without writes")
         store.closeProductPage()
         try expect(store.contentVisible && !FileManager.default.fileExists(atPath: files.library.path) && writes == 0,
                    "Opening and closing the panel must have no side effects")
-        store.select(.overview)
+        let home = store.homeRoute
+        store.select(home)
         store.openNetwork(.vps)
         store.openProductPage(.settings)
         store.openSettings(.network)
@@ -685,12 +739,16 @@ import Darwin
         draft.startup = .manual
         for bad in ["", "53", "65536", "-1", " 1234", "12xx", "+1899"] {
             draft.port = bad
+            store.setNetworkEnabled(false)
+            try expect(store.workspace.networkEnabled && store.proxySettings === draft &&
+                       draft.port == bad && draft.error != nil && writes == 0,
+                       "An invalid draft must remain visible and editable when switching Network off")
             store.openSettings(.sources)
             store.closeProductPage()
             try expect(store.productPage == .settings && store.settingsTab == .network && draft.port == bad && draft.error != nil && !draft.saving,
                        "An invalid port must keep changes available for correction")
         }
-        store.select(.overview)
+        store.select(home)
         store.openNetwork(.rules)
         let session = Session(agent: .codex, uuid: UUID().uuidString, title: "Reader", roots: [],
                               updated: Date(), archived: false, isChild: false, isSideChat: false,
@@ -699,7 +757,7 @@ import Darwin
         store.openInLibrary(session.id)
         store.openSearchResult(session)
         try expect(store.productPage == .settings && store.settingsTab == .network && store.route == .network && store.networkTab == .vps &&
-                   store.routeHistory == [.overview] && store.trail.isEmpty && writes == 0,
+                   store.routeHistory == [home] && store.trail.isEmpty && writes == 0,
                    "Menus, links and searches cannot change the reader or back stack behind an invalid draft")
         draft.port = String(proxy.library.port)
         draft.additional = draft.port
@@ -716,11 +774,11 @@ import Darwin
         try expect(try !files.load().startOnLaunch && !proxy.running, "Save startup without starting a live core")
         store.openSettings(.network)
         draft.startup = .core
-        store.openSettings(.layout)
+        store.openSettings(.appearance)
         store.openSettings(.sources)
         try expect(draft.saving && store.settingsTab == .network, "Network stays visible while saving")
         _ = await draft.saveTask?.value
-        try expect(try files.load().startOnLaunch && store.productPage == .settings && store.settingsTab == .layout &&
+        try expect(try files.load().startOnLaunch && store.productPage == .settings && store.settingsTab == .appearance &&
                    store.proxySettings == nil && writes == 2,
                    "Switching to another settings page waits for the draft")
         store.closeProductPage()
@@ -730,14 +788,14 @@ import Darwin
         store.select(.profile(.codex))
         _ = await draft.saveTask?.value
         try expect(store.productPage == .settings && store.settingsTab == .network && draft.error != nil && !draft.login && writes == 3 &&
-                   store.route == .network && store.routeHistory == [.overview],
+                   store.route == .network && store.routeHistory == [home],
                    "Keep a rejected system operation visible and retryable")
         reject = false
         store.openNetwork(.rules)
         try expect(draft.saving && store.networkTab == .vps, "Wait for the settings write before changing tabs")
         _ = await draft.saveTask?.value
         try expect(login == .notRegistered && store.contentVisible && writes == 4 && store.networkTab == .rules &&
-                   store.routeHistory == [.overview], "After retrying only the rejected change, follow the new destination")
+                   store.routeHistory == [home], "After retrying only the rejected change, follow the new destination")
         store.openSettings(.network)
         draft.startup = .manual
         guard let concurrent = proxy.configure(port: proxy.library.port, additionalPort: nil,
@@ -752,9 +810,35 @@ import Darwin
         store.closeProductPage()
         try expect(store.contentVisible && writes == 4 && !proxy.running && !proxy.ownsSystemProxy, "Cancel failed edits")
 
+        let record = try SystemProxy.capture([:], service: "test", enabled: true, port: proxy.library.port)
+        let receipt = try PropertyListEncoder().encode(record)
+        try files.write(receipt, to: files.receipt)
+        let owned = NetworkProxy(files: files, script: files.root) { _ in }
+        var inspections = 0
+        store.makeProxySettings = { inspections += 1; return ProxySettingsDraft(proxy: owned, items: items) }
+        store.openSettings(.network)
+        store.setNetworkEnabled(false)
+        try expect(!store.workspace.networkEnabled && store.proxySettings == nil && store.settingsTab == .network &&
+                   store.productPage == .settings && !WorkspacePreferences.load(from: defaults).networkEnabled,
+                   "Turning Network off collapses details in place and remembers the switch")
+        store.closeProductPage()
+        store.openSettings(.network)
+        try expect(store.productPage == .settings && store.settingsTab == .network && store.proxySettings == nil && inspections == 1 &&
+                   !store.workspace.networkEnabled && owned.active && owned.ownsSystemProxy && writes == 4,
+                   "Only show the Network switch without inspecting services or relinquishing the existing proxy")
+        store.setNetworkEnabled(true)
+        store.setNetworkEnabled(true)
+        try expect(store.proxySettings?.proxy === owned && store.proxySettings?.editablePorts == false &&
+                   inspections == 2 && WorkspacePreferences.load(from: defaults).networkEnabled,
+                   "Re-enabling opens one fresh form with the current proxy state")
+        store.closeProductPage()
+        try expect(try Data(contentsOf: files.receipt) == receipt && files.load() == proxy.library &&
+                   owned.ownsSystemProxy && owned.active && writes == 4 && store.contentVisible,
+                   "Restoring both entry points preserves proxy ownership, configuration and startup registrations")
+
         let invalidRoot = files.root.appendingPathComponent("not-a-directory")
         try Data().write(to: invalidRoot)
-        let notWritable = NetworkProxy(files: MihomoFiles(root: invalidRoot), script: files.root, advisor: RouteAdvisor(defaults: defaults)) { _ in }
+        let notWritable = NetworkProxy(files: MihomoFiles(root: invalidRoot), script: files.root) { _ in }
         let failed = ProxySettingsDraft(proxy: notWritable, items: items)
         store.makeProxySettings = { failed }
         store.openSettings(.network)
@@ -965,7 +1049,7 @@ import Darwin
         func hold(owner: pid_t = 123) throws {
             try relay.holdReceipt(files.receipt, backup: backup, live: active, local: local, listener: { _ in owner })
         }
-        let proxy = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor()) { _ in }
+        let proxy = NetworkProxy(files: files, script: files.root) { _ in }
         try expect(proxy.failure == nil && proxy.ownsSystemProxy, "A launch receipt alone is not a restore failure")
         try expect(proxy.launchIfRequested() == nil && proxy.failure == .restore, "Report a real unclaimed receipt")
         settings = original
@@ -1318,7 +1402,7 @@ import Darwin
         for _ in 0..<200 where monitor.history.live?.upload != 8 { try await Task.sleep(for: .milliseconds(20)) }
         try expect(monitor.history.samples.count == 2 && monitor.history.days.values.first?.profiles?[scope] == 358,
                    "Use deltas of both counters and keep the same open stream across tabs")
-        workspace.hideNetwork()
+        workspace.networkEnabled = false
         monitor.configure(workspace: workspace, managed: api, profile: scope)
         let stopped = await server.value
         try expect(stopped && !monitor.suppliesMenu(for: api) && monitor.controller == nil && monitor.history.live == nil,
@@ -1427,12 +1511,6 @@ import Darwin
             let status = Access(system: system, tun: tun)
             let expectedBadge: ScoreMark.Badge? = tun ? .tun : selection.contains(.system) ? .system : nil
             try expect(status.badge == expectedBadge, "The status mark shows T for both routes and S for system alone")
-            let profile = "Work · 東京 02"
-            let expectedProfile = selection.contains(.system) || selection.contains(.tun) ? profile : nil
-            try expect(status.activeProfileName(profile, running: true) == expectedProfile &&
-                       status.activeProfileName(profile, running: false) == nil &&
-                       status.activeProfileName(nil, running: true) == nil,
-                       "Overview must only name the profile carrying the system proxy or TUN")
             let icon = ScoreMark.shared.menuBarImage(badge: status.badge)
             try expect(icon.isTemplate && icon.size == plain.size, "Proxy changes preserve status item size and tint")
             try expect(Access.Control.allCases.filter(status.selected) == selection &&
@@ -1579,7 +1657,7 @@ import Darwin
         var lib = ProxyLibrary()
         lib.update(item)
         try files.save(lib)
-        let proxy = NetworkProxy(files: files, script: files.root, advisor: RouteAdvisor()) { _ in }
+        let proxy = NetworkProxy(files: files, script: files.root) { _ in }
         guard let group = proxy.selector(named: "Routes") else { throw AppCheckFailure("Missing 80-node selector") }
         let list = ProxyNodeList(profile: item, group: group, measured: [])
         try expect(list.searchable && list.matching("") == names && list.matching("  PaRIS 67 ") == [names[66]] &&
@@ -1591,6 +1669,61 @@ import Darwin
             let size = NSHostingView(rootView: picker).fittingSize
             try expect(size.width == 360 && (350...415).contains(size.height),
                        "Keep 80 nodes in a scrollable picker with a fixed header in \(language): \(size)")
+        }
+    }
+
+    private static func routingModes(_ proxy: NetworkProxy, profile: ProxyProfile) throws {
+        let modes = ProxyMode.allCases
+        let cardWidth = (DesignTokens.twoColumnBreakpoint - DetailLayout.defaultValue.gap) / 2
+        for language in AppLanguage.allCases {
+            let headingWidth = ["Selected route", "Routing mode"].map {
+                NSHostingView(rootView: Text(language.text($0)).fixedSize()).fittingSize.width
+            }.max() ?? 0
+            let available = cardWidth - 2 * DesignTokens.cardPadding - headingWidth - 18
+            var widths = Set<Int>()
+            func render(_ mode: ProxyMode) throws -> [CGFloat] {
+                var item = profile
+                item.mode = mode
+                let control = ProxyModeControl(proxy: proxy, profile: item, lang: language)
+                    .controlSize(.small).environment(\.colorScheme, .light).environment(\.displayScale, 2)
+                let renderer = ImageRenderer(content: control)
+                renderer.scale = 2
+                guard let image = renderer.cgImage else { throw AppCheckFailure("Missing routing control") }
+                widths.insert(image.width)
+                try expect(image.height == 52 && CGFloat(image.width) <= available * 2,
+                           "Fit the full routing control in the narrowest two-column card in \(language)")
+                // At 2x, three points of clear space separate the ink of adjacent icons and titles.
+                // Compare their relative emphasis rather than hard-coding system foreground colors.
+                let pixels = NSBitmapImageRep(cgImage: image)
+                var peaks: [CGFloat] = []
+                var last = -10
+                for x in 0..<image.width {
+                    var alpha: CGFloat = 0
+                    for y in 0..<image.height {
+                        alpha = max(alpha, pixels.colorAt(x: x, y: y)?.alphaComponent ?? 0)
+                    }
+                    guard alpha > 0.03 else { continue }
+                    if x - last > 6 { peaks.append(0) }
+                    peaks[peaks.count - 1] = max(peaks[peaks.count - 1], alpha)
+                    last = x
+                }
+                try expect(peaks.count == modes.count * 2, "Each routing mode needs an icon and title in \(language)")
+                return peaks
+            }
+            for (index, mode) in modes.enumerated() {
+                let active = try render(mode)
+                let selected = (2 * index)..<(2 * index + 2)
+                let others = active.indices.filter { !selected.contains($0) }.map { active[$0] }
+                try expect((active[selected].min() ?? 0) > (others.max() ?? 0),
+                           "Emphasize only the selected routing icon and title for \(mode) in \(language)")
+                // Exercise the actual lock while stopped, without launching a test or changing any routes.
+                proxy.measurements.begin(["Alpha"])
+                defer { proxy.measurements.finish() }
+                let disabled = try render(mode)
+                try expect(zip(disabled, active).allSatisfy { $0 < $1 },
+                           "Dim every routing option while locked in \(language)")
+            }
+            try expect(widths.count == 1, "Selection and lock changes must not shift routing labels in \(language)")
         }
     }
 
@@ -1608,9 +1741,8 @@ import Darwin
             CodexQuotaReport(reply: ["rateLimits": ["primary": ["windowDurationMins": 300, "usedPercent": 23]]],
                              observed: Date())
         })
-        let advisor = RouteAdvisor(journal: store.networkJournal)
         func makeProxy() -> NetworkProxy {
-            NetworkProxy(files: files, script: files.root, advisor: advisor, changed: { _ in })
+            NetworkProxy(files: files, script: files.root, changed: { _ in })
         }
         let empty = makeProxy()
         try expect(empty.library.startOnLaunch && empty.launchIfRequested() == nil && !empty.active && empty.current == nil &&
@@ -1625,6 +1757,7 @@ import Darwin
         let proxy = makeProxy()
         try expect(proxy.shouldLaunch && !proxy.active && !proxy.tunEnabled && !proxy.ownsSystemProxy,
                    "A valid profile starts a local listener at app launch only")
+        try routingModes(proxy, profile: first)
         lib.startOnLaunch = false
         try files.save(lib)
         try expect(makeProxy().launchIfRequested() == nil, "Respect an explicit auto-start opt-out")
@@ -1647,11 +1780,8 @@ import Darwin
         try expect(proxy.failure == .changed && proxy.choice(group) == "Alpha", "A stale menu must not change selection")
         proxy.clearFailure()
 
-        try expect(proxy.automaticSelector(group) == group && !proxy.canStartAutomatic(group) &&
-                   proxy.setAutomatic(true, in: group) == nil && proxy.automaticGroup == nil,
-                   "Never start or update a stopped core from the Auto-switch row")
-        try expect(proxy.automaticSelector(proxy.selector(named: "Linked")) == nil,
-                   "A one-option wrapper must not be eligible for automatic switching")
+        try expect(!proxy.active && proxy.measuredNode(for: proxy.choice(group)) == "Alpha",
+                   "A manual choice preserves the selected node without starting the stopped core")
         try accessControls()
         try expect(proxy.disableBoth() == nil && !proxy.busy, "A stale request to turn off both paths must do nothing")
         var destinations: [NetworkTab] = []
@@ -1764,7 +1894,26 @@ import Darwin
         try expect(proxy.delays.isEmpty, "Same-named nodes from a new source cannot inherit old measurements")
         try expect(proxy.current?.subscription == newURL && proxy.current?.quota == nil && proxy.current?.quotaUpdated == nil,
                    "A new subscription address cannot inherit another account's balance")
-        store.workspace.showNetworkMenu = false
+        let saved = try Data(contentsOf: files.library)
+        let visibleTab = store.networkTab
+        let staleMenu = card.rootView.nodeMenu(group)
+        let oldNode = proxy.choice(group)
+        guard let staleIndex = staleMenu.items.firstIndex(where: { $0.representedObject is String && $0.state == .off }) else {
+            throw AppCheckFailure("Missing alternate route in open menu")
+        }
+        store.makeProxySettings = { ProxySettingsDraft(proxy: proxy, items: .init(read: { _ in .notRegistered }, tunnel: { .absent })) }
+        store.openSettings(.network)
+        let openPanel = try UsageChecks.panel(menu, menu.makeMenu())
+        store.setNetworkEnabled(false)
+        staleMenu.performActionForItem(at: staleIndex)
+        try expect(menu.panel == nil && !openPanel.isVisible && !proxy.busy && proxy.choice(group) == oldNode &&
+                   store.proxySettings == nil, "Disabling Network must close the old panel and reject a late node selection")
+        try expect(store.route == store.homeRoute && store.route == .profile(.codex) &&
+                   !store.routeHistory.contains(.network) && !store.layout(hasServers: true).hasEntry(for: .network),
+                   "Hiding Network leaves the active tool for the first available client")
+        card.rootView.command(.open(.vps))
+        try expect(destinations == [.proxy] && store.route == store.homeRoute && store.networkTab == visibleTab,
+                   "A stale menu destination cannot reopen a hidden tool or change its tab")
         let quotas = menu.makeMenu()
         let remaining = quotas.items.filter { !$0.isHidden }
         let quotaRefresh = quotas.items.first { $0.keyEquivalent == "r" }?.representedObject as? MenuRefresh
@@ -1774,8 +1923,16 @@ import Darwin
         let compact = try UsageChecks.panel(menu, quotas)
         menu.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: compact))
         try expect(menu.panel == nil && remaining.count == 3 && remaining[2].view is NSHostingView<MenuFooter> &&
-                   !WorkspacePreferences.load(from: defaults).showNetworkMenu && store.route == .network,
-                   "Hide only Network, keep quota controls and dismiss the panel on focus loss")
+                   !WorkspacePreferences.load(from: defaults).networkEnabled,
+                   "Hide Network, keep quota controls and dismiss the panel on focus loss")
+        store.setNetworkEnabled(true)
+        let restored = menu.makeMenu()
+        try expect(WorkspacePreferences.load(from: defaults).networkEnabled &&
+                   store.layout(hasServers: false).hasEntry(for: .network) && store.route == store.homeRoute &&
+                   restored.items.contains { !$0.isHidden && $0.view is NSHostingView<MenuNetworkCard> },
+                   "Re-enabling Network restores both entry points without forcing a page change")
+        try expect(try Data(contentsOf: files.library) == saved && proxy.current?.subscription == newURL && !proxy.active,
+                   "Changing Network visibility cannot rewrite the configuration or start a stopped proxy")
         try expect(chmod(files.library.path, 0o644) == 0 && (try? files.load()) == nil,
                    "Do not silently use group-readable credentials")
         try files.write(Data("damaged".utf8), to: files.library)

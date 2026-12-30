@@ -34,10 +34,11 @@ import AppKit
         library.sessions = [one, two]
         library.projects = [Project(path: path, agents: [.codex, .antigravity], sessions: [one, two]),
                             Project(path: other, agents: [.codex], sessions: [])]
+        for agent in Agent.allCases { library.profiles[agent, default: Profile()].available = true }
         state.library = library
         let vps = VPSStore(defaults: defaults, logURL: scratch.appendingPathComponent("history"))
         vps.network = NetworkProxy(files: MihomoFiles(root: scratch.appendingPathComponent("Network")),
-                                   script: scratch, advisor: vps.advisor) { _ in }
+                                   script: scratch) { _ in }
         let choices = Decisions()
         let control = LocalControl(store: state, vps: vps, reveal: { choices.opens += 1 }, available: { true }) {
             _, _, _, _ in
@@ -67,9 +68,18 @@ import AppKit
         try await checkProcess(directory: socketDir)
         #endif
         try expect(try LocalConsole.parse(["projects", "--limit", "2"]).limit == 2, "CLI page size")
+        let retired = "network.automatic"
+        for catalog in [LocalCommand.help, ["tools": LocalConsole.tools]] {
+            let text = String(decoding: try LocalCommand.encode(catalog), as: UTF8.self)
+            try expect(!text.contains(retired) && text.contains("network.select") && text.contains("network.measure"),
+                       "CLI and MCP keep manual routing and latency checks without automatic selection")
+        }
+        let legacy = ["action": retired, "target": "Main", "value": "on", "request_id": id]
+        try expect((try? LocalCommand(legacy)) == nil, "Retired requests must fail before approval or dispatch")
         for bad in [["projects", "--limit", "0"], ["projects", "--limit", "3", "--limit", "4"],
                     ["settings", "--force", "true"], ["project.rename", "--project", path, "--value", "foo\nbar"],
-                    ["read", "--session", "file:///etc/hosts"], ["open", "--target", "overview", "--project", path],
+                    ["read", "--session", "file:///etc/hosts"], ["open", "--target", "insights", "--project", path],
+                    [retired, "--target", "Main", "--value", "on"], [retired, "--value", "off"],
                     ["session.move", "--target", other], ["network.proxy", "--value", "yes"]] {
             try expect((try? LocalConsole.parse(bad)) == nil, "Unexpected CLI arguments must fail")
         }
@@ -84,6 +94,21 @@ import AppKit
         }
         try await send(["open", "--target", "project", "--project", path])
         try expect(state.route == .ensemble(path) && choices.opens == 1, "Project entry must use Ensemble")
+        try await send(["open", "--target", "insights"])
+        try expect(state.route == .insights && choices.opens == 2, "Insights is directly accessible from local control")
+        state.workspace.networkEnabled = false
+        for target in ["proxy", "ip", "vps"] {
+            try await send(["open", "--target", target], succeeds: false)
+        }
+        try expect(state.route == .insights && choices.opens == 2 && choices.prompts == 0,
+                   "Hidden network pages cannot replace the current page or reveal a window")
+        state.workspace.networkEnabled = true
+        try await send(["open", "--target", "ensemble", "--project", other], succeeds: false)
+        try expect(state.route == .insights && choices.opens == 2,
+                   "An explicit Ensemble command cannot reveal a single-client project")
+        try await send(["open", "--target", "project", "--project", other])
+        try expect(state.route == .project(other) && state.expandedFolders.contains(other) && choices.opens == 3,
+                   "A single-client project opens its session list")
         let request = ["project.rename", "--project", path, "--value", "Alpha", "--request-id", UUID().uuidString]
         choices.accept = false
         try await send(request, succeeds: false)

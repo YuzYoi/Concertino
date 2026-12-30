@@ -10,15 +10,13 @@ struct EnsembleMark: View {
     }
 }
 
-/// Only the preferences split into columns. The editor below spans the whole card width.
+/// Only the preferences split into columns. The title and editor share their outer edges.
 struct EnsembleLayout {
-    // Keep short role and model labels close to their controls on wide displays.
-    static let maximumContentWidth: CGFloat = 760
     let width: CGFloat
     let gap: CGFloat
-    var cardContentWidth: CGFloat { DetailLayout.cardContentWidth(in: width) }
+    var contentWidth: CGFloat { DetailLayout.contentWidth(in: width) }
     // Leave both columns visible even with a 340 pt sidebar in the minimum window.
-    var columnWidth: CGFloat { cardContentWidth / 2 - gap }
+    var columnWidth: CGFloat { contentWidth / 2 - gap }
     var pairedPreferences: Bool { columnWidth >= 260 }
     var stackedControls: Bool { width < 595 }
 }
@@ -36,8 +34,8 @@ struct EnsembleView: View {
     private var project: EnsembleProject? { store.ensembleProject(at: path) }
 
     private var automaticConnection: String? {
-        guard store.isShowing(.ensemble(path)), store.canCollaborate, !coordinator.phase.locked,
-              !coordinator.quitting, let project, project.ready,
+        guard store.isShowing(.ensemble(path)), !coordinator.phase.locked,
+              !coordinator.quitting, let project = store.ensembleDraftProject(at: path),
               let id = store.desktopConnections[path]?.automaticTarget,
               project.reference(for: .antigravity)?.projectID == id else { return nil }
         return id
@@ -50,19 +48,19 @@ struct EnsembleView: View {
             VStack(alignment: .leading, spacing: pageLayout.gap) {
                 TimelineView(.everyMinute) { _ in
                     let budgets = store.ensembleBudgets()
-                    if let active = coordinator.path, active != path {
+                    if let active = coordinator.path, active != path,
+                       store.ensembleDraftProject(at: active) != nil {
                         Button(lang.text("Return to Ensemble in %@", store.treeLabel(active))) {
                             store.select(.ensemble(active))
                         }
                         .buttonStyle(InlineActionStyle(appearance: .tinted))
                     } else {
                         VStack(alignment: .leading, spacing: pageLayout.gap) {
-                            SectionCard {
-                                EnsemblePreferences(coordinator: coordinator, budgets: budgets,
-                                                    project: selected, layout: layout)
-                            }
-                            if !coordinator.phase.locked {
-                                composer(selected, budgets: budgets, layout: layout)
+                            EnsemblePreferences(coordinator: coordinator, budgets: budgets,
+                                                project: selected, layout: layout)
+                            if coordinator.path == path, !coordinator.phase.locked,
+                               let ready = store.ensembleDraftProject(at: path) {
+                                composer(ready, budgets: budgets, layout: layout)
                             }
                             if coordinator.path == path, let run = coordinator.run {
                                 EnsembleProgress(coordinator: coordinator, run: run)
@@ -75,11 +73,14 @@ struct EnsembleView: View {
                     EnsembleHistoryList(coordinator: coordinator, archive: archive, width: width).id(archive.folder)
                 }
             }
-            .frame(maxWidth: DetailLayout.contentWidth(in: width), alignment: .leading)
+            .frame(maxWidth: layout.contentWidth, alignment: .leading)
             .padding(.horizontal, DetailLayout.pageInset)
             .padding(.top, pageLayout.topInset)
             .padding(.bottom, 28)
             .frame(maxWidth: .infinity)
+        }
+        .task(id: store.ensembleMetadataSource) {
+            await store.refreshEnsembleModel()
         }
         .task(id: automaticConnection) {
             guard !Task.isCancelled, let id = automaticConnection else { return }
@@ -94,16 +95,18 @@ struct EnsembleView: View {
         }
     }
 
-    @ViewBuilder private func connectionIssue(_ project: EnsembleProject?) -> some View {
-        let missing = Agent.allCases.filter { project?.reference(for: $0) == nil }
-        if !store.canCollaborate {
-            settingsLink(lang.text("Enable Codex and Antigravity in Settings."), sources: true)
-        } else if !missing.isEmpty {
-            let names = missing.map(\.name).formatted(.list(type: .and).locale(lang.locale))
-            Text(lang.text("Open a conversation in this folder in %@ first.", names))
-        } else if store.pendingConnections[path] == nil, store.desktopConnections[path]?.isConnected == true {
-            if let link = store.projectLinks[path] {
-                if link != .connected { settingsLink(link.guidance(in: lang), sources: false) }
+    @ViewBuilder private func connectionIssue(_ project: EnsembleProject) -> some View {
+        if store.pendingConnections[path] == nil, store.desktopConnections[path]?.isConnected == true {
+            if !project.matchesConnection(store.desktopConnections[path]) {
+                Text(lang.text("The calling project or session link has changed."))
+            } else if let link = store.projectLinks[path] {
+                if link != .connected {
+                    HStack(spacing: 8) {
+                        Text(link.guidance(in: lang)).fixedSize(horizontal: false, vertical: true)
+                        Button(lang.text("Settings")) { store.openSettings(.general) }
+                            .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 9, minimumHeight: 26))
+                    }
+                }
             } else {
                 Text(lang.text("Checking MCP configuration"))
             }
@@ -114,55 +117,36 @@ struct EnsembleView: View {
         }
     }
 
-    private func settingsLink(_ message: String, sources: Bool) -> some View {
-        HStack(spacing: 8) {
-            Text(message).fixedSize(horizontal: false, vertical: true)
-            Button(lang.text("Settings")) { store.openSettings(sources ? .sources : .general) }
-                .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 9, minimumHeight: 26))
-        }
-    }
-
-    private func composer(_ project: EnsembleProject?, budgets: EnsembleStore.Budgets, layout: EnsembleLayout) -> some View {
-        let connected = project?.ready == true && store.canCollaborate && store.isProjectConnected(path)
+    private func composer(_ project: EnsembleProject, budgets: EnsembleStore.Budgets, layout: EnsembleLayout) -> some View {
+        let connected = store.isEnsembleConnected(project)
         let preferred = coordinator.chosenDesigner ??
             coordinator.rules.assignments(budgets, transferIfEmpty: false)[.designer] ?? .antigravity
         let agent = EnsembleRules.available(preferred, in: budgets)
-        let sessions = project?.conversations(for: agent) ?? []
+        let sessions = project.conversations(for: agent)
         let selected = sessions.first(where: { $0.id == coordinator.selectedSession })
-        let mismatch = agent == preferred && coordinator.selectedSession != nil && selected == nil
+        let mismatch = agent == preferred && coordinator.selectedSession != nil && selected.map(project.acceptsDesigner) != true
         let unavailable = budgets[agent]?.depleted == true
         let overLimit = coordinator.draft.utf8.count > 48_000 || coordinator.draft.utf8.contains(0)
-        let canSend = connected && coordinator.path == path && !coordinator.phase.locked &&
+        let canSend = connected && !store.resolvingEnsembleModel && coordinator.path == path && !coordinator.phase.locked &&
             !coordinator.quitting && !unavailable && !mismatch && StudioDraft.isValid(coordinator.draft)
         func send() {
-            guard canSend, let project, coordinator.path == path, !coordinator.phase.locked,
-                  store.isProjectConnected(path) else { return }
+            guard canSend, !store.resolvingEnsembleModel, coordinator.path == path, !coordinator.phase.locked, !coordinator.quitting,
+                  let project = store.ensembleDraftProject(at: path, designer: selected),
+                  store.isEnsembleConnected(project) else { return }
             submit(project, preferred: preferred, agent: agent, selected: selected)
         }
         let title = selected?.displayTitle(in: lang) ?? lang.text(mismatch ? "Choose a conversation" : "New conversation")
-        return VStack(alignment: .leading, spacing: 5) {
+        return VStack(alignment: .leading, spacing: 6) {
             VStack(alignment: .leading, spacing: 8) {
-                TextField("", text: $coordinator.draft,
-                          prompt: Text(connected ? lang.text("What would you like %@ to coordinate?", agent.name)
-                                        : lang.text("Draft a request while you set up Ensemble.")), axis: .vertical)
-                    .font(.system(size: 15 + pageLayout.readerTypography.increase))
-                    .textFieldStyle(.plain).lineLimit(4...8)
+                TextField("", text: $coordinator.draft, axis: .vertical)
+                    .font(pageLayout.readerTypography.body.weight(.regular))
+                    .textFieldStyle(.plain).lineLimit(3...8)
+                    .frame(minHeight: 52 + pageLayout.extra * 7, alignment: .topLeading)
                     .focused($editingRequest)
                     .composerReturn(enabled: canSend, action: send)
-                    .help(lang.text(connected ? "Return to send, Shift-Return for a new line" : "Request for Designer"))
                     .accessibilityLabel(lang.text("Request for Designer"))
-                    .padding(.horizontal, 5).padding(.top, 4)
-                    .overlay(alignment: .bottomLeading) {
-                        if coordinator.draft.isEmpty {
-                            StudioSuggestions { prompt in
-                                guard coordinator.path == path, coordinator.draft.isEmpty,
-                                      !coordinator.phase.locked, !coordinator.quitting else { return }
-                                coordinator.draft = prompt
-                                editingRequest = true
-                            }
-                        }
-                    }
-                if connected, let project {
+                    .padding(.horizontal, 4).padding(.top, 2)
+                if connected {
                     DesignerBar(coordinator: coordinator, project: project, agent: agent, selected: selected,
                                 title: title, stacked: layout.stackedControls, canSend: canSend, send: send)
                 }

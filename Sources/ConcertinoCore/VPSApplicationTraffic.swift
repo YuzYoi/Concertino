@@ -78,6 +78,12 @@ public struct VPSApplicationSnapshot: Sendable {
         let upload, download: UInt64
         let start: StartTime?
         let rule, rulePayload: DetailText?
+
+        var ruleMatch: MihomoRuleMatch? {
+            // Only an absent or empty payload is valid for a catch-all.
+            guard rulePayload == nil || rulePayload?.value != nil else { return nil }
+            return MihomoRuleMatch.read(type: rule?.value, payload: rulePayload?.value, chains: chains)
+        }
     }
 
     private struct StartTime: Decodable {
@@ -122,6 +128,8 @@ public struct VPSApplicationSnapshot: Sendable {
     public let totals: Totals?
     /// Only the visible Connections sheet asks for destinations.
     public let details: [MihomoConnection]?
+    /// Current connections only. Does not retain their destinations or IDs.
+    public let ruleMatches: [MihomoRuleMatch: Int]
     private let time: TimeInterval
     private let requestStartedAt: Date
     private let sampledAt: Date
@@ -144,18 +152,24 @@ public struct VPSApplicationSnapshot: Sendable {
 
     init?(data: Data, sockets: VPSSocketSnapshot?, time: TimeInterval = ProcessInfo.processInfo.systemUptime,
           requestStartedAt: Date? = nil, sampledAt: Date = Date(),
-          includeDetails: Bool = false, resolve: (Int32) -> String? = Self.processPath) {
+          includeDetails: Bool = false, includeRuleMatches: Bool = false,
+          kinds: [String: MihomoConnection.Kind] = [:],
+          resolve: (Int32) -> String? = Self.processPath) {
         guard let response = try? JSONDecoder().decode(Response.self, from: data) else { return nil }
         var result: [String: Connection] = [:]
         var paths: [Int32: String] = [:]
         var seen = Set<String>()
         var rows: [MihomoConnection] = []
+        var matches: [MihomoRuleMatch: Int] = [:]
         for entry in response.connections {
             // Mihomo reports the concrete outbound first, followed by its selection groups.
             guard !entry.id.isEmpty, seen.insert(entry.id).inserted else { continue }
+            if includeRuleMatches, let match = entry.ruleMatch {
+                matches[match, default: 0] += 1
+            }
             let route = MihomoConnection.routeName(entry.chains.first)
-            let isProxy = MihomoConnection.kind(of: route) == .proxy
-            guard isProxy || includeDetails else { continue }
+            let kind = MihomoConnection.kind(of: route, in: kinds)
+            guard kind == .proxy || includeDetails else { continue }
             var path = entry.metadata.processPath ?? ""
             if path.isEmpty, let socket = entry.metadata.clientSocket, let pid = sockets?.owners[socket], pid > 0 {
                 if paths[pid] == nil { paths[pid] = resolve(pid) ?? "" }
@@ -173,9 +187,9 @@ public struct VPSApplicationSnapshot: Sendable {
                     application: MihomoConnection.process(bundle: bundle, path: path, name: info.process?.value),
                     route: route, rule: MihomoConnection.text(entry.rule?.value),
                     ruleValue: MihomoConnection.payload(entry.rulePayload?.value), startedAt: entry.start?.date,
-                    upload: entry.upload, download: entry.download))
+                    upload: entry.upload, download: entry.download, kind: kind))
             }
-            guard isProxy, let route, let bundle else { continue }
+            guard kind == .proxy, let route, let bundle else { continue }
             result[entry.id] = Connection(route: route, bundle: bundle, upload: entry.upload, download: entry.download,
                                           startedAt: entry.start?.date)
         }
@@ -189,6 +203,7 @@ public struct VPSApplicationSnapshot: Sendable {
         self.sampledAt = sampledAt
         self.connections = result
         self.observedIDs = seen
+        self.ruleMatches = matches
         self.details = includeDetails ? rows.sorted {
             if $0.startedAt == $1.startedAt { return $0.id < $1.id }
             return ($0.startedAt ?? .distantPast) > ($1.startedAt ?? .distantPast)
@@ -237,16 +252,21 @@ extension VPSDiagnostics {
     }
 
     public static func applicationConnections(sockets: VPSSocketSnapshot?, controller: String? = nil,
-                                              includeDetails: Bool = false) async -> VPSApplicationSnapshot? {
+                                              includeDetails: Bool = false, includeRuleMatches: Bool = false,
+                                              outbounds: MihomoController.Outbounds? = nil) async -> VPSApplicationSnapshot? {
         let paths = controllerPaths(configured: controller)
         for path in paths where path.hasPrefix("/") && !path.utf8.contains(0) {
             guard (try? FileManager.default.attributesOfItem(atPath: path)[.type] as? FileAttributeType) == .typeSocket else { continue }
+            // Rule counts are only meaningful for the same controller instance.
+            let source = includeRuleMatches ? MihomoController.local(configured: path) : nil
+            guard !includeRuleMatches || source != nil else { continue }
             let args = ["--disable", "--silent", "--fail", "--noproxy", "*", "--max-time", "2", "--max-filesize", "16777216",
                         "--unix-socket", path, "http://localhost/connections"]
             let requestedAt = Date()
-            if let (code, body) = await run("/usr/bin/curl", args, timeout: 3), code == 0,
+            if let (code, body) = await run("/usr/bin/curl", args, timeout: 3), code == 0, source?.isCurrent != false,
                let snapshot = VPSApplicationSnapshot(data: Data(body.utf8), sockets: sockets, requestStartedAt: requestedAt,
-                                                     includeDetails: includeDetails) { return snapshot }
+                                                    includeDetails: includeDetails, includeRuleMatches: includeRuleMatches,
+                                                    kinds: outbounds?.kinds(for: path) ?? [:]) { return snapshot }
         }
         return nil
     }

@@ -42,13 +42,20 @@ struct WireMessage {
             }
         }
     }
-    func integer(_ field: Int) -> Int? {
-        var result: Int?
+    private func unsignedInteger(_ field: Int) -> UInt64? {
+        var result: UInt64?
         fields { n, value, _ in
-            if n == field, let value { result = Int(exactly: value); return false }
+            if n == field, let value { result = value; return false }
             return true
         }
         return result
+    }
+    func integer(_ field: Int) -> Int? {
+        unsignedInteger(field).flatMap(Int.init(exactly:))
+    }
+    fileprivate func tokenCount(_ field: Int) -> Int? {
+        // Protobuf omits zero counters. A present, overflowing value is a damaged request.
+        Int32(exactly: unsignedInteger(field) ?? 0).map(Int.init)
     }
     func message(_ field: Int) -> WireMessage? {
         var result: WireMessage?
@@ -150,6 +157,27 @@ enum AntigravitySource {
 
     static func index(at root: URL, conversation: UUID? = nil) -> SourceIndex {
         index(at: root, conversation: conversation, reusing: nil).0
+    }
+
+    // The dispatch lock protects a single queue write. Check both native
+    // summaries once, without choosing a transcript or waiting for a sync.
+    static func canSendToDesktop(_ uuid: String, at root: URL, project: String, directory: String) -> Bool {
+        guard let id = UUID(uuidString: uuid) else { return false }
+        let paths = projectPaths(at: root)
+        guard paths[project]?.contains(directory) == true else { return false }
+        let desktop = summaries(at: root, conversation: id, projectPaths: paths, forDispatch: true)
+        guard desktop.issues.isEmpty, desktop.sessions.count == 1, let current = desktop.sessions.first,
+              current.projectID == project, current.roots.contains(directory), current.allowsStoredLink,
+              !current.isAntigravityCLI else { return false }
+        let cli = root.deletingLastPathComponent().appendingPathComponent("antigravity-cli")
+        let mirror = summaries(at: cli, conversation: id, projectPaths: paths, forDispatch: true)
+        // A mirror can supply the origin, but can't override an archive or
+        // turn a CLI conversation into a desktop destination.
+        guard mirror.issues.isEmpty, mirror.sessions.count <= 1 else { return false }
+        guard let other = mirror.sessions.first else { return current.isAntigravityDesktop }
+        return !other.archived && !other.isChild && !other.isAntigravityCLI &&
+            (other.updated <= current.updated || (other.projectID == project && other.roots.contains(directory))) &&
+            (current.isAntigravityDesktop || other.isAntigravityDesktop)
     }
 
     // Retain only which database covered the other. Never cache dialogue or
@@ -304,21 +332,22 @@ enum AntigravitySource {
         } catch { return (-2, .distantPast) }
     }
 
-    private static func summaries(at root: URL, conversation: UUID?, projectPaths: [String: [String]]) -> SourceIndex {
+    private static func summaries(at root: URL, conversation: UUID?, projectPaths: [String: [String]],
+                                  forDispatch: Bool = false) -> SourceIndex {
         var index = SourceIndex()
         let fm = FileManager.default
         let database = root.appendingPathComponent("conversation_summaries.db")
         guard access(database.path, F_OK) == 0 else {
             if errno != ENOENT {
                 index.reportUnreadableRecords()
-            } else if fm.fileExists(atPath: root.appendingPathComponent("conversations").path) {
+            } else if !forDispatch && fm.fileExists(atPath: root.appendingPathComponent("conversations").path) {
                 index.issues.append("This version does not contain a conversation_summaries.db index.")
                 index.usageIndexIncomplete = true
             }
             return index
         }
         do {
-            let db = try ReadDatabase(database)
+            let db = try ReadDatabase(database, waitIfBusy: !forDispatch)
             let columns = try db.columns("conversation_summaries")
             let parent = columns.contains("parent_conversation_id") ? "parent_conversation_id" : "''"
             let project = columns.contains("project_id") ? "project_id" : "''"
@@ -331,7 +360,8 @@ enum AntigravitySource {
             // Older local indexes can lack the search table entirely.
             if !columns.contains("archived"), (try? db.columns("conversations_fts"))?.contains("archived") == true {
                 do {
-                    try db.rows("SELECT DISTINCT conversation_id FROM conversations_fts WHERE archived = 1") {
+                    let archived = filter.isEmpty ? " WHERE archived = 1" : filter + " AND archived = 1"
+                    try db.rows("SELECT DISTINCT conversation_id FROM conversations_fts" + archived) {
                         archivedIDs.insert($0.string(0).lowercased())
                     }
                 } catch { index.issues.append("The Antigravity archive index could not be read.") }
@@ -508,13 +538,12 @@ enum AntigravitySource {
         try db.rows("SELECT metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx") { row in
             let meta = WireMessage(row.bytes(0))
             guard let usage = meta.message(9) else { return }
-            let rawInput = usage.integer(2) ?? 0
-            let output = usage.integer(3) ?? 0
-            let cacheWrite = usage.integer(4) ?? 0
-            let cacheRead = usage.integer(5) ?? 0
-            let pieces = [rawInput, output, cacheWrite, cacheRead]
-            guard pieces.allSatisfy({ $0 >= 0 && $0 <= Int(Int32.max) }) else { return }
-            let tokens = pieces.reduce(0, +)
+            guard let rawInput = usage.tokenCount(2), let output = usage.tokenCount(3),
+                  let cacheWrite = usage.tokenCount(4), let cacheRead = usage.tokenCount(5) else {
+                meter.invalidUsage = true
+                return
+            }
+            let tokens = rawInput + output + cacheWrite + cacheRead
             guard tokens > 0 else { return }
             guard let date = meta.message(8)?.timestamp ?? meta.message(7)?.timestamp ?? meta.message(1)?.timestamp else {
                 meter.unattributed += tokens

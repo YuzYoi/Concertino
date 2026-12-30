@@ -29,7 +29,6 @@ struct ProductPanel: View {
     @Environment(\.colorScheme) private var scheme
     @EnvironmentObject private var store: AppStore
     let page: ProductInfo
-    let hasServers: Bool
 
     private var idealWidth: CGFloat {
         switch page {
@@ -59,7 +58,7 @@ struct ProductPanel: View {
                             closeButton
                         }
                     }
-                    ProductInfoView(page: page, hasServers: hasServers, notesHeight: max(0, limit - 86))
+                    ProductInfoView(page: page, notesHeight: max(0, limit - 86))
                         .id(page == .updates ? store.updateRequest : 0)
                         .id(page)
                 }
@@ -103,14 +102,13 @@ struct ProductPanel: View {
 private struct ProductInfoView: View {
     @Environment(\.appLanguage) private var lang
     let page: ProductInfo
-    let hasServers: Bool
     let notesHeight: CGFloat
     private let release = AppRelease.current
 
     var body: some View {
         switch page {
         case .about: AboutView(version: release?.label(in: lang))
-        case .settings: SettingsView(hasServers: hasServers)
+        case .settings: SettingsView()
         case .licenses: LicenseReader()
         case .changes:
             VStack(alignment: .leading, spacing: 14) {

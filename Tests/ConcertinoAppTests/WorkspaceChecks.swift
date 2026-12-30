@@ -18,8 +18,8 @@ import SystemConfiguration
         }
         try clientRows(home, defaults)
         try systemIcons()
-        let mono = try overviewIcons(colored: false)
-        let color = try overviewIcons(colored: true)
+        let mono = try agentIcons(colored: false)
+        let color = try agentIcons(colored: true)
         // A malformed path can lose a lobe without changing its outer bounds.
         try expect(zip(mono, color).allSatisfy { abs($0 - $1) <= 2 },
                    "Switching to color should preserve the outline of each agent mark")
@@ -42,7 +42,7 @@ import SystemConfiguration
         try expect(activity.opacity > 0 && activity.opacity < 1 &&
                    [activity.foreground, activity.background].allSatisfy { !$0.isEmpty && box.contains($0.boundingBoxOfPath) },
                    "Keep both layers of the Bravura activity mark inside the card heading")
-        try navigation(defaults)
+        try navigation(home, defaults)
         try await agentSelection(home, defaults)
         try recoverPreferences(defaults)
         try foreground(defaults)
@@ -55,8 +55,7 @@ import SystemConfiguration
     // Equal SwiftUI frames can hide different amounts of padding in the vector artwork.
     private static func clientRows(_ home: URL, _ defaults: UserDefaults) throws {
         let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home), appInstallations: [:])
-        let layout = WorkspaceLayout(preferences: store.workspace, agents: Agent.allCases, hasProjects: true, hasServers: false)
-        let metrics = SettingsMetrics(tab: .layout)
+        let metrics = SettingsMetrics(tab: .sources)
         func ink(_ view: some View, width: Int, heading: Int = 0) throws -> [Bool] {
             let renderer = ImageRenderer(content: view.frame(width: 455, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -80,7 +79,6 @@ import SystemConfiguration
             }
         }
         let rows = try [
-            ink(LayoutSettings(layout: layout, metrics: metrics), width: 18, heading: 30),
             ink(SourceSettings(metrics: metrics), width: 18, heading: 30),
             ink(MCPSettingsSection(agents: Agent.allCases, metrics: metrics), width: 18, heading: 30),
             ink(colors, width: 18)
@@ -88,11 +86,18 @@ import SystemConfiguration
         try expect(reference.contains(true) && rows.allSatisfy { $0.starts(with: reference) },
                    "Both client marks should match the sidebar in every settings pane")
 
-        let capacity = EnsembleCapacity(budgets: [.codex: .init(percent: 100), .antigravity: .init(percent: 100)],
-                                        usesClaude: false).frame(width: 321, height: 139)
+        let capacity = VStack(spacing: 0) {
+            ForEach(Agent.allCases, id: \.self) { agent in
+                EnsembleClientRow(agent: agent, budgets: [agent: .init(percent: 100, windowMinutes: 300)]) {
+                    Text("Automatic")
+                }
+                .frame(height: 85)
+            }
+        }
+        .frame(width: 321)
         let rings = try ink(capacity, width: 45)
         let middle = rings.count / 2
-        try expect(rings.prefix(36).contains(true) && rings.suffix(36).contains(true) &&
+        try expect(rings.prefix(60).contains(true) && rings.suffix(60).contains(true) &&
                    !rings[(middle - 16)..<(middle + 16)].contains(true),
                    "Use the available height for two distinct quota rows in the paired Ensemble layout")
     }
@@ -237,7 +242,7 @@ import SystemConfiguration
     }
 
     private static func systemIcons() throws {
-        let names = [WorkspaceSymbol.search, UsageOverview.symbol, "clock.arrow.circlepath",
+        let names = [WorkspaceSymbol.search, "clock.arrow.circlepath",
                      NetworkTab.symbol, "person.2", "bubble.left.and.bubble.right", SettingsTab.general.symbol]
         for scheme in [ColorScheme.light, .dark] {
             func render(_ colored: Bool) throws -> Data {
@@ -263,28 +268,26 @@ import SystemConfiguration
         }
     }
 
-    private static func overviewIcons(colored: Bool) throws -> [Int] {
+    private static func agentIcons(colored: Bool) throws -> [Int] {
         var outlines: [Int] = []
         try expect(WorkspaceSymbol.side == RailGlyph.side &&
                    WorkspaceSymbol.artwork(antigravity: false, in: RailGlyph.side) == AgentIcon.Size.standard.rawValue + 1 &&
                    WorkspaceSymbol.artwork(antigravity: true, in: RailGlyph.side) == AgentIcon.Size.rail.rawValue + 1,
                    "Use the same optical inset on Mac and iPhone for each original SVG")
-        let marks: [OverviewCardIcon] = [.client(.codex), .client(.antigravity), .time,
-                                        .projects(open: false), .projects(open: true), .network]
+        let marks = Agent.allCases
         let side = Int(RailGlyph.side * 2)
         for scheme in [ColorScheme.light, .dark] {
             let icons = HStack(spacing: 0) {
-                ForEach(marks.indices, id: \.self) { marks[$0] }
+                ForEach(marks, id: \.self) { RailGlyph(icon: .agent($0)) }
             }.environment(\.colorScheme, scheme).environment(\.displayScale, 2)
                 .environment(\.colorAgentIcons, colored)
             let renderer = ImageRenderer(content: icons)
             renderer.scale = 2
-            guard let image = renderer.cgImage else { throw AppCheckFailure("Missing overview icons") }
+            guard let image = renderer.cgImage else { throw AppCheckFailure("Missing sidebar agent icons") }
             let pixels = NSBitmapImageRep(cgImage: image)
             try expect(image.width == side * marks.count && image.height == side, "Share the same header column")
             for index in marks.indices {
-                // Count ink as well as bounds. Dense lines on the globe can
-                // outweigh a same-width outline, even with identical padding.
+                // Equal bounds can still conceal different amounts of ink.
                 var first = side, last = -1, top = side, bottom = -1
                 var area: CGFloat = 0, peak: CGFloat = 0
                 var primary = true
@@ -294,7 +297,7 @@ import SystemConfiguration
                 for x in 0..<side {
                     for y in 0..<side {
                         guard let color = pixels.colorAt(x: index * side + x, y: y)?.usingColorSpace(.sRGB) else {
-                            throw AppCheckFailure("Missing overview pixel")
+                            throw AppCheckFailure("Missing agent icon pixel")
                         }
                         area += color.alphaComponent
                         peak = max(peak, color.alphaComponent)
@@ -316,16 +319,14 @@ import SystemConfiguration
                 let mark = marks[index]
                 try expect((27...31).contains(last - first + 1) && (24...31).contains(bottom - top + 1)
                            && abs(first + last + 1 - side) <= 2 && abs(top + bottom + 1 - side) <= 2,
-                           "Center the visible overview artwork at a consistent size: \(mark), colored=\(colored), \(first)...\(last), \(top)...\(bottom)")
-                if case .client = mark {
-                    // At the antialiased top and bottom edges an empty row has zero span.
-                    outlines += zip(leading, trailing).map { max(0, $1 - $0 + 1) }
-                }
-                if colored, case .client = mark {
+                           "Center the visible agent artwork at a consistent size: \(mark), colored=\(colored), \(first)...\(last), \(top)...\(bottom)")
+                // At the antialiased top and bottom edges an empty row has zero span.
+                outlines += zip(leading, trailing).map { max(0, $1 - $0 + 1) }
+                if colored {
                     try expect(tinted > 120, "Missing brand colors on \(mark) (\(tinted) pixels)")
                 } else {
                     try expect(primary && tinted == 0 && peak > 0.8 && (175...330).contains(area),
-                               "Keep a balanced, single-color overview mark: \(mark) (\(area) pixels)")
+                               "Keep a balanced, single-color agent mark: \(mark) (\(area) pixels)")
                 }
             }
         }
@@ -494,130 +495,65 @@ import SystemConfiguration
             try expect(expanded.width <= DesignTokens.railExpandedWidth && expanded.height <= 50 &&
                        compact.width == DesignTokens.iconButtonSize && compact.height == 2 * DesignTokens.iconButtonSize + 8 + 11,
                        "Settings and Quit must stack with identical icon buttons in \(language)")
-            try expect(WorkspaceItem.chats.title(in: language) == standalone[language] &&
-                       language.text(Route.chats.sectionTitle) == standalone[language] && WorkspaceItem.chats.key == "chats",
-                       "Make projectless sessions explicit while preserving saved visibility preferences")
+            try expect(language.text(Route.chats.sectionTitle) == standalone[language],
+                       "Make projectless sessions explicit in every supported language")
         }
         var prefs = WorkspacePreferences.load(from: defaults)
-        func presentation(_ agents: [Agent], servers: Bool = false) -> WorkspaceLayout {
-            WorkspaceLayout(preferences: prefs, agents: agents, hasProjects: !agents.isEmpty, hasServers: servers)
+        try expect(prefs.recordedApps.isEmpty && !prefs.recordAllApps && prefs.networkEnabled && prefs.showNetworkMenu,
+                   "Fresh workspaces offer Network without opting into any time recording")
+        try expect(SettingsTab.allCases == [.general, .appearance, .sources, .network],
+                   "Keep Network settings available independently of the sidebar")
+        let libraries: [[Agent]] = [[], [.codex], [.antigravity], Agent.allCases]
+        for agents in libraries {
+            for projects in [false, true] where !projects || !agents.isEmpty {
+                let layout = WorkspaceLayout(preferences: prefs, agents: agents, hasProjects: projects, hasServers: false)
+                try expect(layout.agents(on: .sidebar) == agents && layout.shows(.projects, on: .sidebar) == projects &&
+                           layout.shows(.chats, on: .sidebar) == !agents.isEmpty &&
+                           layout.shows(.groups, on: .sidebar) == !agents.isEmpty &&
+                           layout.shows(.insights, on: .sidebar) && layout.hasEntry(for: .insights),
+                           "Show only discovered clients and usable lists, keeping Insights available on a new Mac")
+                try expect(SessionCommand.messages.available(in: layout) == !agents.isEmpty &&
+                           SessionCommand.titles.available(in: layout) == !agents.isEmpty && SessionCommand.link.available(in: layout),
+                           "Search requires a session source, while opening links is always possible")
+                try expect(Agent.allCases.allSatisfy { layout.hasEntry(for: .profile($0)) == agents.contains($0) },
+                           "Sidebar and route availability must agree on detected clients")
+            }
         }
-        let empty = presentation([])
-        try expect(!SessionCommand.messages.available(in: empty) && !SessionCommand.titles.available(in: empty) &&
-                   SessionCommand.link.available(in: empty), "Only open-link is available without a session source")
-        var hiddenLists = prefs
-        hiddenLists.set(.projects, on: .sidebar, visible: false)
-        hiddenLists.set(.chats, on: .sidebar, visible: false)
-        let noLists = WorkspaceLayout(preferences: hiddenLists, agents: [.codex], hasProjects: true, hasServers: false)
-        try expect(!SessionCommand.titles.available(in: noLists) && SessionCommand.messages.available(in: noLists),
-                   "Full-text search remains available when both sidebar lists are hidden")
-        try expect(prefs.recordedApps.isEmpty && !empty.items.contains(.insights),
-                   "A fresh workspace must not start personal app tracking")
         var timeOnly = WorkspacePreferences()
         timeOnly.disabledAgents = Set(Agent.allCases)
         timeOnly.recordedApps = [.antigravity, .muse, .gemini]
         let timeLayout = WorkspaceLayout(preferences: timeOnly, agents: [], hasProjects: false, hasServers: false)
-        try expect(timeOnly.enabledAgents.isEmpty && timeLayout.agents(on: .sidebar).isEmpty
-                   && timeLayout.hasEntry(for: .insights) && !timeLayout.shows(.activity, on: .overview)
-                   && !timeLayout.hasEntry(for: .profile(.antigravity)) && !empty.hasEntry(for: .insights),
+        try expect(timeOnly.enabledAgents.isEmpty && timeLayout.agents(on: .sidebar).isEmpty &&
+                   timeLayout.hasEntry(for: .insights) && !timeLayout.hasEntry(for: .profile(.antigravity)),
                    "Time and Sessions must be independent, even for the same app")
-        try expect(timeLayout.shows(.insights, on: .sidebar) && timeLayout.shows(.insights, on: .overview)
-                   && WorkspaceItem.insights.surfaces(in: timeOnly) == [.sidebar, .overview]
-                   && timeLayout.items == [.insights, .network],
-                   "One Insights row controls the sidebar and the Time card")
-        for sidebar in [true, false] {
-            for overview in [true, false] {
-                var edited = timeOnly
-                edited.set(.insights, on: .sidebar, visible: sidebar)
-                edited.set(.insights, on: .overview, visible: overview)
-                edited.save(in: defaults)
-                let restored = WorkspacePreferences.load(from: defaults)
-                let layout = WorkspaceLayout(preferences: restored, agents: [], hasProjects: false, hasServers: false)
-                try expect(layout.shows(.insights, on: .sidebar) == sidebar
-                           && layout.shows(.insights, on: .overview) == overview
-                           && layout.hasEntry(for: .insights) == (sidebar || overview)
-                           && restored.recordedApps == timeOnly.recordedApps,
-                           "Keep both Insights placements independent after relaunch without changing tracking")
-            }
-        }
-        try expect(empty.agents(on: .sidebar).isEmpty && WorkspaceSurface.allCases.allSatisfy { empty.shows(.network, on: $0) } &&
-                   !empty.shows(.activity, on: .overview) && !empty.shows(.chats, on: .sidebar),
-                   "A new Mac should show network tools without dummy agents or a server")
-        for lookup in [true, false] {
-            var hidden = prefs
-            hidden.lookupOverviewIP = lookup
-            hidden.vpn = VPNPreferences(source: .mihomo, socket: "/tmp/example.sock")
-            hidden.hideNetwork()
-            hidden.save(in: defaults)
-            var restored = WorkspacePreferences.load(from: defaults)
-            let layout = WorkspaceLayout(preferences: restored, agents: [], hasProjects: false, hasServers: true)
-            try expect(!layout.hasEntry(for: .network) && layout.items.contains(.network) &&
-                       WorkspaceSurface.allCases.allSatisfy { !layout.shows(.network, on: $0) } &&
-                       restored.vpn == hidden.vpn && restored.lookupOverviewIP == lookup,
-                       "Hide every Network entry in one edit without losing the IP preference or data source")
-            restored.set(.network, on: .overview, visible: true)
-            let visible = WorkspaceLayout(preferences: restored, agents: [], hasProjects: false, hasServers: true)
-            try expect(visible.shows(.network, on: .overview) && !visible.shows(.network, on: .sidebar) &&
-                       !visible.shows(.network, on: .menu) && restored.lookupOverviewIP == lookup,
-                       "Re-enable one placement without opting back into any other feature")
-        }
-        for agent in Agent.allCases {
-            let one = presentation([agent])
-            try expect(one.agents(on: .sidebar) == [agent] && one.shows(.activity, on: .overview) &&
-                       one.items.allSatisfy { !["handoffs", "linked"].contains($0.key) },
-                       "A single-agent library should not offer handoffs")
-        }
-        let owner = presentation(Agent.allCases, servers: true)
-        for layout in [empty, timeLayout, presentation([.codex]), owner] {
-            try expect(Set(layout.items).count == layout.items.count &&
-                       layout.items.allSatisfy { !$0.surfaces(in: layout.preferences).isEmpty },
-                       "Each item has one row with available locations")
-        }
-        try expect(WorkspaceItem.network.surfaces(in: prefs) == [.sidebar, .overview, .menu] &&
-                   WorkspaceItem.agent(.codex).surfaces(in: prefs) == [.sidebar, .overview] &&
-                   WorkspaceItem.insights.surfaces(in: prefs) == [.sidebar] && !owner.shows(.insights, on: .overview)
-                   && WorkspaceItem.activity.surfaces(in: prefs) == [.overview],
-                   "Only offer locations supported by the item")
-        var custom = prefs
-        custom.set(.network, on: .menu, visible: false)
-        custom.set(.network, on: .overview, visible: false)
-        custom.set(.insights, on: .menu, visible: true)
-        let customLayout = WorkspaceLayout(preferences: custom, agents: Agent.allCases, hasProjects: true, hasServers: true)
-        try expect(!custom.showNetworkMenu && !customLayout.shows(.network, on: .menu) &&
-                   !customLayout.shows(.network, on: .overview) && customLayout.shows(.network, on: .sidebar) &&
-                   custom.lookupOverviewIP && custom.choice(.insights, on: .menu) == nil,
-                   "Menu visibility reuses the existing preference independently of other locations and IP checks")
-        custom.set(.network, on: .menu, visible: true)
-        try expect(custom.showNetworkMenu && custom.choice(.network, on: .menu) == nil,
-                   "Re-enabling the menu restores the default preference")
-        try expect(owner.shows(.network, on: .sidebar) && owner.items.allSatisfy { !["handoffs", "linked"].contains($0.key) },
-                   "No retired Overview placement even with both assistants")
-        let retired = try JSONDecoder().decode(WorkspacePreferences.self, from: Data(
-            #"{"disabledAgents":[],"visibility":{"overview.handoffs":true,"overview.linked":false}}"#.utf8))
-        try expect(retired.isAutomaticLayout && retired.enabledAgents == Set(Agent.allCases),
-                   "Retired placements must not override defaults or change agents")
-        prefs.set(.network, on: .sidebar, visible: false)
-        prefs.set(.network, on: .overview, visible: true)
-        prefs.set(.agent(.codex), on: .overview, visible: false)
-        let edited = presentation(Agent.allCases, servers: true)
-        try expect(!edited.shows(.network, on: .sidebar) && edited.shows(.network, on: .overview) &&
-                   edited.agents(on: .overview) == [.antigravity] && edited.agents(on: .sidebar) == Agent.allCases &&
-                   edited.hasEntry(for: .network), "Editing one surface changed another")
-        for item in edited.items {
-            for surface in [WorkspaceSurface.sidebar, .overview] {
-                prefs.set(item, on: surface, visible: item == .network)
-            }
-        }
-        prefs.disabledAgents.insert(.antigravity)
+
+        prefs.disabledAgents = [.antigravity]
+        prefs.recordedApps = [.chatGPT]
         prefs.vpn = VPNPreferences(source: .mihomo, socket: "/tmp/example.sock")
-        prefs.save(in: defaults)
-        let vpnOnly = presentation([.codex], servers: true)
-        try expect(WorkspacePreferences.load(from: defaults) == prefs && vpnOnly.shows(.network, on: .sidebar) &&
-                   vpnOnly.shows(.network, on: .overview) && vpnOnly.hasEntry(for: .network) && vpnOnly.hasEntry(for: .overview),
-                   "VPN-only layout or its recovery route did not survive relaunch")
-        prefs.resetLayout()
-        try expect(prefs.enabledAgents == [.codex] && prefs.vpn.customPath == "/tmp/example.sock" &&
-                   prefs.recordedApps.isEmpty && prefs.isAutomaticLayout, "Reset layout changed source permissions")
+        prefs.keepTrafficHistory = false
+        for enabled in [false, true] {
+            prefs.networkEnabled = enabled
+            prefs.save(in: defaults)
+            let restored = WorkspacePreferences.load(from: defaults)
+            guard let data = defaults.data(forKey: "workspace.v1"),
+                  let saved = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw AppCheckFailure("Missing saved workspace settings")
+            }
+            let visibility = saved["visibility"] as? [String: Bool]
+            try expect((visibility?["sidebar.network"] ?? true) == enabled && (visibility?["menu.network"] ?? true) == enabled,
+                       "Both legacy entry points must read the same setting after a downgrade")
+            try expect(restored == prefs && restored.networkEnabled == enabled && restored.showNetworkMenu == enabled &&
+                       restored.vpn.customPath == "/tmp/example.sock" && restored.enabledAgents == [.codex] &&
+                       restored.recordedApps == [.chatGPT] && !restored.keepTrafficHistory,
+                       "Network visibility must persist independently of access, recording and VPN settings")
+            for servers in [false, true] {
+                let layout = WorkspaceLayout(preferences: restored, agents: [], hasProjects: false, hasServers: servers)
+                try expect(layout.shows(.network, on: .sidebar) == enabled && layout.shows(.network, on: .menu) == enabled &&
+                           layout.hasEntry(for: .network) == enabled && !layout.shows(.insights, on: .menu) &&
+                           layout.hasEntry(for: .insights),
+                           "Network visibility in Tools and the menu must agree with or without saved servers")
+            }
+        }
         prefs.vpn.socket = "https://local.example/?token=fake"
         prefs.save(in: defaults)
         try expect(WorkspacePreferences.load(from: defaults).vpn.socket.isEmpty, "An invalid controller URL was persisted")
@@ -629,7 +565,7 @@ import SystemConfiguration
         prefs.disabledAgents = [.antigravity]
         prefs.recordedApps = [.chatGPT]
         prefs.vpn.source = .system
-        prefs.set(.network, on: .sidebar, visible: false)
+        prefs.networkEnabled = false
         let data = try JSONEncoder().encode(prefs)
         let original = try JSONSerialization.jsonObject(with: data) as! [String: Any]
         func loading(_ edit: (inout [String: Any]) -> Void) throws -> WorkspacePreferences {
@@ -639,39 +575,45 @@ import SystemConfiguration
             return WorkspacePreferences.load(from: defaults)
         }
         let legacy = try loading {
-            $0["menuShortcuts"] = nil
-            $0["visibility"] = ["sidebar.appActivity": true, "overview.insights": true,
-                                "sidebar.insights": false, "overview.appActivity": true]
+            $0["visibility"] = ["sidebar.appActivity": true, "overview.insights": true, "sidebar.insights": false,
+                                "sidebar.groups": false, "sidebar.projects": false, "sidebar.chats": false,
+                                "sidebar.agent.codex": false, "overview.appActivity": false,
+                                "overview.handoffs": true, "overview.linked": false, "overview.network": false]
         }
         let upgraded = WorkspaceLayout(preferences: legacy, agents: [.codex], hasProjects: true, hasServers: false)
-        try expect(legacy.recordedApps == prefs.recordedApps && legacy.disabledAgents == prefs.disabledAgents
-                   && !upgraded.shows(.insights, on: .sidebar) && upgraded.shows(.insights, on: .overview)
-                   && upgraded.hasEntry(for: .insights),
-                   "Keep the Time card usable without restoring either discarded layout option")
-        var hidden = try loading {
-            $0["visibility"] = ["overview.insights": true, "overview.appActivity": false]
+        try expect(legacy.recordedApps == prefs.recordedApps && legacy.disabledAgents == prefs.disabledAgents &&
+                   upgraded.agents(on: .sidebar) == [.codex] && upgraded.shows(.insights, on: .sidebar) &&
+                   upgraded.shows(.groups, on: .sidebar) && upgraded.shows(.projects, on: .sidebar) &&
+                   upgraded.shows(.chats, on: .sidebar) && upgraded.hasEntry(for: .network) &&
+                   SessionCommand.titles.available(in: upgraded) && SessionCommand.messages.available(in: upgraded),
+                   "Retired visibility choices cannot hide fixed tools or change recording and source permissions")
+
+        let migrations: [([String: Bool], Bool)] = [
+            ([:], true),
+            (["menu.network": false], false),
+            (["sidebar.network": true, "menu.network": false], true),
+            (["sidebar.network": false, "menu.network": true], false),
+            (["sidebar.network": false, "sidebar.network.IP": true], false),
+            (["sidebar.network.IP": false, "sidebar.network.VPN": false, "sidebar.network.VPS": false,
+              "overview.network.VPS": true], false),
+            (["sidebar.network.IP": false, "sidebar.network.VPN": false, "sidebar.network.VPS": true], true),
+            (["sidebar.network.IP": false, "sidebar.network.VPN": false], false),
+            (["sidebar.network.IP": false], true),
+            (["sidebar.network.VPN": false], true)
+        ]
+        for (choices, expected) in migrations {
+            let migrated = try loading {
+                $0["visibility"] = choices
+                $0["menuShortcuts"] = ["vps", "ip", "vpn"]
+            }
+            var expectedPreferences = prefs
+            expectedPreferences.networkEnabled = expected
+            try expect(migrated == expectedPreferences && migrated.networkEnabled == expected &&
+                       migrated.showNetworkMenu == expected,
+                       "Migrate Network without altering VPN or tracking choices: \(choices)")
+            migrated.save(in: defaults)
+            try expect(WorkspacePreferences.load(from: defaults) == migrated, "Network migration must survive relaunch")
         }
-        hidden.recordedApps = []
-        hidden.set(.insights, on: .overview, visible: true)
-        hidden.recordedApps = [.chatGPT]
-        let restored = WorkspaceLayout(preferences: hidden, agents: [.codex], hasProjects: true, hasServers: false)
-        try expect(restored.shows(.insights, on: .sidebar) && !restored.shows(.insights, on: .overview)
-                   && restored.items == [.agent(.codex), .insights, .network, .groups, .projects, .chats, .activity],
-                   "Do not resurrect a hidden Time card when recording resumes or an older Insights key is present")
-        var merged = try loading {
-            $0["visibility"] = ["overview.network.IP": false, "overview.network.VPS": true,
-                                "sidebar.network.IP": false, "sidebar.network.VPN": false,
-                                "sidebar.network.VPS": false]
-            $0["menuShortcuts"] = ["vps", "ip", "vpn"]
-        }
-        try expect(merged.choice(.network, on: .overview) == true && !merged.lookupOverviewIP &&
-                   merged.choice(.network, on: .sidebar) == false && merged.vpn.source == .system,
-                   "Merge old destinations without enabling IP queries or app traffic")
-        merged.save(in: defaults)
-        try expect(WorkspacePreferences.load(from: defaults) == merged, "Merged layout should survive relaunch")
-        merged.resetLayout()
-        try expect(merged.isAutomaticLayout && merged.disabledAgents == prefs.disabledAgents &&
-                   merged.recordedApps == prefs.recordedApps, "Reset layout preserves sources")
         let newer = try loading {
             $0["recordedApps"] = [PersonalApp.chatGPT.rawValue, "future.app"]
             $0["disabledAgents"] = ["antigravity", "future-agent"]
@@ -679,7 +621,9 @@ import SystemConfiguration
         try expect(newer == prefs, "An unknown source changed existing scan or recording choices")
         let missing = try loading { $0["visibility"] = nil }
         try expect(missing.enabledAgents == [.codex] && missing.recordedApps == [.chatGPT] &&
-                   missing.vpn.source == .system && missing.isAutomaticLayout, "Missing layout reset source permissions")
+                   missing.vpn.source == .system && missing.networkEnabled, "Missing layout reset source permissions")
+        let malformed = try loading { $0["visibility"] = ["sidebar.network": "broken"] }
+        try expect(malformed == missing, "Malformed legacy layout data must not alter permissions or VPN settings")
         let invalid = try loading { $0["vpn"] = ["source": "unknown"] }
         try expect(invalid == prefs, "An invalid VPN source enabled automatic detection or unrelated scans")
         let damaged = try loading { $0["disabledAgents"] = 1; $0["recordedApps"] = false }
@@ -694,41 +638,67 @@ import SystemConfiguration
                    "A new installation should retain its defaults")
     }
 
-    private static func navigation(_ defaults: UserDefaults) throws {
-        let store = AppStore(defaults: defaults)
-        var prefs = WorkspacePreferences()
-        for surface in [WorkspaceSurface.sidebar, .overview] {
-            prefs.set(.network, on: surface, visible: false)
-            prefs.set(.agent(.codex), on: surface, visible: false)
-        }
-        let menuOnly = WorkspaceLayout(preferences: prefs, agents: [.codex], hasProjects: true, hasServers: true)
-        try expect(menuOnly.hasEntry(for: .network), "Menu-only Network must remain reachable")
-        prefs.showNetworkMenu = false
-        let layout = WorkspaceLayout(preferences: prefs, agents: [.codex], hasProjects: true, hasServers: true)
-        store.select(.network, recordHistory: true)
+    private static func navigation(_ home: URL, _ defaults: UserDefaults) throws {
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home), appInstallations: [:])
+        try expect(store.homeRoute == .insights && store.route == .insights && store.insightTab == .timeline,
+                   "A Mac without clients or time sources should open the timeline")
+        var detected = Profile()
+        detected.available = true
+        var snapshot = Library()
+        snapshot.profiles[.antigravity] = detected
+        store.applyScannedLibrary(snapshot)
+        try expect(store.homeRoute == .profile(.antigravity) && store.route == store.homeRoute,
+                   "The automatic homepage should follow discovery of the first client")
+        store.select(.insights)
+        snapshot.profiles[.codex] = detected
+        store.applyScannedLibrary(snapshot)
+        try expect(store.homeRoute == .profile(.codex) && store.route == .insights,
+                   "Client discovery cannot replace an explicit selection")
+        store.openHome()
+        try expect(store.route == .profile(.codex) && store.routeHistory.isEmpty,
+                   "Home prefers Codex when both clients are available")
+
+        store.openNetwork(.vps)
         store.select(.insights, recordHistory: true)
-        store.applyLayout(layout)
-        try expect(store.route == .insights && store.routeHistory == [.overview], "Hidden Network remained in navigation history")
+        try expect(store.routeHistory == [.profile(.codex), .network], "Record both destinations before hiding Network")
+        store.workspace.networkEnabled = false
+        try expect(store.route == .insights && store.routeHistory == [.profile(.codex)],
+                   "Network must leave the back stack without disturbing an unrelated page")
         store.back()
-        try expect(store.route == .overview, "Back reopened a hidden page")
+        store.select(.network, recordHistory: true)
+        try expect(store.route == .profile(.codex) && store.routeHistory.isEmpty,
+                   "Back and stale selections cannot reopen a hidden tool")
+        store.workspace.networkEnabled = true
+        store.openNetwork(.ip)
+        try expect(store.route == .network && store.networkTab == .ip, "Restoring Network should restore navigation")
+        store.workspace.networkEnabled = false
+        try expect(store.route == store.homeRoute && store.routeHistory.isEmpty,
+                   "Hiding the current tool should return to the preferred client")
+        store.workspace.networkEnabled = true
 
         let session = Session(agent: .codex, uuid: UUID().uuidString.lowercased(), title: "Review", roots: [],
                               updated: Date(), archived: false, isChild: false, isSideChat: false, projectID: nil,
                               sourceFile: URL(fileURLWithPath: "/dev/null"))
-        var snapshot = Library()
         snapshot.sessions = [session]
-        store.library = snapshot
+        var remaining = snapshot
+        remaining.profiles[.codex] = nil
         for removed in [false, true] {
+            store.applyScannedLibrary(snapshot)
             store.select(.profile(.codex))
             store.show(session, fromProfile: true)
-            store.applyLayout(layout)
-            try expect(store.trail == [session.id], "Hiding the profile interrupted an open conversation")
-            if removed { store.applyScannedLibrary(Library()) } else { store.back() }
-            try expect(store.route == .overview && store.trail.isEmpty, "Leaving a conversation reopened a hidden profile")
+            store.applyScannedLibrary(remaining)
+            store.applyLayout(store.layout(hasServers: false))
+            try expect(store.trail == [session.id], "A missing profile interrupted an open conversation")
+            if removed {
+                var empty = remaining
+                empty.sessions = []
+                store.applyScannedLibrary(empty)
+            } else {
+                store.back()
+            }
+            try expect(store.route == .profile(.antigravity) && store.trail.isEmpty,
+                       "Leaving a conversation must not reopen an unavailable profile")
         }
-        store.select(.network)
-        store.applyLayout(layout)
-        try expect(store.route == .overview, "The hidden current route stayed visible")
     }
 
     private static func agentSelection(_ home: URL, _ defaults: UserDefaults) async throws {
@@ -768,7 +738,7 @@ import SystemConfiguration
         store.applyScannedLibrary(newer)
         try expect(store.readings(for: .codex, at: now.addingTimeInterval(2)).isEmpty,
                    "An old menu reading overrode a newer quota reset")
-        let cache = home.appendingPathComponent("overview.plist")
+        let cache = home.appendingPathComponent("usage.plist")
         store.combinedUsage.save(at: cache)
         try expect(CombinedUsage.saved(at: cache, allowed: [.codex])?.week.count == 17 &&
                    CombinedUsage.saved(at: cache, allowed: [.antigravity]) == nil,
@@ -789,7 +759,7 @@ import SystemConfiguration
         store.workspace.disabledAgents.remove(.codex)
         store.workspace.disabledAgents = Set(Agent.allCases)
         try await settle(store)
-        try expect(store.route == .overview && store.library.profiles.isEmpty && store.detectedAgents.isEmpty &&
+        try expect(store.route == .insights && store.library.profiles.isEmpty && store.detectedAgents.isEmpty &&
                    store.combinedUsage.entries.isEmpty, "An obsolete scan returned after the source was disabled")
         let reopened = AppStore(defaults: defaults, localIndex: index)
         try expect(reopened.colorAgentIcons, "An explicit client color choice must survive a relaunch")
@@ -1013,7 +983,7 @@ import SystemConfiguration
         prefs.recordAllApps = true
         prefs.disabledAgents = Set(Agent.allCases)
         let layout = WorkspaceLayout(preferences: prefs, agents: [], hasProjects: false, hasServers: false)
-        try expect(layout.items.contains(.insights) && layout.shows(.insights, on: .overview),
+        try expect(layout.hasEntry(for: .insights) && layout.shows(.insights, on: .sidebar),
                    "All-app time must not depend on an installed assistant")
         prefs.recordedApps = [reader, .muse]
         prefs.save(in: defaults)
@@ -1113,8 +1083,9 @@ import SystemConfiguration
         store.route = .insights
         store.insightTab = .statistics
         store.workspace.recordedApps = []
-        try expect(!store.appActivity.observing && store.route == .overview && !store.insightTabs.contains(.statistics),
-                   "Disabling the last time source left observers or an unavailable page open")
+        try expect(!store.appActivity.observing && store.route == .insights && store.insightTab == .timeline &&
+                   !store.insightTabs.contains(.statistics),
+                   "Disabling the last time source stops recording and returns Insights to the timeline")
     }
 
     private static func installedSources(_ home: URL, _ defaults: UserDefaults) throws {
@@ -1144,7 +1115,7 @@ import SystemConfiguration
         defaults.set(try JSONEncoder().encode(history), forKey: "personalAppActivity.v1")
         let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home), appInstallations: installed())
         try expect(store.appInstallations == [.chatGPT: chat, .muse: muse] && store.recordingApps == [.muse] &&
-                   store.layout(hasServers: false).shows(.insights, on: .overview),
+                   store.layout(hasServers: false).shows(.insights, on: .sidebar) && store.insightTabs.contains(.statistics),
                    "Stale application URLs must not hide a second valid copy or opt in another app")
         store.route = .insights
         store.insightTab = .statistics
@@ -1152,8 +1123,9 @@ import SystemConfiguration
         store.updateAppInstallations(installed())
         try expect(store.appInstallations == [.chatGPT: chat] && store.recordingApps.isEmpty &&
                    !store.appActivity.observing && !store.insightTabs.contains(.statistics) &&
-                   store.route == .overview && !store.layout(hasServers: false).items.contains(.insights),
-                   "An uninstalled app must disappear from sources, statistics and the time card")
+                   store.route == .insights && store.insightTab == .timeline &&
+                   store.layout(hasServers: false).shows(.insights, on: .sidebar),
+                   "After the last tracked app is removed, keep Insights available without its statistics tab")
         try expect(store.appActivity.history == history && store.workspace.recordedApps == [.muse] &&
                    WorkspacePreferences.load(from: defaults).recordedApps == [.muse],
                    "Removing an app must preserve its history and recording preference")
@@ -1163,7 +1135,61 @@ import SystemConfiguration
                    restored.appActivity.history == history, "Reinstalling restores only the opted-in app")
     }
 
+    private static func liveRules() throws {
+        let rules: [MihomoRule] = [
+            .init(index: 0, type: "RuleSet", payload: "Work", proxy: "Relay"),
+            .init(index: 1, type: "RuleSet", payload: "Work", proxy: "DIRECT"),
+            .init(index: 2, type: "Domain", payload: "example.net", proxy: "Relay"),
+            .init(index: 3, type: "Match", payload: "", proxy: "DIRECT"),
+            .init(index: 4, type: "Domain", payload: "paused.example", proxy: "Relay", disabled: true),
+            .init(index: 5, type: "ProcessPath", payload: "", proxy: "Relay")
+        ]
+        let index = RuleConnectionCatalog(rules)
+        let sample: [MihomoRuleMatch: Int] = [
+            .init(type: "RuleSet", payload: "Work", chains: ["One", "Relay"]): 2,
+            .init(type: "RuleSet", payload: "Work", chains: ["Two", "Relay"]): 1,
+            .init(type: "Match", payload: "", chains: ["DIRECT"]): 4,
+            .init(type: "Domain", payload: "paused.example", chains: ["Relay"]): 1
+        ]
+        let live = index.snapshot(sample)
+        try expect(live.active.map(\.count) == [3, 4] && live.active.first?.policy == "Relay" &&
+                   live.idle.count == 2 && live.disabled.count == 1 && live.count == 5,
+                   "Count each live connection once across chains and duplicate conditions, including Match")
+        try expect(live.row(live.disabled[0]).count == 1 && live.row(live.idle[0]).policy == "DIRECT" &&
+                   live.row(live.idle[1]).payload == "example.net",
+                   "A surviving connection must not re-enable an explicitly disabled rule")
+        let later = index.snapshot([:])
+        try expect(later.active.isEmpty && later.idle.count == 4 && later.disabled.count == 1,
+                   "Releasing connections clears matches without disabling any rule")
+        try expect(RuleConnectionCatalog([]).snapshot(sample).count == 0,
+                   "Missing rule data cannot turn disabled rules into live rules")
+        let old = MihomoRule(index: 0, type: "RuleSet", payload: "Work", proxy: "Relay", disabled: true)
+        let mixed = RuleConnectionCatalog([old, rules[1]]).snapshot(sample)
+        try expect(mixed.active.isEmpty && mixed.idle.count == 1 && mixed.disabled.count == 1 &&
+                   mixed.row(mixed.disabled[0]).count == 3 && mixed.row(mixed.idle[0]).count == 0,
+                   "A disabled policy and a live policy with the same condition stay separate")
+        let duplicates = RuleConnectionCatalog([old, rules[0], rules[0]]).snapshot(sample)
+        try expect(duplicates.active.map(\.count) == [3] && duplicates.idle == [2] &&
+                   duplicates.row(0).count == 0 && duplicates.row(1).count == 3,
+                   "Credit the first enabled copy of the policy exactly once")
+        let unknown = index.snapshot([
+            .init(type: "RuleSet", payload: "Work", chains: ["Relay", "Former"]): 2,
+            .init(type: "RuleSet", payload: "Work", chains: ["DIRECT", ""]): 4,
+            .init(type: "RuleSet", payload: "Work", chains: []): 1
+        ])
+        try expect(unknown.active.isEmpty && unknown.remaining.isEmpty,
+                   "A missing, private or replaced outer policy does not credit an inner hop")
+        let managed = VPNPreferences(source: .automatic)
+        let manual = VPNPreferences(source: .mihomo, socket: "/tmp/fixture.sock")
+        try expect(managed.trafficSocket(controller: "/tmp/core.sock", managed: false) == nil &&
+                   managed.trafficSocket(controller: "/tmp/core.sock", managed: true) == "/tmp/core.sock" &&
+                   manual.trafficSocket(controller: "/tmp/core.sock", managed: true) == "/tmp/fixture.sock" &&
+                   VPNPreferences(source: .system).trafficSocket(controller: "/tmp/core.sock", managed: true) == nil,
+                   "The rule catalog and connection sample must come from the same selected controller")
+    }
+
     private static func vpn(_ home: URL) async throws {
+        try liveRules()
         let types = VPNStatus.proxyTypes([kSCPropNetProxiesHTTPEnable as String: 1,
                                           kSCPropNetProxiesSOCKSEnable as String: true,
                                           kSCPropNetProxiesHTTPSEnable as String: 0])

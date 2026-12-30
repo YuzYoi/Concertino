@@ -58,6 +58,7 @@ final class ProxyTrafficFile: Sendable {
     @ObservationIgnored private var lastScope: String?
     @ObservationIgnored private var scopeStart: Date?
     private(set) var controller: MihomoController?
+    @ObservationIgnored private(set) var outbounds: MihomoController.Outbounds?
     private var source: Source?
     @ObservationIgnored private var reader: Task<Void, Never>?
     @ObservationIgnored private var preferences: VPNPreferences?
@@ -77,8 +78,7 @@ final class ProxyTrafficFile: Sendable {
     }
 
     func configure(workspace: WorkspacePreferences, managed: MihomoController?, profile: String? = nil, nodes: [String]? = nil) {
-        let visible = workspace.showNetworkMenu || workspace.choice(.network, on: .sidebar) != false ||
-            workspace.choice(.network, on: .overview) != false
+        let visible = workspace.networkEnabled
         preferences = visible ? workspace.vpn : nil
         if !initialized || saving != workspace.keepTrafficHistory {
             saving = workspace.keepTrafficHistory
@@ -141,12 +141,16 @@ final class ProxyTrafficFile: Sendable {
                     let receive: @Sendable (MihomoController.TrafficReading) async -> Void = { [weak self] reading in
                         await self?.receive(reading)
                     }
+                    let classify: @Sendable (MihomoController.Outbounds) async -> Void = { @MainActor [weak self] catalog in
+                        guard !Task.isCancelled, self?.controller == api else { return }
+                        self?.outbounds = catalog
+                    }
                     let streamed: Bool
                     switch next {
                     case .managed(_, _, let nodes?):
-                        streamed = await api.observeRoutes(nodes: Set(nodes), since: cutoff, receive)
+                        streamed = await api.observeRoutes(nodes: Set(nodes), since: cutoff, onCatalog: classify, receive)
                     case .custom:
-                        streamed = await api.observeRoutes(nodes: nil, receive)
+                        streamed = await api.observeRoutes(nodes: nil, onCatalog: classify, receive)
                     default: streamed = false
                     }
                     // Compatible controllers may only expose global counters.
@@ -195,12 +199,14 @@ final class ProxyTrafficFile: Sendable {
 
     private func disconnected() {
         guard !Task.isCancelled else { return }
+        if streaming { disconnect(); return }
         controller = nil
-        if streaming { disconnect() }
+        outbounds = nil
     }
 
     private func disconnect() {
         controller = nil
+        outbounds = nil
         streaming = false
         streamHasTotals = false
         history.disconnect()

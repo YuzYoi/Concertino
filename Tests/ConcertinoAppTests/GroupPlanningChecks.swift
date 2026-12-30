@@ -34,8 +34,9 @@ import Foundation
                                   codexDirectory: project.path, codexProjectID: guest ? "other" : "book")
             library.sessions.append(session)
             profile.set(GroupMember(session: session, directory: project.path, alias: name, role: name,
-                                    motif: 1, participation: guest ? .named : .smart, joinedAfter: 0))
+                                    motif: profile.members.count, participation: guest ? .named : .smart, joinedAfter: 0))
         }
+        library.projects = GroupChecks.projects(for: library.sessions)
         store.library = library
         try expect(GroupDirection.parse(goal) == nil, "A plain planning request must not read the native catalog")
         for scenario in Scenario.allCases {
@@ -91,6 +92,11 @@ import Foundation
         let scoped = decision("@审校人 @起草人 " + goal)
         try expect(scoped.kind == .arrange && scoped.ids == [editor.id] && scoped.roster == [editor, writer],
                    "A list of invited members preserves the first planner")
+        for text in [goal, "@all " + goal, "@审校人 @起草人 " + goal] {
+            let unavailable = GroupChoice.choose(.init(text: text), in: room, available: [editor.id, guest.id],
+                                                 topic: topic, discussion: true)
+            try expect(!unavailable.ready, "A single available planner must not enable a multi-member request")
+        }
         try expect(decision("@起草人 " + goal).kind == .named &&
                    decision("@起草人 @访客 " + goal).kind == .invalid, "Never expand a name or invite a guest by implication")
         try expect(decision("@起草人 介绍新功能").ids == [writer.id], "A direct @ does not start planning")

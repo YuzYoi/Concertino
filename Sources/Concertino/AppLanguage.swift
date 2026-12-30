@@ -146,9 +146,13 @@ enum AppLanguage: String, CaseIterable {
     }
     func quotaWindow(_ minutes: Int) -> String {
         switch minutes {
-        case 300: text("5-hour")
-        case 10080: text("Weekly")
-        default: text("%@ minutes", number(minutes))
+        case 300: return text("5-hour")
+        case 10080: return text("Weekly")
+        default:
+            guard Quota.validMinutes.contains(minutes) else { return text("Unavailable") }
+            let units: Set<Duration.UnitsFormatStyle.Unit> = minutes.isMultiple(of: 1440) ? [.days] : [.hours, .minutes]
+            let style = Duration.UnitsFormatStyle(allowedUnits: units, width: .abbreviated).locale(locale)
+            return Duration.seconds(minutes * 60).formatted(style)
         }
     }
     func diagnostic(_ message: String) -> String {

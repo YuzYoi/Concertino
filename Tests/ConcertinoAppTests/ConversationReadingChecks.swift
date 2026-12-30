@@ -12,6 +12,7 @@ import WebKit
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
+        try codexQuestionReplies()
         try documents()
         try tableLayout()
         try transcriptLayout()
@@ -25,6 +26,37 @@ import WebKit
         try composerKeys()
         try await delivery(in: home)
         try await render()
+    }
+
+    private static func codexQuestionReplies() throws {
+        let open = "<send_user_message_question_reply>", close = "</send_user_message_question_reply>"
+        let first = #"{"questionItemId":"[\"request_user_input_async\",\"fixture\",0]","question":"明天的会议改到几点？","answer":"下午三点"}"#
+        let second = #"{"questionItemId":"[\"request_user_input_async\",\"fixture\",1]","question":"**Which, \"A\" or B?**","answer":"[A](file:///example)\n<B>"}"#
+        func wrapped(_ rows: String) -> String { open + "\n[" + rows + "]\n" + close }
+        func parsed(_ text: String) -> CodexQuestionReply? {
+            CodexQuestionReply(Message(id: 1, isUser: true, text: text), agent: .codex)
+        }
+        let raw = wrapped(first), user = Message(id: 1, isUser: true, text: raw)
+        try expect(parsed(raw)?.plainText == "明天的会议改到几点？\n下午三点" && user.displayText == raw,
+                   "Decode complete Codex replies without changing the source message")
+        let many = wrapped(first + "," + second)
+        guard let reply = parsed(many) else { return try expect(false, "Multiple prompt replies should be visible") }
+        try expect(reply.plainText == "明天的会议改到几点？\n下午三点\n\n**Which, \"A\" or B?**\n[A](file:///example)\n<B>",
+                   "Keep reply order, newlines and literal markup")
+        try expect(CodexQuestionReply(user, agent: .antigravity) == nil &&
+                   CodexQuestionReply(Message(id: 2, isUser: false, text: raw), agent: .codex) == nil,
+                   "Other clients and assistant examples must remain untouched")
+        for invalid in [wrapped(""), wrapped("{}"), wrapped(first + ",{}"), wrapped(#"{"question":"Q","answer":"A"}"#),
+                        raw.replacingOccurrences(of: "request_user_input_async", with: "other"),
+                        raw.replacingOccurrences(of: #""answer":"下午三点""#, with: #""answer":42"#),
+                        raw.replacingOccurrences(of: "下午三点", with: " "), String(raw.dropLast()),
+                        "Note\n" + raw, raw + "\nNote", raw + raw, "    " + raw, "~~~json\n" + raw + "\n~~~"] {
+            try expect(parsed(invalid) == nil, "Do not partially decode examples, prose or malformed replies")
+        }
+        let view = CodexQuestionReply.Content(reply: reply, terms: [], typography: TranscriptTypography(windowWidth: 970))
+        let size = NSHostingView(rootView: view).fittingSize
+        let narrow = NSHostingView(rootView: view.frame(width: 88)).fittingSize
+        try expect(size.height > 64 && narrow.height > size.height, "Every question and answer must wrap inside the bubble")
     }
 
     private static func composerKeys() throws {
@@ -328,6 +360,26 @@ import WebKit
         marker.stop()
         try await check(true, "A queued measurement must not write back after dismantling the view")
         try expect(changes == [false, true, false, true], "Transient reflow must not unmount and remount the equation")
+
+        // An upward swipe should warm the earlier band without mounting
+        // the same distance below the viewport or waiting for another swipe.
+        let position = TranscriptPosition()
+        let clip = scroll.contentView
+        clip.scroll(to: NSPoint(x: 0, y: 1_100))
+        position.clip = clip
+        position.clipY = clip.bounds.minY + 85
+        position.userScrolled(in: clip)
+        let earlier = TranscriptVisibility.Marker(frame: NSRect(x: 0, y: 100, width: 400, height: 180))
+        let later = TranscriptVisibility.Marker(frame: NSRect(x: 0, y: 2_140, width: 400, height: 180))
+        var above = false, below = false
+        for band in [earlier, later] { band.position = position; document.addSubview(band) }
+        defer { earlier.stop(); later.stop() }
+        earlier.observe(Binding(get: { above }, set: { above = $0 }), kind: .messages)
+        later.observe(Binding(get: { below }, set: { below = $0 }), kind: .messages)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        try expect(above && !below, "Preload in the direction of the swipe without laying out distant replies behind it")
     }
 
     private static func files(in home: URL) throws {
@@ -368,6 +420,8 @@ import WebKit
                    "Open the recent suffix at its end")
         state.showEarlier()
         try expect(state.earlierCount == 0 && state.restoring?.messageID == 45, "Keep the reading line on prepend")
+        try expect((45 + state.bandOffset).isMultiple(of: SessionTranscriptState.bandSize),
+                   "Prepending a partial band must preserve the IDs of the existing message groups")
         state.didRead(messages, jumpTo: 5, highlightTerms: ["Message"])
         messages.append(Message(id: 65, isUser: false, text: "New"))
         state.didRead(messages, appended: true)

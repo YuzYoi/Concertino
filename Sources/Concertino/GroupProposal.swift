@@ -53,7 +53,7 @@ extension GroupPlan {
         if !choice.ids.isEmpty, let direction = await GroupDirection.read(draft.text) {
             for id in choice.ids {
                 guard let member = room.profile.member(id),
-                      let session = store.sessionsByID[member.sessionID], member.matches(session) else { throw GroupIssue.stale }
+                      let session = store.groupCandidate(member.sessionID), member.matches(session) else { throw GroupIssue.stale }
                 settings[id] = try await Task.detached(priority: .userInitiated) {
                     let catalog = try ReplyCatalog.read(for: session, project: member.directory)
                     let hint = session.isAntigravityDesktop && catalog.currentModel == nil
@@ -64,17 +64,17 @@ extension GroupPlan {
                     return Settings(options: options, modelTitle: title)
                 }.value
                 try Task.checkCancellation()
-                guard generation == store.sourceGeneration, store.sessionsByID[member.sessionID]?.sourceFile == session.sourceFile
+                guard generation == store.sourceGeneration, store.groupCandidate(member.sessionID)?.sourceFile == session.sourceFile
                 else { throw GroupIssue.stale }
             }
         }
         var payload = draft
-        if choice.kind != .arrange, choice.ids.count == 1, let id = choice.ids.first,
+        if choice.discussion == nil, choice.kind != .arrange, choice.ids.count == 1, let id = choice.ids.first,
            let suggestion = room.suggestedQuote(for: id, topic: topic, draft: draft) {
             payload.quoting = suggestion.id
         }
         return try GroupPlan(room: room, draft: payload, topic: topic, recipientIDs: choice.ids, language: language,
-                             store: store, settings: settings, planning: choice.roster)
+                             store: store, settings: settings, planning: choice.roster, discussion: choice.discussion)
     }
 
     @MainActor static func execution(for response: GroupMessage, in room: GroupRoom, language: String,

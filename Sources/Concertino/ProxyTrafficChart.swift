@@ -6,7 +6,6 @@ struct ProxyTrafficPanel: View {
     @Environment(\.detailLayout) private var pageLayout
     @ScaledMetric(relativeTo: .callout) private var plotHeight: CGFloat = 122
     let monitor: ProxyTrafficMonitor
-    let automatic: Bool
 
     var body: some View {
         let history = monitor.history.filtered(monitor.route)
@@ -46,7 +45,6 @@ struct ProxyTrafficPanel: View {
             CardIcon(kind: .traffic, color: AppPalette.ocean)
             Text(lang.text("Network traffic")).font(AppTypography.sectionTitle)
                 .accessibilityAddTraits(.isHeader)
-            if automatic { SummaryLabel(text: lang.text("Automatic"), dot: AppPalette.emerald) }
         }
     }
 

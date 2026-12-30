@@ -20,7 +20,7 @@ struct GroupWorkspace: View {
             if !shelf.ready {
                 if shelf.issue == nil { ProgressView().controlSize(.small) }
             } else if let id, let room = shelf.room(id) {
-                GroupConversation(shelf: shelf, room: room)
+                GroupConversationView(shelf: shelf, room: room)
                     .modifier(GroupDrop(group: room.id))
             } else {
                 GroupLanding(shelf: shelf).modifier(GroupDrop(group: nil))
@@ -114,12 +114,12 @@ private struct GroupLanding: View {
     }
 
     private func open(_ room: GroupRoom, topic: UUID?) {
-        shelf.lastTopic[room.id] = topic
+        shelf.lastTopic[room.id] = room.profile.contains(topic: topic) ? topic : shelf.selectedTopic(in: room)
         store.select(.groups(room.id))
     }
 
     private func cover(_ room: GroupRoom, featured: Bool, wide: Bool) -> some View {
-        let latest = room.messages.last { !$0.isNote }
+        let latest = room.messages.last { $0.isExchange }
         let members = room.profile.members
         let selected = latest?.topic.flatMap { id in room.profile.topics.first { $0.id == id } }
         return Button { open(room, topic: selected?.id) } label: {
@@ -167,7 +167,7 @@ private struct GroupLanding: View {
     // the original conversations in the list of groups.
     @ViewBuilder private func recentTopics(_ rooms: [GroupRoom]) -> some View {
         let links = rooms.flatMap { room in
-            let last = room.messages.last { !$0.isNote }
+            let last = room.messages.last { $0.isExchange }
             return room.profile.topics.filter { $0.id != last?.topic }.map { (room, $0) }
         }
         if !links.isEmpty {
@@ -189,7 +189,7 @@ private struct GroupLanding: View {
     }
 }
 
-private struct GroupConversation: View {
+private struct GroupConversationView: View {
     @Environment(\.detailLayout) private var layout
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
@@ -200,7 +200,7 @@ private struct GroupConversation: View {
     @ViewState private var mention: UUID?
 
     private var profile: GroupProfile { room.profile }
-    private var topic: UUID? { shelf.lastTopic[room.id] }
+    private var topic: UUID? { shelf.selectedTopic(in: room) }
     private var running: Bool { shelf.running.contains(room.id) }
 
     var body: some View {
@@ -211,8 +211,9 @@ private struct GroupConversation: View {
                 GroupStream(room: room, topic: topic, jump: $jump, quote: $quote, mention: $mention)
                     .id(topic).frame(maxWidth: .infinity, maxHeight: .infinity)
                 if running { queue }
-                GroupComposer(shelf: shelf, room: room, topic: topic, mention: $mention,
-                              quote: $quote, jump: $jump).id(topic).padding(.bottom, 18)
+                GroupComposer(shelf: shelf, outbox: store.conversationOutbox, ensemble: store.ensemble,
+                              room: room, topic: topic, mention: $mention, quote: $quote, jump: $jump).id(topic)
+                    .padding(.bottom, 18)
             }
             .frame(width: width).frame(maxWidth: .infinity)
         }
@@ -224,64 +225,41 @@ private struct GroupConversation: View {
         // Only reserve a slot for a menu when it contains at least two members.
         let slots = max(1, min(6, Int((width - 240) / (target + 4))))
         let count = profile.members.count <= slots ? profile.members.count : slots - 1
-        return VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 10) {
-                MotifChoice(profile: profile, size: 38)
-                VStack(alignment: .leading, spacing: 1) {
-                    Button { store.groupEditor = .settings(room.id) } label: {
-                        Text(verbatim: profile.title).font(.system(size: 23))
-                            .lineLimit(1).truncationMode(.middle).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help(lang.text("Group settings"))
-                    topicPicker.padding(.leading, -6)
+        return HStack(spacing: 10) {
+            MotifChoice(profile: profile, size: 38)
+            Button { store.groupEditor = .settings(room.id) } label: {
+                Text(verbatim: profile.title).font(.system(size: 23))
+                    .lineLimit(1).truncationMode(.middle).contentShape(Rectangle())
+            }.buttonStyle(.plain).help(lang.text("Group settings"))
+            Spacer(minLength: 0)
+            HStack(spacing: 4) {
+                ForEach(profile.members.prefix(count)) { member in
+                    let label = lang.text("Edit member") + " · " + member.alias
+                    Button { store.groupEditor = .edit(room.id, member.id) } label: {
+                        PlayerFace(member.motif, size: 22)
+                    }
+                    .help([label, member.agent.name, member.role].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .accessibilityLabel(label)
                 }
-                Spacer(minLength: 0)
-                HStack(spacing: 4) {
-                    ForEach(profile.members.prefix(count)) { member in
-                        let label = lang.text("Edit member") + " · " + member.alias
-                        Button { store.groupEditor = .edit(room.id, member.id) } label: {
-                            PlayerFace(member.motif, size: 22)
+                if profile.members.count > count {
+                    Menu {
+                        ForEach(profile.members.dropFirst(count)) { member in
+                            Button(member.alias) { store.groupEditor = .edit(room.id, member.id) }
                         }
-                        .help([label, member.agent.name, member.role].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .accessibilityLabel(label)
-                    }
-                    if profile.members.count > count {
-                        Menu {
-                            ForEach(profile.members.dropFirst(count)) { member in
-                                Button(member.alias) { store.groupEditor = .edit(room.id, member.id) }
-                            }
-                        } label: {
-                            Text(verbatim: "+" + String(profile.members.count - count))
-                                .font(.system(size: 12)).monospacedDigit()
-                                .frame(minWidth: target, minHeight: target)
-                        }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
-                            .help(lang.text("Members")).accessibilityLabel(lang.text("Members"))
-                    }
+                    } label: {
+                        Text(verbatim: "+" + String(profile.members.count - count))
+                            .font(.system(size: 12)).monospacedDigit()
+                            .frame(minWidth: target, minHeight: target)
+                    }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
+                        .help(lang.text("Members")).accessibilityLabel(lang.text("Members"))
+                }
+                if !profile.isFull {
                     HeaderAddButton(title: lang.text("Add member")) {
                         store.groupEditor = .join(room.id, nil)
                     }.disabled(running)
-                }.buttonStyle(DetailIconStyle(size: target)).fixedSize()
-            }
+                }
+            }.buttonStyle(DetailIconStyle(size: target)).fixedSize()
         }.padding(.top, layout.topInset).padding(.bottom, 12)
-    }
-
-    private var topicPicker: some View {
-        Menu {
-            Button(lang.text("Main conversation")) { shelf.lastTopic[room.id] = nil }
-            ForEach(profile.topics) { item in
-                Button(item.title) { shelf.lastTopic[room.id] = item.id }
-            }
-            Divider()
-            Button(lang.text("New topic…")) { store.groupEditor = .topic(room.id) }.disabled(running)
-        } label: {
-            HStack(spacing: 4) {
-                Text(verbatim: profile.topics.first { $0.id == topic }?.title ?? lang.text("Main conversation"))
-                    .lineLimit(1).font(.system(size: 12.5))
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-            }
-            .foregroundStyle(.secondary)
-        }
-        .menuStyle(.button).buttonStyle(InlineActionStyle(inset: 6)).menuIndicator(.hidden)
-        .help(lang.text("Topics"))
     }
 
     private var queue: some View {

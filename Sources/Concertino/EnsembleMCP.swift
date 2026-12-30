@@ -140,11 +140,12 @@ enum EnsembleMCP {
         return ["structuredContent": value, "content": [["type": "text", "text": lines.joined(separator: "\n")]]]
     }
 
-    private static func options(role: EnsembleRole, target: Agent, rules: EnsembleRules, continuing: Bool) throws -> ReplyOptions {
+    static func options(role: EnsembleRole, target: Agent, rules: EnsembleRules, continuing: Bool) throws -> ReplyOptions {
         if let model = rules.models?[target] { return ReplyOptions(model: model.id, effort: model.effort) }
         let level = rules.defaultEffort(for: target)
         guard role.usesDesignEffort, level != .inherited else { return .init() }
-        if target == .codex { return ReplyOptions(effort: level == .high ? "high" : "xhigh") }
+        // CodexWorkflow checks the actual project or resumed model before dispatch.
+        if target == .codex { return ReplyOptions(effort: level == .maximum ? "xhigh" : level.rawValue) }
         if continuing { return .init() }
         return try EnsembleDelivery.select(from: EnsembleCommand.desktopModels(), agent: target, effort: level)
     }

@@ -22,9 +22,11 @@ public enum AntigravityCLI {
 
     public static func fetch() -> [Quota]? { fetchReport()?.gemini }
 
-    public static func fetchReport() -> QuotaReport? {
+    public static func fetchReport() -> QuotaReport? { fetchReport(localProxyPort: nil) }
+
+    public static func fetchReport(localProxyPort: Int?) -> QuotaReport? {
         guard let executable else { return nil }
-        return fetch(using: executable)
+        return fetch(using: executable, localProxyPort: localProxyPort)
     }
 
     // Print mode can still invoke /usr/bin/open when an account needs sign-in.
@@ -40,9 +42,11 @@ public enum AntigravityCLI {
                           (global-name "com.apple.lsd.open"))
         """
 
-    private static let proxyKeys = [
+    private static let proxies = [
         "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
-        "http_proxy", "https_proxy", "all_proxy",
+        "http_proxy", "https_proxy", "all_proxy"
+    ]
+    private static let proxyKeys = proxies + [
         "CURL_CA_BUNDLE", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS",
         "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH", "PIP_CERT", "REQUESTS_CA_BUNDLE",
         "AWS_CA_BUNDLE", "npm_config_cafile"
@@ -66,37 +70,91 @@ public enum AntigravityCLI {
         return base
     }
 
-    static func fetch(using executable: URL, timeout: TimeInterval = 20) -> QuotaReport? {
-        guard let cli = physicalPath(executable) else { return nil }
-        let base = quotaEnvironment
-        if let report = runUsage(cli: cli, timeout: timeout, environment: base) {
-            return report
-        }
-        // If Concertino inherited a stale terminal/agent proxy env var (e.g. a closed local proxy),
-        // retry once without proxy overrides so agy falls back to the macOS system network stack.
-        let hasProxyOverride = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]
-            .contains { !(base[$0] ?? "").isEmpty }
-        guard hasProxyOverride else { return nil }
-        var direct = base
-        for key in proxyKeys { direct.removeValue(forKey: key) }
-        return runUsage(cli: cli, timeout: timeout, environment: direct)
+    static func routing(_ environment: [String: String], localProxyPort: Int?) -> [String: String] {
+        guard let port = localProxyPort, (1024...65535).contains(port),
+              !proxies.contains(where: { environment[$0]?.isEmpty == false }) else { return environment }
+        var result = environment
+        result["HTTP_PROXY"] = "http://127.0.0.1:\(port)"
+        result["HTTPS_PROXY"] = result["HTTP_PROXY"]
+        return result
     }
 
-    private static func runUsage(cli: String, timeout: TimeInterval, environment: [String: String],
-                                 structured: Bool = true) -> QuotaReport? {
-        // Keep /usage in print mode: older releases don't have a standalone
-        // 'usage' subcommand. A bare positional argument could start a turn.
-        let arguments = ["--disable-slash-commands=false", "--log-file", "/dev/null", "--print-timeout", "15s"]
-            + (structured ? ["--output-format", "json"] : []) + ["-p", "/usage"]
-        guard let result = readOutput(cli: cli, arguments: arguments, timeout: timeout, environment: environment) else { return nil }
-        if structured && result.status == 2 {
-            return runUsage(cli: cli, timeout: timeout, environment: environment, structured: false)
+    static func fetch(using executable: URL, timeout: TimeInterval = 20, localProxyPort: Int? = nil) -> QuotaReport? {
+        guard timeout.isFinite, timeout > 0, !Task.isCancelled, let cli = physicalPath(executable) else { return nil }
+        let deadline = DispatchTime.now() + timeout
+        let fm = FileManager.default
+        let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        do { try fm.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]) }
+        catch { return nil }
+        defer { try? fm.removeItem(at: directory) }
+        let base = quotaEnvironment
+        func help(_ arguments: [String]) -> String? {
+            let end = min(deadline, .now() + .seconds(2))
+            return readOutput(cli: cli, arguments: arguments, deadline: end, environment: base, directory: directory)?.text
         }
-        return result.status == 0 ? readings(from: result.text, observed: Date()) : nil
+        let legacy = ["--disable-slash-commands=false", "--log-file", "/dev/null", "--print-timeout", "15s"]
+        let format = ["--output-format", "json"]
+        var commands = [legacy + format + ["-p", "/usage"], legacy + ["-p", "/usage"]]
+        if supportsUsageJSON(help) { commands.insert(["usage"] + format, at: 0) }
+
+        // One deadline covers capability checks, old flag syntax and the
+        // optional retry after a stale inherited proxy refused a connection.
+        var environment = routing(base, localProxyPort: localProxyPort)
+        var inheritedProxy = proxies.contains(where: { base[$0]?.isEmpty == false })
+        while let arguments = commands.first {
+            guard let result = readOutput(cli: cli, arguments: arguments, deadline: deadline,
+                                          environment: environment, directory: directory) else { return nil }
+            if result.status == 0 {
+                let now = Date()
+                guard let report = readings(from: result.text, observed: now),
+                      (report.gemini + report.claude).contains(where: { !$0.hasEnded(at: now) }) else { return nil }
+                return report
+            }
+            if result.status == 2 {
+                commands.removeFirst()
+            } else {
+                guard inheritedProxy else { return nil }
+                inheritedProxy = false
+                for key in proxyKeys { environment.removeValue(forKey: key) }
+                environment = routing(environment, localProxyPort: localProxyPort)
+                guard environment != base else { return nil }
+            }
+        }
+        return nil
+    }
+
+    // An older client can treat even "usage --help" as a user prompt.
+    // A usage example or an unrelated global --output-format is insufficient.
+    static func supportsUsageJSON(_ help: ([String]) -> String?) -> Bool {
+        guard let main = help(["--help"]) else { return false }
+        var commands = false
+        for line in main.split(whereSeparator: \.isNewline) {
+            if line.first?.isWhitespace != true {
+                commands = line == "Available subcommands:"
+                continue
+            }
+            guard commands, line.split(whereSeparator: \.isWhitespace) == ["usage", "Show", "account", "quota", "usage"]
+            else { continue }
+            guard let detail = help(["usage", "--help"]) else { return false }
+            let rows = detail.split(whereSeparator: \.isNewline).map { line in
+                line.split { $0.isWhitespace || "(),".contains($0) }
+            }
+            return rows.contains(["Usage:", "agy", "usage", "[flags]"]) && rows.contains {
+                $0.first == "--output-format" && $0.contains("json")
+            }
+        }
+        return false
     }
 
     static func readOutput(cli: String, arguments: [String], timeout: TimeInterval,
                            environment: [String: String]) -> (status: Int32, text: String)? {
+        readOutput(cli: cli, arguments: arguments, deadline: .now() + timeout, environment: environment,
+                   directory: FileManager.default.temporaryDirectory)
+    }
+
+    private static func readOutput(cli: String, arguments: [String], deadline: DispatchTime,
+                                   environment: [String: String], directory: URL) -> (status: Int32, text: String)? {
+        guard !Task.isCancelled, DispatchTime.now() < deadline else { return nil }
         // An anonymous file avoids pipe backpressure while waiting for a bounded CLI run.
         guard let file = tmpfile() else { return nil }
         defer { fclose(file) }
@@ -106,16 +164,16 @@ public enum AntigravityCLI {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
         process.arguments = ["-D", "CLI=" + cli, "-p", quotaSandbox, cli] + arguments
         process.environment = environment
-        process.currentDirectoryURL = FileManager.default.temporaryDirectory
+        process.currentDirectoryURL = directory
         process.standardInput = FileHandle.nullDevice
-        process.standardError = arguments == ["--help"] ? output : FileHandle.nullDevice
+        process.standardError = arguments.last == "--help" ? output : FileHandle.nullDevice
         process.standardOutput = output
         process.terminationHandler = { _ in finished.signal() }
         do {
             try process.run()
-            guard finished.wait(timeout: .now() + timeout) == .success else {
+            guard finished.wait(timeout: deadline) == .success else {
                 if process.isRunning { process.terminate() }
-                if finished.wait(timeout: .now() + 1) == .timedOut, process.isRunning {
+                if finished.wait(timeout: .now() + .milliseconds(50)) == .timedOut, process.isRunning {
                     kill(process.processIdentifier, SIGKILL)
                 }
                 return nil
@@ -161,13 +219,15 @@ public enum AntigravityCLI {
                         }
                     }
                 }
-                let groups: [Group]
+                let groups: [Group]?
                 let planName: String?
                 private enum CodingKeys: String, CodingKey { case groups, planName, planTier }
 
                 init(from decoder: Decoder) throws {
                     let fields = try decoder.container(keyedBy: CodingKeys.self)
-                    groups = try fields.decode([Group].self, forKey: .groups)
+                    // Only older envelopes without groups may use the display table.
+                    // A malformed structured report must leave the last good reading intact.
+                    groups = fields.contains(.groups) ? (try? fields.decode([Group].self, forKey: .groups)) ?? [] : nil
                     // An unfamiliar subscription value must not invalidate the quota windows.
                     planName = AntigravityCLI.planName(try? fields.decode(String.self, forKey: .planName))
                         ?? AntigravityCLI.planName(try? fields.decode(String.self, forKey: .planTier))
@@ -206,15 +266,16 @@ public enum AntigravityCLI {
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         func reset(_ value: String) -> Date? { whole.date(from: value) ?? fractional.date(from: value) }
         var text = report
-        var recognizedReport = false
+        var planName: String?
         var windows: [Pool: [Int: Quota]] = [:]
-        func record(_ pool: Pool, minutes: Int, left: Double, resets: Date?, plan: String? = nil) {
+        func record(_ pool: Pool, minutes: Int, left: Double, resets: Date?) {
             var quota = Quota(minutes: minutes, usedPercent: 100 - left, resets: resets, observed: observed,
                               group: pool.rawValue, source: "Antigravity CLI")
-            quota.planName = plan
+            quota.planName = planName
             windows[pool, default: [:]][minutes] = quota
         }
-        func result() -> QuotaReport {
+        func result() -> QuotaReport? {
+            guard !windows.isEmpty else { return nil }
             func sorted(_ pool: Pool) -> [Quota] {
                 windows[pool]?.values.sorted { $0.minutes < $1.minutes } ?? []
             }
@@ -225,10 +286,13 @@ public enum AntigravityCLI {
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
             let raw = Data(report.utf8)
-            if let data = (try? decoder.decode(UsageOutput.self, from: raw))?.command?.data {
+            let data = (try? decoder.decode(UsageOutput.self, from: raw))?.command?.data
+                ?? (try? decoder.decode(UsageOutput.Command.Report.self, from: raw))
+            planName = data?.planName
+            if let groups = data?.groups {
                 // Use machine-readable windows instead of matching translated row names.
                 // A model name, descriptive text or percentage never identifies a plan.
-                for group in data.groups {
+                for group in groups {
                     for bucket in group.buckets {
                         let minutes: Int
                         switch bucket.window {
@@ -241,13 +305,11 @@ public enum AntigravityCLI {
                             if pool == .gemini { return nil }
                             continue
                         }
-                        recognizedReport = true
                         guard let pool else { continue }
-                        record(pool, minutes: minutes, left: left * 100,
-                               resets: bucket.resetTime.flatMap(reset), plan: data.planName)
+                        record(pool, minutes: minutes, left: left * 100, resets: bucket.resetTime.flatMap(reset))
                     }
                 }
-                if recognizedReport { return result() }
+                return result()
             }
             // Earlier CLI builds only expose a tab-separated response string.
             guard let envelope = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
@@ -271,11 +333,10 @@ public enum AntigravityCLI {
                 if pool == .gemini { return nil }
                 continue
             }
-            recognizedReport = true
             guard let pool else { continue }
             let resets = fields.count == 4 ? reset(fields[3]) : nil
             record(pool, minutes: minutes, left: remaining, resets: resets)
         }
-        return recognizedReport ? result() : nil
+        return result()
     }
 }

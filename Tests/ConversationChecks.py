@@ -1,4 +1,5 @@
 """Send from the native reader to disposable local Codex and Antigravity fixtures."""
+import fcntl
 import hashlib
 import json
 import os
@@ -98,6 +99,20 @@ def check(binary, home):
     send(source, "This draft must not be sent", error="Codex is using this conversation")
     assert json.loads(state.read_text()) == thread and not (home / "thread-start-attempted").exists()
     (home / "active-writer").unlink()
+    # The resume response still names the original project even though the
+    # native index changed after the worker checked this conversation.
+    index = home / ".codex/state_1.sqlite"
+    with sqlite3.connect(index) as db:
+        db.execute("CREATE TABLE threads (id, cwd, project_id, created_at, updated_at, rollout_path, source, archived)")
+        db.execute("INSERT INTO threads VALUES (?, ?, 'codex-project', 1, 1, ?, 'desktop', 0)",
+                   (codex, str(project), str(log)))
+    (home / "archive-on-resume").touch()
+    send(source, "Archived during resume", error="original Codex conversation or its directory changed")
+    with sqlite3.connect(index) as db:
+        assert db.execute("SELECT archived FROM threads").fetchone() == (1,)
+    assert not (home / "unexpected-turn-start").exists() and json.loads(state.read_text()) == thread
+    (home / "archive-on-resume").unlink()
+    index.unlink()
     (home / "reject-turn").touch()
     send(source, "Retry overloaded")
     send(source, "Same thread")
@@ -179,6 +194,31 @@ def check(binary, home):
         send(source, "Missing pair", peer, error="session link has changed")
         send(source, "No inherited settings", peer, model="fixture-model", error="only to the original")
         send(peer, "No desktop plan", mode="plan", error="unavailable in this session")
+        # Pause the first delivery at the same lock used when unlinking a
+        # chat. Its worker has already seen an idle desktop conversation.
+        support = home / "Library/Application Support" / domain
+        dispatch = os.open(support, os.O_RDONLY)
+        try:
+            fcntl.flock(dispatch, fcntl.LOCK_EX)
+            waiting = subprocess.Popen([exe, "--test-conversation", peer, "original", "Archived before dispatch"],
+                                       env=env, cwd=project, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            jobs = support / "AgentTurns/Replies" / desktop
+            for _ in range(200):
+                if any(jobs.glob("*/dispatch-surface")):
+                    break
+                time.sleep(0.05)
+            else:
+                raise AssertionError("Desktop worker did not reach the dispatch lock")
+            with sqlite3.connect(root / "conversation_summaries.db") as db:
+                db.execute("ALTER TABLE conversation_summaries ADD COLUMN archived DEFAULT 0")
+                db.execute("UPDATE conversation_summaries SET archived=1 WHERE conversation_id=?", (desktop,))
+        finally:
+            os.close(dispatch)
+        _, message = waiting.communicate(timeout=32)
+        assert not (home / "desktop-launches").exists() and not list((data / "concertino-turns").glob(desktop + "_*"))
+        assert waiting.returncode != 0 and "original Antigravity conversation" in message, message
+        with sqlite3.connect(root / "conversation_summaries.db") as db:
+            db.execute("UPDATE conversation_summaries SET archived=0 WHERE conversation_id=?", (desktop,))
         send(peer, "Continue on Desktop")
         send(peer, "Desktop model", model="gemini-4-neon", effort="high")
         send(source, "Check local changes", "review")

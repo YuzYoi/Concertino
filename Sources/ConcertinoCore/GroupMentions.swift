@@ -60,6 +60,11 @@ public enum GroupMentions {
         return String(query)
     }
 
+    public static func needsComma(_ alias: String, aliases: [String]) -> Bool {
+        let prefix = words(alias).joined(separator: " ") + " "
+        return aliases.contains { words($0).joined(separator: " ").hasPrefix(prefix) }
+    }
+
     public static func inserting(_ alias: String, in text: String, aliases: [String], completing: Bool) -> String {
         var body = text
         if completing, let query = completion(in: text),
@@ -68,8 +73,7 @@ public enum GroupMentions {
         }
         if matches(in: body, aliases: aliases).contains(where: { $0.alias == alias }) { return body }
         // Terminate a shorter name before typing the next word can change its target.
-        let prefix = words(alias).joined(separator: " ") + " "
-        let ambiguous = aliases.contains { words($0).joined(separator: " ").hasPrefix(prefix) }
+        let ambiguous = needsComma(alias, aliases: aliases)
         let separator = body.isEmpty || body.last?.isWhitespace == true ? "" : " "
         let result = body + separator + "@" + alias + (ambiguous ? ", " : " ")
         // Appending inside a quote or an unfinished code block would hide this

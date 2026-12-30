@@ -1,6 +1,15 @@
 import Foundation
 
 extension Session {
+    /// Standalone Codex chats can resume only their own native thread. Its
+    /// process directory never becomes a project root or a handoff grant.
+    public func supportsGroupReply(in directory: String) -> Bool {
+        guard isProjectless else { return supportsOriginalDesktop(in: directory) }
+        return agent == .codex && !isCodexCLI && roots.isEmpty && projectID == nil && codexProjectID == nil &&
+            sourceFile.isFileURL && directory.hasPrefix("/") && directory != "/" && !directory.utf8.contains(0) &&
+            !directory.split(separator: "/").contains("..") && replyDirectory() == directory
+    }
+
     /// A Codex process may work below its displayed project. A Desktop
     /// Antigravity request must select one of the actual project roots.
     public func supportsOriginalDesktop(in directory: String) -> Bool {
@@ -62,7 +71,7 @@ public struct ConversationTurn: Sendable, Identifiable {
     /// Subsequent checks use readOriginalReceipt(), never another submit.
     public init(original source: Session, directory: String, prompt: String, requestID: UUID,
                 options: ReplyOptions = .init()) throws {
-        guard source.supportsOriginalDesktop(in: directory) else { throw OriginalIssue.changed }
+        guard source.supportsGroupReply(in: directory) else { throw OriginalIssue.changed }
         guard options.mode == nil, options.speed == nil else { throw OriginalIssue.settings }
         if options != .init() {
             do {
@@ -174,7 +183,15 @@ public struct ConversationTurn: Sendable, Identifiable {
     public func matchesOriginalSource(_ session: Session) -> Bool {
         singleSubmission && isReply && session.id == source.id && session.sourceFile == source.sourceFile &&
             session.projectID == source.projectID && session.codexProjectID == source.codexProjectID &&
-            session.supportsOriginalDesktop(in: directory)
+            session.isProjectless == source.isProjectless && session.supportsGroupReply(in: directory)
+    }
+
+    private func originalSession() throws -> Session {
+        let home = LocalIndex.codexDirectory()
+        if source.agent == .codex, source.isProjectless {
+            return try CodexSource.standaloneSession(source.uuid, at: home, directory: directory, file: source.sourceFile)
+        }
+        return try SessionLinkReader.session(source.id, codexHome: home)
     }
 
     static func requireFreshJob(_ job: URL) throws {
@@ -257,7 +274,7 @@ public struct ConversationTurn: Sendable, Identifiable {
             throw OriginalIssue.unconfirmed
         }
         if agent == .codex, exists("syncing") {
-            let session = try SessionLinkReader.session(source.id, codexHome: LocalIndex.codexDirectory())
+            let session = try originalSession()
             return try CodexWorkflow.syncedOriginalReceipt(self, in: job, session: session)
         }
         throw OriginalIssue.unconfirmed
@@ -267,7 +284,7 @@ public struct ConversationTurn: Sendable, Identifiable {
     /// answer. Resolve only the receipt's exact reply in the chosen directory.
     public func confirmedReply(_ receipt: AgentTurnStatus) throws -> (session: Session, text: String) {
         if singleSubmission {
-            let session = try SessionLinkReader.session(source.id, codexHome: LocalIndex.codexDirectory())
+            let session = try originalSession()
             return (session, try originalReply(receipt, in: session))
         }
         return try Self.confirmedReply(receipt, source: source, agent: agent, directory: directory,

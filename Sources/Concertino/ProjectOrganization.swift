@@ -52,6 +52,9 @@ struct ProjectTreeIndex: Sendable {
     var sources: [String: [String]] = [:]
     var group: [String: String] = [:]
     var standalone: [Session] = []
+    // Raw indexing also finds orphaned transcripts. Only offer conversations
+    // represented by a project or the standalone section in this library.
+    private(set) var listedSessionIDs = Set<String>()
     var placed: [String: String] = [:]
     var names: [String: String] = [:]
     var duplicateNames = Set<String>()
@@ -119,7 +122,9 @@ struct ProjectTreeIndex: Sendable {
             }
             projects.append(project)
             byPath[id] = project
+            listedSessionIDs.formUnion(project.sessions.lazy.map(\.id))
         }
+        listedSessionIDs.formUnion(standalone.lazy.map(\.id))
     }
 
     func list(_ path: String) -> [Session] {

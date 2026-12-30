@@ -29,6 +29,7 @@ public enum CodexWorkflow {
         var replyMode: ReplyOptions.Mode?
         var replySpeed: ReplyOptions.Speed?
         var projectStart: Bool?
+        var standaloneSource: URL?
         var selectionFingerprint: Data?
 
         func fingerprint(proposal: Bool) throws -> Data {
@@ -87,18 +88,24 @@ public enum CodexWorkflow {
         return SessionLinks.pairs(in: SessionLinks.preferences).contains(SessionPair(source.id, "codex/" + target))
     }
 
-    private static func replySource(_ uuid: String, root: String, project: String?, cli: Bool?) throws -> Session {
-        guard let session = CodexSource.session(uuid: uuid, at: codexHome),
-              session.replyDirectory() == root, session.codexProjectID == project, session.isCodexCLI == cli else {
+    private static func replySource(_ uuid: String, root: String, project: String?, cli: Bool?,
+                                    matching original: Session? = nil) throws -> Session {
+        guard let session = CodexSource.session(uuid: uuid, at: codexHome, matching: original?.sourceFile),
+              session.replyDirectory() == root, session.codexProjectID == project, session.isCodexCLI == cli,
+              original.map({ $0.isProjectless == session.isProjectless && Set($0.roots) == Set(session.roots) }) != false else {
             throw SourceError.unavailable("The original Codex conversation or its directory changed.")
         }
+        if original != nil { try session.verifyCodexTranscriptIdentity() }
         return session
     }
 
     static func fromApp(_ turn: ConversationTurn, waitSeconds: Int, session: EnsembleCodexSession? = nil) throws -> AgentTurnStatus {
         let original = turn.source
         let chat: Session
-        if turn.isReply || turn.isProjectStart {
+        if turn.singleSubmission && original.isProjectless {
+            chat = try CodexSource.standaloneSession(original.uuid, at: codexHome, directory: turn.directory,
+                                                     file: original.sourceFile)
+        } else if turn.isReply || turn.isProjectStart {
             chat = try replySource(original.uuid, root: turn.directory, project: original.codexProjectID, cli: original.isCodexCLI)
         } else {
             guard let id = UUID(uuidString: original.uuid) else { throw SourceError.unavailable("Invalid conversation ID.") }
@@ -166,7 +173,8 @@ public enum CodexWorkflow {
                             independentReview: independentReview ? true : nil,
                             replyProject: reply ? chat.codexProjectID : nil, replyCLI: reply ? chat.isCodexCLI : nil,
                             replyMode: replyMode, replySpeed: replySpeed,
-                            projectStart: reply && target == nil ? true : nil)
+                            projectStart: reply && target == nil ? true : nil,
+                            standaloneSource: firstOnly && chat.isProjectless ? chat.sourceFile : nil)
         let job = storage.appendingPathComponent(reply ? "Replies" : "Requests").appendingPathComponent("\(chat.uuid)/\(key)")
         let receipt = job.appendingPathComponent("receipt.json")
         // The first request also waits for the user's decision. Follow-up polls
@@ -239,7 +247,8 @@ public enum CodexWorkflow {
         try Ticket(prompt: turn.prompt, root: turn.directory, target: turn.source.uuid,
                    model: turn.options.model, effort: turn.options.effort, independentReview: nil,
                    replyProject: turn.source.codexProjectID, replyCLI: false,
-                   replyMode: turn.options.mode, replySpeed: turn.options.speed).fingerprint(proposal: false)
+                   replyMode: turn.options.mode, replySpeed: turn.options.speed,
+                   standaloneSource: turn.source.isProjectless ? turn.source.sourceFile : nil).fingerprint(proposal: false)
     }
 
     static func originalReplyBlock(in job: URL, reason: String) -> ReplyBlock? {
@@ -288,6 +297,12 @@ public enum CodexWorkflow {
         defer { try? fm.removeItem(at: file) }
         do {
             let ticket = try JSONDecoder().decode(Ticket.self, from: Data(contentsOf: file))
+            if ticket.standaloneSource != nil {
+                guard reply, ticket.target == owner, ticket.projectStart == nil, ticket.replyProject == nil,
+                      ticket.replyCLI == false, ticket.replyMode == nil, ticket.replySpeed == nil,
+                      try ticket.fingerprint(proposal: false) == Data(contentsOf: job.appendingPathComponent("input"))
+                else { throw ConversationTurn.OriginalIssue.mismatch }
+            }
             if let binding = ticket.selectionFingerprint {
                 guard reply, ticket.target == owner, ticket.replyCLI == false, ticket.replyMode == nil, ticket.replySpeed == nil,
                       ticket.model != nil || ticket.effort != nil, try binding == ticket.fingerprint(proposal: false),
@@ -302,7 +317,11 @@ public enum CodexWorkflow {
                           ticket.independentReview == nil else {
                         throw SourceError.unavailable("Could not verify the destination of this message.")
                     }
-                    chat = try replySource(owner, root: ticket.root, project: ticket.replyProject, cli: ticket.replyCLI)
+                    if let file = ticket.standaloneSource {
+                        chat = try CodexSource.standaloneSession(owner, at: codexHome, directory: ticket.root, file: file)
+                    } else {
+                        chat = try replySource(owner, root: ticket.root, project: ticket.replyProject, cli: ticket.replyCLI)
+                    }
                     if ticket.projectStart == true {
                         guard chat.canLink, chat.roots.contains(ticket.root), ticket.replyMode == nil, ticket.replySpeed == nil else {
                             throw SourceError.unavailable("The calling project or session link has changed.")
@@ -337,6 +356,10 @@ public enum CodexWorkflow {
                                   candidate.codexProjectID == nil || candidate.codexProjectID == progress.project else { return nil }
                         } else if reply {
                             guard candidate.id == chat.id, candidate.replyDirectory() == ticket.root else { return nil }
+                            if let file = ticket.standaloneSource {
+                                guard candidate.isProjectless, candidate.sourceFile == file,
+                                      candidate.supportsGroupReply(in: ticket.root) else { return nil }
+                            }
                         } else {
                             guard candidate.canLink, candidate.roots.contains(ticket.root) else { return nil }
                         }
@@ -654,6 +677,12 @@ public enum CodexWorkflow {
             }
         } else if !linked(target, source: chat) {
             throw SourceError.unavailable("Pair this Codex chat with the calling Antigravity chat before retrying this request.")
+        }
+        // A resume or model lookup may outlive the original chat's eligibility.
+        if let file = ticket.standaloneSource {
+            _ = try CodexSource.standaloneSession(target, at: codexHome, directory: ticket.root, file: file)
+        } else if reply {
+            _ = try replySource(target, root: ticket.root, project: ticket.replyProject, cli: ticket.replyCLI, matching: chat)
         }
         let result = try start("turn/start", turnParams, marking: \.submitting)
         guard let turn = (result["turn"] as? Object)?["id"] as? String else { throw SourceError.unavailable("Codex did not acknowledge the turn.") }

@@ -6,13 +6,14 @@ import ConcertinoCore
 @MainActor
 final class UsageMenu: NSObject, NSWindowDelegate {
     private enum Command {
-        case profile(Agent), network(NetworkCommand), settings, overview, quit
+        case profile(Agent), network(NetworkCommand), settings, home, quit
     }
 
     private let store: AppStore
     private let network: NetworkProxy?
     private var presentation = MenuPresentation()
     private var paletteObserver: AnyCancellable?
+    private var networkObserver: AnyCancellable?
     private let canNavigate: () -> Bool
     private let showWindow: () -> Void
     private let quit: @MainActor () -> Void
@@ -93,6 +94,10 @@ final class UsageMenu: NSObject, NSWindowDelegate {
             presentation.ivory = ivory
             panel?.applyPalette(ivory: ivory)
         }
+        // Rows are a snapshot. Don't keep a stale network card (or its live
+        // readings) if Settings changes while a child menu is tracking.
+        networkObserver = store.$workspace.map(\.networkEnabled).removeDuplicates().dropFirst()
+            .sink { [weak panel] _ in panel?.close() }
         panel.delegate = self
         self.panel = panel
         presentation.isOpen = true
@@ -117,6 +122,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         localClick = nil
         outsideClick = nil
         paletteObserver = nil
+        networkObserver = nil
         presentation.isOpen = false
         presentation = MenuPresentation()
         self.panel = nil
@@ -142,9 +148,10 @@ final class UsageMenu: NSObject, NSWindowDelegate {
         case _ where !canNavigate(): break // Bring the attached sheet forward without changing its page.
         case .profile(let agent):
             // A Claude quota alone does not create an Antigravity profile.
-            store.select(store.detectedAgents.contains(agent) ? .profile(agent) : .overview)
+            if store.detectedAgents.contains(agent) { store.select(.profile(agent)) }
+            else { store.openHome() }
         case .network(let action):
-            guard let network else { return }
+            guard store.workspace.networkEnabled, let network else { return }
             switch action {
             case .open(let tab): store.openNetwork(tab)
             case .access(let change): change.apply(to: network); return
@@ -153,7 +160,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
             case .restore: network.system(false); return
             }
         case .settings: store.openProductPage(.settings)
-        case .overview: store.select(.overview)
+        case .home: store.openHome()
         }
         showWindow()
     }
@@ -190,7 +197,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
             menu.addItem(item)
         }
         if !agents.isEmpty { menu.addItem(.separator()) }
-        let visibleNetwork = store.workspace.showNetworkMenu ? network : nil
+        let visibleNetwork = store.workspace.networkEnabled ? network : nil
         if let visibleNetwork {
             menu.addItem(networkItem(visibleNetwork))
             menu.addItem(.separator())
@@ -228,7 +235,9 @@ final class UsageMenu: NSObject, NSWindowDelegate {
 
     private func networkItem(_ proxy: NetworkProxy) -> NSMenuItem {
         let item = NSMenuItem(title: store.language.text("Network"), action: nil, keyEquivalent: "")
-        let card = MenuNetworkCard(proxy: proxy, lang: store.language, presentation: presentation, resize: { [weak self, weak item] height in
+        let card = MenuNetworkCard(proxy: proxy, lang: store.language, presentation: presentation,
+                                   networkEnabled: { [weak store] in store?.workspace.networkEnabled == true },
+                                   resize: { [weak self, weak item] height in
             guard let item, let view = item.view, view.frame.height != height else { return }
             view.setFrameSize(NSSize(width: view.frame.width, height: height))
             item.menu?.itemChanged(item)
@@ -248,7 +257,7 @@ final class UsageMenu: NSObject, NSWindowDelegate {
     @objc private func openAgent(_ item: NSMenuItem) {
         if let name = item.representedObject as? String, let agent = Agent(rawValue: name) { perform(.profile(agent)) }
     }
-    @objc private func openWindow() { perform(.overview) }
+    @objc private func openWindow() { perform(.home) }
     @objc private func openSettings() { perform(.settings) }
     @objc private func quitApplication() { perform(.quit) }
     @objc private func refresh(_ item: NSMenuItem) {
@@ -398,7 +407,7 @@ final class UsageMenuContent: NSView {
     static let subscriptionTimeout: Duration = .seconds(5)
 
     func subscriptionID(in store: AppStore) -> UUID? {
-        guard store.workspace.showNetworkMenu, let profile = network?.current,
+        guard store.workspace.networkEnabled, let profile = network?.current,
               profile.subscription != nil else { return nil }
         return profile.id
     }
@@ -570,24 +579,20 @@ struct MenuQuotaGroup: Equatable {
          antigravityPlan: String? = nil, claudeQuotas: [Quota] = []) {
         self.agent = agent
         self.language = language
-        let periods = agent == .codex ? [300, 10080, 43200] : [300, 10080]
-        func current(_ quota: Quota) -> Bool {
-            periods.contains(quota.minutes) && quota.observed <= now && !quota.hasEnded(at: now) && (0...100).contains(quota.usedPercent)
-        }
         let groups: [(model: String, readings: [Quota])]
         if agent == .antigravity {
-            let gemini = quotas.filter { Quota.isGeminiGroup($0.group) && current($0) }
-            let claude = claudeQuotas.filter(current)
+            let gemini = Quota.currentWindows(quotas.filter { Quota.isGeminiGroup($0.group) }, at: now)
+            let claude = Quota.currentWindows(claudeQuotas, at: now)
             groups = [("Gemini", gemini), ("Claude", claude)]
             let latest = (gemini + claude).max(by: { $0.observed < $1.observed })
             plan = cached || latest == nil ? nil : latest?.planName ?? antigravityPlan
         } else {
-            let codex = quotas.filter(current)
+            let codex = Quota.currentWindows(quotas, at: now)
             groups = [("", codex)]
             plan = codex.max(by: { $0.observed < $1.observed })?.planName
         }
         func row(_ q: Quota, model: String) -> Row {
-            let period = Self.compactTime(minutes: q.minutes)
+            let period = Self.compactTime(minutes: q.minutes, exactPeriod: true)
             let percentage = language.quotaPercent(q.remainingPercent)
             let stale = q.isLastKnown(at: now, cached: cached)
             let countdown = Self.countdown(to: q.resets, now: now)
@@ -599,13 +604,9 @@ struct MenuQuotaGroup: Equatable {
                        fraction: q.remainingPercent / 100, percentage: percentage,
                        lastKnown: stale, details: details.joined(separator: ", "))
         }
-        let readings = groups.flatMap { group in
-            periods.compactMap { minutes in
-                group.readings.filter { $0.minutes == minutes }.max { $0.observed < $1.observed }
-                    .map { row($0, model: group.model) }
-            }
+        rows = groups.flatMap { group in
+            group.readings.map { row($0, model: group.model) }
         }
-        rows = readings
         models = groups.filter { !$0.readings.isEmpty }.map(\.model)
     }
 
@@ -614,10 +615,11 @@ struct MenuQuotaGroup: Equatable {
         return compactTime(minutes: Int(ceil(interval / 60)))
     }
 
-    // Periods and countdowns share the same units in every menu language.
-    private static func compactTime(minutes: Int) -> String {
+    // Keep the reported period precise, but avoid jumping back to hours
+    // every time a multi-day countdown changes by a minute.
+    private static func compactTime(minutes: Int, exactPeriod: Bool = false) -> String {
         let hours = minutes / 60
-        if hours >= 24 {
+        if hours >= 24 && (!exactPeriod || minutes % 60 == 0) {
             let days = "\(hours / 24)d"
             return hours % 24 == 0 ? days : "\(days) \(hours % 24)h"
         }
@@ -708,7 +710,7 @@ struct MenuQuotaCard: View {
 
     private func quotaRow(_ row: MenuQuotaGroup.Row, showModel: Bool) -> some View {
         let low = row.fraction <= 0.1
-        let bar = row.lastKnown ? ink.secondary : low ? .red : tint
+        let bar = low ? Color.red : tint
         return HStack(spacing: 0) {
             if modelColumn {
                 Text(verbatim: showModel ? row.id.model : "")
@@ -721,7 +723,7 @@ struct MenuQuotaCard: View {
                 .animation(reduceMotion ? nil : AppMotion.gauge, value: row.fraction)
             Text(verbatim: row.percentage)
                 .font(.system(size: 12, weight: .regular))
-                .foregroundStyle(row.lastKnown ? ink.secondary : low ? .red : ink.primary)
+                .foregroundStyle(low ? Color.red : ink.primary)
                 .frame(width: 44, alignment: .trailing)
             TimeGlyph(side: 12)
                 .frame(width: 18).opacity(row.lastKnown ? 1 : 0)

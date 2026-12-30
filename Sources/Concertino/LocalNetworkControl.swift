@@ -32,7 +32,7 @@ extension LocalControl {
             result = ["running": network.running, "busy": network.locked, "testing": network.testing,
                       "owns_system_proxy": network.ownsSystemProxy, "system_proxy_matches": network.systemMatches,
                       "tunnel": network.tunEnabled, "mode": current?.mode.rawValue ?? "",
-                      "automatic": network.automaticGroup != nil, "last_action_failed": network.failure != nil]
+                      "last_action_failed": network.failure != nil]
         case .profiles:
             result = command.page(network.library.profiles.filter { matches(Self.safeLabel($0.name)) }) { item in
                 var row: Object = ["name": Self.safeLabel(item.name), "id": item.id.uuidString.lowercased(),
@@ -184,16 +184,6 @@ extension LocalControl {
         case .proxy:
             guard enable != network.running else { throw invalid }
             return change([label, toggle], using: { enable ? network.start() : network.stop() }, check: { network.running == enable })
-        case .automatic:
-            if !enable {
-                guard let name = network.automaticGroup, target.isEmpty else { throw invalid }
-                return Proposal([label, Self.safeLabel(name), toggle], binding: binding) {
-                    network.setAutomatic(false, in: nil)
-                    guard network.automaticGroup == nil else { throw failed }
-                }
-            }
-            guard let group = network.selectors.first(where: { $0.name == target }), network.canStartAutomatic(group) else { throw invalid }
-            return change([label, target, toggle], using: { network.setAutomatic(true, in: group) }, check: { network.automaticGroup != nil })
         default: throw invalid
         }
     }

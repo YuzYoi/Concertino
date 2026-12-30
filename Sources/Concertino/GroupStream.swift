@@ -27,12 +27,12 @@ struct GroupStream: View {
     }
 
     private var timeline: [GroupMessage] {
-        room.profile.topics.isEmpty ? room.messages : room.messages.filter { $0.topic == topic }
+        room.timeline(topic: topic)
     }
 
     var body: some View {
         let messages = timeline
-        let proposed = messages.last.flatMap { $0.proposal == nil ? nil : $0 }
+        let proposed = room.latestProposal(in: topic)
         let key = proposed.map {
             PlanKey(proposal: $0.id, revision: room.workRevision, library: store.libraryRevision, language: lang)
         }
@@ -54,7 +54,7 @@ struct GroupStream: View {
                             }.buttonStyle(InlineActionStyle(inset: 8))
                         }
                         ForEach(messages.suffix(limit)) { message in
-                            GroupLine(message: message, profile: room.profile,
+                            GroupLine(message: message, room: room,
                                       parent: message.replyTo.flatMap(room.message), documents: documents,
                                       quote: { quote = message.id }, forward: { quote = message.id; mention = $0 },
                                       jump: { jump = $0 }, edit: { writing = message },
@@ -105,7 +105,7 @@ struct GroupStream: View {
                     }
                 }
                 .onChange(of: messages.last?.id) { _, _ in
-                    if atEnd || messages.last?.author == nil {
+                    if atEnd || (messages.last?.author == nil && messages.last?.departure == nil) {
                         proxy.scrollTo("group-end", anchor: .bottom)
                     } else { unread = true }
                 }
@@ -184,7 +184,8 @@ private struct GroupLine: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.detailLayout) private var layout
     let message: GroupMessage
-    let profile: GroupProfile
+    let room: GroupRoom
+    private var profile: GroupProfile { room.profile }
     let parent: GroupMessage?
     let documents: MessageDocuments
     let quote: () -> Void
@@ -204,6 +205,17 @@ private struct GroupLine: View {
     private var isMine: Bool { message.author == nil }
 
     var body: some View {
+        if let departure = message.departure {
+            Text(verbatim: lang.text("%@ (archived) left the group", departure.alias))
+                .font(.callout).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+        } else {
+            conversation
+        }
+    }
+
+    private var conversation: some View {
         VStack(alignment: isMine ? .trailing : .leading, spacing: 4) {
             if let author = message.author { response(author) }
             else { question }
@@ -218,7 +230,7 @@ private struct GroupLine: View {
     private func response(_ member: GroupMember) -> some View {
         let tint = MessageBubbleTint(color: store.profileColor(for: member.agent))
         return HStack(alignment: .top, spacing: 9) {
-            PlayerFace(profile.member(member.id)?.motif ?? member.motif, size: 36).help(member.agent.name)
+            PlayerFace(room.motif(for: member), size: 36).help(member.agent.name)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     Text(verbatim: member.alias).font(.system(size: 13)).lineLimit(1)
@@ -316,7 +328,7 @@ private struct GroupLine: View {
             if details || !issues.isEmpty {
                 ForEach(details ? message.receipts : issues) { receipt in
                     HStack {
-                        Text(verbatim: receipt.alias + " · " + lang.text(receipt.phase.title))
+                        Text(verbatim: receipt.alias + " · " + lang.text(receipt.title))
                         if !receipt.context.isEmpty { Text(lang.text("%@ included", String(receipt.context.count))) }
                         if let member = profile.member(receipt.memberID), let actual = store.groups.session(member, store: store) {
                             Button { store.openInLibrary(actual.id, rememberRoute: true) } label: {
@@ -376,7 +388,7 @@ private struct GroupLine: View {
             }
         }
         Button(lang.text("Copy")) { store.copy(message.text, feedback: "Copied") }
-        if let path = profile.directory, store.tree.group[path] != nil, store.canCollaborate {
+        if let path = profile.directory, store.ensembleDraftProject(at: path) != nil {
             Button(lang.text("Draft in Ensemble…")) { store.openEnsembleDraft(message.text, at: path) }
         }
     }

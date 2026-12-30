@@ -115,10 +115,8 @@ struct VPSRouteSource: Equatable {
 
 @MainActor final class VPSStore: ObservableObject {
     let traffic = VPSLiveTraffic()
-    let advisor: RouteAdvisor
     lazy var network = NetworkProxy(
-        script: Self.routeScript.deletingLastPathComponent().appendingPathComponent("mihomo_profile.rb"),
-        advisor: advisor
+        script: Self.routeScript.deletingLastPathComponent().appendingPathComponent("mihomo_profile.rb")
     ) { [weak self] running in
         guard let self else { return }
         self.managed = running
@@ -128,7 +126,6 @@ struct VPSRouteSource: Equatable {
     @Published private(set) var managed = false
     var vpn = VPNPreferences() {
         didSet {
-            advisor.updateSource(vpn)
             if pageVisible && vpn != oldValue { restartMonitor() }
         }
     }
@@ -181,8 +178,7 @@ struct VPSRouteSource: Equatable {
         return servers.max { (history[$0.id]?.first?.id ?? .distantPast) < (history[$1.id]?.first?.id ?? .distantPast) }
     }
 
-    init(defaults: UserDefaults = .standard, logURL: URL? = nil, journal: NetworkJournal? = nil) {
-        advisor = RouteAdvisor(journal: journal, defaults: defaults)
+    init(defaults: UserDefaults = .standard, logURL: URL? = nil) {
         self.defaults = defaults
         self.logURL = logURL ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/Concertino/VPS-tests.json")
@@ -345,8 +341,9 @@ struct VPSRouteSource: Equatable {
             guard !Task.isCancelled else { return }
             // A custom controller can reuse a route name for a different server.
             // Only attribute app traffic to VPS routes from their own profile.
-            let apps = vpn.source == .automatic
-                ? await vpn.applications(sockets: snapshot, controller: revision.controllerSocket, managed: managed) : nil
+            let apps = vpn.source == .automatic && managed
+                ? await vpn.applications(sockets: snapshot, controller: revision.controllerSocket, managed: managed,
+                                         outbounds: network.trafficMonitor.outbounds) : nil
             guard !Task.isCancelled else { return }
             traffic.observeSockets(snapshot, addresses: addresses)
             traffic.observeApplications(apps)
@@ -443,8 +440,6 @@ struct VPSRouteSource: Equatable {
     }
 
     private func runProbe(_ server: VPSEndpoint) async -> VPSSample {
-        let scope = advisor.historyScope
-        let revision = network.revision
         let (events, updates) = AsyncStream<VPSTransferFlow?>.makeStream()
         let activity = Task {
             for await event in events { flow = event }
@@ -456,9 +451,6 @@ struct VPSRouteSource: Equatable {
         }
         updates.finish()
         await activity.value
-        if let scope, managed, revision == network.revision, case .proxy(let routes, false) = sample.routePlan {
-            advisor.recordTransfers(routes, in: scope, at: sample.id)
-        }
         flow = nil
         return sample
     }

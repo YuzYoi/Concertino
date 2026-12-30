@@ -175,6 +175,8 @@ public struct TokenBreakdown: Hashable, Sendable {
 }
 
 public struct Quota: Codable, Hashable, Sendable {
+    /// A provider period must be positive and representable in whole seconds.
+    public static let validMinutes = 1...(Int.max / 60)
     public let minutes: Int
     public let usedPercent: Double
     public var remainingPercent: Double { 100 - usedPercent }

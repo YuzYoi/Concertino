@@ -25,7 +25,7 @@ struct LocalCommand: Equatable, Sendable {
         case addRule = "network.rule.add", removeRule = "network.rule.remove"
         case test = "vps.test", measure = "network.measure", use = "network.profile", mode = "network.mode"
         case select = "network.select", system = "network.system", tun = "network.tun", proxy = "network.proxy"
-        case update = "network.refresh", automatic = "network.automatic"
+        case update = "network.refresh"
 
         var scope: Scope {
             switch self {
@@ -35,7 +35,7 @@ struct LocalCommand: Equatable, Sendable {
             case .open, .refresh: .navigate
             case .rename, .merge, .separate, .move, .link, .unlink, .review, .role, .language, .appearance,
                  .color, .chart, .strategy: .change
-            case .test, .measure, .use, .mode, .select, .system, .tun, .proxy, .update, .automatic, .addRule, .removeRule: .network
+            case .test, .measure, .use, .mode, .select, .system, .tun, .proxy, .update, .addRule, .removeRule: .network
             }
         }
 
@@ -68,7 +68,6 @@ struct LocalCommand: Equatable, Sendable {
             case .removeRule: ["target", "value", "rule"]
             case .chart, .strategy: ["value"]
             case .language, .appearance, .proxy, .system, .tun: ["value"]
-            case .automatic: ["value", "target?"]
             case .test, .use, .update: ["target"]
             case .measure: ["target?"]
             }
@@ -95,7 +94,7 @@ struct LocalCommand: Equatable, Sendable {
             case .rules: "Filter active routing rules without returning raw profiles."
             case .vps: "Saved server identifiers and latest checks, without host addresses."
             case .progress: "Current native Ensemble for one original project."
-            case .open: "Target: overview, insights, codex, antigravity, proxy, ip, vps, settings, standalone, project (project), ensemble (project) or session (session)."
+            case .open: "Target: insights, codex, antigravity, proxy, ip, vps, settings, standalone, project (project), ensemble (project) or session (session)."
             case .refresh: "Request a local library rescan without requesting model turns."
             case .rename: "Set the Concertino display name. An empty value restores the original name."
             case .merge: "Merge the source project into target in Concertino only."
@@ -120,7 +119,6 @@ struct LocalCommand: Equatable, Sendable {
             case .system: "Set the system proxy on or off."
             case .tun: "Set the installed tunnel on or off. Never installs a privileged service."
             case .proxy: "Start or stop the configured proxy with on or off."
-            case .automatic: "Set automatic route selection on (target group required) or off (omit target)."
             }
         }
     }
@@ -182,7 +180,7 @@ struct LocalCommand: Equatable, Sendable {
         if let filter = fields["filter"], !["active", "archived", "all"].contains(filter) { throw Failure(action.hint) }
         if let session = fields["session"] { _ = try Self.sessionID(session) }
         if action == .link || action == .unlink { _ = try Self.sessionID(target) }
-        if [.review, .system, .tun, .automatic, .proxy].contains(action) && !["on", "off"].contains(value) {
+        if [.review, .system, .tun, .proxy].contains(action) && !["on", "off"].contains(value) {
             throw Failure(action.hint)
         }
         if action == .open {

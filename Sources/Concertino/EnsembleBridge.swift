@@ -32,6 +32,7 @@ struct EnsembleBridge: Sendable {
         let rules: EnsembleRules
         var results: [EnsembleRole: String] = [:]
         var peer: String?
+        var peerUsesGemini: Bool?
         var sending: UUID?
         var model: String?
         var effort: String?
@@ -251,7 +252,15 @@ struct EnsembleBridge: Sendable {
                 return try complete(text)
             }
             if ticket.flow.steps[i].state == .waiting {
-                let live = access.balances(work.rules)
+                // Only completed peer turns establish a model. Empty continuation
+                // options inherit it. An opaque ID can come from the Gemini-only picker.
+                if caller.client == .codex, work.peer != nil, let model = work.model {
+                    let family = AntigravityModelFamily.resolve(model, title: nil) ?? work.rules.antigravityFamily()
+                    work.peerUsesGemini = family == .gemini
+                }
+                let selectsGemini = work.peer == nil ? role.usesDesignEffort : work.peerUsesGemini == true
+                let live = EnsembleRules.balances(access.balances(work.rules),
+                    selectingGemini: caller.client == .codex && selectsGemini)
                 let target = EnsembleRules.available(agent, in: live)
                 guard live[target]?.depleted != true else {
                     return try save("No confirmed quota. Wait or stop. Do not send using another tool.")

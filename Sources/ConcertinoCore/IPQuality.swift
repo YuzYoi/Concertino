@@ -86,15 +86,26 @@ private func ownedLookupResult<Value: Sendable>(_ task: Task<Value, Never>) asyn
     }
 }
 
-private func fetch(_ url: URL, with session: URLSession, limit: Int) async -> Data? {
+private func retryAfter(_ response: HTTPURLResponse, now: Date) -> Date {
+    let minimum = response.statusCode == 429 ? now.addingTimeInterval(300) : .distantPast
+    guard let value = response.value(forHTTPHeaderField: "Retry-After") else { return minimum }
+    if let seconds = UInt32(value) { return max(minimum, now.addingTimeInterval(TimeInterval(seconds))) }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+    return max(minimum, formatter.date(from: value) ?? .distantPast)
+}
+
+private func fetch(_ url: URL, with session: URLSession, limit: Int,
+                   clock: @Sendable () -> Date = { Date() }) async -> (data: Data?, retryAt: Date) {
     guard !Task.isCancelled, let (data, response) = try? await session.data(from: url),
-          let http = response as? HTTPURLResponse, http.statusCode == 200,
-          !data.isEmpty, data.count <= limit else { return nil }
-    return data
+          let http = response as? HTTPURLResponse else { return (nil, .distantPast) }
+    guard http.statusCode == 200 else { return (nil, retryAfter(http, now: clock())) }
+    return (data.isEmpty || data.count > limit ? nil : data, .distantPast)
 }
 
 private func json<T: Decodable>(_ type: T.Type, _ url: URL, _ session: URLSession, limit: Int = 2_000_000) async -> T? {
-    guard let data = await fetch(url, with: session, limit: limit) else { return nil }
+    guard let data = await fetch(url, with: session, limit: limit).data else { return nil }
     return try? JSONDecoder().decode(type, from: data)
 }
 
@@ -257,8 +268,13 @@ actor CloudHostingRanges {
             }
         }
     }
-    private var cache: [String: (ranges: [IPPrefix], expires: Date)] = [:]
+    private var cache: [String: (ranges: [IPPrefix], expires: Date, retryAt: Date)] = [:]
     private var inFlight: [String: Task<[IPPrefix], Never>] = [:]
+
+    func retryFailures() {
+        let now = Date()
+        cache = cache.filter { !$0.value.ranges.isEmpty || $0.value.retryAt > now }
+    }
 
     func ranges(_ provider: String, session: URLSession) async -> [IPPrefix] {
         guard !Task.isCancelled else { return [] }
@@ -271,16 +287,17 @@ actor CloudHostingRanges {
         if let entry = cache[provider], entry.expires > Date() { return entry.ranges }
         let task = Task<[IPPrefix], Never> {
             defer { inFlight[provider] = nil }
-            let ranges: [IPPrefix]
-            if provider == "Amazon EC2" {
-                let url = URL(string: "https://ip-ranges.amazonaws.com/ip-ranges.json")!
-                ranges = await json(Feed<AWS>.self, url, session, limit: 8_000_000)?.ranges ?? []
-            } else {
-                let url = URL(string: "https://www.gstatic.com/ipranges/cloud.json")!
-                ranges = await json(Feed<Google>.self, url, session)?.ranges ?? []
-            }
+            let aws = provider == "Amazon EC2"
+            let url = URL(string: aws ? "https://ip-ranges.amazonaws.com/ip-ranges.json"
+                                      : "https://www.gstatic.com/ipranges/cloud.json")!
+            let (data, retryAt) = await fetch(url, with: session, limit: aws ? 8_000_000 : 2_000_000)
+            let ranges = data.flatMap { data in
+                aws ? try? JSONDecoder().decode(Feed<AWS>.self, from: data).ranges
+                    : try? JSONDecoder().decode(Feed<Google>.self, from: data).ranges
+            } ?? []
             guard !Task.isCancelled else { return [] }
-            cache[provider] = (ranges, Date().addingTimeInterval(ranges.isEmpty ? 300 : 86400))
+            let expires = Date().addingTimeInterval(ranges.isEmpty ? 300 : 86400)
+            cache[provider] = (ranges, max(expires, retryAt), retryAt)
             return ranges
         }
         inFlight[provider] = task
@@ -303,9 +320,11 @@ public actor IPQualityService {
     private let reputationClock: @Sendable () -> Date
     private var reputation: ReputationIndex?
     private var reputationCheckAt = Date.distantPast
+    private var reputationRetryAt: Date?
     private var reputationRefresh: Task<Void, Never>?
     private var drop: DropIndex?
     private var dropRefresh: Task<Void, Never>?
+    private var dropRetryAt = Date.distantPast
     private var iscRetryAfter = Date.distantPast
     private var dropFetchedAt: Date?
     private var results: [String: (time: Date, quality: IPQuality)] = [:]
@@ -315,6 +334,15 @@ public actor IPQualityService {
 
     init(reputationClock: @escaping @Sendable () -> Date) {
         self.reputationClock = reputationClock
+    }
+
+    // Called once per click, before checking any exits. Multiple exits share a
+    // single retry of each failed feed and never bypass a server's Retry-After.
+    public func prepareManualRefresh(for ips: Set<String>) async {
+        guard !Task.isCancelled, !ips.isEmpty else { return }
+        for ip in ips { results[ip] = nil }
+        if let reputationRetryAt, reputationRetryAt <= reputationClock() { reputationCheckAt = .distantPast }
+        await cloudRanges.retryFailures()
     }
 
     private func fresh(_ date: Date?, seconds: TimeInterval, now: Date = Date()) -> Bool {
@@ -332,7 +360,7 @@ public actor IPQualityService {
         let refresh = Task {
             defer { reputationRefresh = nil }
             let url = URL(string: "https://raw.githubusercontent.com/stamparm/ipsum/master/ipsum.txt")!
-            let data = await fetch(url, with: session, limit: 32_000_000)
+            let (data, retryAt) = await fetch(url, with: session, limit: 32_000_000, clock: reputationClock)
             let parsed: ReputationIndex?
             if let data {
                 parsed = await ownedLookupResult(Task.detached(priority: .utility) { ReputationIndex(data: data) })
@@ -344,10 +372,12 @@ public actor IPQualityService {
             guard let index = parsed,
                   fresh(index.published, seconds: Self.reputationMaxAge, now: now),
                   index.published >= (reputation?.published ?? .distantPast) else {
-                reputationCheckAt = now.addingTimeInterval(60)
+                reputationRetryAt = retryAt
+                reputationCheckAt = max(now.addingTimeInterval(60), retryAt)
                 return
             }
             reputation = index
+            reputationRetryAt = nil
             reputationCheckAt = min(now.addingTimeInterval(86400),
                                     index.published.addingTimeInterval(Self.reputationMaxAge))
         }
@@ -361,12 +391,15 @@ public actor IPQualityService {
             guard pending.isCancelled, !Task.isCancelled else { return }
         }
         let now = reputationClock()
-        guard !Task.isCancelled, !fresh(dropFetchedAt, seconds: 86400, now: now)
+        guard !Task.isCancelled, now >= dropRetryAt, !fresh(dropFetchedAt, seconds: 86400, now: now)
             || !fresh(drop?.published, seconds: Self.reputationMaxAge, now: now) else { return }
         let task = Task {
             defer { dropRefresh = nil }
             let url = URL(string: "https://www.spamhaus.org/drop/drop_v4.json")!
-            guard let data = await fetch(url, with: session, limit: 4_000_000) else { return }
+            let (data, retryAt) = await fetch(url, with: session, limit: 4_000_000, clock: reputationClock)
+            guard !Task.isCancelled else { return }
+            dropRetryAt = retryAt
+            guard let data else { return }
             let index = await ownedLookupResult(Task.detached(priority: .utility) { DropIndex(data: data) })
             if !Task.isCancelled, let index, fresh(index.published, seconds: Self.reputationMaxAge, now: reputationClock()) {
                 drop = index
@@ -402,12 +435,11 @@ public actor IPQualityService {
         var request = URLRequest(url: URL(string: "https://isc.sans.edu/api/ip/" + ip + "?json")!)
         request.setValue("Concertino (https://github.com/YuzYoi/Concertino)", forHTTPHeaderField: "User-Agent")
         guard let (data, response) = try? await session.data(for: request), let http = response as? HTTPURLResponse else { return nil }
-        if http.statusCode == 429 {
-            let retry = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init) ?? 300
-            iscRetryAfter = Date().addingTimeInterval(max(300, retry))
+        if http.statusCode != 200 {
+            iscRetryAfter = max(iscRetryAfter, retryAfter(http, now: Date()))
             return nil
         }
-        guard http.statusCode == 200, data.count <= 200_000 else { return nil }
+        guard data.count <= 200_000 else { return nil }
         return Self.parseISC(data, ip: ip, now: Date())
     }
 

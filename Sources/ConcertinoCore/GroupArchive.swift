@@ -69,9 +69,12 @@ public actor GroupArchive {
         }
     }
 
-    /// Revision zero creates a book. Existing entries keep their original sequence.
-    public func commit(id: UUID, expectedRevision: Int, header: Data, entries: [Entry]) throws -> Int {
-        guard (0..<Int.max).contains(expectedRevision), Set(entries.map(\.id)).count == entries.count else {
+    /// Revision zero creates a book. Removals must belong to this book, and surviving entries keep their sequence.
+    public func commit(id: UUID, expectedRevision: Int, header: Data, entries: [Entry], removing: [UUID] = []) throws -> Int {
+        let updates = Set(entries.lazy.map(\.id))
+        guard (0..<Int.max).contains(expectedRevision), expectedRevision > 0 || removing.isEmpty,
+              updates.count == entries.count, Set(removing).count == removing.count,
+              updates.isDisjoint(with: removing) else {
             throw Failure.invalidInput
         }
         return try transaction(writing: true) { db in
@@ -83,6 +86,13 @@ public actor GroupArchive {
                 try update.run(.blob(header), .id(id), .integer(expectedRevision))
             }
             guard sqlite3_changes(db) == 1 else { throw Failure.conflict }
+            if !removing.isEmpty {
+                let delete = try Statement(db, "DELETE FROM entries WHERE book = ? AND id = ?")
+                for entryID in removing {
+                    try delete.run(.id(id), .id(entryID))
+                    guard sqlite3_changes(db) == 1 else { throw Failure.conflict }
+                }
+            }
             if !entries.isEmpty {
                 let upsert = try Statement(db, """
                     INSERT INTO entries(book, id, data) VALUES (?, ?, ?)
@@ -259,7 +269,14 @@ public actor GroupArchive {
             var hasSidecar = false
             for suffix in suffixes {
                 let item = name + suffix
-                if fstatat(directory, item, &info, AT_SYMLINK_NOFOLLOW) != 0 {
+                var status = fstatat(directory, item, &info, AT_SYMLINK_NOFOLLOW)
+                // On macOS a concurrent SQLite commit can unlink its rollback journal
+                // during fstatat. Recheck that name once and validate the fresh result.
+                if status == 0, suffix == "-journal", info.st_nlink == 0,
+                   info.st_uid == geteuid(), info.st_mode == S_IFREG | 0o600 {
+                    status = fstatat(directory, item, &info, AT_SYMLINK_NOFOLLOW)
+                }
+                if status != 0 {
                     guard errno == ENOENT else { throw Failure.unsafePath }
                     if !suffix.isEmpty { continue }
                     guard create else { throw Failure.unsafePath }

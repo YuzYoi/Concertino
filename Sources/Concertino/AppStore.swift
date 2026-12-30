@@ -3,7 +3,7 @@ import SwiftUI
 import ConcertinoCore
 
 enum Route: Hashable {
-    case overview, insights
+    case insights
     case ensemble(String)
     case groups(UUID?)
     case profile(Agent)
@@ -13,7 +13,6 @@ enum Route: Hashable {
 
     var sectionTitle: String {
         switch self {
-        case .overview: "Overview"
         case .insights: "Insights"
         case .ensemble: "Ensemble"
         case .groups: "Groups"
@@ -63,6 +62,7 @@ final class AppStore: ObservableObject {
     let ensemble: EnsembleStore
     private var calibration: EnsembleCalibration
     private var cachedEnsembleProject: EnsembleProject?
+    @Published private var designerMetadata: (session: Session, settings: RecordedReplySettings?)?
     @Published private(set) var organization: ProjectOrganization
     private(set) var tree = ProjectTreeIndex()
     @Published var libraryEditor: LibraryEditor?
@@ -82,7 +82,6 @@ final class AppStore: ObservableObject {
     private(set) var resolvedPairs: [IndexedSessionPair] = []
     private struct ListKey: Hashable {
         let route: Route
-        let overview: Bool
         let tree: Bool
     }
     private struct CachedList {
@@ -98,10 +97,22 @@ final class AppStore: ObservableObject {
         let locale: Locale
     }
     private var lastSearch: (request: SessionSearch, rows: [Session]?)?
-    @Published var route: Route? = .overview {
-        didSet {
-            if case .ensemble(let path) = route { ensemble.chooseProject(path) }
+    // Only an explicit selection should pin the page while sources are discovered.
+    @Published private var selectedRoute: Route?
+    var usesHomeRoute: Bool { selectedRoute == nil }
+    var homeRoute: Route { detectedAgents.first.map(Route.profile) ?? .insights }
+    var route: Route? {
+        get { selectedRoute ?? homeRoute }
+        set {
+            guard permitsEnsemble(newValue) else { return }
+            selectedRoute = newValue
+            if case .ensemble(let path) = newValue { ensemble.chooseProject(path) }
         }
+    }
+
+    private func permitsEnsemble(_ route: Route?) -> Bool {
+        guard case .ensemble(let path) = route else { return true }
+        return ensembleDraftProject(at: path) != nil
     }
     @Published var networkTab: NetworkTab = .proxy
     @Published private var selectedInsightTab: InsightTab?
@@ -141,16 +152,6 @@ final class AppStore: ObservableObject {
     @Published private(set) var routeHistory: [Route] = []
     private var returnToRouteAfterTrail = false
     var canGoBack: Bool { !trail.isEmpty || !routeHistory.isEmpty }
-    var backLeadsToOverview: Bool {
-        routeHistory.last == .overview && (trail.isEmpty || (trail.count == 1 && returnToRouteAfterTrail))
-    }
-    // A work drill-down can include Timeline, a conversation and its linked
-    // sessions. Keep just the originating Overview, never a stack of readers.
-    var keepsWorkOverview: Bool {
-        guard routeHistory.first == .overview else { return false }
-        if let firstDestination = routeHistory.dropFirst().first { return firstDestination == .insights }
-        return route == .insights || (returnToRouteAfterTrail && !trail.isEmpty)
-    }
     func isShowing(_ page: Route) -> Bool { contentVisible && route == page && trail.isEmpty }
     @Published private(set) var agentLoops: [AgentLoopRecord] = []
     var hasActiveAgentLoop: Bool { agentLoops.contains(where: \.phase.isActive) }
@@ -216,6 +217,9 @@ final class AppStore: ObservableObject {
                 updateRecording()
             }
             if workspace.disabledAgents != oldValue.disabledAgents { changeSources() }
+            if oldValue.networkEnabled && !workspace.networkEnabled {
+                keepRoutes { $0 != .network }
+            }
         }
     }
     private(set) var sourceGeneration = 0
@@ -249,16 +253,43 @@ final class AppStore: ObservableObject {
     private var codexQuotaFailedAt: Date?
     @Published private(set) var codexReport: CodexQuotaReport?
     private var quotaTrends = QuotaTrends()
+    private let fetchAntigravityQuota: @Sendable () -> AntigravityCLI.QuotaReport?
     private let fetchCodexQuota: @Sendable () -> CodexQuotaReport?
-    private var lastQuotaAttempt: ContinuousClock.Instant?
-    private var lastQuotaSuccess: ContinuousClock.Instant?
-    private var lastCodexAttempt: ContinuousClock.Instant?
+    // Only the last completed lookup governs automatic retries. An older
+    // success must never delay recovery, or carry over a window reset.
+    struct QuotaRefresh {
+        private var completed: ContinuousClock.Instant?
+        private var nextReset: Date?
+        private var failed = false
+
+        mutating func record(_ windows: [Quota]?, at now: Date = Date(), clock: ContinuousClock.Instant = .now) {
+            completed = clock
+            failed = windows == nil
+            nextReset = windows?.compactMap { quota -> Date? in
+                let end = quota.resets ?? quota.observed.addingTimeInterval(Double(quota.minutes) * 60)
+                return end > now ? end : nil
+            }.min()
+        }
+
+        func crossedReset(at now: Date) -> Bool { nextReset.map { now >= $0 } ?? false }
+
+        func due(maxAge: TimeInterval, retryAfterFailure: TimeInterval = 10,
+                 at now: Date = Date(), clock: ContinuousClock.Instant = .now) -> Bool {
+            guard let completed else { return true }
+            if crossedReset(at: now) { return true }
+            return completed.duration(to: clock) >= .seconds(failed ? retryAfterFailure : maxAge)
+        }
+    }
+    private var geminiRefresh = QuotaRefresh()
+    private var codexRefresh = QuotaRefresh()
+    private var geminiGeneration = 0
+    private var codexGeneration = 0
     @Published private var profileAccents: [ProfileAccent.Target: ProfileAccent]
     @Published private(set) var activity: [Agent: TokenActivity] = [:]
     private(set) var combinedActivity: TokenActivity?
     private(set) var combinedUsage = CombinedUsage(Library())
     @Published private(set) var startupUsage: CombinedUsage?
-    private let overviewCache: URL?
+    private let usageCache: URL?
     private var activityTasks: [Agent: Task<Void, Never>] = [:]
     let index: LocalIndex
     private var pendingID: String?
@@ -273,12 +304,15 @@ final class AppStore: ObservableObject {
 
     init(defaults: UserDefaults = SessionLinks.preferences, localIndex: LocalIndex? = nil,
          priceUpdates: APIPriceUpdates? = nil, groupShelf: GroupShelf? = nil,
-         appInstallations: [PersonalApp: URL] = [:], fetchCodexQuota: (@Sendable () -> CodexQuotaReport?)? = nil) {
+         ensembleDelivery: EnsembleDelivery = EnsembleDelivery(),
+         appInstallations: [PersonalApp: URL] = [:],
+         fetchAntigravityQuota: (@Sendable () -> AntigravityCLI.QuotaReport?)? = nil,
+         fetchCodexQuota: (@Sendable () -> CodexQuotaReport?)? = nil) {
         self.defaults = defaults
         calibration = EnsembleCalibration(defaults: defaults)
         organization = ProjectOrganization.load(defaults)
         expandedFolders = Set(defaults.stringArray(forKey: "library.expanded.v1") ?? [])
-        ensemble = EnsembleStore(defaults: defaults)
+        ensemble = EnsembleStore(defaults: defaults, delivery: ensembleDelivery)
         updateChecks = DailyUpdateCheck(defaults: defaults)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent("io.github.idealstarry.concertino", isDirectory: true)
@@ -310,8 +344,12 @@ final class AppStore: ObservableObject {
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appendingPathComponent("io.github.idealstarry.concertino/activity-v1", isDirectory: true)
         let root = LocalIndex.codexDirectory()
+        let live = localIndex == nil
+        self.fetchAntigravityQuota = fetchAntigravityQuota ?? {
+            live ? AntigravityCLI.fetchReport(localProxyPort: SystemProxy.quotaPort()) : nil
+        }
         self.fetchCodexQuota = fetchCodexQuota ?? { CodexQuotaReport.fetch(codexHome: root) }
-        overviewCache = localIndex == nil ? cache.map { CombinedUsage.cacheURL(in: $0, codexHome: root) } : nil
+        usageCache = localIndex == nil ? cache.map { CombinedUsage.cacheURL(in: $0, codexHome: root) } : nil
         index = localIndex ?? LocalIndex(codexHome: root, activityCacheDirectory: cache,
             usageHistoryDirectory: support?.appendingPathComponent("usage-v1", isDirectory: true))
         profileAccents = Dictionary(uniqueKeysWithValues: ProfileAccent.Target.allCases.map {
@@ -328,6 +366,7 @@ final class AppStore: ObservableObject {
             .receive(on: RunLoop.main).sink { [weak self] _ in
                 self?.readSessionLinks()
             }
+        ensemble.recheckConfirmation = { [weak self] in self?.reconcileEnsembleConfirmation() ?? false }
         rebuildLibraryCaches()
         readSessionLinks()
     }
@@ -400,12 +439,26 @@ final class AppStore: ObservableObject {
         guard productPage != .settings || settingsTab != tab else { return }
         finishProxySettings { [weak self] in
             guard let self else { return }
-            if tab == .network {
+            if tab == .network && workspace.networkEnabled {
                 guard let makeProxySettings else { return }
                 proxySettings = makeProxySettings()
             }
             settingsTab = tab
             if productPage != .settings { productPage = .settings }
+        }
+    }
+
+    func setNetworkEnabled(_ enabled: Bool) {
+        guard productPage == .settings, settingsTab == .network,
+              enabled != workspace.networkEnabled else { return }
+        if enabled {
+            guard let makeProxySettings else { return }
+            proxySettings = makeProxySettings()
+            workspace.networkEnabled = true
+        } else {
+            // Resolve edits while the controls are still visible. Only an
+            // accepted draft may disappear. The running proxy stays intact.
+            finishProxySettings { [weak self] in self?.workspace.networkEnabled = false }
         }
     }
 
@@ -462,7 +515,6 @@ final class AppStore: ObservableObject {
         appActivity.configure(recordingApps, allApps: workspace.recordAllApps)
         guard !recordsAppTime else { return }
         if selectedInsightTab == .statistics { selectedInsightTab = nil }
-        if route == .insights, trail.isEmpty, detectedAgents.isEmpty { setRoute(.overview) }
     }
 
     func layout(hasServers: Bool) -> WorkspaceLayout {
@@ -507,18 +559,21 @@ final class AppStore: ObservableObject {
             codexReport = nil
             codexQuotaRefreshFailed = false
             codexQuotaFailedAt = nil
-            lastCodexAttempt = nil
+            codexGeneration &+= 1
+            codexRequest = .idle
+            codexRefresh = QuotaRefresh()
         }
         if workspace.disabledAgents.contains(.antigravity) {
             clearMenuPlan()
             claudeMenuQuotas = []
             geminiReportIsLive = false
-            lastQuotaAttempt = nil
-            lastQuotaSuccess = nil
+            geminiGeneration &+= 1
+            geminiRequest = .idle
+            geminiRefresh = QuotaRefresh()
         }
-        if !trail.isEmpty || route == .chats || (route == .insights && insightTab != .statistics) { setRoute(.overview) }
-        if case .profile(let agent) = route, workspace.disabledAgents.contains(agent) { setRoute(.overview) }
-        if case .project = route { setRoute(.overview) }
+        if !trail.isEmpty || route == .chats || route?.folderPath != nil || route?.ensemblePath != nil {
+            setRoute(nil)
+        }
         routeHistory.removeAll()
         ready = false
         library = Library()
@@ -550,6 +605,7 @@ final class AppStore: ObservableObject {
         SessionTranscriptState.retain(sessions: sessionsByID)
         projectsByPath = Dictionary(library.projects.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         tree = ProjectTreeIndex(library, organization: organization)
+        groups.libraryDidChange(self)
         if defaults.object(forKey: "library.expanded.v1") == nil, let first = tree.projects.first {
             expandedFolders.insert(first.path)
         }
@@ -567,6 +623,13 @@ final class AppStore: ObservableObject {
         }
         duplicateProjectNames = Set(counts.compactMap { $0.value > 1 ? $0.key : nil })
         rebuildPairCaches()
+        reconcileUsageRoutes()
+    }
+
+    func groupCandidate(_ id: String) -> Session? {
+        guard tree.listedSessionIDs.contains(id), let session = sessionsByID[id],
+              workspace.enabledAgents.contains(session.agent), GroupTurnDriver.canSend(session) else { return nil }
+        return session
     }
 
     private func rebuildPairCaches() {
@@ -592,11 +655,10 @@ final class AppStore: ObservableObject {
 
     private func clearEnsemble() {
         ensemble.reset()
+        designerMetadata = nil
         cachedEnsembleProject = nil
         defaults.removeObject(forKey: EnsembleCalibration.historyKey)
         calibration = EnsembleCalibration(defaults: defaults)
-        routeHistory.removeAll { $0.ensemblePath != nil }
-        if route?.ensemblePath != nil { setRoute(.overview) }
     }
 
     // Eligibility involves validating desktop IDs and working directories.
@@ -626,7 +688,16 @@ final class AppStore: ObservableObject {
 
     func ensembleBudgets(at now: Date = Date()) -> EnsembleStore.Budgets {
         return Dictionary(uniqueKeysWithValues: workspace.enabledAgents.map { agent in
-            (agent, ensembleBudget(ensembleReadings(for: agent, at: now), for: agent, at: now))
+            if agent == .antigravity, ensemble.rules.models?[agent] == nil,
+               ensemble.resumedAntigravity == nil || ensembleAntigravityFamily == nil {
+                let primary = ensembleBudget(readings(for: agent, at: now), for: agent, at: now)
+                let other = claudeMenuQuotas.contains { !$0.hasEnded(at: now) }
+                    ? ensembleBudget(claudeMenuQuotas, for: agent, at: now) : nil
+                let model = EnsembleBudget.automaticAntigravity(gemini: primary, other: other,
+                                                                selectsGemini: ensembleAntigravityFamily == .gemini)
+                return (agent, model ?? .init(reason: .unavailable))
+            }
+            return (agent, ensembleBudget(ensembleReadings(for: agent, at: now), for: agent, at: now))
         })
     }
 
@@ -650,9 +721,59 @@ final class AppStore: ObservableObject {
         return value
     }
 
+    var ensembleMetadataSource: Session? {
+        guard workspace.enabledAgents.contains(.antigravity),
+              ensemble.rules.models?[.antigravity] == nil, let saved = ensemble.resumedAntigravity else { return nil }
+        let current = sessionsByID[saved.id] ?? saved
+        guard current.isAntigravityDesktop, saved.projectID == current.projectID,
+              saved.sourceFile == current.sourceFile else { return nil }
+        return current
+    }
+
+    var resolvingEnsembleModel: Bool {
+        guard let source = ensembleMetadataSource else { return false }
+        return designerMetadata?.session != source && source.recordedReply.model == nil && source.recordedReply.title == nil
+    }
+
+    // The Antigravity index has no model column. Read only the selected
+    // conversation's completed reply metadata and drop obsolete results.
+    func refreshEnsembleModel() async {
+        guard let source = ensembleMetadataSource else {
+            if designerMetadata != nil { designerMetadata = nil }
+            return
+        }
+        let generation = sourceGeneration
+        let settings = await Task.detached(priority: .userInitiated) {
+            source.lastAntigravityReplySettings()
+        }.value
+        guard !Task.isCancelled, generation == sourceGeneration, source == ensembleMetadataSource else { return }
+        if designerMetadata?.session != source || designerMetadata?.settings != settings {
+            designerMetadata = (source, settings)
+        }
+    }
+
+    func ensembleSettings(for session: Session?) -> RecordedReplySettings? {
+        guard let session, let metadata = designerMetadata, metadata.session == session,
+              session == ensembleMetadataSource else { return nil }
+        return metadata.settings
+    }
+
+    var ensembleAntigravityFamily: AntigravityModelFamily? {
+        if ensemble.rules.models?[.antigravity] != nil || ensemble.resumedAntigravity == nil {
+            return ensemble.rules.antigravityFamily()
+        }
+        guard let source = ensembleMetadataSource else { return nil }
+        return ensemble.rules.antigravityFamily(resuming: ensembleSettings(for: source) ?? source.recordedReply)
+    }
+
     private func ensembleReadings(for agent: Agent, at now: Date) -> [Quota] {
-        agent == .antigravity && ensemble.rules.usesClaude
-            ? claudeMenuQuotas : readings(for: agent, at: now)
+        guard agent == .antigravity else { return readings(for: agent, at: now) }
+        switch ensembleAntigravityFamily {
+        case .gemini: return readings(for: agent, at: now)
+        case .claude: return claudeMenuQuotas
+        case .gpt: return claudeMenuQuotas.filter { $0.group == "Claude + GPT" }
+        case nil: return []
+        }
     }
 
     func ensembleWindows(for agent: Agent, at now: Date = Date()) -> [EnsembleBudget] {
@@ -666,6 +787,9 @@ final class AppStore: ObservableObject {
         let generation = sourceGeneration
         return EnsembleStore.Access(refresh: { [weak self] in
             guard let self, generation == sourceGeneration else { throw CancellationError() }
+            await refreshEnsembleModel()
+            try Task.checkCancellation()
+            guard generation == sourceGeneration else { throw CancellationError() }
             // The periodic read may supersede a send-time check. Never use
             // the previous connection snapshot to authorize a new wave.
             for _ in 0..<2 {
@@ -825,7 +949,7 @@ final class AppStore: ObservableObject {
             guard !Task.isCancelled else { return }
             showActivity(result, for: agent)
             activityTasks[agent] = nil
-            if snapshot.refreshed != library.refreshed, route == .profile(agent) || route == .overview, trail.isEmpty {
+            if snapshot.refreshed != library.refreshed, route == .profile(agent), trail.isEmpty {
                 loadActivity(for: agent)
             }
         }
@@ -855,14 +979,12 @@ final class AppStore: ObservableObject {
         } else if contentVisible && route == .profile(.codex) {
             refreshCodexQuotaIfStale()
         }
-        refreshGeminiQuotaIfStale(maxAge: 300, retryAfterFailure: 60)
+        refreshGeminiQuotaIfStale(maxAge: contentVisible && route == .profile(.antigravity) ? 60 : 300)
     }
 
-    func refreshGeminiQuotaIfStale(maxAge: TimeInterval = 90, retryAfterFailure: TimeInterval = 30) {
-        guard !refreshingGeminiQuota else { return }
-        let now = ContinuousClock.now
-        if let lastQuotaSuccess, lastQuotaSuccess.duration(to: now) < .seconds(maxAge) { return }
-        if let lastQuotaAttempt, lastQuotaAttempt.duration(to: now) < .seconds(retryAfterFailure) { return }
+    func refreshGeminiQuotaIfStale(maxAge: TimeInterval = 60, retryAfterFailure: TimeInterval = 10) {
+        guard !refreshingGeminiQuota,
+              geminiRefresh.due(maxAge: maxAge, retryAfterFailure: retryAfterFailure) else { return }
         refreshGeminiQuota()
     }
 
@@ -876,9 +998,9 @@ final class AppStore: ObservableObject {
         Task {
             let priceGeneration = priceUpdates.generation
             let prices = await priceUpdates.store.snapshot()
-            if !ready, !enabled.isEmpty, let overviewCache {
+            if !ready, !enabled.isEmpty, let usageCache {
                 let preview = await Task.detached {
-                    CombinedUsage.saved(at: overviewCache, allowed: enabled, prices: prices.edition)
+                    CombinedUsage.saved(at: usageCache, allowed: enabled, prices: prices.edition)
                 }.value
                 if generation == sourceGeneration, priceGeneration == priceUpdates.generation { startupUsage = preview }
             }
@@ -896,8 +1018,8 @@ final class AppStore: ObservableObject {
             }
             if startupUsage != nil { startupUsage = nil }
             applyScannedLibrary(snapshot)
-            if let overviewCache {
-                Task.detached(priority: .utility) { [combinedUsage] in combinedUsage.save(at: overviewCache) }
+            if let usageCache {
+                Task.detached(priority: .utility) { [combinedUsage] in combinedUsage.save(at: usageCache) }
             }
             if canCollaborate {
                 let sessions = snapshot.sessions
@@ -907,6 +1029,7 @@ final class AppStore: ObservableObject {
             }
             ready = true
             loading = false
+            if !rescanPending { reconcileEnsembleConfirmation() }
             if let id = pendingID, !rescanPending || library.sessions.contains(where: { $0.id == id }) {
                 pendingID = nil
                 openInLibrary(id)
@@ -937,12 +1060,12 @@ final class AppStore: ObservableObject {
             if trail != surviving { trail = surviving }
             if trail.isEmpty && returnToRouteAfterTrail {
                 returnToRouteAfterTrail = false
-                route = routeHistory.popLast() ?? .overview
+                route = routeHistory.popLast()
             }
             followOpenSession()
         }
         if trail.isEmpty, let path = route?.folderPath ?? route?.ensemblePath, !path.isEmpty, tree.group[path] == nil, !ensemble.phase.locked {
-            route = routeHistory.popLast() ?? .overview
+            route = routeHistory.popLast()
         }
     }
 
@@ -955,8 +1078,9 @@ final class AppStore: ObservableObject {
     // invalidates the session index, navigation state or the history cache.
     var menuAgents: [Agent] {
         var agents = detectedAgents
+        let now = Date()
         if !agents.contains(.antigravity), workspace.enabledAgents.contains(.antigravity),
-           claudeMenuQuotas.contains(where: { !$0.hasEnded(at: Date()) }) {
+           (claudeMenuQuotas + (geminiReport ?? [])).contains(where: { !$0.hasEnded(at: now) && $0.isReported(at: now) }) {
             agents.append(.antigravity)
         }
         return agents
@@ -975,10 +1099,10 @@ final class AppStore: ObservableObject {
     func refreshCodexQuotaIfStale() {
         guard workspace.enabledAgents.contains(.codex) else { return }
         // Don't launch an app server for each open or each countdown tick.
-        if let lastCodexAttempt, lastCodexAttempt.duration(to: .now) < .seconds(60) { return }
+        guard !refreshingCodexQuota, codexRefresh.due(maxAge: 60) else { return }
         let now = Date()
         let current = readings(for: .codex, at: now).filter { !$0.hasEnded(at: now) }
-        if current.isEmpty || !current.contains(where: { $0.planName != nil }) ||
+        if codexRefresh.crossedReset(at: now) || current.isEmpty || !current.contains(where: { $0.planName != nil }) ||
             current.contains(where: { $0.isLastKnown(at: now, cached: usesCachedQuota(for: .codex)) }) {
             refreshQuotas([.codex])
         }
@@ -988,12 +1112,12 @@ final class AppStore: ObservableObject {
         let quotas = agents.intersection(workspace.enabledAgents)
         if quotas.contains(.antigravity) { refreshGeminiQuota(manual: true, fromMenu: fromMenu) }
         guard quotas.contains(.codex), codexRequest.begin(fromMenu: fromMenu) else { return }
-        lastCodexAttempt = .now
-        let generation = sourceGeneration
+        let generation = codexGeneration
         Task {
-            defer { codexRequest = .idle }
             let report = await Task.detached(priority: .utility, operation: fetchCodexQuota).value
-            guard generation == sourceGeneration else { return }
+            guard generation == codexGeneration else { return }
+            defer { codexRequest = .idle }
+            codexRefresh.record(report?.readings(over: nil))
             codexQuotaRefreshFailed = report == nil
             codexQuotaFailedAt = report == nil ? Date() : nil
             if let report {
@@ -1014,12 +1138,11 @@ final class AppStore: ObservableObject {
 
     private func refreshGeminiQuota(manual: Bool = false, fromMenu: Bool = false) {
         guard !workspace.disabledAgents.contains(.antigravity), geminiRequest.begin(fromMenu: fromMenu) else { return }
-        let generation = sourceGeneration
-        lastQuotaAttempt = .now
+        let generation = geminiGeneration
         Task {
+            let report = await Task.detached(priority: .utility, operation: fetchAntigravityQuota).value
+            guard generation == geminiGeneration else { return }
             defer { geminiRequest = .idle }
-            let report = await Task.detached(priority: .utility) { AntigravityCLI.fetchReport() }.value
-            guard generation == sourceGeneration else { return }
             acceptAntigravityReport(report, manual: manual || geminiRequest == .menu)
         }
     }
@@ -1032,21 +1155,24 @@ final class AppStore: ObservableObject {
     }
 
     func acceptAntigravityReport(_ report: AntigravityCLI.QuotaReport?, manual: Bool,
-                                 lookup: @escaping @Sendable () -> String? = { AntigravityCLI.fetchPlan() }) {
+                                 lookup: @escaping @Sendable () -> String? = {
+                                     AntigravityCLI.fetchPlan(localProxyPort: SystemProxy.quotaPort())
+                                 }) {
         guard workspace.enabledAgents.contains(.antigravity) else { return }
         let previous = (geminiReport ?? []) + claudeMenuQuotas
+        geminiRefresh.record(report.map { $0.gemini + $0.claude })
         geminiReportIsLive = report != nil
         if let report {
             // The extra pool lives only in the menu for this app session.
             claudeMenuQuotas = report.claude
             geminiReport = report.gemini
             quotaTrends.record(report.gemini, for: .antigravity)
-            lastQuotaSuccess = .now
             if let data = try? JSONEncoder().encode(report.gemini) { defaults.set(data, forKey: Self.geminiReportKey) }
         }
         recordCapacity()
         if combinedUsage.entries.map(\.id) != detectedAgents {
             combinedUsage = CombinedUsage(library, agents: detectedAgents)
+            reconcileUsageRoutes()
         }
         // The startup header is only a fallback for a live Antigravity reading.
         // Keep it out of history and never hold up quota updates to read it.
@@ -1057,7 +1183,7 @@ final class AppStore: ObservableObject {
         }
         // Reuse only an unchanged live snapshot for a short time. A manual
         // refresh always checks the currently signed-in CLI again.
-        if !manual, let lastPlanLookup, lastPlanLookup.duration(to: .now) < .seconds(900),
+        if !manual, let lastPlanLookup, lastPlanLookup.duration(to: .now) < .seconds(antigravityMenuPlan == nil ? 60 : 900),
            live.contains(where: { $0.resets != nil }),
            previous.elementsEqual(live, by: { lhs, rhs in
                lhs.group == rhs.group && lhs.minutes == rhs.minutes && lhs.resets == rhs.resets && lhs.usedPercent == rhs.usedPercent
@@ -1074,21 +1200,59 @@ final class AppStore: ObservableObject {
         }
     }
 
+    private func reconcileUsageRoutes() {
+        let agents = detectedAgents
+        keepRoutes { route in
+            guard case .profile(let agent) = route else { return true }
+            return agents.contains(agent)
+        }
+    }
+
     func applyLayout(_ layout: WorkspaceLayout) {
-        let visibleHistory = routeHistory.filter { layout.hasEntry(for: $0) }
+        keepRoutes(layout.hasEntry(for:))
+    }
+
+    @discardableResult
+    private func reconcileEnsembleConfirmation() -> Bool {
+        guard ensemble.phase == .confirming, let owner = ensemble.run?.request.project.path else { return false }
+        if ensembleDraftProject(at: owner) != nil {
+            return selectedRoute == .ensemble(owner) && trail.isEmpty && productPage == nil
+        }
+        // Only a settled scan can invalidate the plan. Never stop an already
+        // approved run or let this project's pending request follow the reader.
+        guard !loading, !rescanPending else { return false }
+        ensemble.stop()
+        if let current = selectedRoute?.ensemblePath, current != owner, ensembleDraftProject(at: current) != nil {
+            ensemble.chooseProject(current)
+        }
+        return false
+    }
+
+    private func keepRoutes(_ hasEntry: (Route?) -> Bool) {
+        reconcileEnsembleConfirmation()
+        if let path = selectedRoute?.ensemblePath, !permitsEnsemble(selectedRoute) {
+            route = tree.group[path].map(Route.project)
+            if routeHistory.last == route, !routeHistory.isEmpty { routeHistory.removeLast() }
+        }
+        let visibleHistory = routeHistory.filter { hasEntry($0) && permitsEnsemble($0) }
         if visibleHistory != routeHistory { routeHistory = visibleHistory }
         if let first = trail.first {
             // Let the reader finish the current conversation before leaving its hidden origin.
-            if !layout.hasEntry(for: trailOwners[first] ?? route) { returnToRouteAfterTrail = true }
-        } else if !layout.hasEntry(for: route) {
-            setRoute(.overview)
+            let origin = trailOwners[first] ?? route
+            if !hasEntry(origin) || !permitsEnsemble(origin) { returnToRouteAfterTrail = true }
+        } else if !hasEntry(route) {
+            // A pending session URL still needs to resolve when the scan completes.
+            routeHistory.removeAll()
+            returnToRouteAfterTrail = false
+            route = nil
         }
     }
 
     func openDetail(_ destination: Route, prepare: @escaping @MainActor (AppStore) -> Void = { _ in }) {
         navigate { store in
+            guard destination != .network || store.workspace.networkEnabled, store.permitsEnsemble(destination) else { return }
             prepare(store)
-            if store.route != destination || !store.trail.isEmpty {
+            if store.usesHomeRoute || store.route != destination || !store.trail.isEmpty {
                 store.setRoute(destination, recordHistory: true)
             }
         }
@@ -1098,11 +1262,14 @@ final class AppStore: ObservableObject {
         openDetail(.network) { $0.networkTab = tab }
     }
 
+    func openHome() { select(nil) }
+
     func select(_ new: Route?, recordHistory: Bool = false) {
         navigate { $0.setRoute(new, recordHistory: recordHistory) }
     }
 
     private func setRoute(_ requested: Route?, recordHistory: Bool = false, revealInSidebar: Bool = true) {
+        guard requested != .network || workspace.networkEnabled, permitsEnsemble(requested) else { return }
         let new = requested.map(treeRoute)
         if revealInSidebar, let path = new?.folderPath { revealFolder(path) }
         pendingInsightReply = nil
@@ -1195,9 +1362,9 @@ final class AppStore: ObservableObject {
 
     func setDesktopConnection(_ enabled: Bool, path: String, id: String?, automatic: Bool = false) async {
         if automatic {
-            guard enabled, let id, isShowing(.ensemble(path)), canCollaborate, !ensemble.phase.locked,
+            guard enabled, let id, isShowing(.ensemble(path)), !ensemble.phase.locked,
                   !ensemble.quitting, desktopConnections[path]?.automaticTarget == id,
-                  let project = ensembleProject(at: path), project.ready,
+                  let project = ensembleDraftProject(at: path),
                   project.reference(for: .antigravity)?.projectID == id else { return }
         }
         guard pendingConnections[path] == nil else { return }
@@ -1259,7 +1426,7 @@ final class AppStore: ObservableObject {
             if trail.isEmpty {
                 if returnToRouteAfterTrail {
                     returnToRouteAfterTrail = false
-                    route = routeHistory.popLast() ?? .overview
+                    route = routeHistory.popLast()
                 } else {
                     if let route { selectedSessions[route] = nil }
                     followOpenSession()
@@ -1365,7 +1532,7 @@ final class AppStore: ObservableObject {
         lastSearch?.rows = rows
     }
 
-    func sessionList(for route: Route, overview: Bool = false, treeFilter: SessionFilter? = nil) -> SessionList {
+    func sessionList(for route: Route, treeFilter: SessionFilter? = nil) -> SessionList {
         var list = SessionList()
         let project: Project?
         switch route {
@@ -1377,10 +1544,9 @@ final class AppStore: ObservableObject {
         default:
             return list
         }
-        // Searches and filters belong to the list, not the project's Overview tile.
-        let criteria = treeFilter ?? (overview ? SessionFilter() : sessionFilter(for: route))
-        let query = SessionQuery(overview || treeFilter != nil ? "" : listQuery(for: route), in: language)
-        let key = ListKey(route: route, overview: overview, tree: treeFilter != nil)
+        let criteria = treeFilter ?? sessionFilter(for: route)
+        let query = SessionQuery(treeFilter != nil ? "" : listQuery(for: route), in: language)
+        let key = ListKey(route: route, tree: treeFilter != nil)
         let locale = Locale.current
         if let hit = lists[key], hit.query == query, hit.criteria == criteria, hit.locale == locale { return hit.list }
         for s in project?.sessions ?? tree.standalone {
@@ -1522,7 +1688,7 @@ final class AppStore: ObservableObject {
             return
         }
         let owner = location(of: session)
-        let remember = (rememberRoute || route == .overview) && trail.isEmpty && route != owner && route != nil
+        let remember = rememberRoute && trail.isEmpty && route != owner && route != nil
         if owner != route || !rememberRoute { setRoute(owner, recordHistory: remember) }
         returnToRouteAfterTrail = remember
         show(session)
@@ -1612,10 +1778,10 @@ final class AppStore: ObservableObject {
             recorded = current
         } else if agent == .antigravity {
             recorded = (geminiReport ?? (recorded + savedAntigravityQuotas)).filter {
-                Quota.isGeminiGroup($0.group) && [300, 10080].contains($0.minutes)
+                Quota.isGeminiGroup($0.group)
             }
         }
-        for item in recorded where item.observed <= date && (0...100).contains(item.usedPercent) {
+        for item in recorded where item.isReported(at: date) {
             let key = "\(item.minutes)/\(item.displayGroup.lowercased())"
             if let existing = latest[key], existing.observed > item.observed { continue }
             latest[key] = item
@@ -1627,10 +1793,20 @@ final class AppStore: ObservableObject {
 
 }
 
-extension Agent {
-    func usageWindowMinutes(for readings: [Quota]) -> [Int] {
-        if self == .codex && !readings.contains(where: { $0.minutes == 300 }) { return [10080] }
-        return [300, 10080]
+extension Quota {
+    func isReported(at date: Date) -> Bool {
+        Self.validMinutes.contains(minutes) && observed <= date && (0...100).contains(usedPercent)
+    }
+
+    // The caller selects a single pool. Keep the latest reading per period
+    // before checking expiry so an older balance can never reappear.
+    static func currentWindows(_ readings: [Quota], at now: Date) -> [Quota] {
+        var latest: [Int: Quota] = [:]
+        for reading in readings where reading.isReported(at: now) {
+            if let previous = latest[reading.minutes], previous.observed > reading.observed { continue }
+            latest[reading.minutes] = reading
+        }
+        return latest.values.filter { !$0.hasEnded(at: now) }.sorted { $0.minutes < $1.minutes }
     }
 }
 
@@ -1742,17 +1918,13 @@ extension AppStore {
     }
 
     func openProject(_ path: String, designer: Session? = nil) {
-        let id = tree.group[path] ?? path
-        guard let members = tree.sources[id] else { return }
-        // A merged group never creates a new authorization scope.
-        let directory = designer.flatMap { sessionProject(for: $0, route: .project(path)) }
-            ?? ensemble.path.flatMap { members.contains($0) ? $0 : nil }
-            ?? path
-        guard members.contains(directory) else { return }
+        // A merged sidebar row never borrows the last open project's path.
+        guard ensembleDraftProject(at: path, designer: designer) != nil else { return }
         navigate { store in
-            store.setRoute(.ensemble(directory))
-            if let designer, store.ensemble.path == directory, store.ensemble.run == nil,
-               store.ensembleProject(at: directory)?.conversations(for: designer.agent).contains(where: { $0.id == designer.id }) == true {
+            guard store.ensembleDraftProject(at: path, designer: designer) != nil else { return }
+            if designer != nil, store.ensemble.phase.locked || store.ensemble.quitting { return }
+            store.setRoute(.ensemble(path))
+            if let designer, store.ensemble.path == path, store.ensemble.run == nil {
                 store.ensemble.chooseDesigner(designer.agent, session: designer)
             }
         }

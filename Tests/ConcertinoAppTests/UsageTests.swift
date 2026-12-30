@@ -239,6 +239,14 @@ enum UsageChecks {
         let recent = sample(300, 0, 1)
         let expired = sample(300, 5, 0)
         let monthly = sample(43200, 100, nil)
+        let daily = sample(1440, 25, 3600)
+        let oldDaily = Quota(minutes: 1440, usedPercent: 80, resets: now.addingTimeInterval(14400),
+                             observed: now.addingTimeInterval(-400))
+        let mixed = [monthly, oldDaily, daily, expired, sample(0, 20, 1), sample(Int.max, 20, 1)]
+        try expect(Quota.currentWindows([monthly], at: now) == [monthly] &&
+                   Quota.currentWindows(mixed, at: now) == [daily, monthly] &&
+                   Quota.currentWindows([oldDaily, sample(1440, 100, 0)], at: now).isEmpty,
+                   "Use reported periods, without phantom weekly slots or stale replacement balances")
         var opened: [Route?] = []
         var quits = 0
         let menu = UsageMenu(store: store, quit: { quits += 1 }) { opened.append(store.route) }
@@ -247,6 +255,13 @@ enum UsageChecks {
                    clean.items.first?.view is NSHostingView<MenuFooter> &&
                    clean.items.first(where: { $0.keyEquivalent == "r" })?.isEnabled == false,
                    "a clean installation must not imply that a provider is connected")
+        try expect(store.route == .insights && store.homeRoute == .insights && !store.canGoBack,
+                   "Without detected clients the initial page is Insights")
+        store.openSettings(.general)
+        clean.performActionForItem(at: 0)
+        try expect(opened == [.insights] && store.productPage == nil && !store.canGoBack,
+                   "Open must dismiss settings and show Insights when neither client is available")
+        opened.removeAll()
         var profile = Profile()
         profile.quotas = [expired, weekly]
         store.library.profiles[.codex] = profile
@@ -264,10 +279,12 @@ enum UsageChecks {
             throw AppCheckFailure("The menu must expose the footer controls")
         }
         controls.quit()
-        try expect(quits == 1 && opened.isEmpty, "Quit must request termination without opening Overview")
+        try expect(quits == 1 && opened.isEmpty, "Quit must request termination without opening a window")
         popup.performActionForItem(at: 0)
+        store.select(.insights)
         popup.performActionForItem(at: 2)
-        try expect(opened == [.profile(.codex), .overview], "the provider opens Usage, the footer opens Overview")
+        try expect(opened == [.profile(.codex), .profile(.codex)] && !store.canGoBack,
+                   "The provider row and Open both lead to the only available client")
         func command(_ key: String, _ code: UInt16) -> Bool {
             guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
                 timestamp: 0, windowNumber: 0, context: nil, characters: key,
@@ -275,9 +292,10 @@ enum UsageChecks {
             return popup.performKeyEquivalent(with: event)
         }
         store.library.profiles = [.antigravity: profile]
-        try expect(command("1", 18) && opened == [.profile(.codex), .overview, .overview] && command("r", 15) &&
+        store.select(.insights)
+        try expect(command("1", 18) && opened == [.profile(.codex), .profile(.codex), .profile(.antigravity)] && command("r", 15) &&
                    command("q", 12) && quits == 2 && opened.count == 3,
-                   "AppKit must dispatch Open, Refresh and Quit independently")
+                   "Open resolves the current home client while Refresh and Quit remain independent")
         try expect(!store.refreshingCodexQuota && !store.refreshingGeminiQuota && !store.loading,
                    "refresh must skip removed agents and agents that appeared after opening the menu")
         store.library.profiles[.codex] = profile
@@ -304,8 +322,9 @@ enum UsageChecks {
         try expect(store.productPage == .settings && store.settingsTab == .sources && store.workspace.recordedApps.isEmpty,
                    "Time offers data sources without opting into recording")
         controls.openWindow()
-        try expect(store.productPage == nil && store.route == .overview && opened.count == 7 && quits == 2,
-                   "Open presents the main window once, independently from Quit")
+        try expect(store.productPage == nil && store.route == .profile(.codex) && !store.canGoBack &&
+                   opened.count == 7 && quits == 2,
+                   "With both clients available Open presents Codex once and clears earlier navigation")
         // Seed an opt-in before creating the store so the test never starts the foreground monitor.
         var preferences = WorkspacePreferences()
         preferences.recordedApps = [.chatGPT]
@@ -317,33 +336,36 @@ enum UsageChecks {
         tracked.library.profiles[.codex] = profile
         try expect(tracked.insightTabs.map(\.rawValue) == ["Statistics", "Timeline", "Weekly review"] &&
                    tracked.insightTab == .statistics, "Statistics stays first when session history becomes available")
+        tracked.openHome()
+        try expect(tracked.route == .profile(.codex), "Usage becomes the starting point once Codex is available")
         tracked.openProductPage(.settings)
         tracked.openAppTime()
         try expect(tracked.productPage == nil && tracked.route == .insights &&
-                   tracked.insightTab == .statistics && tracked.backLeadsToOverview && tracked.keepsWorkOverview,
-                   "Time opens its Insights tab while preserving Overview for Back")
+                   tracked.insightTab == .statistics && tracked.routeHistory == [.profile(.codex)],
+                   "Time opens Statistics and preserves the original client for Back")
         tracked.openWorkTimeline()
-        try expect(tracked.insightTab == .timeline && tracked.routeHistory == [.overview],
+        try expect(tracked.insightTab == .timeline && tracked.routeHistory == [.profile(.codex)],
                    "Switching tabs within Insights must not erase the return path")
         tracked.back()
-        try expect(tracked.route == .overview && !tracked.canGoBack, "Switching tabs must not add a navigation step")
+        try expect(tracked.route == .profile(.codex) && !tracked.canGoBack, "Switching tabs must not add a navigation step")
         tracked.insightDay = now
         tracked.insightProject = .chats
         tracked.insightFilter = .handoffs
         tracked.insightTab = .weekly
         tracked.openAppTime()
         try expect(tracked.insightTabs == [.statistics, .timeline, .weekly] && tracked.insightTab == .statistics &&
-                   tracked.route == .insights && tracked.backLeadsToOverview && tracked.insightDay == now &&
+                   tracked.route == .insights && tracked.routeHistory == [.profile(.codex)] && tracked.insightDay == now &&
                    tracked.insightProject == .chats && tracked.insightFilter == .handoffs,
                    "The Time card must preserve the work filters and open Statistics even after a weekly review")
         tracked.workspace.recordedApps = []
         tracked.applyLayout(tracked.layout(hasServers: false))
         try expect(tracked.insightTabs == [.timeline, .weekly] && tracked.insightTab == .timeline &&
-                   tracked.route == .insights && tracked.routeHistory == [.overview] && !tracked.appActivity.observing,
+                   tracked.route == .insights && tracked.routeHistory == [.profile(.codex)] && !tracked.appActivity.observing,
                    "Disabling the last time source must leave the working timeline and Back intact")
         let boundaries: [(TimeInterval, String)] = [
             (-1, ""), (0, ""), (1, "1m"), (59 * 60, "59m"), (3600, "1h"),
             (3601, "1h 1m"), (86_340, "23h 59m"), (86_400, "1d"), (2 * 86_400 + 3599, "2d 1h"),
+            (6 * 86_400 + 3 * 3600 + 60, "6d 3h"), (6 * 86_400 + 3 * 3600, "6d 3h"),
             (367 * 86_400, "")
         ]
         for (seconds, expected) in boundaries {
@@ -387,6 +409,12 @@ enum UsageChecks {
                        !lang.text("Open").contains("Concertino") && !lang.text("Quit").contains("Concertino"),
                        "Commands fit the menu footer in \(lang)")
             let data = MenuQuotaGroup(agent: .codex, quotas: [monthly, weekly, recent], now: now, cached: false, language: lang)
+            let actual = MenuQuotaGroup(agent: .codex, quotas: mixed, now: now, cached: false, language: lang)
+            try expect(actual.rows.map(\.id.minutes) == [1440, 43200] &&
+                       actual.rows.map(\.fraction) == [0.75, 0] && actual.rows.map(\.period) == ["1d", "30d"] &&
+                       lang.quotaWindow(43200).contains("30") && lang.quotaWindow(1440) != lang.quotaWindow(10080) &&
+                       store.usageBudget(for: daily, agent: .codex, at: now).tokens == nil,
+                       "Menu and profile agree on provider periods without estimating unsupported budgets")
             let short = MenuQuotaGroup(agent: .codex, quotas: [weekly, expired], now: now, cached: true, language: lang)
             let boundaries: [(Double, String)] = [
                 (0, lang.percent(100)), (0.1, ">" + lang.percent(99)), (0.9, ">" + lang.percent(99)),
@@ -465,14 +493,65 @@ enum UsageChecks {
                        "one line per active window including the monthly Codex window")
             let codexOnly = MenuQuotaCard(data: single, tint: .blue, modelColumn: false, action: {}).frame(width: MenuQuotaGroup.width)
             try expect(NSHostingView(rootView: codexOnly).fittingSize.height == single.height, "Codex-only menu clipped in \(lang)")
-            for group in [empty, short, single, pair, data, ag, both, partial, sparse] {
+            for group in [empty, short, single, pair, data, ag, both, partial, sparse, actual] {
                 let view = MenuQuotaCard(data: group, tint: .blue, action: {}).frame(width: MenuQuotaGroup.width)
                 try expect(NSHostingView(rootView: view).fittingSize.height == group.height, "menu group clipped in \(lang)")
             }
         }
     }
 
+    @MainActor private static func quotaRecovery() async throws {
+        let suite = "io.github.idealstarry.concertino.recovery." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let now = Date(), clock = ContinuousClock.now
+        var week = Quota(minutes: 10080, usedPercent: 25, resets: now.addingTimeInterval(3600),
+                         observed: now, group: "Gemini", source: "Antigravity CLI")
+        week.planName = "AI Pro"
+        let short = Quota(minutes: 300, usedPercent: 50, resets: now.addingTimeInterval(4),
+                          observed: now, group: "Gemini", source: "Antigravity CLI")
+        var schedule = AppStore.QuotaRefresh()
+        schedule.record([short, week], at: now, clock: clock)
+        try expect(!schedule.due(maxAge: 300, at: now, clock: clock) &&
+                   schedule.due(maxAge: 300, at: now.addingTimeInterval(4), clock: clock + .seconds(4)),
+                   "The fresh week masked a five-hour reset")
+        schedule.record([week], at: now, clock: clock)
+        schedule.record(nil, at: now.addingTimeInterval(5), clock: clock + .seconds(5))
+        try expect(!schedule.due(maxAge: 300, clock: clock + .seconds(6)) &&
+                   schedule.due(maxAge: 300, clock: clock + .seconds(15)),
+                   "An earlier success blocked a retry or a failure caused a busy loop")
+
+        let recovered = AntigravityCLI.QuotaReport(gemini: [week], claude: [])
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home),
+                             fetchAntigravityQuota: { recovered }, fetchCodexQuota: { nil })
+        store.acceptAntigravityReport(recovered, manual: false)
+        store.acceptAntigravityReport(nil, manual: true)
+        try expect(store.usesCachedQuota(for: .antigravity) && store.menuAgents == [.antigravity] &&
+                   store.readings(for: .antigravity, at: now) == [week],
+                   "A failed Gemini-only refresh removed the last reading or its manual retry")
+        store.refreshGeminiQuotaIfStale(maxAge: 300)
+        try expect(!store.refreshingGeminiQuota, "Unprompted retry bypassed the failure cooldown")
+        let refresh = MenuRefresh(agents: [.antigravity], network: nil)
+        refresh.perform(in: store)
+        try expect(refresh.isRefreshing(in: store) && !refresh.canRefresh(in: store),
+                   "A manual retry was throttled or failed to coalesce")
+        for _ in 0..<200 where store.refreshingGeminiQuota { try await Task.sleep(for: .milliseconds(5)) }
+        try expect(store.geminiReportIsLive && !store.refreshingGeminiQuota && refresh.canRefresh(in: store),
+                   "Manual retry did not restore the live reading")
+        store.acceptAntigravityReport(nil, manual: true)
+        store.refreshGeminiQuotaIfStale(maxAge: 300, retryAfterFailure: 0)
+        try expect(store.refreshingGeminiQuota, "A previous success blocked the automatic retry")
+        store.refreshMenuQuotas([.antigravity])
+        try expect(refresh.isRefreshing(in: store), "A concurrent menu refresh did not join the automatic retry")
+        for _ in 0..<200 where store.refreshingGeminiQuota { try await Task.sleep(for: .milliseconds(5)) }
+        try expect(store.geminiReportIsLive && !store.refreshingGeminiQuota, "Automatic retry did not recover")
+        store.refreshMenuIfNeeded()
+        try expect(!store.refreshingGeminiQuota, "A fresh menu triggered duplicate provider work")
+    }
+
     @MainActor static func menuPlans() async throws {
+        try await quotaRecovery()
         let suite = "io.github.idealstarry.concertino.plans." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -504,7 +583,8 @@ enum UsageChecks {
         store.acceptAntigravityReport(report, manual: false) { "AI Pro" }
         try await waitForPlan("AI Pro")
         menu.makeMenu().performActionForItem(at: 0)
-        try expect(opened == [.overview, .profile(.antigravity)], "open Overview when there is no Antigravity profile")
+        try expect(opened == [.insights, .profile(.antigravity)],
+                   "A Claude-only row uses the fallback page until Antigravity has a profile")
         let saved = defaults.data(forKey: "antigravityGeminiCLIQuota") ?? Data()
         let restored = try JSONDecoder().decode([Quota].self, from: saved)
         try expect(restored == [week] && !String(decoding: saved, as: UTF8.self).contains("AI Pro") &&
@@ -640,7 +720,7 @@ enum UsageChecks {
         try expect(english.linkedPairCount(1) == "1 linked pair" && english.linkedPairCount(2) == "2 linked pairs"
                    && english.connectedProjectCount(1) == "1 project connected" && english.connectedProjectCount(2) == "2 projects connected"
                    && english.sessionCount(1) == "1 session",
-                   "Overview and usage summaries should agree with their counts")
+                   "Usage summaries should agree with their counts")
         let now = Date()
         var profile = Profile()
         let start = Calendar.current.startOfDay(for: now)
@@ -650,7 +730,7 @@ enum UsageChecks {
         }
         try expect(emptyState(breakdown: false) == "Usage unavailable", "Unavailable history displayed as zero")
         try expect(reading().compact(in: .english) == "—" && reading().description(in: .english) == "Unavailable",
-                   "Missing records must have an unknown value in the overview and profile")
+                   "Missing records must remain unknown in chart labels and spoken descriptions")
         profile.available = true
         try expect(reading().compact(in: .english) == "0" && reading().description(in: .english) == "0 tokens",
                    "A verified empty window should show an exact zero")
@@ -857,8 +937,6 @@ enum UsageChecks {
         try expect(glyph == NSSize(width: RailGlyph.side, height: RailGlyph.side) &&
                    glyph == NSHostingView(rootView: ProjectFolderGlyph(open: true)).fittingSize,
                    "Project folder outline moved on expansion")
-        let columns = [260, 405, 560, 748, 1290, 2400].map { UsageOverview.projectColumns(in: CGFloat($0)) }
-        try expect(columns == [1, 2, 3, 4, 4, 4], "Overview must fit the pane and cap the project grid: \(columns)")
     }
 
     static func dashboardStates() throws {
@@ -974,6 +1052,26 @@ enum UsageChecks {
             try expect(before.provisional && !after.provisional && abs(before.average - after.average) < 0.1 &&
                        forecast(10, remaining: boundary + 1, minutes: minutes, cached: true) == .refresh,
                        "Crossing 5% should be continuous and should not revive a stale reading")
+
+            let span = QuotaTrends.span(minutes)
+            func sample(_ plan: String?, _ used: Double, _ offset: Double) -> Quota {
+                var value = Quota(minutes: minutes, usedPercent: used, resets: now.addingTimeInterval(duration * 0.7),
+                                  observed: now.addingTimeInterval(offset))
+                value.planName = plan
+                return value
+            }
+            for (from, to) in [("Plus", "Team"), ("Plus", nil), (nil, "Team")] {
+                let previous = sample(from, 30, -span), changed = sample(to, 34, 0)
+                var history = QuotaTrends()
+                history.record([previous], for: .codex)
+                try expect(history.baseline(for: changed, agent: .codex) == nil &&
+                           QuotaForecast(changed, at: now, cached: false, baseline: previous) ==
+                           QuotaForecast(changed, at: now, cached: false),
+                           "A new or missing plan must not inherit the previous plan’s short-term pace")
+                history.record([changed], for: .codex)
+                try expect(history.baseline(for: sample(to, 38, span), agent: .codex) == changed,
+                           "A plan transition starts a fresh trend even when both resets match")
+            }
         }
 
         let reset = now.addingTimeInterval(5 * 86400)
@@ -1195,15 +1293,13 @@ enum UsageChecks {
                            "The round thumb must preserve the switch hit area in both states")
             }
         }
-        try expect(SettingsTab.allCases == [.general, .appearance, .layout, .sources, .network],
-                   "The Mac settings sidebar omits the paused iPhone service")
+        try expect(SettingsTab.allCases == [.general, .appearance, .sources, .network],
+                   "Settings keeps General, Appearance, Data Sources and Network in order")
         let navigation = SettingsTab.allCases.map(\.symbol)
         let symbols = navigation + ["pencil", "paintbrush.pointed.fill", "circle.lefthalf.filled", "paintpalette"]
         try expect(Set(navigation).count == navigation.count &&
-                   !SettingsTab.layout.symbol.hasPrefix("sidebar.") &&
-                   SettingsTab.layout.symbol != UsageOverview.symbol &&
                    symbols.allSatisfy { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil },
-                   "Settings need distinct native symbols. Layout must differ from the sidebar toggle and Overview")
+                   "Settings need distinct, available native symbols")
         let paths = ScoreTheme.allCases.map { $0.pickerPath }
         for (i, path) in paths.enumerated() {
             let box = path.boundingRect

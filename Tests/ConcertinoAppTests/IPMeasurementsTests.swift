@@ -107,7 +107,7 @@ enum IPMeasurementChecks {
         try expect(noBaseline.idle == nil && noBaseline.ipv6 == nil && noBaseline.upload.milliseconds == nil,
                    "Do not send test payloads without a baseline")
         let model = IPMeasurements()
-        blocked.protocolClasses = [PendingOverview.self]
+        blocked.protocolClasses = [PendingRequest.self]
         model.testLoad(configuration: blocked)
         let pending = model.loadTest
         model.cancelLoad()
@@ -144,16 +144,16 @@ enum IPMeasurementChecks {
             }
             try expect(model.checking && blocked(),
                        "A background probe must be pending before clicking Run test")
-            PendingOverview.started.withLock { $0 = false }
-            model.testLoad(configuration: config(PendingOverview.self))
+            PendingRequest.started.withLock { $0 = false }
+            model.testLoad(configuration: config(PendingRequest.self))
             let first = model.loadTest
             model.testLoad(configuration: config(UnavailableExit.self))
             try expect(first != nil && model.loadTest == first, "One click starts immediately and coalesces duplicate starts")
             for _ in 0..<200 {
-                if !model.checking && PendingOverview.started.withLock({ $0 }) { break }
+                if !model.checking && PendingRequest.started.withLock({ $0 }) { break }
                 try await Task.sleep(for: .milliseconds(10))
             }
-            try expect(!model.checking && PendingOverview.started.withLock({ $0 }),
+            try expect(!model.checking && PendingRequest.started.withLock({ $0 }),
                        "Manual load test never took over from a pending IP lookup")
             await background.value
             await model.measure(using: URLSession(configuration: config(FirstExit.self)))
@@ -172,16 +172,16 @@ enum IPMeasurementChecks {
 
         // Start once with only the previous grid available and once after a
         // fresh address has arrived but the last website is still pending.
-        for fixture in [PendingOverview.self, PartialSites.self] as [URLProtocol.Type] {
+        for fixture in [PendingRequest.self, PartialSites.self] as [URLProtocol.Type] {
             let model = IPMeasurements()
             await model.measure(using: URLSession(configuration: config(SecondExit.self)))
-            PendingOverview.started.withLock { $0 = false }
+            PendingRequest.started.withLock { $0 = false }
             let background = Task {
                 await model.measure(using: URLSession(configuration: config(fixture)))
             }
             defer { background.cancel(); model.cancelLoad() }
             func ready() -> Bool {
-                if fixture == PendingOverview.self { return PendingOverview.started.withLock { $0 } }
+                if fixture == PendingRequest.self { return PendingRequest.started.withLock { $0 } }
                 return model.addresses?.first?.ip == FirstExit.address
             }
             for _ in 0..<200 {
@@ -264,7 +264,7 @@ enum IPMeasurementChecks {
             await model.measure(using: URLSession(configuration: config(FirstExit.self)))
             try expect((model.responsiveness != nil) == stable && (model.loadStatus(in: .english) == nil) == stable,
                        "Partial, conflicting or IPv6-only observations must not identify an IPv4 exit")
-            model.testLoad(configuration: config(PendingOverview.self))
+            model.testLoad(configuration: config(PendingRequest.self))
             let retry = model.loadTest
             model.cancelLoad()
             await retry?.value
@@ -357,40 +357,16 @@ enum IPMeasurementChecks {
     }
 
     @MainActor static func exitFreshness() async throws {
-        let overview = OverviewIPv4()
-        func automatic(_ type: URLProtocol.Type, revision: Int = 0) async {
-            let config = URLSessionConfiguration.ephemeral
-            config.protocolClasses = [type]
-            await overview.refresh(revision: revision, using: URLSession(configuration: config))
-        }
-        await automatic(FirstExit.self)
-        try expect(overview.address?.ip == "203.0.113.7" && !overview.failed, "Overview did not automatically check IPv4")
-        await automatic(SecondExit.self)
-        try expect(overview.address?.ip == "203.0.113.7", "Overview repeated a fresh request")
-        await automatic(SecondExit.self, revision: 1)
-        try expect(overview.address?.ip == "203.0.113.8", "Overview ignored manual refresh")
-        await automatic(UnavailableExit.self, revision: 2)
-        try expect(overview.address == nil && overview.failed && !overview.checking,
-                   "Overview displayed an old IP as a verified exit")
-        await automatic(FirstExit.self, revision: 2)
-        try expect(!overview.failed && overview.address?.ip == "203.0.113.7", "Overview cached a failed check")
-        OverviewFallback.hosts.withLock { $0 = [] }
-        await automatic(OverviewFallback.self, revision: 3)
-        try expect(overview.address?.ip == "203.0.113.9" &&
-                   OverviewFallback.hosts.withLock({ $0 }) == ["api-ipv4.ip.sb", "api.ipify.org"],
-                   "Overview should fall back to IPv4 only, without website or reputation probes")
-        PendingOverview.started.withLock { $0 = false }
-        let obsolete = Task { await automatic(PendingOverview.self, revision: 4) }
-        for _ in 0..<100 {
-            if PendingOverview.started.withLock({ $0 }) { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        try expect(overview.checking && PendingOverview.started.withLock({ $0 }), "Missing pending IP request")
-        await automatic(SecondExit.self, revision: 5)
-        obsolete.cancel()
-        await obsolete.value
-        try expect(overview.address?.ip == "203.0.113.8" && !overview.checking && !overview.failed,
-                   "Cancelling an older request erased the newer IP result")
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [IPv4Fallback.self]
+        let session = URLSession(configuration: config)
+        IPv4Fallback.hosts.withLock { $0 = [] }
+        let exit = await NetworkDiagnostics.address(.v4, using: session)
+        session.invalidateAndCancel()
+        try expect(exit?.0.ip == "203.0.113.9" &&
+                   IPv4Fallback.hosts.withLock({ $0 }) == ["api-ipv4.ip.sb", "api.ipify.org"],
+                   "An IPv4 lookup should only contact the primary and fallback providers")
+
         let times = [90, 10, 40, 20].map { HTTPReading(milliseconds: $0, status: 200) }
         let failed = HTTPReading(milliseconds: 900, status: 503)
         try expect(IPMeasurements.medianLatency(times + [failed]) == 30, "Even-count latency needs both middle samples")
@@ -473,6 +449,20 @@ enum IPMeasurementChecks {
         try expect(focus.symptom == .http && focus.affected == NetworkDiagnostics.sites.count &&
                    journal.entries.last?.date == measurements.sitesCheckedAt,
                    "The retained report must match the published check")
+
+        let retry = IPMeasurements()
+        config.protocolClasses = [RetryExit.self]
+        RetryExit.requests.withLock { $0.removeAll() }
+        for (revision, count) in [(0, 1), (0, 1), (1, 2), (2, 2)] {
+            await retry.measure(using: URLSession(configuration: config), revision: revision)
+            let attempts = RetryExit.requests.withLock { $0 }
+            try expect(attempts["ip-ranges.amazonaws.com"] == count &&
+                       retry.quality["203.0.113.7"]?.typeSource == (count == 1 ? nil : "Amazon EC2"),
+                       "Only a new manual refresh can retry a failed cloud feed early. Keep successful ranges.")
+            try expect(attempts["www.gstatic.com"] == 1 && attempts["isc.sans.edu"] == 1 &&
+                       attempts["raw.githubusercontent.com"] == 1 && attempts["www.spamhaus.org"] == 1,
+                       "Manual refresh must respect server retry windows")
+        }
     }
 }
 
@@ -499,6 +489,29 @@ private class ExitFixture: URLProtocol, @unchecked Sendable {
 }
 private final class RejectedSites: ExitFixture, @unchecked Sendable { override class var headStatus: Int { 429 } }
 private final class FirstExit: ExitFixture, @unchecked Sendable { override class var address: String? { "203.0.113.7" } }
+private final class RetryExit: ExitFixture, @unchecked Sendable {
+    override class var address: String? { FirstExit.address }
+    static let requests = OSAllocatedUnfairLock(initialState: [String: Int]())
+    override func startLoading() {
+        let url = request.url!
+        guard let host = url.host, ["ip-ranges.amazonaws.com", "www.gstatic.com", "isc.sans.edu",
+                                    "raw.githubusercontent.com", "www.spamhaus.org"].contains(host)
+        else { return super.startLoading() }
+        let attempt = Self.requests.withLock { $0[host, default: 0] += 1; return $0[host]! }
+        let amazon = host == "ip-ranges.amazonaws.com"
+        if amazon && attempt == 1 { return super.startLoading() }
+        let code = amazon ? 200 : (host == "isc.sans.edu" ? 429 : 503)
+        let wait = host == "www.spamhaus.org" ? "Fri, 01 Jan 2100 00:00:00 GMT" : "600"
+        let headers = amazon || code == 429 ? [:] : ["Retry-After": wait]
+        let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: headers)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if amazon {
+            let body = #"{"prefixes":[{"service":"EC2","ip_prefix":"203.0.113.0/24"}]}"#
+            client?.urlProtocol(self, didLoad: Data(body.utf8))
+        }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
 private final class LoadSamples: ExitFixture, @unchecked Sendable {
     static let replies = OSAllocatedUnfairLock(initialState: (addresses: [String](), v4: 0, v6: 0))
     override func startLoading() {
@@ -519,11 +532,11 @@ private final class LoadSamples: ExitFixture, @unchecked Sendable {
         client?.urlProtocolDidFinishLoading(self)
     }
 }
-private final class PendingOverview: ExitFixture, @unchecked Sendable {
+private final class PendingRequest: ExitFixture, @unchecked Sendable {
     static let started = OSAllocatedUnfairLock(initialState: false)
     override func startLoading() { Self.started.withLock { $0 = true } }
 }
-private final class OverviewFallback: ExitFixture, @unchecked Sendable {
+private final class IPv4Fallback: ExitFixture, @unchecked Sendable {
     static let hosts = OSAllocatedUnfairLock(initialState: [String]())
     override func startLoading() {
         let url = request.url!

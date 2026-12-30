@@ -15,37 +15,40 @@ struct EnsembleDelivery: Sendable {
         let text: String
     }
 
-    var catalog: @Sendable (Session, String) async throws -> ReplyCatalog = { source, path in
+    var catalog: @Sendable (Session, String, Bool) async throws -> ReplyCatalog = { source, path, newConversation in
         try await Task.detached(priority: .userInitiated) {
-            try ReplyCatalog.read(for: source, project: path)
+            try ReplyCatalog.read(for: source, project: path, newConversation: newConversation)
         }.value
     }
 
-    var options: @Sendable (Session, String, EnsembleRules.Effort) async throws -> ReplyOptions = { source, path, effort in
-        guard effort != .inherited else { return ReplyOptions() }
-        if source.agent == .codex && effort == .high { return ReplyOptions(effort: "high") }
-        let catalog = try await Task.detached(priority: .userInitiated) {
-            try ReplyCatalog.read(for: source, project: path)
-        }.value
-        return try select(from: catalog, agent: source.agent, effort: effort)
-    }
-
-    static func select(from catalog: ReplyCatalog, agent: Agent, effort: EnsembleRules.Effort) throws -> ReplyOptions {
-        guard effort != .inherited else { return .init() }
-        // Antigravity requires a concrete model with an effort override. Never
-        // select a Claude pool using an estimate derived from Gemini usage.
-        let levels = effort == .high ? ["high"] : ["max", "xhigh", "high"]
-        for level in levels {
-            if agent == .codex {
-                if let model = catalog.models.first(where: { $0.id == catalog.currentModel }),
-                   model.efforts.contains(level) { return ReplyOptions(effort: level) }
-            } else if let model = catalog.models.first(where: {
-                $0.id.lowercased().contains("gemini") && $0.efforts.contains(level)
-            }) {
-                return ReplyOptions(model: model.id, effort: level)
-            }
+    private static func automaticModels(_ catalog: ReplyCatalog, agent: Agent, resuming session: Session?) -> [ReplyCatalog.Model] {
+        switch agent {
+        case .codex:
+            // thread/read can omit the model. Only the resumed conversation's
+            // own recorded ID can fill this gap, never the project's reference.
+            let active = catalog.currentModel ?? session?.recordedReply.model
+            return catalog.models.filter { $0.id == active }
+        case .antigravity:
+            // The automatic quota estimate covers Gemini only.
+            return catalog.models.filter { AntigravityModelFamily.resolve($0.id, title: $0.title) == .gemini }
         }
-        throw EnsembleIssue("This model doesn’t support that effort. Choose the client default.")
+    }
+
+    static func automaticEfforts(from catalog: ReplyCatalog, agent: Agent, resuming session: Session? = nil) -> [String] {
+        var seen = Set<String>()
+        return automaticModels(catalog, agent: agent, resuming: session).flatMap(\.efforts).filter { seen.insert($0).inserted }
+    }
+
+    static func select(from catalog: ReplyCatalog, agent: Agent, effort: EnsembleRules.Effort,
+                       resuming session: Session? = nil) throws -> ReplyOptions {
+        guard effort != .inherited else { return .init() }
+        let models = automaticModels(catalog, agent: agent, resuming: session)
+        guard let level = effort.resolve(in: models.flatMap(\.efforts)),
+              let model = models.first(where: { $0.efforts.contains(level) }) else {
+            throw EnsembleIssue("This model doesn’t support that effort. Choose the client default.")
+        }
+        // Codex inherits its model. Antigravity requires a concrete pair.
+        return ReplyOptions(model: agent == .antigravity ? model.id : nil, effort: level)
     }
 
     var deliver: @Sendable (ConversationTurn, EnsembleCodexSession) async throws -> Reply = { turn, session in
@@ -116,13 +119,15 @@ struct EnsembleRequest: Sendable {
         let options: ReplyOptions
         if let model = models[agent] {
             // Recheck the actual client, even if the picker was opened earlier.
-            let catalog = try await delivery.catalog(source, project.path)
+            let catalog = try await delivery.catalog(source, project.path, resume == nil)
             options = try model.options(in: catalog)
+        } else if role.usesDesignEffort, resume?.isAntigravityDesktop != true,
+                  let effort = efforts[agent], effort != .inherited {
+            let catalog = try await delivery.catalog(source, project.path, resume == nil)
+            options = try EnsembleDelivery.select(from: catalog, agent: agent, effort: effort, resuming: resume)
         } else {
             // Without an explicit override, retain a resumed Desktop variant.
-            let preserveModel = resume?.isAntigravityDesktop == true
-            options = try await delivery.options(source, project.path,
-                                                role.usesDesignEffort && !preserveModel ? (efforts[agent] ?? .inherited) : .inherited)
+            options = .init()
         }
         return try ConversationTurn(source: source, project: project.path,
                                     destination: resume == nil ? .newInProject : .original,

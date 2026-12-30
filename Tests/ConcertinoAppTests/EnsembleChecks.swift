@@ -21,16 +21,21 @@ import AppKit
         try calibrationProgress()
         try periodEstimate()
         try pairedWindows()
+        try geminiRefresh()
+        try rollingPeak()
         try concurrentCodexReadings()
         try independentInstallations()
         try representativeUsage()
         try workloadCalibration()
         try allocationModes()
         try modelSummaries()
+        try modelBalances()
+        try await effortChoices()
         try display()
         try planning()
         try await command()
         try chatConfirmation()
+        try await unavailableConfirmation()
         try await dispatch()
         try await safeguards()
     }
@@ -314,7 +319,7 @@ import AppKit
         library.refreshed = now.addingTimeInterval(-1)
         reopened.record(full, for: .antigravity, in: library, at: now)
         let live = reopened.budget(full, for: .antigravity, cached: false, at: now)
-        try expect(live.referenceTokens == 20_000 && live.tokens == nil && live.basedOnRatio,
+        try expect(live.referenceTokens == 20_000 && live.tokens == nil && live.basedOnRatio && live.projection == nil,
                    "A live full window can reuse matching rates while the local index catches up")
         let unknown = EnsembleCalibration().budget(full, for: .antigravity, cached: false, at: now)
         try expect(unknown.displayTokens == nil && AppLanguage.english.estimateLabel(unknown) == "No usage yet",
@@ -342,6 +347,117 @@ import AppKit
         try expect(remaining.windowMinutes == 10_080 && remaining.referenceTokens == 33_000 &&
                    !remaining.basedOnRatio && remaining.tokens == nil,
                    "Keep the independently measured weekly reference scoped to its own window")
+    }
+
+    private static func geminiRefresh() throws {
+        func time(_ seconds: Int) -> Date { Date(timeIntervalSinceReferenceDate: Double(790_000_000 + seconds)) }
+        func pair(_ t: Int, week: Double? = nil, reset: Int = 604_800,
+                  source: String = "Antigravity CLI", group: String = "Gemini") -> [Quota] {
+            let step = Double(min(6, t / 60))
+            return [
+                Quota(minutes: 300, usedPercent: t < 420 ? 5 + 5 * step : 0, resets: time(t < 420 ? 420 : 18_420),
+                      observed: time(t), group: group, source: source),
+                Quota(minutes: 10_080, usedPercent: week ?? (30 + step), resets: time(reset),
+                      observed: time(t), group: group, source: source)
+            ]
+        }
+        var profile = Profile(), library = Library(), calibration = EnsembleCalibration()
+        profile.available = true
+        profile.events = [1, 100, 1900, 100, 1900, 100, 9900].enumerated().flatMap { i, tokens in
+            let date = time(i == 0 ? -1 : i * 60)
+            return [UsageEvent(date: date, tokens: tokens, requestID: nil, model: "gemini"),
+                    UsageEvent(date: date, tokens: 2 * tokens, requestID: nil, model: "claude")]
+        }
+        library.profiles[.antigravity] = profile
+        // After the short reset, only the weekly period and the measured ratio support a number.
+        for t in stride(from: 0, through: 420, by: 60) {
+            library.refreshed = time(t)
+            calibration.record(pair(t, group: "Claude") + pair(t), for: .antigravity, in: library, at: time(t))
+        }
+        let original = calibration.budget(pair(420), for: .antigravity, cached: false, at: time(420))
+        try expect(original.displayTokens == 7778 && original.basedOnRatio, "Start with a supported paired reference")
+        let claude = pair(420, group: "Claude")
+        let separate = calibration.budget(claude, for: .antigravity, cached: false, at: time(420))
+        let mismatched = calibration.budget([pair(420)[0]], for: .antigravity, cached: false, at: time(420), pairedWith: claude)
+        try expect(separate.displayTokens == 15_556 && mismatched.displayTokens == nil,
+                   "Distinct pools observed simultaneously cannot share usage or supply each other's weekly reference")
+        var absent = calibration
+        absent.record(pair(450), for: .antigravity, in: Library(refreshed: time(449)), at: time(450))
+        try expect(absent.budget(pair(450), for: .antigravity, cached: false, at: time(450)).displayTokens == nil,
+                   "A missing profile cannot substantiate an old reference")
+        var switched = pair(450)
+        for i in switched.indices { switched[i].planName = "Team" }
+        library.refreshed = time(449)
+        var gap = library, incomplete = calibration
+        gap.profiles[.antigravity]?.markIncompleteUsage(from: time(180), through: time(270))
+        incomplete.record(pair(450), for: .antigravity, in: gap, at: time(450))
+        try expect(incomplete.budget(pair(450), for: .antigravity, cached: false, at: time(450)).displayTokens == nil,
+                   "A newly discovered gap invalidates the previous period reference")
+        var interim = library, trailingGap = calibration
+        interim.profiles[.antigravity]?.markIncompleteUsage(from: time(422), through: time(443))
+        trailingGap.record(pair(450), for: .antigravity, in: interim, at: time(450))
+        try expect(trailingGap.budget(pair(450), for: .antigravity, cached: false, at: time(450)).displayTokens == nil,
+                   "An index gap after the last sample must prevent a carried estimate")
+        trailingGap.record(pair(450), for: .antigravity, in: library, at: time(450))
+        try expect(trailingGap.budget(pair(450), for: .antigravity, cached: false, at: time(450)).displayTokens == 7778,
+                   "Restore a supported reference after the transient index gap is repaired")
+        for rows in [switched, pair(450, source: "Other"), pair(450, reset: 605_000),
+                     pair(450, week: 35.5), pair(450, week: 37), [pair(450)[0]]] {
+            var changed = calibration
+            changed.record(rows, for: .antigravity, in: library, at: time(450))
+            for q in rows {
+                try expect(changed.budget([q], for: .antigravity, cached: false, at: time(450), pairedWith: rows).displayTokens == nil,
+                           "Never carry a reference across a different account, period, spend or missing peer")
+            }
+        }
+        for t in [450, 480] {
+            let rows = pair(t)
+            for lag in [1, 0] {
+                library.refreshed = time(t - lag)
+                calibration.record(rows, for: .antigravity, in: library, at: time(t))
+                let values = [[rows[0]], [rows[1]], rows].map {
+                    calibration.budget($0, for: .antigravity, cached: false, at: time(t), pairedWith: rows)
+                }
+                try expect(values.map(\.displayTokens) == [7778, 24_889, 7778] && values.allSatisfy { $0.tokens == nil },
+                           "Equivalent Gemini readings must keep both references while the index catches up")
+                if lag > 0 {
+                    try expect(values.allSatisfy { $0.projection == nil },
+                               "Holding a previous display value cannot authorize automatic allocation")
+                }
+            }
+        }
+        try expect(calibration.budget(pair(480), for: .antigravity, cached: false, at: time(4100)).displayTokens == nil,
+                   "Stale quota must not keep the previous display")
+    }
+
+    private static func rollingPeak() throws {
+        func time(_ seconds: Int) -> Date { Date(timeIntervalSinceReferenceDate: Double(790_000_000 + seconds)) }
+        func short(_ i: Int) -> Quota {
+            Quota(minutes: 300, usedPercent: Double(i) + 0.25, resets: time(18_000), observed: time(i * 60),
+                  group: "Gemini", source: "Antigravity CLI")
+        }
+        var profile = Profile(), library = Library()
+        profile.available = true
+        profile.events = [(-17_790, 11_900), (60, 100), (120, 100), (180, 100)].map {
+            UsageEvent(date: time($0.0), tokens: $0.1, requestID: nil, model: "gemini")
+        }
+        // Only bursts in the same (end - 5h, end] interval contradict the measured capacity.
+        for gap in [10, 17_999, 18_000, 18_001] {
+            var calibration = EnsembleCalibration()
+            profile.quotaLeadIn = [UsageEvent(date: time(-17_790 - gap), tokens: 12_000, requestID: nil, model: "gemini")]
+            library.profiles[.antigravity] = profile
+            for t in [199, 205, 210] {
+                library.refreshed = time(t)
+                calibration.record((0...3).map(short), for: .antigravity, in: library, at: time(t))
+                let value = calibration.budget([short(3)], for: .antigravity, cached: false, at: time(t))
+                if gap < 18_000 {
+                    try expect(value.displayTokens == nil && value.reason == .variable && value.projection == nil,
+                               "Moving a scan boundary between two bursts must not validate a contradicted rate")
+                } else {
+                    try expect(value.tokens == 9675, "The open edge excludes a burst exactly five hours earlier")
+                }
+            }
+        }
     }
 
     private static func representativeUsage() throws {
@@ -619,6 +735,156 @@ import AppKit
         try expect(rules.allocation(in: restored) == .roles, "Role mode ignores projected capacity")
     }
 
+    private static func modelBalances() throws {
+        let suite = "EnsemblePools." + UUID().uuidString
+        let now = Date()
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: FileManager.default.temporaryDirectory
+            .appendingPathComponent(suite)))
+        func report(_ name: String, geminiUsed: Double = 20, otherUsed: Double = 100) {
+            func quota(_ pool: String, used: Double) -> Quota {
+                Quota(minutes: 300, usedPercent: used, resets: now.addingTimeInterval(600),
+                      observed: now, group: pool)
+            }
+            store.acceptAntigravityReport(.init(gemini: [quota("Gemini", used: geminiUsed)],
+                                                 claude: [quota(name, used: otherUsed)]), manual: false) { nil }
+        }
+        func select(_ id: String, _ title: String) {
+            let model = ReplyCatalog.Model(id: id, title: title, efforts: [], requiredEffort: nil)
+            store.ensemble.rules.select(.init(model), for: .antigravity)
+        }
+        func live() -> Double? { store.ensembleBudgets(at: now)[.antigravity]?.percent }
+        func shared() -> Double? {
+            EnsembleBalance.read(store.ensemble.rules, defaults: defaults, now: now)[.antigravity]?.percent
+        }
+        report("Claude + GPT")
+        try expect(live() == 80 && shared() == 80, "A new automatic Antigravity conversation uses the primary pool")
+        func balances() -> [EnsembleStore.Budgets] {
+            [store.ensembleBudgets(at: now), EnsembleBalance.read(store.ensemble.rules, defaults: defaults, now: now)]
+        }
+        for values in balances() {
+            try expect(values[.antigravity]?.requiresGemini == true &&
+                       EnsembleRules.balances(values, selectingGemini: false)[.antigravity] == nil &&
+                       EnsembleRules.balances(values, selectingGemini: true)[.antigravity]?.percent == 80,
+                       "A fresh Gemini balance is not the balance of an unnamed default model")
+        }
+        store.ensemble.rules.setEffort(.inherited, for: .antigravity)
+        try expect(live() == nil && shared() == nil, "Client-default effort alone does not identify a model pool")
+        store.ensemble.rules.setEffort(.high, for: .antigravity)
+        var scoped: EnsembleStore.Budgets = [.codex: .init(percent: 50, tokens: 100),
+                                             .antigravity: .init(percent: 90, tokens: 300, requiresGemini: true)]
+        var automatic = EnsembleRules()
+        automatic.useCapacity = true
+        try expect(automatic.assignments(scoped)[.worker] == .codex, "Do not route default work by a different pool")
+        scoped[.antigravity]?.requiresGemini = false
+        try expect(automatic.assignments(scoped)[.worker] == .antigravity, "A confirmed model may use its own capacity")
+        var source = session(.antigravity)
+        source.recordedReply = .init(model: "opaque", title: "Claude Sonnet")
+        store.ensemble.chooseDesigner(.antigravity, session: source)
+        try expect(live() == 0 && store.ensembleWindows(for: .antigravity, at: now).first?.depleted == true,
+                   "A resumed Claude session must not borrow Gemini capacity")
+        select("google-gemini-3", "Gemini")
+        try expect(live() == 80, "An explicit model replaces inherited session settings")
+        select("gpt-5", "GPT")
+        try expect(live() == 0 && shared() == 0, "An explicit shared GPT limit must constrain both clients")
+        report("Claude")
+        try expect(live() == nil && shared() == nil, "A Claude-only quota establishes no GPT balance")
+        select("provider-claude-sonnet", "Sonnet")
+        try expect(live() == 0 && shared() == 0, "Provider-qualified Claude models retain their own balance")
+        select("gemini-3", "Claude Sonnet")
+        try expect(live() == nil && shared() == nil, "Contradictory model evidence identifies no pool")
+        let member = AntigravityModelFamily.classifier(for: "Gemini")
+        try expect(member("gemini-3") == true && member("claude") == false &&
+                   member("Gemini + Claude") == nil && member("pseudogemini") == nil &&
+                   member("Gemini + Claude") == nil, "Classify distinct families exactly, including repeated unknowns")
+        for name in ["Unknown", "Gemini + Claude"] {
+            select("opaque", name)
+            try expect(live() == nil && shared() == nil, "Unidentified models cannot use unrelated balances")
+        }
+        store.ensemble.rules.select(nil, for: .antigravity)
+        store.ensemble.chooseDesigner(.antigravity, session: session(.antigravity))
+        try expect(live() == nil, "Do not assume the model of an unknown resumed conversation")
+        store.ensemble.chooseDesigner(.antigravity)
+        try expect(live() == 80, "Choosing a new conversation must clear inherited settings")
+
+        report("Claude + GPT", geminiUsed: 100, otherUsed: 40)
+        for values in balances() {
+            try expect(EnsembleRules.balances(values, selectingGemini: false)[.antigravity] == nil &&
+                       EnsembleRules.balances(values, selectingGemini: true)[.antigravity]?.depleted == true,
+                       "A single exhausted pool cannot represent an unspecified model")
+        }
+        report("Claude + GPT", geminiUsed: 100)
+        for level in [EnsembleRules.Effort.high, .inherited] {
+            store.ensemble.rules.setEffort(level, for: .antigravity)
+            for var values in balances() {
+                values[.codex] = .init(percent: 50)
+                var rules = store.ensemble.rules
+                rules[.worker] = .antigravity
+                try expect(values[.antigravity]?.depleted == true && rules.assignments(values)[.worker] == .codex,
+                           "Two current exhausted pools prevent assigning even a client-default worker")
+            }
+        }
+        store.ensemble.chooseDesigner(.antigravity, session: session(.antigravity))
+        try expect(live() == 0, "All pools exhausted is sufficient evidence for an unidentified resumed model")
+        let short = Quota(minutes: 300, usedPercent: 30, resets: now.addingTimeInterval(1),
+                          observed: now, group: "Claude + GPT")
+        let week = Quota(minutes: 10_080, usedPercent: 100, resets: now.addingTimeInterval(200),
+                         observed: now, group: "Claude + GPT")
+        select("gpt-5", "GPT")
+        store.acceptAntigravityReport(.init(gemini: [], claude: [short, week]), manual: false) { nil }
+        for seconds in [2.0, 200] {
+            let later = now.addingTimeInterval(seconds)
+            let native = store.ensembleBudgets(at: later)[.antigravity]?.percent
+            let headless = EnsembleBalance.read(store.ensemble.rules, defaults: defaults, now: later)[.antigravity]?.percent
+            try expect(native == headless && native == (seconds < 200 ? 0 : nil),
+                       "A short window resetting cannot remove the independent weekly limit")
+        }
+        let empty = Quota(minutes: 300, usedPercent: 100, resets: short.resets,
+                          observed: now, group: week.group)
+        func snapshot(_ rows: [Quota], after seconds: Double) -> EnsembleBudget? {
+            let value = EnsembleCalibration().budget(rows, for: .antigravity, cached: false, at: now)
+            EnsembleBalance.store(value, agent: .antigravity, claude: true, readings: rows, defaults: defaults, now: now)
+            return EnsembleBalance.read(store.ensemble.rules, defaults: defaults,
+                                        now: now.addingTimeInterval(seconds))[.antigravity]
+        }
+        for rows in [[empty, week], [week, empty]] {
+            let remaining = snapshot(rows, after: 2)
+            try expect(remaining?.percent == 0 && remaining?.windowMinutes == week.minutes &&
+                       snapshot(rows, after: 200) == nil,
+                       "A second zero stays effective until its own reset in either reporting order")
+        }
+        func other(_ age: Double, minutes: Int = 10_080, used: Double = 100) -> Quota {
+            Quota(minutes: minutes, usedPercent: used, resets: week.resets,
+                  observed: now.addingTimeInterval(-age), group: week.group)
+        }
+        let earlyWeek = Quota(minutes: week.minutes, usedPercent: 100, resets: short.resets,
+                              observed: now, group: week.group)
+        try expect(snapshot([earlyWeek, other(0, minutes: 300)], after: 2)?.windowMinutes == 300,
+                   "A five-hour limit can also outlast the weekly reset")
+        let aging = other(290)
+        try expect(snapshot([empty, aging], after: 10)?.percent == 0 &&
+                   snapshot([empty, aging], after: 11) == nil &&
+                   snapshot([other(301, minutes: 300), week], after: 2)?.windowMinutes == week.minutes,
+                   "A later reset cannot refresh an older observation past its five-minute lifetime")
+        let claude = Quota(minutes: week.minutes, usedPercent: 100, resets: week.resets, observed: now, group: "Claude")
+        for invalid in [other(301), other(-1), other(0, minutes: 60), other(0, used: 101), other(0, used: 20), claude] {
+            try expect(snapshot([empty, invalid], after: 2) == nil,
+                       "Only a valid second zero observed by the snapshot can prolong exhaustion")
+        }
+        let positive = [short, other(0, used: 20)]
+        try expect(snapshot(positive, after: 0)?.percent == 70 && snapshot(positive, after: 2) == nil &&
+                   snapshot([other(0, minutes: 300, used: 30), other(290, used: 20)], after: 11) == nil,
+                   "A positive balance must still expire at the earliest reset or oldest observation")
+        let old = #"{"observed":1,"reset":4,"budget":{"percent":0,"samples":0,"windowMinutes":300},"sharedWithGPT":true}"#
+        defaults.set(Data(old.utf8), forKey: EnsembleBalance.key(.antigravity, claude: true))
+        for seconds in [3.0, 4] {
+            let legacy = EnsembleBalance.read(store.ensemble.rules, defaults: defaults,
+                                              now: Date(timeIntervalSinceReferenceDate: seconds))
+            try expect(legacy[.antigravity]?.percent == (seconds < 4 ? 0 : nil), "Preserve v1 expiry without a peer")
+        }
+    }
+
     private static func modelSummaries() throws {
         var rules = EnsembleRules()
         for agent in Agent.allCases {
@@ -645,6 +911,159 @@ import AppKit
         let resumed = EnsembleModelContext(agent: .antigravity, session: desktop, designWork: true)
         try expect(resumed.summary(rules, in: .english) == ("gemini", "Medium"),
                    "A resumed Desktop conversation retains its recorded model and effort")
+    }
+
+    private static func effortChoices() async throws {
+        let levels = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+        let full = ReplyCatalog.Model(id: "full", title: "Full", efforts: levels, requiredEffort: nil)
+        let small = ReplyCatalog.Model(id: "small", title: "Small", efforts: ["low", "xhigh"], requiredEffort: nil)
+        let plain = ReplyCatalog.Model(id: "plain", title: "Plain", efforts: [], requiredEffort: nil)
+        func codex(_ current: String?) -> ReplyCatalog {
+            ReplyCatalog(models: [small, full, plain], modes: [], currentModel: current, currentEffort: "low")
+        }
+        let fresh = codex(full.id), resumed = codex(small.id)
+        try expect(EnsembleDelivery.automaticEfforts(from: fresh, agent: .codex) == levels &&
+                   EnsembleDelivery.automaticEfforts(from: resumed, agent: .codex) == small.efforts,
+                   "Automatic must use the effective Codex model, including levels below High")
+        var original = session(.codex)
+        original.recordedReply = .init(model: small.id)
+        let missing = codex(nil)
+        let restored = try EnsembleDelivery.select(from: missing, agent: .codex, effort: .maximum, resuming: original)
+        try expect(EnsembleDelivery.automaticEfforts(from: missing, agent: .codex, resuming: original) == small.efforts &&
+                   restored == ReplyOptions(effort: "xhigh"),
+                   "Only a resumed conversation can supply its own model when the catalog omits the ID")
+        let updated = try EnsembleDelivery.select(from: fresh, agent: .codex, effort: .high, resuming: original)
+        try expect(EnsembleDelivery.automaticEfforts(from: fresh, agent: .codex, resuming: original) == levels &&
+                   updated == ReplyOptions(effort: "high") &&
+                   EnsembleDelivery.automaticEfforts(from: codex("removed"), agent: .codex, resuming: original).isEmpty,
+                   "A live model ID supersedes the recorded model even if the new ID is no longer listed")
+        for lang in AppLanguage.allCases {
+            try expect(Set(["xhigh", "max", "ultra"].map(lang.replyEffort)).count == 3,
+                       "Extra high, Max and Ultra need distinct menu labels in \(lang)")
+        }
+        for id in [nil, "removed", plain.id] {
+            let catalog = codex(id)
+            try expect(EnsembleDelivery.automaticEfforts(from: catalog, agent: .codex).isEmpty &&
+                       (try? EnsembleDelivery.select(from: catalog, agent: .codex, effort: .high)) == nil,
+                       "A missing or fixed model cannot borrow another model's effort levels")
+        }
+
+        let variants = ReplyCatalog.antigravityModels("""
+            claude-opus-max\tClaude Opus (Max)
+            gemini-4-neon-medium\tGemini Neon (Medium)
+            gemini-4-neon-low\tGemini Neon (Low)
+            gemini-4-neon-high\tGemini Neon (High)
+            gemini-4-neon-low\tGemini Neon (Low)
+            """)
+        let desktop = ReplyCatalog(models: variants, modes: [], currentModel: nil, currentEffort: nil)
+        let named = ReplyCatalog(models: [
+            ReplyCatalog.Model(id: "opaque", title: "Gemini Pro", efforts: ["low"], requiredEffort: nil),
+            ReplyCatalog.Model(id: "gemini-3", title: "Claude Sonnet", efforts: ["high"], requiredEffort: nil)
+        ], modes: [], currentModel: nil, currentEffort: nil)
+        try expect(EnsembleDelivery.automaticEfforts(from: named, agent: .antigravity) == ["low"],
+                   "A usable title can identify a family, conflicting model data cannot")
+        let gemini = ["low", "medium", "high"]
+        try expect(EnsembleDelivery.automaticEfforts(from: desktop, agent: .antigravity) == gemini,
+                   "Automatic Gemini choices must exclude duplicate entries and Claude-only levels")
+        guard let required = variants.first(where: { $0.id == "gemini-4-neon" }) else {
+            throw AppCheckFailure("Missing the required-effort Desktop variant")
+        }
+        let switched = EnsembleRules.ModelSetting(small, preferred: "xhigh")
+        try expect(switched.effort == "xhigh" && EnsembleRules.ModelSetting(small, preferred: "max").effort == nil &&
+                   EnsembleRules.ModelSetting(required, preferred: switched.effort).effort == "medium",
+                   "Switching models keeps a shared level or uses the target's actual default")
+        let stale = EnsembleRules.ModelSetting(full, preferred: "max")
+        let changed = ReplyCatalog.Model(id: full.id, title: full.title, efforts: small.efforts, requiredEffort: nil)
+        let reduced = ReplyCatalog(models: [changed], modes: [], currentModel: full.id, currentEffort: nil)
+        try expect((try? stale.options(in: reduced)) == nil,
+                   "A saved Max choice must stop if the same model now tops out at Extra high")
+
+        var thread = session(.antigravity)
+        thread.recordedReply = .init(model: "gemini-4-neon", effort: "high")
+        let previous = ReplyCatalog.Model(id: "gemini-4-neon", title: "Old name", efforts: ["low", "high"], requiredEffort: nil)
+        let refreshed = ReplyCatalog.Model(id: previous.id, title: "New name", efforts: ["low"], requiredEffort: "low")
+        let live = ReplyCatalog(models: [refreshed], modes: [], currentModel: previous.id, currentEffort: nil)
+        var draft = ReplySelection(model: previous)
+        let summary = ReplySummary(session: thread, recorded: nil, catalog: live, selection: draft)
+        try expect(summary.model == refreshed.title && summary.inheritedEffort == nil &&
+                   summary.effectiveModel?.requiredEffort == "low" && draft.options == ReplyOptions(model: previous.id),
+                   "A refreshed model must not advertise an inherited level it dropped or change the draft")
+        draft.chooseEffort("low", for: .antigravity, using: summary.effectiveModel)
+        try expect(draft.options == ReplyOptions(model: previous.id, effort: "low"),
+                   "Picking the refreshed variant must use its current capabilities")
+
+        let project = EnsembleProject(Project(path: path, agents: Set(Agent.allCases), sessions: Agent.allCases.map(session)))
+        var delivery = EnsembleDelivery()
+        delivery.catalog = { source, _, new in
+            source.agent == .codex ? (new ? fresh : resumed) : desktop
+        }
+        func request(_ rules: EnsembleRules, budgets: [Agent: EnsembleBudget] = [:]) throws -> EnsembleRequest {
+            try EnsembleRequest(project: project, designer: nil, rules: rules, budgets: budgets, goal: "Check", confirm: true)
+        }
+        var rules = EnsembleRules()
+        for agent in Agent.allCases {
+            let context = EnsembleModelContext(agent: agent, session: nil, designWork: true)
+            for raw in ["inherited"] + (agent == .codex ? levels : gemini) {
+                guard let level = EnsembleRules.Effort(rawValue: raw) else {
+                    throw AppCheckFailure("The effort picker discarded \(raw)")
+                }
+                rules.setEffort(level, for: agent)
+                let saved = try JSONDecoder().decode(EnsembleRules.self, from: JSONEncoder().encode(rules))
+                let expected = level == .inherited ? ReplyOptions() :
+                    ReplyOptions(model: agent == .codex ? nil : required.id, effort: raw)
+                let plan = try request(saved)
+                let turn = try await plan.turn(.designer, agent: agent, prompt: "Check", via: delivery)
+                try expect(saved.defaultEffort(for: agent).rawValue == raw && turn.options == expected,
+                           "\(agent.name) must pass the saved \(raw) choice unchanged")
+                for lang in AppLanguage.allCases {
+                    let label = level == .inherited ? lang.text("Default") : lang.replyEffort(raw)
+                    try expect(context.summary(saved, in: lang).effort == label,
+                               "The displayed effort must match the request in \(lang)")
+                }
+                if agent == .codex {
+                    let options = try EnsembleMCP.options(role: .planner, target: agent, rules: saved, continuing: false)
+                    try expect(options == expected, "The MCP planner changed the Codex \(raw) level")
+                }
+            }
+        }
+
+        guard let maxLevel = EnsembleRules.Effort(rawValue: "max") else {
+            throw AppCheckFailure("Max requires its own stored choice")
+        }
+        try expect((try? EnsembleDelivery.select(from: desktop, agent: .antigravity, effort: maxLevel)) == nil,
+                   "Automatic must reject a Claude-only level without switching pools or lowering effort")
+        rules.setEffort(maxLevel, for: .codex)
+        rules.setEffort(.high, for: .antigravity)
+        rules[.planner] = .codex
+        let relay = try request(rules, budgets: [.codex: .init(percent: 0), .antigravity: .init(percent: 40)])
+        guard relay.relayed.contains(.planner), let target = relay.assignments[.planner], target == .antigravity else {
+            throw AppCheckFailure("A depleted planner must transfer to the available client")
+        }
+        let peer = try await relay.turn(.planner, agent: target, prompt: "Check", via: delivery)
+        try expect(peer.options == ReplyOptions(model: required.id, effort: "high"),
+                   "A transferred planner uses the destination model and effort without importing Codex Max")
+        let plan = try request(rules)
+        let resumedCodex = project.reference(for: .codex)
+        do {
+            _ = try await plan.turn(.planner, agent: .codex, prompt: "Check", resume: resumedCodex, via: delivery)
+            try expect(false, "A resumed model without Max must reject it, even when the new-chat model offers Max")
+        } catch is EnsembleIssue {}
+        delivery.catalog = { _, _, _ in throw AppCheckFailure("Inherited settings must not require a model lookup") }
+        let worker = try await plan.turn(.worker, agent: .codex, prompt: "Check", via: delivery)
+        let continuation = try await plan.turn(.designer, agent: .antigravity, prompt: "Check",
+                                               resume: project.reference(for: .antigravity), via: delivery)
+        try expect(worker.options == ReplyOptions() && continuation.options == ReplyOptions(),
+                   "Design settings must not override workers or resumed Desktop conversations")
+        rules.setEffort(.inherited, for: .codex)
+        let inherited = try await request(rules).turn(.planner, agent: .codex, prompt: "Check", via: delivery)
+        try expect(inherited.options == ReplyOptions(), "Client default remains valid with an unavailable catalog")
+        let old = try JSONDecoder().decode(EnsembleRules.Effort.self, from: Data(#""maximum""#.utf8))
+        let legacy = try EnsembleDelivery.select(from: resumed, agent: .codex, effort: old)
+        rules.setEffort(old, for: .codex)
+        let command = try EnsembleMCP.options(role: .planner, target: .codex, rules: rules, continuing: true)
+        try expect(old.resolve(in: levels) == "max" && old.resolve(in: gemini) == "high" &&
+                   legacy == ReplyOptions(effort: "xhigh") && command == legacy,
+                   "Saved maximum preferences retain their compatibility fallback")
     }
 
     private static func display() throws {
@@ -724,7 +1143,76 @@ import AppKit
         }
     }
 
+    private static func commandPeerQuota() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let bridge = EnsembleBridge(root: home)
+        let caller = EnsembleCommand.Identity(client: .codex, sessionID: session(.codex).id, path: path, project: pid)
+        let peer = session(.antigravity).link.absoluteString
+        let catalog = ReplyCatalog(models: [.init(id: "opaque", title: "Gemini", efforts: ["high"], requiredEffort: "high")],
+                                   modes: [], currentModel: nil, currentEffort: nil)
+        var gemini = 60.0, codex: Double? = nil
+        var sent: [ReplyOptions] = [], approvals = 0
+        let access = EnsembleBridge.Access(identity: { caller }, balances: { _ in
+            var values: [Agent: EnsembleBudget] = [:]
+            values[.codex] = codex.map { .init(percent: $0) }
+            values[.antigravity] = .automaticAntigravity(gemini: .init(percent: gemini),
+                                                       other: .init(percent: 60), selectsGemini: true)
+            return values
+        }, confirm: { _, _ in approvals += 1; return true }, options: { role, target, rules, continuing in
+            if role == .planner && !continuing {
+                return try EnsembleDelivery.select(from: catalog, agent: target, effort: rules.defaultEffort(for: target))
+            }
+            return try EnsembleMCP.options(role: role, target: target, rules: rules, continuing: continuing)
+        }, deliver: { _, _, uri, _, options in
+            try expect(uri == (sent.isEmpty ? nil : peer), "Continuation must stay in the approved peer")
+            sent.append(options)
+            return .init(uri: peer, output: "Done")
+        })
+        func start(_ plan: String, worker: EnsembleRules.Choice = .antigravity) throws -> EnsembleBridge.Handle {
+            sent.removeAll()
+            approvals = 0
+            var rules = EnsembleRules()
+            rules[.planner] = .antigravity
+            rules[.worker] = worker
+            rules[.qc] = .antigravity
+            let command = EnsembleCommand(identity: caller, goal: "Review", request: UUID(), verified: true, created: Date())
+            return try bridge.start(command, plan: plan, rules: rules, balances: [:]).handle
+        }
+        let plan = "- [Planner] Plan\n- [Worker after Planner] Edit\n- [QC after Worker] Check"
+        let run = try start(plan)
+        _ = try bridge.advance(run, action: .next(.planner), access: access)
+        gemini = 0
+        let waiting = try bridge.advance(run, action: .next(.worker), access: access)
+        try expect(waiting.ticket.flow.steps[1].state == .waiting && sent == [.init(model: "opaque", effort: "high")],
+                   "An exhausted Gemini peer cannot borrow Claude's positive balance for the worker")
+        gemini = 60
+        _ = try bridge.advance(run, action: .next(.worker), access: access)
+        gemini = 0
+        codex = 50
+        let local = try bridge.advance(run, action: .next(.qc), access: access)
+        try expect(sent.count == 2 && sent.last == ReplyOptions() && local.ticket.flow.steps[2].client == .codex &&
+                   local.ticket.flow.steps[2].relayed && approvals == 1,
+                   "A turn without overrides must retain the peer's known pool for the following handoff")
+        let unknown = try start("- [Worker] Edit\n- [QC after Worker] Check")
+        _ = try bridge.advance(unknown, action: .next(.worker), access: access)
+        _ = try bridge.advance(unknown, action: .next(.qc), access: access)
+        try expect(sent == [.init(), .init()], "An inherited, unidentified peer is not known to be Gemini")
+        gemini = 60
+        let relay = try start(plan, worker: .codex)
+        let first = try bridge.advance(relay, action: .next(.planner), access: access)
+        codex = 0
+        let moved = try bridge.advance(relay, action: .next(.worker), access: access)
+        try expect(moved.ticket.flow.stage == .confirming && moved.ticket.work?.consent != first.ticket.work?.consent &&
+                   moved.ticket.flow.steps[1].client == .antigravity && sent.count == 1,
+                   "Changing recipients still needs fresh consent even when the peer has capacity")
+        _ = try bridge.advance(relay, action: .next(.worker), access: access)
+        try expect(approvals == 2 && sent.count == 2 && sent.last == ReplyOptions(),
+                   "Dispatch the reassigned role only after the second approval")
+    }
+
     private static func command() async throws {
+        try commandPeerQuota()
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: home) }
         let bridge = EnsembleBridge(root: home)
@@ -966,18 +1454,110 @@ import AppKit
         try expect(!caller.requiresChatConfirmation(in: callers), "Honor later changes to the same conversation's approval mode")
     }
 
+    private static func unavailableConfirmation() async throws {
+        enum Case: CaseIterable { case foreground, background, designing, approved }
+        let other = path + "-B"
+        var library = Library()
+        library.projects = [path, other].map { root in
+            let sessions = Agent.allCases.map { agent in
+                Session(agent: agent, uuid: UUID().uuidString.lowercased(), title: "Design", roots: [root],
+                        updated: Date(), archived: false, isChild: false, isSideChat: false,
+                        projectID: agent == .antigravity ? UUID().uuidString.lowercased() : nil,
+                        sourceFile: URL(fileURLWithPath: root), antigravityOrigin: agent == .antigravity ? .desktop : nil,
+                        codexDirectory: agent == .codex ? root : nil)
+            }
+            return Project(path: root, agents: Set(Agent.allCases), sessions: sessions)
+        }
+        library.sessions = library.projects.flatMap(\.sessions)
+        for agent in Agent.allCases { library.profiles[agent, default: Profile()].available = true }
+        let a = EnsembleProject(library.projects[0]), b = EnsembleProject(library.projects[1])
+        var missing = library
+        var archived = library.projects[0].sessions
+        archived[archived.firstIndex { $0.agent == .antigravity }!].archived = true
+        missing.projects[0] = Project(path: path, agents: Set(Agent.allCases), sessions: archived)
+        missing.sessions = missing.projects.flatMap(\.sessions)
+        for scenario in Case.allCases {
+            let suite = "EnsembleConfirmation." + UUID().uuidString
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let stub = Stub()
+            var delivery = EnsembleDelivery()
+            delivery.catalog = { _, _, _ in throw AppCheckFailure("Unexpected client lookup") }
+            delivery.deliver = { turn, _ in try await stub.send(turn) }
+            let store = AppStore(defaults: defaults, ensembleDelivery: delivery)
+            let desk = store.ensemble
+            let access = EnsembleStore.Access(refresh: {}, validate: { _, _ in [:] }, received: {})
+            func start(_ project: EnsembleProject) throws {
+                let request = try desk.request(project: project, preferred: .codex, agent: .codex,
+                                               selected: project.reference(for: .codex), budgets: [:])
+                desk.start(request, access: access)
+            }
+            func wait() async throws {
+                for _ in 0..<250 where desk.phase.running { try await Task.sleep(for: .milliseconds(8)) }
+            }
+            store.library = library
+            desk.rules.effort = .inherited
+            store.openProject(other, designer: b.reference(for: .codex))
+            desk.draft = "B only"
+            store.openProject(path, designer: a.reference(for: .codex))
+            desk.draft = "Private A"
+            try start(a)
+            desk.draft = "Unsent A"
+            if scenario != .designing {
+                try await wait()
+                try expect(desk.phase == .confirming, "A should be waiting for explicit approval")
+            }
+            if scenario == .approved {
+                desk.approve()
+                store.applyScannedLibrary(missing)
+                try expect(desk.phase == .working, "A refresh cannot cancel already approved work")
+                desk.stop()
+                continue
+            }
+            if scenario != .foreground {
+                store.openProject(other)
+                store.applyScannedLibrary(library)
+                desk.approve()
+                try expect(desk.phase.locked && desk.path == path && desk.phase != .working,
+                           "An intact plan survives navigation but cannot be approved from B")
+            }
+            store.applyScannedLibrary(missing)
+            try await wait()
+            desk.approve()
+            if scenario == .foreground { store.openProject(other) }
+            try expect(!desk.phase.locked && desk.run == nil && desk.path == other && desk.draft == "B only" &&
+                       desk.selectedSession == b.reference(for: .codex)?.id, "Only B's own draft can survive in B")
+            try start(b)
+            try await wait()
+            let turns = await stub.turns
+            try expect(turns.map(\.directory) == [path, other] && turns[1].prompt.contains("B only") &&
+                       !turns[1].prompt.contains("Private A"), "No tasks from A may be replayed or disclosed in B")
+            desk.stop()
+            store.applyScannedLibrary(library)
+            store.openProject(path)
+            try expect(desk.draft == "Unsent A" && desk.run == nil && !desk.phase.locked,
+                       "Restoring A recovers the unsent draft without reviving an old approval")
+        }
+    }
+
     private static func dispatch() async throws {
         let suite = "EnsembleChecks." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = AppStore(defaults: defaults)
         defaults.set(false, forKey: "ensemble.enabled")
+        let sessions = Agent.allCases.map(session)
+        let indexed = Project(path: path, agents: Set(Agent.allCases), sessions: sessions)
+        var library = Library()
+        library.sessions = sessions
+        library.projects = [indexed]
+        for agent in Agent.allCases { library.profiles[agent, default: Profile()].available = true }
+        store.library = library
         store.select(.ensemble(path))
         try expect(store.route == .ensemble(path) && store.ensemble.run == nil, "Opening Ensemble never dispatches a task")
         store.ensemble.rules[.composer] = .codex
         try expect(EnsembleStore(defaults: defaults).rules[.composer] == .codex, "Restore preferences")
-        let sessions = Agent.allCases.map(session)
-        let project = EnsembleProject(Project(path: path, agents: Set(Agent.allCases), sessions: sessions))
+        let project = EnsembleProject(indexed)
         let originalDesigner = project.reference(for: .codex)!
         store.ensemble.chooseDesigner(.codex, session: originalDesigner)
         store.ensemble.prefer(.antigravity, for: .worker)
@@ -995,7 +1575,7 @@ import AppKit
         let model = ReplyCatalog.Model(id: "example", title: "Example", efforts: ["high", "low"], requiredEffort: "high")
         let catalog = ReplyCatalog(models: [model], modes: [], currentModel: nil, currentEffort: nil)
         var models = EnsembleDelivery()
-        models.catalog = { _, _ in catalog }
+        models.catalog = { _, _, _ in catalog }
         store.ensemble.rules.select(.init(model, preferred: "low"), for: .codex)
         let restored = EnsembleStore(defaults: defaults).rules
         let pinned = try EnsembleRequest(project: project, designer: nil, rules: restored, budgets: [:],
@@ -1013,7 +1593,7 @@ import AppKit
         shared.select(.init(peer), for: .antigravity)
         let choices = try EnsembleRequest(project: project, designer: sessions[0], rules: shared, budgets: [:],
                                           goal: "Shared model per client", confirm: true)
-        models.catalog = { source, _ in source.agent == .codex ? catalog : peerCatalog }
+        models.catalog = { source, _, _ in source.agent == .codex ? catalog : peerCatalog }
         for role in EnsembleRole.allCases {
             for session in sessions {
                 let turn = try await choices.turn(role, agent: session.agent, prompt: "Check", resume: session, via: models)
@@ -1026,13 +1606,14 @@ import AppKit
         let original = try await pinned.turn(.designer, agent: .antigravity, prompt: "Check", resume: sessions[1], via: models)
         try expect(original.options.model == nil && original.options.effort == nil,
                    "Automatic mode preserves the settings of a resumed Antigravity Desktop thread")
-        models.catalog = { _, _ in ReplyCatalog(models: [], modes: [], currentModel: nil, currentEffort: nil) }
+        models.catalog = { _, _, _ in ReplyCatalog(models: [], modes: [], currentModel: nil, currentEffort: nil) }
         do {
             _ = try await pinned.turn(.worker, agent: .codex, prompt: "Check", via: models)
             try expect(false, "A removed model must stop before delivery")
         } catch is EnsembleIssue {}
         let stub = Stub()
         var delivery = EnsembleDelivery()
+        delivery.catalog = { _, _, _ in throw AppCheckFailure("Inherited turns must not query a real client") }
         delivery.deliver = { turn, _ in try await stub.send(turn) }
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: home) }
@@ -1195,6 +1776,7 @@ import AppKit
 
         let probe = ParallelProbe()
         var delivery = EnsembleDelivery()
+        delivery.catalog = { _, _, _ in throw AppCheckFailure("Inherited turns must not query a real client") }
         delivery.deliver = { turn, _ in try await probe.send(turn) }
         let parallel = EnsembleStore(defaults: defaults, delivery: delivery)
         parallel.chooseProject(path)

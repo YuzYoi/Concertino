@@ -622,7 +622,11 @@ public enum AntigravityWorkflow {
                     try Data("desktop".utf8).write(to: job.appendingPathComponent("dispatch-surface"), options: .atomic)
                     let acknowledgement = try DesktopAgentTurn.send(.init(project: project, target: ticket.target, prompt: ticket.prompt,
                                                                           model: ticket.target == nil || userSelection ? variant : nil),
-                                                                    source: source, request: request)
+                                                                    source: source, request: request) { target in
+                        guard DesktopAgentTurn.configured(project: project),
+                              AntigravitySource.canSendToDesktop(target, at: agyRoot, project: project, directory: ticket.root)
+                        else { throw SourceError.unavailable("The original Antigravity conversation or its project changed.") }
+                    }
                     try Data(acknowledgement.uuid.utf8).write(to: idFile, options: .atomic)
                     uuid = acknowledgement.uuid
                     prompt = acknowledgement.prompt

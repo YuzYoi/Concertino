@@ -7,6 +7,15 @@
 - Use the latest feedback to resolve earlier conflicting requests. Check
   assumptions against the actual interaction and source. Point out mistakes
   and tradeoffs, including your own. Preserve unrelated behavior and settings.
+- Prevent invalid actions before they begin. This applies to every change.
+  Offer only valid choices and use the same eligibility checks for menus,
+  shortcuts, clicks, drag and drop, and secondary entry points. Recheck at
+  the write or send boundary when state can change. Keep the draft and prior
+  selection intact. Do not add a warning, banner or dialog for a condition
+  the interface can prevent. Still surface genuine failures and required consent.
+- The independent reviewer must try the last valid action, the first invalid
+  action, and stale selections after a change. Verify no unintended write or
+  dispatch, no avoidable warning and no loss of access to valid actions.
 - When asked to speed up or work in parallel, split independent tasks among
   subagents with clear file boundaries. When the owner asks for oversight,
   assign a separate read-only reviewer to check the team's changes, including
@@ -31,7 +40,16 @@
   single hairline at each seam. Keep content cards and their internal spacing.
   In ivory, match outer and nested card interiors to the page pixel for pixel.
   Give the sidebar search field the same shade as a selected row in ivory.
-  Show the optional Time Spent row above the client usage cards in Overview.
+  Start on the first available usage page, preferring Codex then Antigravity.
+  Use one scrolling list in the order Usage, Groups, Projects and Tools.
+  Groups, Projects and Tools are peers that collapse independently. Only
+  Settings and Quit stay in the footer. Keep Insights and optional Network
+  in Tools. Put Enable Network first in Settings → Network. Only when enabled
+  show the remaining settings, the Tools entry and the menu bar network panel.
+  Preserve active proxies and profiles. Resolve edits before collapsing the form.
+  Keep Overview and the Layout settings page retired.
+  When thinning Usage rings, preserve the outer radius and center of both
+  arcs. Check the percent label, ring bounds and surrounding text at 2×.
   Do not add a second title row or grow the top padding with the window.
 - Keep the existing 970 × 880 pt minimum on supported displays. Use the
   same navigation and controls through full screen. Fit the available width
@@ -43,27 +61,78 @@
   Clearly label offscreen simulations when showing previews.
 - Center Insights and Network tabs in the existing toolbar. Keep plain
   clickable text without individual borders, a card or a segmented track.
-  Keep proxy modes as direct text controls.
-  In the menu bar window, use a two-way signpost for Rule, a globe for
+  In both Network and the menu bar, use a two-way signpost for Rule, a globe for
   Global and a power plug for Direct. Keep 6 pt between icon and label.
-  Align the first icon with the profile and node values. Check all four
+  Align the first icon with the profile and node values. Distribute the
+  extra space equally between options in Network. Darken the hovered icon
+  and text temporarily and retain the selection on mouse exit. Check all four
   languages at 304 pt. Use primary ink for the selection and secondary for
-  the rest. Preserve keyboard access without a track, shadow or bold. Show Mihomo
+  the rest. Align the menu node latency with the trailing edge of the
+  Direct label across languages. Check 99, 100, 300, 301 ms and timeout
+  in both appearances. Preserve keyboard access without a track, shadow
+  or bold. Show Mihomo
   check progress, result and update action in the same right-aligned button.
   Never add a status row or skip required confirmation to reconnect.
-- Show sidebar section actions on hover or keyboard focus without a shaded
-  section header. Keep the note and ellipsis on individual project rows.
-  Only the targeted control gets circular hover and press feedback. Keep
-  the smaller glyphs and full click areas. Test the actual pointer events.
+- Preserve both traffic selectors (All, Proxy, Direct and 5 min, 7 days).
+  Check all six combinations with live samples and a week of daily data.
+  Keep manual node selection and latency tests. Do not restore automatic
+  route switching or node comparisons from an older preference.
+  Show rule connections below network traffic. Count live connections by
+  condition and outer policy on the same controller. Keep idle and explicitly
+  disabled rules distinct. Verify source changes, pause and recovery with
+  isolated data. Do not save connection details.
+- Place each unshaded disclosure arrow directly after Groups, Projects or Tools.
+  Show it on hover or keyboard focus while expanded and keep it visible
+  while collapsed. Never shade the section header. Only the targeted add,
+  filter, project note or ellipsis gets circular hover and press feedback.
+  Keep the smaller glyphs and full click areas. Test the actual pointer events.
   Keep text dropdowns compact with a chevron and no permanent fill.
 - Preserve ordinary session bubble widths. Leave more vertical space at
   speaker changes. Keep copying available without message editing or a
   separate editor in these sessions.
-- Put Ensemble roles and models in one card directly above the composer.
-  Give Ensemble its own width limit. Align the title, card, composer and
-  refresh action. Keep quota rows vertical even on very wide screens.
-  Align the two effort values and preserve actual client defaults. Keep group
+  Render complete Codex question replies as questions and answers in the
+  original bubble. Keep ordinary messages, code and the underlying log intact.
+  For long sessions, compare upward scrolling with the same image and Markdown
+  history and verify the reading position after loading earlier messages.
+- Show group conversations as children of a collapsible group. Deleting one
+  affects only that conversation. Keep members, their original sessions, other
+  conversations, drafts and group-wide departure history. Verify after reopening.
+  Only offer active project or standalone sessions that can receive replies.
+  An explicit archive retires that membership, keeps the history and records
+  the departure once. A temporarily missing source is insufficient evidence.
+- A failed quota lookup must supersede any previous success for retry timing.
+  Manual refresh joins an active read or starts immediately. Keep the normal
+  quota color with the clock on last-known values and exclude them from
+  confirmed budgets. Check the menu, profile, reset boundaries and recovery.
+- Keep the Ensemble title and project name in the toolbar. Start the page
+  directly with unframed roles, models and effort controls. Only show the
+  project row's note on hover or keyboard focus when that exact project has
+  eligible desktop sessions from both Codex and Antigravity. Apply the same
+  condition to navigation, menus and history. A project click only expands
+  or collapses its sessions. Keep client, conversation, model, effort
+  and send controls inside the composer along its lower edge. Omit example
+  actions and instructional text. Verify single-client projects while both
+  clients exist elsewhere.
+  Use the same expanding page width as other dashboards in Ensemble.
+  Align the toolbar, form and composer. Pair each quota ring and time
+  window with its own client, model and effort in one row. Check both
+  rows at minimum width and full screen in all four languages, with
+  long model names. Preserve actual client defaults. Keep group
   management in the group, with one settings view and no secondary inspector.
+  Limit additions to 12 members per group. Prevent duplicate portraits in
+  each group before selection, including after theme changes. At capacity
+  keep messaging available and suppress only additions. Match the band's
+  front-facing, level, eyes-open and neutral portraits in both vector styles.
+  Unaddressed group posts reach eligible participants. Only named members
+  receive a directed post. Keep both in the same topic. Test recipient
+  changes with Return, Command-Return and the send button.
+  Typing @ opens suggestions. A pick replaces the trigger immediately with
+  one inline avatar, member name and session title. Hide the @ in the token
+  and omit duplicate names. Preserve the recipient. Align the text with
+  the message baseline. Backspace removes the whole mention and its own
+  separator. Verify spaced names, paste, undo and input method composition.
+  Bind effort choices to the actual model's capabilities. Test the outgoing
+  setting, inherited defaults and model changes as well as the menu.
   Keep the settings panel compact and align the shorter action buttons.
   Retain at most 30 local calendar days of app activity automatically.
 

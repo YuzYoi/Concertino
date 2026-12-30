@@ -134,6 +134,22 @@ struct ActivityFileCache: Sendable {
         let metering: Metering
         let codexMeteringVersion: Int?
 
+        // Older Codex caches could apply the same observation twice before
+        // downstream deduplication. Only reread affected, still-present logs.
+        var needsCounterRepair: Bool {
+            guard metering.quotas.values.allSatisfy({
+                Quota.validMinutes.contains($0.minutes) && (0...100).contains($0.usedPercent) &&
+                ($0.resets.map { $0.timeIntervalSince1970.isFinite && $0.timeIntervalSince1970 >= 0 } ?? true)
+            }) else { return true }
+            var seen = Set<Substring>()
+            for event in metering.events {
+                if let id = event.requestID, !seen.insert(CodexSource.observation(id)).inserted { return true }
+                if let input = event.inputTokens, let read = event.cachedTokens, let output = event.outputTokens,
+                   input + read + output != event.tokens { return true }
+            }
+            return false
+        }
+
         func canReuse(version: Int, activityOnly: Bool) -> Bool {
             // A cache written by an older decoder may contain invalid counters.
             let range = Metering.counterRange
@@ -197,7 +213,8 @@ struct ActivityFileCache: Sendable {
         if let file, let data = try? Data(contentsOf: file),
            let record = try? PropertyListDecoder().decode(Record.self, from: data),
            record.source == source, record.created == session.created,
-           record.canReuse(version: codexMeteringVersion, activityOnly: activityOnly) {
+           record.canReuse(version: codexMeteringVersion, activityOnly: activityOnly),
+           session.agent != .codex || !record.needsCounterRepair {
             var cached = record.metering
             if session.agent == .codex, !activityOnly, let quotaSince,
                let latest = cached.latestQuotaReport, latest >= quotaSince,

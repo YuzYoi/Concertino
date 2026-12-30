@@ -156,6 +156,7 @@ struct ProxyAccessControl: View {
     let lang: AppLanguage
     var ink = MenuInk()
     var command: ((NetworkCommand) -> Void)?
+    var networkEnabled: () -> Bool = { true }
     let confirm: (NetworkAccess) -> Void
 
     var body: some View {
@@ -164,7 +165,7 @@ struct ProxyAccessControl: View {
         let label = status.summary
         NetworkPullDown(ink: ink, trailing: true, labelInset: 8, menu: {
             status.menu(in: lang) { action in
-                guard !proxy.locked, status == .current(proxy), profileID == proxy.library.currentID else { return }
+                guard networkEnabled(), !proxy.locked, status == .current(proxy), profileID == proxy.library.currentID else { return }
                 choose(action)
             }
         }) {
@@ -208,18 +209,17 @@ struct ProxyAccessControl: View {
 }
 
 struct ProxyModeControl: View {
-    @Environment(\.controlSize) private var controlSize
     let proxy: NetworkProxy
     let profile: ProxyProfile
     let lang: AppLanguage
+    var onLastLabelInset: ((CGFloat) -> Void)?
 
     var body: some View {
         SettingsModePicker(selection: Binding(get: { profile.mode }, set: {
             if $0 != profile.mode { proxy.change(mode: $0, profileID: profile.id) }
         }), modes: ProxyMode.allCases, label: lang.text("Routing mode"),
-           symbol: controlSize == .mini ? SettingsPickerIcon.routing : nil,
-           presentation: .plain) { lang.text($0.title) }
-            .disabled(proxy.locked)
+           symbol: SettingsPickerIcon.routing,
+           presentation: .plain, locked: proxy.locked, onLastLabelInset: onLastLabelInset) { lang.text($0.title) }
             .help(lang.text("Choose how Mihomo routes the traffic it receives."))
     }
 }
@@ -259,11 +259,14 @@ private struct MenuTrafficRow: View {
 
 struct MenuNetworkCard: View {
     private static let rowFont = Font.system(size: 12, weight: .regular)
+    private static let latencyPadding: CGFloat = 8
     @Environment(\.colorScheme) private var scheme
     @Environment(\.pageIvory) private var pageIvory
     let proxy: NetworkProxy
     let lang: AppLanguage
     var presentation: MenuPresentation? = nil
+    // AppKit can deliver a selection after the parent panel was dismissed.
+    var networkEnabled: () -> Bool = { true }
     var resize: ((CGFloat) -> Void)? = nil
     let command: (NetworkCommand) -> Void
 
@@ -273,9 +276,10 @@ struct MenuNetworkCard: View {
 
     @ViewState var screen: Screen = .controls
     @ViewState private var groupName = ""
+    @ViewState private var modeLabelInset = Self.latencyPadding
 
     private var group: ProxyGroup? {
-        proxy.selector(named: groupName.isEmpty ? proxy.automaticGroup ?? "" : groupName)
+        proxy.selector(named: groupName)
     }
 
     private var labelWidth: CGFloat { lang == .japanese ? 78 : 54 }
@@ -343,15 +347,18 @@ struct MenuNetworkCard: View {
         HStack(spacing: 0) {
             title
             Spacer(minLength: 6)
-            ProxyAccessControl(proxy: proxy, lang: lang, ink: ink, command: command) { show(.confirm($0)) }
+            ProxyAccessControl(proxy: proxy, lang: lang, ink: ink, command: command, networkEnabled: networkEnabled) {
+                show(.confirm($0))
+            }
         }.frame(height: MenuQuotaGroup.headerHeight)
 
         VStack(spacing: 0) {
             profileField(profile)
             HStack(spacing: 0) {
                 label("Mode")
-                ProxyModeControl(proxy: proxy, profile: profile, lang: lang).controlSize(.mini)
-            }.frame(height: MenuQuotaGroup.rowHeight).disabled(proxy.locked)
+                ProxyModeControl(proxy: proxy, profile: profile, lang: lang, onLastLabelInset: { modeLabelInset = $0 })
+                    .controlSize(.mini)
+            }.frame(height: MenuQuotaGroup.rowHeight)
 
             HStack(spacing: 0) {
                 label("Node")
@@ -447,21 +454,22 @@ struct MenuNetworkCard: View {
             .accessibilityLabel(lang.text(key)).help(lang.text(key))
     }
 
-    private func latencyButton<Label: View>(action: @escaping () -> Void, @ViewBuilder label: () -> Label) -> some View {
+    private func latencyButton<Label: View>(hasResult: Bool = false, action: @escaping () -> Void,
+                                            @ViewBuilder label: () -> Label) -> some View {
         Button(action: action) {
             label()
-                .padding(.horizontal, 8)
-                .frame(minWidth: 42, minHeight: MenuQuotaGroup.rowHeight)
+                .padding(.horizontal, Self.latencyPadding)
+                .frame(minWidth: 42, minHeight: MenuQuotaGroup.rowHeight, alignment: hasResult ? .trailing : .center)
         }
-        // The label already has space on both sides. Keep the highlight inside
-        // the same trailing edge as the mode picker and proxy control.
         .buttonStyle(TextActionStyle(color: ink.primary, labelInset: 6))
         .fixedSize()
+        // Align the text, not the padded hit target, with the localized Direct label.
+        .padding(.trailing, hasResult ? modeLabelInset - Self.latencyPadding : 0)
     }
 
     private func nodeField(_ group: ProxyGroup) -> some View {
         let choice = proxy.choice(group)
-        let name = lang.proxyLabel(choice)
+        let name = choice.isEmpty ? "—" : lang.proxyLabel(choice)
         return HStack(spacing: 0) {
             NetworkPullDown(ink: ink, menu: { nodeMenu(group) }) { selectionLabel(name) }
                 .disabled(proxy.locked)
@@ -481,10 +489,11 @@ struct MenuNetworkCard: View {
                 .help(lang.text("Cancel")).accessibilityHint(lang.text("Cancel"))
             } else if let node = proxy.measuredNode(for: choice) {
                 let pending = proxy.pendingTests.contains(node)
-                latencyButton(action: { proxy.testNodes(only: node) }) {
+                let result = proxy.delays[node]
+                latencyButton(hasResult: result != nil, action: { proxy.testNodes(only: node) }) {
                     HStack(spacing: 4) {
                         if pending { ProgressView().controlSize(.mini) }
-                        if let result = proxy.delays[node] {
+                        if let result {
                             NodeLatency(result: result, lang: lang, compactFont: Self.rowFont)
                         } else if !pending {
                             Image(systemName: "waveform.path.ecg").foregroundStyle(ink.secondary)
@@ -494,7 +503,7 @@ struct MenuNetworkCard: View {
                 .disabled(!proxy.canTestNodes)
                 .help(lang.text(pending ? "Testing…" : "Test latency"))
                 .accessibilityLabel(lang.text(pending ? "Testing…" : "Test latency"))
-                .accessibilityValue(proxy.delays[node]?.label(lang) ?? "")
+                .accessibilityValue(result?.label(lang) ?? "")
             }
         }
         .onChange(of: choice, initial: true) { _, route in proxy.measureIfNeeded(route) }
@@ -506,7 +515,7 @@ struct MenuNetworkCard: View {
         for profile in proxy.library.profiles {
             let id = profile.id
             menu.addItem(NetworkOption(profile.name, selected: id == current.id) {
-                guard !proxy.locked, proxy.current?.id == current.id, id != current.id else { return }
+                guard networkEnabled(), !proxy.locked, proxy.current?.id == current.id, id != current.id else { return }
                 proxy.use(id)
             })
         }
@@ -524,7 +533,7 @@ struct MenuNetworkCard: View {
             groups.autoenablesItems = false
             for selector in selectors {
                 groups.addItem(NetworkOption(selector.name, selected: selector == group) {
-                    guard proxy.current?.id == profileID, proxy.selectors.contains(selector) else { return }
+                    guard networkEnabled(), proxy.current?.id == profileID, proxy.selectors.contains(selector) else { return }
                     groupName = selector.name
                 })
             }
@@ -539,7 +548,7 @@ struct MenuNetworkCard: View {
         for name in group.proxies {
             let label = lang.proxyLabel(name)
             let option = NetworkOption(label, selected: selected == name) {
-                guard !proxy.locked, proxy.current?.id == profileID, proxy.choice(group) != name else { return }
+                guard networkEnabled(), !proxy.locked, proxy.current?.id == profileID, proxy.choice(group) != name else { return }
                 proxy.choose(name, in: group)
             }
             option.toolTip = label
@@ -548,7 +557,7 @@ struct MenuNetworkCard: View {
         }
         menu.addItem(.separator())
         let test = NetworkOption(lang.text("Test all")) {
-            guard proxy.current?.id == profileID else { return }
+            guard networkEnabled(), proxy.current?.id == profileID else { return }
             if proxy.testing { proxy.cancelTests() }
             else { proxy.testNodes() }
         }

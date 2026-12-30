@@ -10,12 +10,15 @@ struct EnsembleProject: Sendable {
     init(_ project: Project) {
         path = project.path
         let root = project.path
-        let eligible = project.sessions.filter { session in
-            session.canLink && session.roots.contains(root) && !session.isCodexCLI &&
-            (session.agent == .codex || session.isAntigravityDesktop) &&
-            session.replyDirectory(in: root) == root
+        let eligible = project.sessions.filter {
+            $0.roots.contains(root) && $0.supportsOriginalDesktop(in: root)
         }
-        byAgent = Dictionary(grouping: eligible, by: \.agent)
+        // A directory can be re-imported as a new Antigravity project.
+        // The picker and the send guard must use the same desktop identity.
+        let projectID = eligible.first { $0.agent == .antigravity }?.projectID
+        byAgent = Dictionary(grouping: eligible.filter {
+            $0.agent != .antigravity || $0.projectID == projectID
+        }, by: \.agent)
     }
 
     func conversations(for agent: Agent) -> [Session] { byAgent[agent] ?? [] }

@@ -29,6 +29,7 @@ enum GroupArchiveChecks {
         defer { try? FileManager.default.removeItem(at: scratch) }
         try await deltas()
         try await roundTrip(scratch.appendingPathComponent("nested/groups/history.sqlite"))
+        try await removingEntries(scratch.appendingPathComponent("removing/history.sqlite"))
         try await concurrentOpen(scratch.appendingPathComponent("opening/history.sqlite"))
         try await exclusiveOwners(scratch.appendingPathComponent("exclusive/history.sqlite"))
         try await recovery(scratch.appendingPathComponent("recovery/history.sqlite"))
@@ -91,6 +92,57 @@ enum GroupArchiveChecks {
         try await reopened.remove(id: id, expectedRevision: 1)
         try check(try await GroupArchive(file: file).load().isEmpty, "Deleted group reappeared after reopening")
         try check(try Data(contentsOf: file).range(of: marker) == nil, "Deleted payload survived on database pages")
+    }
+
+    private static func removingEntries(_ file: URL) async throws {
+        let store = GroupArchive(file: file), id = UUID(), other = UUID()
+        let marker = Data(UUID().uuidString.utf8)
+        let batch = (0..<2_048).map { _ in Entry(id: UUID(), data: marker) }
+        let first = Entry(id: UUID(), data: Data([1])), last = Entry(id: UUID(), data: Data([2]))
+        let edit = Entry(id: last.id, data: Data([3])), next = Entry(id: UUID(), data: Data([4]))
+        let shared = Entry(id: batch[0].id, data: Data([5])), foreign = Entry(id: UUID(), data: Data([6]))
+        try await reject(.invalidInput) {
+            _ = try await store.commit(id: id, expectedRevision: 0, header: marker, entries: [], removing: [shared.id])
+        }
+        _ = try await store.commit(id: other, expectedRevision: 0, header: Data(), entries: [shared, foreign])
+        let original = [first, batch[0], last] + batch.dropFirst()
+        _ = try await store.commit(id: id, expectedRevision: 0, header: marker, entries: original)
+        try await reject(.conflict) {
+            _ = try await store.commit(id: id, expectedRevision: 2, header: Data(), entries: [], removing: [first.id])
+        }
+        for ids in [[first.id, foreign.id], [first.id, UUID()]] {
+            try await reject(.conflict) {
+                _ = try await store.commit(id: id, expectedRevision: 1, header: Data(), entries: [next], removing: ids)
+            }
+        }
+        for ids in [[first.id, first.id], [last.id]] {
+            try await reject(.invalidInput) {
+                _ = try await store.commit(id: id, expectedRevision: 1, header: Data(), entries: [edit], removing: ids)
+            }
+        }
+        let before = try await store.load()
+        try check(before.count == 2 && before[1].revision == 1 && before[1].header == marker &&
+                  before[1].entries.map(\.id) == original.map(\.id), "Rejected deletion was only partially rolled back")
+
+        let revision = try await store.commit(id: id, expectedRevision: 1, header: Data([2]), entries: [next, edit],
+                                              removing: batch.map(\.id))
+        await store.close()
+        let books = try await store.load()
+        try check(books.map(\.id) == [other, id] && books[0].revision == 1 &&
+                  books[0].entries.map(\.data) == [shared.data, foreign.data], "Entry removal crossed group boundaries")
+        try check(revision == 2 && books[1].revision == 2 && books[1].header == Data([2]) &&
+                  books[1].entries.map(\.id) == [first.id, last.id, next.id] &&
+                  books[1].entries.map(\.data) == [first.data, edit.data, next.data], "Mixed removal changed survivor order")
+        try check(try Data(contentsOf: file).range(of: marker) == nil, "Removed entries survived on database pages")
+        try await reject(.conflict) {
+            _ = try await store.commit(id: id, expectedRevision: 1, header: Data(), entries: [], removing: [last.id])
+        }
+        _ = try await store.commit(id: id, expectedRevision: 2, header: Data([3]), entries: [], removing: [next.id])
+        _ = try await store.commit(id: id, expectedRevision: 3, header: Data([4]), entries: [batch[0]])
+        let final = try await GroupArchive(file: file).load()
+        try check(final.map(\.id) == [other, id] && final[1].revision == 4 && final[1].header == Data([4]) &&
+                  final[1].entries.map(\.id) == [first.id, last.id, batch[0].id],
+                  "Appending after a tail deletion reused the wrong position")
     }
 
     private static func concurrentOpen(_ file: URL) async throws {
@@ -184,7 +236,8 @@ enum GroupArchiveChecks {
         defer { sqlite3_close(reader) }
         try check(sqlite3_exec(reader, "BEGIN; SELECT * FROM books", nil, nil, nil) == SQLITE_OK, "Reader lock")
         try await reject(.database(SQLITE_BUSY)) {
-            _ = try await a.commit(id: id, expectedRevision: 2, header: Data(), entries: [Entry(id: UUID(), data: Data())])
+            _ = try await a.commit(id: id, expectedRevision: 2, header: Data(), entries: [Entry(id: UUID(), data: Data())],
+                                   removing: books[0].entries.map(\.id))
         }
         try check(sqlite3_exec(reader, "ROLLBACK", nil, nil, nil) == SQLITE_OK, "Unlock reader")
         let recovered = try await a.load()
@@ -252,6 +305,13 @@ enum GroupArchiveChecks {
         }
         try check(try Data(contentsOf: target) == bytes, "Storage followed a link outside its directory")
         try fm.removeItem(atPath: file.path + "-journal")
+        let journal = URL(fileURLWithPath: file.path + "-journal")
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+        try fm.linkItem(at: target, to: journal)
+        try await reject(.unsafePath) { _ = try await GroupArchive(file: file).load() }
+        try await reject(.unsafePath) { _ = try await store.load() }
+        try check(try Data(contentsOf: target) == bytes, "A linked journal must never be treated as removed")
+        try fm.removeItem(at: journal)
         try fm.moveItem(at: file, to: dir.appendingPathComponent("moved.sqlite"))
         _ = try await GroupArchive(file: file).load()
         try await reject(.unsafePath) { _ = try await store.load() }

@@ -65,6 +65,23 @@ struct SystemProxy {
         } && !automatic.contains { (settings[$0] as? NSNumber)?.boolValue == true }
     }
 
+    // agy does not read macOS proxy settings. Only pass our own live listener
+    // to the quota subprocess. Ignore other services and temporary relays.
+    static func quotaPort() -> Int? {
+        guard let record = try? receipt(.shared),
+              let live = SCDynamicStoreCopyProxies(nil) as? [String: Any] else { return nil }
+        return quotaPort(record, service: primary()?.id, settings: live, owner: ProxyBackground.listenerOwner)
+    }
+
+    static func quotaPort(_ record: Receipt, service: String?, settings: [String: Any],
+                          owner: (Int) -> pid_t?) -> Int? {
+        // record.enabled belongs to the pre-takeover settings used for restoration.
+        guard service == record.service, record.localPort == nil, record.standby == nil,
+              (1024...65535).contains(record.port), matches(settings, port: record.port),
+              owner(record.port) == getpid() else { return nil }
+        return record.port
+    }
+
     static func capture(_ config: [String: Any], service: String, enabled: Bool, port: Int) throws -> Receipt {
         let data = try PropertyListSerialization.data(fromPropertyList: config.filter { keys.contains($0.key) },
                                                       format: .binary, options: 0)

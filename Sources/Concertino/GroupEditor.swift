@@ -31,7 +31,7 @@ enum GroupEditor: Identifiable {
         case .settings: "Group settings"
         case .join: "Add member"
         case .edit: "Edit member"
-        case .topic: "New topic"
+        case .topic: "New conversation"
         }
     }
     var isNew: Bool { if case .create = self { return true }; return false }
@@ -51,6 +51,7 @@ struct MotifChoice: View {
     private let role: GroupIconRole
     private let size: CGFloat
     private let source: Source
+    private let occupied: Set<Int>
     @ViewState private var open = false
     @ViewState private var expected = 0
 
@@ -59,15 +60,17 @@ struct MotifChoice: View {
         case saved(group: UUID, member: UUID?, index: Int)
     }
 
-    init(index: Binding<Int>, role: GroupIconRole) {
+    init(index: Binding<Int>, role: GroupIconRole, occupied: Set<Int> = []) {
         source = .draft(index)
         self.role = role
+        self.occupied = occupied
         size = 34
     }
 
     init(profile: GroupProfile, member: GroupMember? = nil, size: CGFloat) {
         source = .saved(group: profile.id, member: member?.id, index: member?.motif ?? profile.motif)
         role = member == nil ? .room : .member
+        occupied = member.map { profile.occupiedMotifs(excluding: $0.id) } ?? []
         self.size = size
     }
 
@@ -119,7 +122,7 @@ struct MotifChoice: View {
         .accessibilityLabel(lang.text(role == .room ? "Change group icon" : "Change member icon"))
         .accessibilityValue(lang.text("Icon %@", String(ScoreTheme.slot(index) + 1)))
         .popover(isPresented: $open, arrowEdge: .bottom) {
-            MotifGrid(index: Binding(get: { index }, set: choose), role: role) { open = false }
+            MotifGrid(index: Binding(get: { index }, set: choose), role: role, occupied: occupied) { open = false }
         }
     }
 }
@@ -129,12 +132,14 @@ struct MotifGrid: View {
     @Environment(\.appLanguage) private var lang
     @Binding var index: Int
     let role: GroupIconRole
+    var occupied: Set<Int> = []
     let close: () -> Void
 
     var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(48), spacing: 4), count: 4), spacing: 4) {
             ForEach(0..<ScoreTheme.count, id: \.self) { slot in
                 let selected = slot == ScoreTheme.slot(index)
+                let taken = !selected && occupied.contains(slot)
                 Button {
                     index = slot
                     close()
@@ -144,6 +149,8 @@ struct MotifGrid: View {
                         .background(selected ? Surface.selection : .clear, in: RoundedRectangle(cornerRadius: 9))
                         .contentShape(Rectangle())
                 }.buttonStyle(DetailRowStyle())
+                    .disabled(taken)
+                    .opacity(taken ? 0.32 : 1)
                     .accessibilityLabel(lang.text("Icon %@", String(slot + 1)))
                     .accessibilityAddTraits(selected ? .isSelected : [])
             }
@@ -215,12 +222,13 @@ struct GroupField: View {
         if case .edit(_, let id) = editor {
             _member = ViewState(initialValue: room?.profile.member(id))
         } else if let seed = editor.seed {
-            if let session = store.sessionsByID[seed], store.workspace.enabledAgents.contains(session.agent),
-               GroupTurnDriver.canSend(session) {
+            if let session = store.groupCandidate(seed) {
                 if shelf.owner(of: session.id) != nil {
                     _errorKey = ViewState(initialValue: GroupIssue.occupied.rawValue)
-                } else if let directory = session.replyDirectory(), session.supportsOriginalDesktop(in: directory) {
-                    if editor.isNew { initial.title = session.roots.first.map { store.tree.label($0) } ?? "" }
+                } else if let directory = session.replyDirectory(), session.supportsGroupReply(in: directory) {
+                    if editor.isNew {
+                        initial.title = session.roots.first.map { store.tree.label($0) } ?? session.displayTitle(in: language)
+                    }
                     _member = ViewState(initialValue: Self.suggestion(session, directory, initial, count, language))
                 }
             } else {
@@ -238,6 +246,34 @@ struct GroupField: View {
         }
     }
 
+    // While the sheet is open a scan can retire the current selection or
+    // another member. Preserve an unrelated edit only across leave events.
+    private func refreshMembership() {
+        guard !saving else { return }
+        if let id = member?.sessionID ?? editor.seed, store.sessionsByID[id]?.archived == true {
+            if case .edit = editor { dismiss(); return }
+            if editor.seed != nil { dismiss(); return }
+            previousChoice = nil
+            member = nil
+            errorKey = nil
+        }
+        guard let original, let next = shelf.room(original.id),
+              next.revision > revision, next.messages.count > joinedAfter else { return }
+        let added = next.messages[joinedAfter...]
+        let removed = Set(added.compactMap { $0.departure?.memberID })
+        guard removed.count == added.count else { return }
+        var expected = original
+        expected.members.removeAll { removed.contains($0.id) }
+        expected.repairMemberMotifs()
+        guard expected == next.profile else { return }
+        if case .edit(_, let id) = editor, removed.contains(id) { dismiss(); return }
+        profile.members = next.profile.members
+        self.original = next.profile
+        revision = next.revision
+        joinedAfter = next.messages.count
+        if let id = member?.id, original.member(id) == nil { member?.joinedAfter = joinedAfter }
+    }
+
     // A missing source can still be removed. A stale membership cannot.
     private var blocked: String? {
         if let issue = shelf.issue { return issue.rawValue }
@@ -247,7 +283,7 @@ struct GroupField: View {
                 return "This group has changed."
             }
             if shelf.running.contains(id) || shelf.locked.contains(id) { return "This group is busy." }
-            if case .join = editor, room.profile.members.count >= 24 { return "This group is full." }
+            if case .join = editor, room.profile.isFull { return "This group is full." }
         }
         return nil
     }
@@ -269,9 +305,6 @@ struct GroupField: View {
         if motifChange != nil { return shelf.issue?.rawValue }
         if let blocked { return blocked }
         if profile.title.count > 80 || topicName.count > 80 { return "Use up to 80 characters." }
-        if case .topic = editor, profile.topics.contains(where: { GroupMember.key($0.title) == GroupMember.key(topicTitle) }) {
-            return "This topic already exists."
-        }
         guard let member else { return nil }
         if shelf.session(member, store: store) == nil { return "Session unavailable" }
         if profile.member(member.id) == nil, shelf.owner(of: member.sessionID) != nil {
@@ -288,7 +321,11 @@ struct GroupField: View {
     private var topicTitle: String { topicName.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canSave: Bool {
         guard !saving, !removing, shelf.ready, problem == nil else { return false }
-        if case .topic = editor { return !topicTitle.isEmpty }
+        if case .topic = editor {
+            let key = GroupMember.key(topicTitle)
+            return !topicTitle.isEmpty && !profile.topics.contains { GroupMember.key($0.title) == key } &&
+                (!profile.hasMainConversation || GroupMember.key(profile.mainConversationTitle(in: lang)) != key)
+        }
         if editor.isMember || editor.seed != nil { guard member != nil else { return false } }
         return !profile.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -301,17 +338,16 @@ struct GroupField: View {
     }
 
     private func choose(_ session: Session, directory: String) {
-        guard let latest = store.sessionsByID[session.id], store.workspace.enabledAgents.contains(latest.agent),
+        guard let latest = store.groupCandidate(session.id), latest.isProjectless == session.isProjectless,
               latest.projectID == session.projectID, latest.codexProjectID == session.codexProjectID,
-              latest.supportsOriginalDesktop(in: directory) else {
-            errorKey = GroupIssue.missing.rawValue
-            return
-        }
+              latest.supportsGroupReply(in: directory) else { return }
         guard shelf.owner(of: latest.id) == nil else {
             errorKey = GroupIssue.occupied.rawValue
             return
         }
-        if editor.isNew, profile.title.isEmpty { profile.title = store.tree.label(directory) }
+        if editor.isNew, profile.title.isEmpty {
+            profile.title = latest.isProjectless ? latest.displayTitle(in: lang) : store.tree.label(directory)
+        }
         var choice = Self.suggestion(latest, directory, profile, joinedAfter, lang)
         if let previousChoice, previousChoice.sessionID == latest.id {
             choice.alias = previousChoice.alias
@@ -361,7 +397,7 @@ struct GroupField: View {
                         next.members.removeAll { $0.id == member.id }
                     } else {
                         guard shelf.session(member, store: store) != nil else { throw GroupIssue.missing }
-                        next.set(member)
+                        guard next.set(member) else { throw GroupIssue.invalid }
                     }
                 }
                 var topic: GroupTopic?
@@ -393,7 +429,7 @@ struct GroupField: View {
                 switch editor {
                 case .create, .settings: groupOptions
                 case .join, .edit: memberOptions
-                case .topic: GroupField(prompt: "Topic name", value: $topicName)
+                case .topic: GroupField(prompt: "Conversation name", value: $topicName)
                 }
             }
             .disabled(saving)
@@ -403,6 +439,8 @@ struct GroupField: View {
             actions
         }
         .padding(.horizontal, 22).padding(.vertical, 20).frame(width: 472)
+        .onChange(of: store.libraryRevision) { refreshMembership() }
+        .onChange(of: shelf.room(profile.id)?.revision) { refreshMembership() }
         .interactiveDismissDisabled(saving)
         .alert(lang.text(editor.isMember ? "Remove member?" : "Delete this group?"), isPresented: $removing) {
             Button(lang.text("Cancel"), role: .cancel) {}.keyboardShortcut(.defaultAction)
@@ -445,7 +483,7 @@ struct GroupField: View {
             MotifChoice(index: $profile.motif, role: .room)
             GroupField(prompt: "Group name", value: $profile.title)
         }
-        Toggle(lang.text("Suggest a member from the message"), isOn: $profile.smart)
+        Toggle(lang.text("Discuss messages without @mentions"), isOn: $profile.smart)
             .toggleStyle(AppSwitchStyle(labeled: true))
         if editor.seed != nil && (member != nil || errorKey == nil) {
             Hairline()
@@ -495,7 +533,8 @@ struct GroupField: View {
             let cross = profile.usesAnotherProject(current)
             source(current, cross: cross)
             HStack(alignment: .top, spacing: 12) {
-                MotifChoice(index: binding.motif, role: .member)
+                MotifChoice(index: binding.motif, role: .member,
+                            occupied: (shelf.room(profile.id)?.profile ?? profile).occupiedMotifs(excluding: current.id))
                 VStack(spacing: 10) {
                     GroupField(prompt: "Member name", value: binding.alias, mention: true)
                     GroupField(prompt: "Role or speciality", value: binding.role)
@@ -585,17 +624,18 @@ private struct GroupSessionChoices: View {
 
     private func choices() -> [Choice] {
         let taken = occupied
-        let enabled = store.workspace.enabledAgents
-        let sessions = store.sessionsByID.values.filter {
-            (seed == nil || seed == $0.id) && !taken.contains($0.id) && enabled.contains($0.agent) &&
-                GroupTurnDriver.canSend($0)
+        let sessions = store.tree.listedSessionIDs.compactMap { id -> Session? in
+            guard (seed == nil || seed == id), !taken.contains(id) else { return nil }
+            return store.groupCandidate(id)
         }.sorted { $0.updated == $1.updated ? $0.id < $1.id : $0.updated > $1.updated }
         var rows: [Choice] = []
         var groups: [[String]: [Int]] = [:]
         for session in sessions {
             let paths = session.replyDirectory().map { [$0] } ?? Array(Set(session.roots)).sorted()
-            for path in paths where session.supportsOriginalDesktop(in: path) {
-                let project = paths.count == 1 ? store.treeLabel(path) : store.projectLabel(for: path)
+            for path in paths where session.supportsGroupReply(in: path) {
+                let standalone = store.tree.placed[session.id].map(\.isEmpty) ?? session.isProjectless
+                let project = standalone ? lang.text("Standalone") :
+                    (paths.count == 1 ? store.treeLabel(path) : store.projectLabel(for: path))
                 let key = [session.agent.rawValue, session.displayTitle(in: lang), project]
                 groups[key, default: []].append(rows.count)
                 rows.append(Choice(session: session, directory: path, project: project))
@@ -640,6 +680,7 @@ private struct GroupSessionChoices: View {
         .frame(height: CGFloat(min(7, max(1, options.count)) * 38 - 2))
         .compactScroller()
         .onChange(of: store.libraryRevision, initial: true) { _, _ in options = choices() }
+        .onChange(of: store.organization) { options = choices() }
         .onChange(of: occupied) { options = choices() }
         .onChange(of: store.workspace.enabledAgents) { options = choices() }
     }
