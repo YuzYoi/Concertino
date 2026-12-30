@@ -219,7 +219,8 @@ private struct GroupLine: View {
         VStack(alignment: isMine ? .trailing : .leading, spacing: 4) {
             if let author = message.author { response(author) }
             else { question }
-            if !message.receipts.isEmpty { receipts }
+            if details && !message.receipts.isEmpty { receipts }
+            if canStop && (details || parent?.proposal != nil) { stopButton }
         }
         .frame(maxWidth: .infinity, alignment: isMine ? .trailing : .leading)
         .contentShape(Rectangle())
@@ -277,6 +278,7 @@ private struct GroupLine: View {
     private var question: some View {
         HStack(alignment: .top, spacing: 4) {
             tools.padding(.top, 6)
+            if !message.receipts.isEmpty { deliveryControl.padding(.top, 6) }
             VStack(alignment: .leading, spacing: 6) {
                 if let parent, parent.proposal == nil {
                     Button { jump(parent.id) } label: {
@@ -298,39 +300,64 @@ private struct GroupLine: View {
         .frame(maxWidth: 780, alignment: .trailing)
     }
 
-    private var receipts: some View {
-        let issues = message.receipts.filter { !$0.phase.inProgress && $0.phase != .replied }
-        let title = message.receipts.map(\.alias).joined(separator: " · ")
-        let visible = details || showTools || message.receipts.contains { $0.phase != .replied }
-        return VStack(alignment: .trailing, spacing: 4) {
-            HStack(spacing: 8) {
-                time.fixedSize().opacity(showTools ? 1 : 0)
-                Button { details.toggle() } label: {
-                    HStack(spacing: 5) {
-                        if !issues.isEmpty { Image(systemName: "exclamationmark.circle") }
-                        Text(verbatim: title).lineLimit(1)
-                        Image(systemName: details ? "chevron.up" : "chevron.down").font(.system(size: 9))
-                    }
-                }.buttonStyle(.plain).help(lang.text("Delivery details"))
-                    .focused($focused, equals: .receipts)
-                    .opacity(visible ? 1 : 0)
-                    .allowsHitTesting(visible)
+    // Keep the feedback attached to the post in its own conversation.
+    // A busy member is not a failure of the other members' replies.
+    private var deliveryControl: some View {
+        let pending = message.receipts.contains { $0.phase.inProgress }
+        let replied = message.receipts.contains { $0.phase == .replied && $0.quiet != true }
+        let warning = message.receipts.contains {
+            guard !$0.phase.inProgress, $0.phase != .replied else { return false }
+            if $0.phase == .busy && message.isGroupCheckIn { return !pending && !replied }
+            return true
+        }
+        let visible = pending || warning || details || showTools
+        return Button { details.toggle() } label: {
+            if details {
+                Image(systemName: "chevron.up")
+            } else if warning {
+                Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+            } else if pending {
+                ProgressView().controlSize(.mini).allowsHitTesting(false)
+            } else {
+                Image(systemName: "chevron.down")
             }
-            if details || !issues.isEmpty {
-                ForEach(details ? message.receipts : issues) { receipt in
-                    HStack {
-                        Text(verbatim: receipt.alias + " · " + lang.text(receipt.title))
-                        if !receipt.context.isEmpty { Text(lang.text("%@ included", String(receipt.context.count))) }
-                        if let member = profile.member(receipt.memberID), let actual = store.groups.session(member, store: store) {
-                            Button { store.openInLibrary(actual.id, rememberRoute: true) } label: {
-                                Image(systemName: "arrow.up.right")
-                            }.buttonStyle(.plain).accessibilityLabel(lang.text("Open original session"))
-                        }
+        }
+        .buttonStyle(actionStyle).font(.system(size: 11)).foregroundStyle(.secondary)
+        .accessibilityLabel(lang.text("Delivery details"))
+        .accessibilityValue(message.receipts.map { $0.alias + " " + lang.text($0.title) }.joined(separator: ", "))
+        .help(lang.text("Delivery details"))
+        .focused($focused, equals: .receipts)
+        .opacity(visible ? 1 : 0)
+        .allowsHitTesting(visible)
+    }
+
+    private var canStop: Bool {
+        store.groups.activePlans[room.id] == message.id && !store.groups.stopping.contains(room.id)
+            && message.receipts.contains { $0.phase == .queued }
+    }
+
+    private var stopButton: some View {
+        Button(lang.text("Stop next steps")) {
+            guard store.groups.activePlans[room.id] == message.id else { return }
+            store.groups.stopAfterCurrent(room.id)
+        }
+    }
+
+    private var receipts: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            ForEach(message.receipts) { receipt in
+                HStack {
+                    Text(verbatim: receipt.alias + " · " + lang.text(receipt.title))
+                    if !receipt.context.isEmpty { Text(lang.text("%@ included", String(receipt.context.count))) }
+                    if let member = profile.member(receipt.memberID), let actual = store.groups.session(member, store: store) {
+                        Button { store.openInLibrary(actual.id, rememberRoute: true) } label: {
+                            Image(systemName: "arrow.up.right")
+                        }.buttonStyle(.plain).accessibilityLabel(lang.text("Open original session"))
                     }
                 }
             }
         }
-        .font(.system(size: 11.5)).foregroundStyle(issues.isEmpty ? Color.secondary : Color.orange)
+        .font(.system(size: 11.5)).foregroundStyle(.secondary)
         .padding(.trailing, 8)
     }
 
@@ -342,7 +369,7 @@ private struct GroupLine: View {
     // space so revealing them never changes the message width.
     private var tools: some View {
         HStack(spacing: 0) {
-            if message.receipts.isEmpty { time.padding(.horizontal, 4) }
+            time.padding(.horizontal, 4)
             if !isMine && message.proposal == nil {
                 Button(action: edit) { Image(systemName: WorkspaceSymbol.compose) }
                     .buttonStyle(actionStyle).focused($focused, equals: .edit)
@@ -367,6 +394,7 @@ private struct GroupLine: View {
     }
 
     @ViewBuilder private var actions: some View {
+        if canStop { stopButton }
         Button(lang.text("Quote"), action: quote)
         Button(lang.text("Open in editor…"), action: edit)
         if !profile.members.isEmpty {

@@ -2761,6 +2761,39 @@ private enum LibraryChecks {
         try check(library.searchSessions("shared search term") == matches, "global search exposes every match in library order")
     }
 
+    static func desktopObservation() throws {
+        // Synthetic uptime starts after the first 12 seconds of in-worker observation.
+        func schedule(_ agent: Agent, target: String?) -> AntigravityWorkflow.DesktopObservation {
+            let source = Session(agent: agent, uuid: "original", title: "", roots: [], created: nil, updated: .distantPast,
+                                 archived: false, isChild: false, isSideChat: false, projectID: nil,
+                                 sourceFile: URL(fileURLWithPath: "/unused"))
+            return .init(source: source, target: target, now: 12)
+        }
+        var direct = schedule(.antigravity, target: "original")
+        var now: TimeInterval = 12
+        let checks = (0..<65).map { _ in
+            now += direct.interval
+            direct.advance(at: now, changed: false)
+            return now
+        }
+        try check(checks.first { $0 >= 19.1 } == 20 && checks.first { $0 >= 37.1 } == 38,
+                  "A recent original reply should be noticed on the next one-second check")
+        try check(checks.suffix(6) == [72, 74, 78, 86, 96, 106] && direct.deadline == 3612,
+                  "An unchanged conversation backs off without extending the one-hour deadline")
+        direct.advance(at: 116, changed: true)
+        try check(direct.interval == 1 && direct.deadline == 3716, "New transcript progress restores fast observation")
+        for var other in [schedule(.codex, target: "original"), schedule(.antigravity, target: nil),
+                          schedule(.antigravity, target: "different")] {
+            var time: TimeInterval = 12
+            for expected in [14, 18, 26, 36, 46] {
+                time += other.interval
+                try check(time == TimeInterval(expected), "New and linked chats retain the original backoff")
+                other.advance(at: time, changed: true)
+            }
+            try check(other.deadline == 3646, "File changes still extend observation for linked chats")
+        }
+    }
+
     static func linkCandidates() throws {
         func session(_ agent: Agent, roots: [String] = ["/project"], archived: Bool = false,
                      child: Bool = false, side: Bool = false) -> Session {
@@ -4070,6 +4103,7 @@ private enum LibraryChecks {
             try LibraryChecks.codexSessionVisibility()
             try LibraryChecks.subagentFamilies()
             try LibraryChecks.projectMembershipAndRecents()
+            try LibraryChecks.desktopObservation()
             try LibraryChecks.linkCandidates()
             try LibraryChecks.linksAndHistory()
             try AntigravityReportChecks.run()
@@ -4103,6 +4137,7 @@ final class LibraryTests: XCTestCase {
     func testCodexSessionVisibility() throws { try LibraryChecks.codexSessionVisibility() }
     func testSubagentFamilies() throws { try LibraryChecks.subagentFamilies() }
     func testProjectMembershipAndRecents() throws { try LibraryChecks.projectMembershipAndRecents() }
+    func testDesktopObservation() throws { try LibraryChecks.desktopObservation() }
     func testLinkCandidates() throws { try LibraryChecks.linkCandidates() }
     func testLinksAndHistory() throws { try LibraryChecks.linksAndHistory() }
     func testMCPActivity() throws { try LibraryChecks.mcpActivity() }

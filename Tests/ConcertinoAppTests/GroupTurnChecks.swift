@@ -71,6 +71,7 @@ import Foundation
         }
         try await success(two, other: one, store: store, path: home.path, options: .init(effort: "medium"))
         try await groupDiscussion(one, two, three, store: store, path: home.path)
+        try await availabilityReplies(home: home)
         try await configuredGroup(two, three, store: store, path: home.path)
         try await rejections(two, other: one, store: store, path: home.path)
         try await interruptions(two, store: store, path: home.path)
@@ -254,8 +255,9 @@ import Foundation
             try expect(select(text, in: base).discussion == .round, "Each member can answer an availability question")
         }
         let status = try await send("你们现在是空闲还是在 working 呀", replies: ["我现在有空。", "我现在有空。"])
-        try expect(status.count == 3 && calls.allSatisfy { $0.1.contains("不得执行") },
-                   "A check-in is a question for everyone. Identical statuses still belong to distinct people")
+        try expect(status.count == 3 && calls.allSatisfy { $0.1.contains("不得执行") } &&
+                   shelf.room(profile.id)?.lastReply(topic: topic.id) == nil,
+                   "Keep each status without making the slowest speaker the owner of a follow-up task")
         let acted = select("大家有空帮我修一下按钮吗？", in: base)
         try expect(acted.discussion == .open, "An assignment with an availability preamble still has one lead")
         let silent = try await send("大家有什么要补充的吗？", replies: ["没有新问题。", "`NO_REPLY`"])
@@ -288,6 +290,114 @@ import Foundation
                        interrupted[0].receipts.last?.phase == .skipped,
                        "Missing feedback must not cause the next member to repeat an action")
         }
+    }
+
+    private static func availabilityReplies(home: URL) async throws {
+        let suite = "GroupCheckIn." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let sessions = (0..<6).map { _ in makeSession(.codex, home: home) }
+        var library = Library()
+        library.sessions = sessions
+        library.projects = [Project(path: home.path, agents: [.codex], sessions: sessions)]
+        var profile = GroupProfile(title: "Concertino", motif: 0)
+        for (i, session) in sessions.enumerated() {
+            profile.set(GroupMember(session: session, directory: home.path, alias: "Member \(i)", role: "",
+                                    motif: i, participation: .smart, joinedAfter: 0))
+        }
+        let id = profile.id
+        var calls: [UUID] = []
+        var prompts: [String] = []
+        var release = false, holdAll = false
+        var failure = GroupTurnFailure.busy
+        var inFlight = 0, peak = 0
+        let shelf = GroupShelf(file: home.appendingPathComponent("check-in.sqlite3")) { session, _, text, request, _ in
+            calls.append(request)
+            prompts.append(text)
+            inFlight += 1
+            peak = max(peak, inFlight)
+            defer { inFlight -= 1 }
+            if holdAll || session.id == sessions[0].id {
+                let deadline = ContinuousClock.now.advanced(by: .seconds(6))
+                while !release && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(4)) }
+            }
+            if session.id == sessions[1].id { throw failure }
+            return "我现在有空。"
+        }
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home), groupShelf: shelf)
+        store.library = library
+        await shelf.load()
+        try await shelf.save(profile, revision: 0)
+        func send() async throws -> GroupPlan {
+            guard let room = shelf.room(id) else { throw GroupIssue.storage }
+            let draft = GroupDraft(text: "你们目前是空闲的 还是在 working 呢")
+            let choice = GroupChoice.choose(draft, in: room, available: shelf.available(in: room, store: store),
+                                            topic: nil, discussion: true)
+            let plan = try await GroupPlan.prepare(room: room, draft: draft, choice: choice,
+                                                   topic: nil, language: "zh-Hans", store: store)
+            try await shelf.submit(plan, store: store)
+            return plan
+        }
+        func wait(_ condition: () -> Bool) async throws {
+            let limit = ContinuousClock.now.advanced(by: .seconds(4))
+            while !condition() && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(4)) }
+            try expect(condition(), "A slow member must not hold up an independent reply")
+        }
+        defer { release = true }
+        let plan = try await send()
+        try await wait { shelf.room(id)?.messages.count == 5 && inFlight == 1 && calls.count == 6 }
+        try expect(shelf.running.contains(id) && shelf.room(id)?.message(plan.id)?.receipts.first?.phase == .sending,
+                   "Fast replies are visible while the first member is still answering")
+        try await shelf.setMotif(1, in: id, member: nil, replacing: 0)
+        release = true
+        try await wait { !shelf.running.contains(id) }
+        guard let room = shelf.room(id), let post = room.message(plan.id) else { throw GroupIssue.storage }
+        try expect(post.receipts.map(\.phase) == [.replied, .busy, .replied, .replied, .replied, .replied] &&
+                   post.receipts.allSatisfy { $0.context.isEmpty } && Set(post.receipts.map(\.id)) == Set(calls) &&
+                   calls.count == sessions.count && prompts.allSatisfy { $0.contains("不得执行") && !$0.contains("我现在有空。") },
+                   "Independent replies keep their own IDs and cannot see another member’s answer")
+        try expect(room.profile.motif == 1 && room.messages.count == 6 && room.messages.last?.author?.sessionID == sessions[0].id &&
+                   room.messages.dropFirst().allSatisfy { $0.replyTo == plan.id && $0.text == "我现在有空。" },
+                   "Answer order, a concurrent avatar save and identical replies all survive")
+        await shelf.load(retry: true)
+        try expect(shelf.room(id) == room && calls.count == 6, "Reopening the journal must not restart any turn")
+
+        calls.removeAll()
+        holdAll = true
+        release = false
+        let stopped = try await send()
+        try await wait { inFlight == 4 }
+        shelf.stopAfterCurrent(id)
+        release = true
+        try await wait { !shelf.running.contains(id) }
+        let receipts = shelf.room(id)?.message(stopped.id)?.receipts ?? []
+        try expect(peak == 4 && calls.count == 4 && receipts.filter { $0.phase == .skipped }.count == 2 &&
+                   !receipts.contains { $0.phase.inProgress }, "Stop leaves the remaining members unsent")
+
+        calls.removeAll()
+        holdAll = false
+        failure = .uncertain
+        let interrupted = try await send()
+        try await wait { !shelf.running.contains(id) }
+        let results = shelf.room(id)?.message(interrupted.id)?.receipts ?? []
+        try expect(calls.count == 6 && Set(calls).count == 6 && results.filter { $0.phase == .replied }.count == 5 &&
+                   results.filter { $0.phase == .uncertain }.count == 1,
+                   "An unconfirmed status is never retried or reassigned and cannot cancel independent questions")
+
+        calls.removeAll()
+        holdAll = true
+        release = false
+        let archived = try await send()
+        try await wait { inFlight == 4 }
+        store.library.sessions[5].archived = true
+        try await wait { shelf.room(id)?.profile.members.count == 5 }
+        release = true
+        try await wait { !shelf.running.contains(id) }
+        let departed = archived.targets[5]
+        try expect(calls.count == 5 && !calls.contains(departed.id) &&
+                   shelf.room(id)?.message(archived.id)?.receipts.last?.phase == .skipped &&
+                   shelf.room(id)?.messages.filter { $0.departure?.memberID == departed.member.id }.count == 1,
+                   "A queued member who leaves is not sent the post and their departure is not overwritten")
     }
 
     private static func configuredGroup(_ codex: Session, _ desktop: Session, store: AppStore, path: String) async throws {

@@ -464,95 +464,123 @@ private enum RoomArchive {
         }
     }
 
-    private func run(_ plan: GroupPlan, store: AppStore, generation: Int, authorized: @MainActor () -> Bool) async {
+    private func run(_ plan: GroupPlan, store: AppStore, generation: Int,
+                     authorized: @escaping @MainActor () -> Bool) async {
+        // A presence question needs no other member’s answer. Keep the group
+        // reservation until all started turns finish, including on stop.
+        if plan.discussion == .round && plan.message.isGroupCheckIn {
+            await withTaskGroup(of: Void.self) { group in
+                for index in plan.targets.indices {
+                    // Bound the number of native clients even in legacy large groups.
+                    if index >= 4 { await group.next() }
+                    group.addTask {
+                        _ = await self.runTarget(index, in: plan, store: store, generation: generation,
+                                                 authorized: authorized, previous: nil, replies: [])
+                    }
+                }
+            }
+            return
+        }
+
+        var previous: String?
+        var replies: [GroupMessage] = []
+        for index in plan.targets.indices {
+            guard issue == nil else { return }
+            let answer = await runTarget(index, in: plan, store: store, generation: generation,
+                                         authorized: authorized, previous: previous, replies: replies)
+            if let answer, plan.discussion != nil { replies.append(answer) }
+            previous = answer?.text
+        }
+    }
+
+    private func runTarget(_ index: Int, in plan: GroupPlan, store: AppStore, generation: Int,
+                           authorized: @MainActor () -> Bool, previous: String?,
+                           replies: [GroupMessage]) async -> GroupMessage? {
+        let target = plan.targets[index]
         let id = plan.groupID
         func permitted() -> Bool {
             authorized() && generation == store.sourceGeneration && !store.isQuitting && !Task.isCancelled && !stopping.contains(id)
         }
-        var previous: String?
-        var replies: [GroupMessage] = []
-        for (index, target) in plan.targets.enumerated() {
-            await waitForWrite(id)
-            guard var current = room(id), issue == nil else { return }
-            let member = target.member
-            var result: GroupReceipt.Phase = .skipped
-            var answer: GroupMessage?
-            var quiet = false
-            if permitted(), current.profile.member(member.id)?.sameAssignment(as: member) == true {
-                let delivery: (String, [UUID])
-                do {
-                    delivery = try GroupConversation.delivery(target.prompt, replies: replies, language: plan.language)
-                } catch {
-                    guard let failed = current.setPhase(.handoff, request: target.id, messageID: plan.id) else { return }
-                    do { try await persist(current, changes: [failed]) } catch { return }
-                    stopping.insert(id)
-                    continue
-                }
-                guard let pending = current.setPhase(.sending, request: target.id, messageID: plan.id,
-                                                     including: delivery.1) else { return }
-                do { try await persist(current, changes: [pending]) } catch { return }
-                if permitted() {
-                    do {
-                        try await checkQuota(target, store: store)
-                        await waitForWrite(id)
-                        guard permitted(), issue == nil, departures[id]?.contains(member.id) != true,
-                              room(id)?.profile.member(member.id)?.sameAssignment(as: member) == true
-                        else { throw CancellationError() }
-                        let initial = try destination(target, store: store)
-                        let prompt: String
-                        if let sequence = plan.sequence, index > 0 {
-                            guard let previous else { throw CancellationError() }
-                            do { prompt = try sequence.prompt(plan.goal, at: index, previous: previous, language: plan.language) }
-                            catch { throw GroupIssue.workSize }
-                        } else { prompt = delivery.0 }
-                        let text = try await deliver(initial, member.directory, prompt, target.id, target.options, store)
-                        if generation == store.sourceGeneration, session(member, store: store)?.sourceFile == target.source,
-                           room(id)?.profile.member(member.id)?.sameAssignment(as: member) == true, !text.isEmpty {
-                            result = .replied
-                            if let mode = plan.discussion {
-                                let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                                quiet = GroupConversation.isQuiet(body) || (mode != .round && replies.contains {
-                                    $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == body
-                                })
-                            }
-                            if !quiet { answer = plan.response(text, from: member) }
-                        } else { result = .uncertain }
-                    } catch let failure as GroupTurnFailure {
-                        switch failure {
-                        case .busy: result = .busy
-                        case .settings: result = .settings
-                        case .unanswered: result = .ended
-                        case .failed: result = .failed
-                        case .oversized: result = .oversized
-                        default: result = failure.mayHaveSent ? .uncertain : .unavailable
-                        }
-                    } catch is CancellationError { result = .skipped }
-                    catch GroupIssue.workSize { result = .handoff }
-                    catch GroupIssue.quota { result = .exhausted }
-                    catch is ReplyCatalog.DesktopIssue { result = .unavailable }
-                    catch is GroupIssue { result = .unavailable }
-                    catch { result = .uncertain }
-                }
-            }
-            await waitForWrite(id)
-            guard var latest = room(id), issue == nil else { return }
-            if answer != nil && (latest.profile.member(member.id) == nil ||
-                                 session(member, store: store)?.sourceFile != target.source) {
-                answer = nil
-                result = .uncertain
-            }
-            guard let entry = latest.setPhase(result, request: target.id, messageID: plan.id, quiet: quiet) else { return }
-            var changes = [entry]
-            if let answer { latest.append(answer); changes.append(answer) }
-            do { try await persist(latest, changes: changes) } catch { return }
-            if let answer, plan.discussion != nil { replies.append(answer) }
-            // A failed turn can have side effects even without a usable reply.
-            // Keep the original receipts and never retry it on another member.
-            let incompleteDiscussion = plan.discussion != nil && [.ended, .failed, .oversized].contains(result)
-            if result == .uncertain || incompleteDiscussion || (plan.sequence != nil && result != .replied) {
+        await waitForWrite(id)
+        guard var current = room(id), issue == nil else { return nil }
+        let member = target.member
+        var result: GroupReceipt.Phase = .skipped
+        var answer: GroupMessage?
+        var quiet = false
+        if permitted(), current.profile.member(member.id)?.sameAssignment(as: member) == true {
+            let delivery: (String, [UUID])
+            do {
+                delivery = try GroupConversation.delivery(target.prompt, replies: replies, language: plan.language)
+            } catch {
+                guard let failed = current.setPhase(.handoff, request: target.id, messageID: plan.id) else { return nil }
+                do { try await persist(current, changes: [failed]) } catch { return nil }
                 stopping.insert(id)
+                return nil
             }
-            previous = answer?.text
+            guard let pending = current.setPhase(.sending, request: target.id, messageID: plan.id,
+                                                 including: delivery.1) else { return nil }
+            do { try await persist(current, changes: [pending]) } catch { return nil }
+            if permitted() {
+                do {
+                    try await checkQuota(target, store: store)
+                    await waitForWrite(id)
+                    guard permitted(), issue == nil, departures[id]?.contains(member.id) != true,
+                          room(id)?.profile.member(member.id)?.sameAssignment(as: member) == true
+                    else { throw CancellationError() }
+                    let initial = try destination(target, store: store)
+                    let prompt: String
+                    if let sequence = plan.sequence, index > 0 {
+                        guard let previous else { throw CancellationError() }
+                        do { prompt = try sequence.prompt(plan.goal, at: index, previous: previous, language: plan.language) }
+                        catch { throw GroupIssue.workSize }
+                    } else { prompt = delivery.0 }
+                    let text = try await deliver(initial, member.directory, prompt, target.id, target.options, store)
+                    if generation == store.sourceGeneration, session(member, store: store)?.sourceFile == target.source,
+                       room(id)?.profile.member(member.id)?.sameAssignment(as: member) == true, !text.isEmpty {
+                        result = .replied
+                        if let mode = plan.discussion {
+                            let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            quiet = GroupConversation.isQuiet(body) || (mode != .round && replies.contains {
+                                $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == body
+                            })
+                        }
+                        if !quiet { answer = plan.response(text, from: member) }
+                    } else { result = .uncertain }
+                } catch let failure as GroupTurnFailure {
+                    switch failure {
+                    case .busy: result = .busy
+                    case .settings: result = .settings
+                    case .unanswered: result = .ended
+                    case .failed: result = .failed
+                    case .oversized: result = .oversized
+                    default: result = failure.mayHaveSent ? .uncertain : .unavailable
+                    }
+                } catch is CancellationError { result = .skipped }
+                catch GroupIssue.workSize { result = .handoff }
+                catch GroupIssue.quota { result = .exhausted }
+                catch is ReplyCatalog.DesktopIssue { result = .unavailable }
+                catch is GroupIssue { result = .unavailable }
+                catch { result = .uncertain }
+            }
         }
+        await waitForWrite(id)
+        guard var latest = room(id), issue == nil else { return nil }
+        if answer != nil && (latest.profile.member(member.id) == nil ||
+                             session(member, store: store)?.sourceFile != target.source) {
+            answer = nil
+            result = .uncertain
+        }
+        guard let entry = latest.setPhase(result, request: target.id, messageID: plan.id, quiet: quiet) else { return nil }
+        var changes = [entry]
+        if let answer { latest.append(answer); changes.append(answer) }
+        do { try await persist(latest, changes: changes) } catch { return nil }
+        // A failed turn can have side effects even without a usable reply.
+        // Only independent, read-only check-ins may still start another member.
+        let incompleteDiscussion = plan.discussion != nil && [.ended, .failed, .oversized].contains(result)
+        if !(plan.discussion == .round && plan.message.isGroupCheckIn),
+           result == .uncertain || incompleteDiscussion || (plan.sequence != nil && result != .replied) {
+            stopping.insert(id)
+        }
+        return answer
     }
 }

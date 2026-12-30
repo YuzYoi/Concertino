@@ -210,7 +210,6 @@ private struct GroupConversationView: View {
                 header(width: width)
                 GroupStream(room: room, topic: topic, jump: $jump, quote: $quote, mention: $mention)
                     .id(topic).frame(maxWidth: .infinity, maxHeight: .infinity)
-                if running { queue }
                 GroupComposer(shelf: shelf, outbox: store.conversationOutbox,
                               room: room, topic: topic, mention: $mention, quote: $quote, jump: $jump).id(topic)
                     .padding(.bottom, 18)
@@ -260,20 +259,5 @@ private struct GroupConversationView: View {
                 }
             }.buttonStyle(DetailIconStyle(size: target)).fixedSize()
         }.padding(.top, layout.topInset).padding(.bottom, 12)
-    }
-
-    private var queue: some View {
-        HStack(spacing: 7) {
-            ProgressView().controlSize(.mini)
-            let pending = room.messages.last { $0.receipts.contains { $0.phase.inProgress } }?.receipts ?? []
-            if let next = pending.first(where: { $0.phase.inProgress }) {
-                Text(lang.text("Waiting for %@", next.alias)).lineLimit(1)
-            }
-            Spacer()
-            if pending.contains(where: { $0.phase == .queued }) {
-                Button(lang.text("Stop next steps")) { shelf.stopAfterCurrent(room.id) }
-                    .disabled(shelf.stopping.contains(room.id))
-            }
-        }.font(.callout).foregroundStyle(.secondary).padding(.bottom, 10)
     }
 }

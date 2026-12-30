@@ -491,6 +491,26 @@ public enum AntigravityWorkflow {
         return ReplyReference(sessionID: sessionID, message: reply)
     }
 
+    struct DesktopObservation {
+        private let original: Bool
+        private var lastProgress: TimeInterval
+        private(set) var interval: TimeInterval
+        var deadline: TimeInterval { lastProgress + 60 * 60 }
+
+        init(source: Session, target: String?, now: TimeInterval) {
+            original = source.agent == .antigravity && target == source.uuid
+            lastProgress = now
+            interval = original ? 1 : 2
+        }
+
+        mutating func advance(at now: TimeInterval, changed: Bool) {
+            if changed { lastProgress = now }
+            // Keep the initial one-second cadence while an original reply is
+            // making progress. Idle observers eventually wake only every 10 s.
+            interval = original && now - lastProgress < 60 ? 1 : min(interval * 2, 10)
+        }
+    }
+
     private static func observeDesktop(source: Session, request: String, job: URL, ticket: Ticket) throws {
         let uuid = try String(contentsOf: job.appendingPathComponent("desktop-id"), encoding: .utf8)
         let project = try String(contentsOf: job.appendingPathComponent("desktop-project"), encoding: .utf8)
@@ -500,17 +520,13 @@ public enum AntigravityWorkflow {
             let body = DesktopAgentTurn.desktopBody(uuid)
             let files = [body, URL(fileURLWithPath: body.path + "-wal")]
             var stamps = files.map(FileStamp.init)
-            let inactivityLimit: TimeInterval = 60 * 60
-            var deadline = ProcessInfo.processInfo.systemUptime + inactivityLimit
-            var interval: TimeInterval = 2
-            while ProcessInfo.processInfo.systemUptime < deadline {
-                Thread.sleep(forTimeInterval: interval)
+            var observation = DesktopObservation(source: source, target: ticket.target, now: ProcessInfo.processInfo.systemUptime)
+            while ProcessInfo.processInfo.systemUptime < observation.deadline {
+                Thread.sleep(forTimeInterval: observation.interval)
                 try DesktopAgentTurn.checkWorker(project: project)
                 let current = files.map(FileStamp.init)
-                if current != stamps {
-                    stamps = current
-                    deadline = ProcessInfo.processInfo.systemUptime + inactivityLimit
-                }
+                observation.advance(at: ProcessInfo.processInfo.systemUptime, changed: current != stamps)
+                stamps = current
                 let activity = current[0] == nil ? nil : try DesktopAgentTurn.activity(uuid, project: project)
                 if activity == .idle,
                    try finishDesktop(source: source, request: request, job: job, ticket: ticket, observationSeconds: 0) {
@@ -520,7 +536,6 @@ public enum AntigravityWorkflow {
                 if activity != .idle {
                     try AgentTurnWorker.markObservation(in: job, running: activity == .running)
                 }
-                interval = min(interval * 2, 10)
             }
         }
     }

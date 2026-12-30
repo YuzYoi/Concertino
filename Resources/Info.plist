@@ -13,7 +13,7 @@
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.3.0</string>
     <key>ConcertinoPrerelease</key><string>alpha.4</string>
-    <key>CFBundleVersion</key><string>122</string>
+    <key>CFBundleVersion</key><string>123</string>
     <key>ConcertinoPublicUpdates</key><false/>
     <key>ConcertinoUpdatePublicKey</key><string>pfHbBJwmAuphn1gy7TN21GX430JnrGEYCyyCVsubGRU=</string>
     <key>ConcertinoReleaseNotes</key>
@@ -22,6 +22,7 @@
         <array>
             <string>WhatsNew.UsageHome</string>
             <string>WhatsNew.GroupDiscussion</string>
+            <string>WhatsNew.GroupCheckIns</string>
             <string>WhatsNew.GroupConversations</string>
             <string>WhatsNew.GroupSessionManagement</string>
             <string>WhatsNew.GroupProjects</string>

@@ -287,6 +287,9 @@ struct GroupMessage: Identifiable, Codable, Equatable, Sendable {
     let departure: Departure?
     var isNote: Bool { departure == nil && author == nil && receipts.isEmpty }
     var isExchange: Bool { author != nil || !receipts.isEmpty }
+    var isGroupCheckIn: Bool {
+        receipts.count > 1 && replyTo == nil && GroupRouter.isAvailabilityQuestion(text)
+    }
 
     // Summaries are for display only. Keep user text literal, strip inline
     // markup from agent replies, never follow a link or change the payload.
@@ -433,6 +436,8 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
               let member = profile.member(author.id), member.sessionID == author.sessionID,
               member.participation != .paused, offset >= member.joinedAfter, !profile.usesAnotherProject(member),
               let parent = messages[offset].replyTo.flatMap(message), parent.topic == topic,
+              // The slowest reply to a roll call does not pick the next task's owner.
+              !parent.isGroupCheckIn,
               parent.receipts.allSatisfy({ $0.phase == .replied }),
               parent.receipts.contains(where: { $0.memberID == member.id })
         else { return nil }

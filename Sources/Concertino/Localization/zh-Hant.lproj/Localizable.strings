@@ -1573,6 +1573,8 @@
 "WhatsNew.UsageHome.detail" = "啟動時顯示用量。在設定中啟用網路功能後，網路選項、工具中的網路入口及選單列網路面板會一併顯示。";
 "WhatsNew.GroupDiscussion.title" = "群組智慧回覆";
 "WhatsNew.GroupDiscussion.detail" = "直接傳訊息，讓適合的群組成員回覆。用 @All 請大家回答，或用 @ 指定成員。";
+"WhatsNew.GroupCheckIns.title" = "群組回覆更即時";
+"WhatsNew.GroupCheckIns.detail" = "詢問大家有沒有空時，誰先回覆就先顯示誰。按一下訊息旁的進度圖示即可查看詳情。";
 "WhatsNew.GroupConversations.title" = "管理群組對話";
 "WhatsNew.GroupConversations.detail" = "在側邊欄展開群組即可切換對話。每段對話都能單獨設定人物頭像或刪除。";
 "WhatsNew.GroupSessionManagement.title" = "群組成員管理";

@@ -1573,6 +1573,8 @@
 "WhatsNew.UsageHome.detail" = "启动时显示用量。在设置中启用网络功能后，网络选项、工具中的网络入口和菜单栏网络面板会同时显示。";
 "WhatsNew.GroupDiscussion.title" = "群聊智能回复";
 "WhatsNew.GroupDiscussion.detail" = "直接发消息，由合适的群成员回复。用 @All 请大家都回答，或用 @ 点名。";
+"WhatsNew.GroupCheckIns.title" = "群聊回复更及时";
+"WhatsNew.GroupCheckIns.detail" = "问大家有没有空时，谁先回复就先显示谁。点消息旁的进度图标可查看详情。";
 "WhatsNew.GroupConversations.title" = "群聊会话管理";
 "WhatsNew.GroupConversations.detail" = "在侧栏展开群聊就能切换会话。每段会话可以单独设置人物头像，也可以单独删除。";
 "WhatsNew.GroupSessionManagement.title" = "群聊成员管理";

@@ -45,6 +45,14 @@ enum GroupRouterTests {
         try check(.open, ["明天下午三点开会，可以吗？", "你好", "这个颜色合适吗？", "大家觉得呢？",
                           "Is Friday a good time?", "みんなはどう思う？", "幫我測試這一版"])
         try check(.round, ["大家分别回答一下", "兩位分別回覆", "请每人说一点", "一人ずつ答えてください", "Everyone, please share one idea."])
+        let checkIns = ["你们目前是空闲的 还是在 working 呢", "你们现在是空闲还是在 working 呀",
+                        "你們目前是空閒的，還是在工作呢？", "Are you all available right now?", "みんな、今手が空いてる？"]
+        try check(.round, checkIns)
+        guard checkIns.allSatisfy(GroupRouter.isAvailabilityQuestion),
+              !["大家有空帮我修一下按钮吗？", "你们有空吗？\n帮我跑测试", "你们有空吗？ `改一下`", "@All 你们有空吗？",
+                "大家分别回答一下", "Who is free to fix this?", "You all busy? Run the tests."]
+                .contains(where: GroupRouter.isAvailabilityQuestion)
+        else { throw Failure(reason: "Only a complete availability question can bypass turn order") }
         try check(.acknowledgment, ["谢谢大家", "Thanks everyone"])
         let thanks = GroupRouter.route("谢谢", candidates: map, topicOwner: "d")
         guard GroupRouter.discussion("谢谢", candidates: map, route: thanks) == .acknowledgment

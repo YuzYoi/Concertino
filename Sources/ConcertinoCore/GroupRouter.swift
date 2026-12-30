@@ -267,8 +267,9 @@ public enum GroupRouter {
         // A recognized bare name followed by a pause is a direct address
         // even if automatic selection could not resolve the rest of it.
         if addressedMember(in: conversationClauses(in: prose), candidates: candidates) != nil { return nil }
-        let checkIn = prose.utf8.count <= 256 && matches(availabilityQuestion, in: prose)
-        return checkIn || matches(individualAnswers, in: prose) ? .round : .open
+        // A quoted example must not promote a read-only question to a task.
+        // Delivery additionally checks the entire original post before sending in parallel.
+        return isAvailabilityQuestion(prose) || matches(individualAnswers, in: prose) ? .round : .open
     }
 
     public static func isRestricted(_ text: String) -> Bool {
@@ -288,8 +289,16 @@ public enum GroupRouter {
 
     // Each person can give the same answer to a roll call. Require a
     // complete question so “who is free to fix this” still selects one lead.
+    public static func isAvailabilityQuestion(_ text: String) -> Bool {
+        // Test the original post. Removing quotes, links or code could turn
+        // a request with additional instructions into an independent poll.
+        guard text.utf8.count <= 256 else { return false }
+        let question = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return matches(availabilityQuestion, in: question)
+    }
+
     private static let availabilityQuestion = wholeClause([
-        #"(?:大家|你[们們]|各位|[两兩]位)[，,、 ]*(?:[现現]在|[这這][会會][儿兒]?)?都?是?(?:有空|在[吗嗎]|空[闲閒]|忙不忙|忙|在线|在線|在忙|在工作|在做什[么麼]|在干嘛|在幹嘛)(?:[ ]*[还還]是[ ]*在?[ ]*(?:忙|工作|working|空[闲閒]))?[ ]*[呀啊呢吗嗎么麼嘛吧？?~～。！!]*"#,
+        #"(?:大家|你[们們]|各位|[两兩]位)[，,、 ]*(?:(?:[现現]在|目前|[这這][会會][儿兒]?) *)?(?:都 *)?(?:是 *)?(?:有空|在[吗嗎]|空[闲閒]的?|忙不忙|忙|在[线線]|在忙|在工作|在做什[么麼]|在干嘛|在幹嘛)(?:[，, ]*[还還]是 *(?:在 *)?(?:忙|工作|working|空[闲閒]的?))?[ 呀啊呢吗嗎么麼嘛吧？?~～。！!]*"#,
         #"(?:are )?(?:you (?:all|both)|all of you|both of you|everyone|everybody) (?:free|available|busy|working|online|around)(?: (?:right )?now)?[?!. ]*"#,
         #"(?:みんな|皆さん|みなさん|全員)[、, ]*(?:今|いま)?(?:手が空いて|空いて|いる|オンライン|作業中|忙しい)(?:る|います|です)?(?:か|の)?[？?！!。 ]*"#
     ])

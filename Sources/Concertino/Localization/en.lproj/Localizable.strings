@@ -1573,6 +1573,8 @@
 "WhatsNew.UsageHome.detail" = "Concertino opens on Usage. Enable Network in Settings to show its controls, Tools entry and menu bar panel.";
 "WhatsNew.GroupDiscussion.title" = "Smart replies in groups";
 "WhatsNew.GroupDiscussion.detail" = "Send a message and let the right people reply. Use @All to ask everyone or @ to name specific members.";
+"WhatsNew.GroupCheckIns.title" = "Faster group check-ins";
+"WhatsNew.GroupCheckIns.detail" = "Ask who’s free and see replies as they arrive. Click the progress icon next to your message for details.";
 "WhatsNew.GroupConversations.title" = "Conversations in the sidebar";
 "WhatsNew.GroupConversations.detail" = "Expand a group to switch conversations. Each conversation has its own character icon and can be deleted separately.";
 "WhatsNew.GroupSessionManagement.title" = "Group membership";

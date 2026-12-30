@@ -1573,6 +1573,8 @@
 "WhatsNew.UsageHome.detail" = "起動時に使用状況を表示します。ネットワーク機能を有効にすると、詳細設定と「ツール」、メニューバーにネットワーク項目が表示されます。";
 "WhatsNew.GroupDiscussion.title" = "グループでの自動提案";
 "WhatsNew.GroupDiscussion.detail" = "そのまま送信すると、適任のメンバーが返信します。全員に返信を求めるには @All、個別に指名するには @ を使います。";
+"WhatsNew.GroupCheckIns.title" = "グループの返信をすぐに表示";
+"WhatsNew.GroupCheckIns.detail" = "みんなの手が空いているか尋ねると、返信が届いた順に表示されます。メッセージ横の進捗アイコンで詳細を確認できます。";
 "WhatsNew.GroupConversations.title" = "グループ内の会話を管理";
 "WhatsNew.GroupConversations.detail" = "サイドバーでグループを展開して会話を切り替えます。会話ごとに人物アイコンを設定したり、個別に削除したりできます。";
 "WhatsNew.GroupSessionManagement.title" = "グループのメンバー管理";
