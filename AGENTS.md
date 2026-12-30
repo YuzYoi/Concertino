@@ -89,8 +89,10 @@
   Keep the smaller glyphs and full click areas. Test the actual pointer events.
   Keep text dropdowns compact with a chevron and no permanent fill.
 - Preserve ordinary session bubble widths. Leave more vertical space at
-  speaker changes. Keep copying available without message editing or a
-  separate editor in these sessions.
+  speaker changes. Limit session and group message actions to Quote and
+  Copy, including the context menu. Keep Copy available in read-only views.
+  Preserve drafts, selection and marked text. Reject stale actions after
+  navigation or a source change. Do not open an editor or message preview.
   Render complete Codex question replies as questions and answers in the
   original bubble. Keep ordinary messages, code and the underlying log intact.
   For long sessions, compare upward scrolling with the same image and Markdown
@@ -136,7 +138,11 @@
   for changes and member work. Keep all lookups within one isolated client
   conversation and test both the granted and rejected paths.
   @All and @member go directly to the eligible
-  audience. Keep sending available during replies. Verify consecutive
+  audience. Use shareable facts from the addressed session for discussion.
+  Treat quoted text as reference only. Include visible task details when
+  quoting a proposal and check encoded size before accepting a draft.
+  Keep sending available during replies. Show no spinner while posting
+  or waiting. Keep failures and cancellation accessible. Verify consecutive
   submissions, quoted posts, cancellation, recovery, and separate topics.
   Match follow-ups to the same conversation and active turn. Keep every
   post in history. Retry only a confirmed rejection or an unsent message.

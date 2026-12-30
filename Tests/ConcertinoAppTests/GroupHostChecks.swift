@@ -397,6 +397,9 @@ import Foundation
         }
         try expect(part.memberID == second.id && probe.delivered.count == 3 && proposal.text == "可以让设计先看一眼。",
                    "A proposal is visible but has no execution side effects")
+        try expect(proposal.visibleText == proposal.text + "\n\n" + (proposal.proposal?.summary ?? "") &&
+                   proposal.visibleText.components(separatedBy: "检查文字大小").count == 2,
+                   "Copy includes the visible assignments exactly once without executing them")
         let run = try GroupPlan.execution(for: proposal, in: planned, language: "zh-Hans", store: store)
         try await shelf.submit(run, store: store)
         try await drain()

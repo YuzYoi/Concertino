@@ -322,6 +322,13 @@ struct GroupMessage: Identifiable, Codable, Equatable, Sendable {
         receipts.count > 1 && replyTo == nil && GroupRouter.isAvailabilityQuestion(text)
     }
 
+    // Member plans already store the summary as their body. The host
+    // keeps the visible answer and the proposed assignments separately.
+    var visibleText: String {
+        guard host != nil, let proposal else { return text }
+        return text.isEmpty ? proposal.summary : text + "\n\n" + proposal.summary
+    }
+
     // Summaries are for display only. Keep user text literal, strip inline
     // markup from agent replies, never follow a link or change the payload.
     var preview: String { excerpt(lines: 1) }
@@ -363,14 +370,17 @@ struct GroupMessage: Identifiable, Codable, Equatable, Sendable {
 }
 
 struct GroupRoom: Identifiable, Equatable, Sendable {
+    // Synthesized equality checks stored properties in declaration order.
+    // A saved receipt changes the revision, so a row update can stop before
+    // comparing the entire journal. Equal revisions still compare content.
+    var revision = 0
+    // Editors use the full journal revision. Reviews survive artwork-only writes.
+    var workRevision = 0
     var profile: GroupProfile
     private(set) var messages: [GroupMessage] = []
     private var index: [UUID: Int] = [:]
     private var latest: [UUID?: Int] = [:]
     private var departedMotifs: [UUID: Int] = [:]
-    var revision = 0
-    // Editors use the full journal revision. Reviews survive artwork-only writes.
-    var workRevision = 0
     var id: UUID { profile.id }
     init(_ profile: GroupProfile) { self.profile = profile }
     func message(_ id: UUID) -> GroupMessage? { index[id].map { messages[$0] } }
@@ -519,12 +529,13 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
         return messages[offset]
     }
 
-    func suggestedQuote(for id: UUID, topic: UUID?, draft: GroupDraft) -> GroupMessage? {
+    func suggestedQuote(for id: UUID, topic: UUID?, draft: GroupDraft, language: String = "en") -> GroupMessage? {
         guard draft.quoting == nil, let last = lastReply(topic: topic), last.host == nil, last.id != draft.declinedQuote,
               let member = profile.member(id), last.author?.id != id, !profile.usesAnotherProject(member),
               let position = index[last.id], position >= member.joinedAfter,
               !last.text.isEmpty, last.text.utf8.count <= 5_800,
-              draft.text.utf8.count < 4096, GroupRouter.suggestsQuote(draft.text)
+              draft.text.utf8.count < 4096, GroupRouter.suggestsQuote(draft.text),
+              (try? GroupRouter.prompt(draft.trimmed, context: [last.visibleText], language: language)) != nil
         else { return nil }
         return last
     }
@@ -630,6 +641,27 @@ struct GroupPlan: Identifiable, Sendable {
             && message.replyTo.map { room.message($0)?.topic == message.topic && room.message($0) != nil } != false
     }
 
+    // Use the same serialized quote and per-recipient instructions when deciding
+    // whether Send is valid and when freezing the actual request.
+    static func memberPrompt(_ text: String, for member: GroupMember, index: Int, count: Int,
+                             planning: [GroupMember], discussion: GroupRouter.Discussion?,
+                             quote: GroupMessage?, language: String) throws -> String {
+        var request = text
+        if !planning.isEmpty {
+            request = try GroupArrangement.planningPrompt(request, roster: planning.map {
+                GroupCandidate(id: $0.id.uuidString, alias: $0.alias, role: $0.role)
+            }, language: language)
+        } else if let discussion {
+            request = try GroupConversation.prompt(request, for: member, mode: discussion, first: index == 0,
+                                                   last: index == count - 1, language: language)
+        } else if count > 1 {
+            let lang = AppLanguage(rawValue: language) ?? .english
+            let role = lang.text("You are @%@ in this group. Answer your part of the request. Other recipients get their own copy.", member.alias)
+            request = role + "\n\n" + request
+        }
+        return try GroupRouter.prompt(request, context: quote.map { [$0.visibleText] } ?? [], language: language)
+    }
+
     @MainActor init(room: GroupRoom, draft: GroupDraft, topic: UUID?, recipientIDs: [UUID],
                     language: String, store: AppStore, settings: [UUID: Settings] = [:],
                     planning: [GroupMember] = [], executing: GroupMessage? = nil,
@@ -645,6 +677,9 @@ struct GroupPlan: Identifiable, Sendable {
             guard host == room.profile.host(in: topic), host.valid, recipientIDs.isEmpty,
                   discussion == nil, planning.isEmpty, executing == nil, settings.isEmpty,
                   GroupRouter.hostRoute(draft.text, candidates: []) == .ask else { throw GroupIssue.invalid }
+            guard GroupHostTurn.accepts(draft.trimmed, quoting: shared, in: room.profile, language: language) else {
+                throw GroupIssue.context
+            }
         }
         if let discussion {
             // @All is an explicit discussion, even with a quote or when
@@ -672,7 +707,7 @@ struct GroupPlan: Identifiable, Sendable {
                 goal = proposal.summary
             } else if let quote = parent.replyTo.flatMap(room.message) {
                 guard quote.topic == topic else { throw GroupIssue.stale }
-                goal = try GroupRouter.prompt(goal, context: [quote.text], language: language)
+                goal = try GroupRouter.prompt(goal, context: [quote.visibleText], language: language)
             }
         } else if !planning.isEmpty {
             guard recipientIDs == [planning[0].id], planning.count >= 2, Set(planning.map(\.id)).count == planning.count,
@@ -683,24 +718,14 @@ struct GroupPlan: Identifiable, Sendable {
             guard let member = room.profile.member(id), member.participation != .paused,
                   let session = store.groupCandidate(member.sessionID), member.matches(session) else { throw GroupIssue.stale }
             let context = shared.map { [$0] } ?? []
-            // A direct multi-recipient post identifies just its recipient.
-            // For a confirmed plan, each participant sees the approved brief.
-            var request = draft.trimmed
-            if !planning.isEmpty {
-                request = try GroupArrangement.planningPrompt(request, roster: planning.map {
-                    GroupCandidate(id: $0.id.uuidString, alias: $0.alias, role: $0.role)
-                }, language: language)
-            } else if let proposal {
-                request = try proposal.prompt(goal, at: index, previous: nil, language: language)
-            } else if let discussion {
-                request = try GroupConversation.prompt(request, for: member, mode: discussion, first: index == 0,
-                                                       last: index == recipientIDs.count - 1, language: language)
-            } else if recipientIDs.count > 1 {
-                let lang = AppLanguage(rawValue: language) ?? .english
-                let role = lang.text("You are @%@ in this group. Answer your part of the request. Other recipients get their own copy.", member.alias)
-                request = role + "\n\n" + request
+            let prompt: String
+            if let proposal {
+                let approved = try proposal.prompt(goal, at: index, previous: nil, language: language)
+                prompt = try GroupRouter.prompt(approved, context: context.map(\.visibleText), language: language)
+            } else {
+                prompt = try Self.memberPrompt(draft.trimmed, for: member, index: index, count: recipientIDs.count,
+                                               planning: planning, discussion: discussion, quote: shared, language: language)
             }
-            let prompt = try GroupRouter.prompt(request, context: context.map(\.text), language: language)
             let receipt = GroupReceipt(id: UUID(), memberID: id, alias: member.alias,
                                        context: context.map(\.id), phase: .queued)
             return Target(options: settings[id]?.options ?? .init(), modelTitle: settings[id]?.modelTitle,

@@ -26,7 +26,6 @@ import AppKit
             if app.activationPolicy() != .prohibited { app.setActivationPolicy(.prohibited) }
             try expect(app.activationPolicy() == .prohibited && !app.isActive, "Offscreen checks need a background-only app")
             try GroupDirectionChecks.run()
-            try WritingDraftChecks.run()
             try await GroupPlanningChecks.run()
             try await ProjectConversationChecks.run()
             try await GroupTurnChecks.run()

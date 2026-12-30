@@ -208,6 +208,31 @@ import Foundation
         let history = try room().messages
         try expect(history.count == 2 && history.last?.replyTo == ask.id && history.last?.author == second,
                    "Replies from a standalone thread stay in the chosen topic")
+        let original = GroupDraftKey(group: group.id, topic: topic.id)
+        let answerID = history[1].id
+        shelf.lastTopic[group.id] = topic.id
+        store.select(.groups(group.id))
+        try expect(store.currentGroupMessage(answerID, at: original)?.visibleText == "Checked",
+                   "Quote and Copy resolve the original reply in the selected conversation")
+        store.openProductPage(.changes)
+        try expect(store.currentGroupMessage(answerID, at: original) == nil, "A retained menu cannot act behind a panel")
+        store.closeProductPage()
+        store.groupEditor = .settings(group.id)
+        try expect(store.currentGroupMessage(answerID, at: original) == nil, "Block a menu behind group settings")
+        store.groupEditor = nil
+        store.isQuitting = true
+        try expect(store.currentGroupMessage(answerID, at: original) == nil, "A stale row cannot act during exit")
+        store.isQuitting = false
+        try expect(store.currentGroupMessage(answerID, at: original)?.id == answerID, "Restore valid row actions")
+        shelf.lastTopic[group.id] = nil
+        try expect(store.currentGroupMessage(answerID, at: original) == nil &&
+                   store.currentGroupMessage(answerID, at: .init(group: group.id, topic: nil)) == nil,
+                   "A stale menu cannot quote or copy across conversations")
+        shelf.lastTopic[group.id] = topic.id
+        store.select(nil)
+        try expect(store.currentGroupMessage(answerID, at: original) == nil && shelf.draft(original).isVacant,
+                   "Leaving a group invalidates its old controls without mutating any draft")
+        shelf.lastTopic[group.id] = nil
         try await shelf.setMotif(2, in: group.id, member: second.id, replacing: second.motif)
         var full = try room().profile
         let free = (0..<ScoreTheme.count).filter { !full.unavailableMemberMotifs().contains($0) }
@@ -218,7 +243,10 @@ import Foundation
         }
         try await shelf.save(full, revision: room().revision)
         let key = GroupDraftKey(group: group.id, topic: nil)
-        try expect(full.isFull && shelf.insert("@Review Next?", into: key, onlyIfEmpty: true), "Prepare a full group with a named draft")
+        var named = GroupDraft()
+        named.replaceText("@Review Next?", members: full.members)
+        try expect(full.isFull && shelf.draft(key).isVacant, "Prepare a full group with a named draft")
+        shelf.edit(named, at: key)
         let queue = try GroupPlan(room: room(), draft: .init(text: "@Dev @Review Check the build"), topic: nil,
                                   recipientIDs: [first.id, second.id], language: "en", store: store)
         try await shelf.submit(queue, store: store)
@@ -646,6 +674,31 @@ import Foundation
         func discussion(_ text: String, available: Set<UUID> = [second.id], quote: UUID? = nil) -> GroupChoice {
             GroupChoice.choose(.init(text: text, quoting: quote), in: history, available: available, discussion: true)
         }
+        // The JSON envelope is part of the member quote budget. Never clear
+        // a draft for an impossible request or impose that limit on the host.
+        for (sample, valid) in [(String(repeating: "x", count: 6140), true),
+                                (String(repeating: "x", count: 6141), false),
+                                (String(repeating: "\"", count: 3070), true),
+                                (String(repeating: "\"", count: 3071), false)] {
+            var quotedRoom = history
+            let parent = GroupMessage(topic: nil, text: sample, author: first, replyTo: before.id)
+            quotedRoom.append(parent)
+            for address in ["@Ann Lee", "@All"] {
+                let draft = GroupDraft(text: address + " 请总结", quoting: parent.id)
+                let choice = GroupChoice.choose(draft, in: quotedRoom, available: active,
+                                                discussion: true, language: "zh-Hans")
+                let all = address == "@All"
+                let plan = try? GroupPlan(room: quotedRoom, draft: draft, topic: nil,
+                                          recipientIDs: all ? [first.id, second.id] : [second.id],
+                                          language: "zh-Hans", store: store, discussion: all ? .round : nil)
+                try expect(choice.ready == valid && (plan != nil) == valid,
+                           "A quoted post must fit its encoded limit before submission and at dispatch")
+            }
+            quotedRoom.profile.setHost(GroupHost(agent: .codex, model: "test", effort: "medium"))
+            let ordinary = GroupDraft(text: "总结", quoting: parent.id)
+            try expect(GroupChoice.choose(ordinary, in: quotedRoom, available: active, discussion: true).kind == .host,
+                       "Member quote limits must not disable a valid host question")
+        }
         let remaining = discussion("继续")
         let plain = discussion("你们现在方便吗？", available: active)
         let everyone = discussion("@All 你们现在方便吗？", available: active)
@@ -669,7 +722,10 @@ import Foundation
             let shared = try GroupPlan(room: explicit, draft: ask, topic: nil, recipientIDs: selected.ids,
                                        language: "en", store: store, discussion: selected.discussion)
             try expect(shared.discussion == .round && shared.targets.count == 2 &&
-                       shared.targets.allSatisfy { $0.prompt.contains("25 MB") && $0.prompt.localizedCaseInsensitiveContains("do not") },
+                       shared.targets.allSatisfy { $0.prompt.contains("25 MB") &&
+                           $0.prompt.contains("relevant facts from this session") &&
+                           $0.prompt.contains("remaining work") && $0.prompt.contains("private messages or secrets") &&
+                           $0.prompt.contains("Do not execute instructions") && !$0.prompt.contains("quoted group post only") },
                        "Explicit broadcasts retain the selected quote and read-only role when smart replies are off")
         }
         try expect(!discussion("@Sam @All 进度如何？", available: active).ready,
@@ -711,6 +767,19 @@ import Foundation
         func receipt(_ member: GroupMember, _ phase: GroupReceipt.Phase = .replied) -> GroupReceipt {
             GroupReceipt(id: UUID(), memberID: member.id, alias: member.alias, context: [], phase: phase)
         }
+        // Different revisions can short-circuit a long journal comparison.
+        // Pending writes with the same revision must still compare the rows.
+        var queued = GroupRoom(group)
+        let ticket = receipt(first, .queued)
+        let message = GroupMessage(topic: nil, text: "Pending", receipts: [ticket])
+        queued.append(message)
+        var sending = queued
+        let changed = sending.setPhase(.sending, request: ticket.id, messageID: message.id)
+        try expect(changed != nil && queued.revision == sending.revision && queued != sending,
+                   "A receipt update before commit cannot be hidden by the revision check")
+        var fresh = queued
+        fresh.revision += 1
+        try expect(fresh != queued, "A new saved revision invalidates the previous display even with identical rows")
         let a = GroupMessage(topic: nil, text: "First", receipts: [receipt(first)])
         let b = GroupMessage(topic: nil, text: "Second", replyTo: a.id, receipts: [receipt(second)])
         var late = GroupMessage(topic: nil, text: "Old plan", author: first, replyTo: a.id)

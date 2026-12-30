@@ -70,6 +70,7 @@ import Foundation
             try await success(session, other: one, store: store, path: home.path, options: .init(model: model, effort: "high"))
         }
         try await success(two, other: one, store: store, path: home.path, options: .init(effort: "medium"))
+        try await receiptWakeup(two, store: store, home: home)
         try await groupDiscussion(one, two, three, store: store, path: home.path)
         try await availabilityReplies(home: home)
         try await configuredGroup(two, three, store: store, path: home.path)
@@ -309,20 +310,22 @@ import Foundation
         var calls: [UUID] = []
         var prompts: [String] = []
         var release = false, holdAll = false
-        var failure = GroupTurnFailure.busy
+        var failure: GroupTurnFailure? = .busy
         var inFlight = 0, peak = 0
         let file = home.appendingPathComponent("CheckIn/archive.sqlite3")
-        let shelf = GroupShelf(file: file) { session, _, text, request, _ in
+        let shelf = GroupShelf(file: file) { session, _, text, request, store in
+            let outbox = store.conversationOutbox
+            guard outbox.reserveGroupTurn(session.id, request: request) else { throw GroupTurnFailure.busy }
+            defer { outbox.releaseGroupTurn(session.id, request: request) }
             calls.append(request)
             prompts.append(text)
             inFlight += 1
             peak = max(peak, inFlight)
             defer { inFlight -= 1 }
             if holdAll || session.id == sessions[0].id {
-                let deadline = ContinuousClock.now.advanced(by: .seconds(6))
-                while !release && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(4)) }
+                while !release { try await Task.sleep(for: .milliseconds(4)) }
             }
-            if session.id == sessions[1].id { throw failure }
+            if session.id == sessions[1].id, let failure { throw failure }
             return "我现在有空。"
         }
         let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home), groupShelf: shelf)
@@ -330,9 +333,9 @@ import Foundation
         await shelf.load()
         try expect(shelf.ready && shelf.issue == nil, "Open the check-in journal in its own private directory")
         try await shelf.save(profile, revision: 0)
-        func send() async throws -> GroupPlan {
+        func send(_ text: String = "你们目前是空闲的 还是在 working 呢") async throws -> GroupPlan {
             guard let room = shelf.room(id) else { throw GroupIssue.storage }
-            let draft = GroupDraft(text: "你们目前是空闲的 还是在 working 呢")
+            let draft = GroupDraft(text: text)
             let choice = GroupChoice.choose(draft, in: room, available: shelf.available(in: room, store: store),
                                             topic: nil, discussion: true)
             let plan = try await GroupPlan.prepare(room: room, draft: draft, choice: choice,
@@ -340,10 +343,11 @@ import Foundation
             try await shelf.submit(plan, store: store)
             return plan
         }
-        func wait(_ condition: () -> Bool) async throws {
+        func wait(_ message: String = "A slow member must not hold up an independent reply",
+                  _ condition: () -> Bool) async throws {
             let limit = ContinuousClock.now.advanced(by: .seconds(4))
             while !condition() && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(4)) }
-            try expect(condition(), "A slow member must not hold up an independent reply")
+            try expect(condition(), message)
         }
         defer { release = true }
         let plan = try await send()
@@ -363,6 +367,32 @@ import Foundation
                    "Answer order, a concurrent avatar save and identical replies all survive")
         await shelf.load(retry: true)
         try expect(shelf.room(id) == room && calls.count == 6, "Reopening the journal must not restart any turn")
+
+        // An ordered discussion reserves four sessions, but only its first turn is running.
+        calls.removeAll()
+        failure = nil
+        release = false
+        let earlier = try await send("@Member 0 @Member 1 @Member 2 @Member 3 请看看首页")
+        try expect(!earlier.parallelDiscussion && earlier.targets.count == 4, "Four members answer the first post in order")
+        try await wait { inFlight == 1 && calls.first == earlier.targets.first?.id }
+        let next = try await send()
+        try expect(next.parallelDiscussion && next.targets.count == 6 &&
+                   next.targets.prefix(4).map(\.member.id) == earlier.targets.map(\.member.id),
+                   "The same four reserved sessions precede two free members in the next discussion")
+        try await wait("Two free members must answer before the first four sessions are released") {
+            shelf.room(id)?.message(next.id)?.receipts.map(\.phase) == [.queued, .queued, .queued, .queued, .replied, .replied]
+        }
+        try expect(inFlight == 1 && calls.count == 3 && Set(calls.dropFirst()) == Set(next.targets.suffix(2).map(\.id)),
+                   "Waiting for a prior turn must not consume a parallel delivery slot")
+        release = true
+        try await wait { !shelf.running.contains(id) }
+        let expected = (earlier.targets + next.targets).map(\.id)
+        try expect(peak <= 4 && calls.count == expected.count && Set(calls) == Set(expected) &&
+                   zip(earlier.targets, next.targets).allSatisfy { before, after in
+                       calls.filter { $0 == before.id || $0 == after.id } == [before.id, after.id]
+                   } && [earlier, next].allSatisfy { plan in
+                       shelf.room(id)?.message(plan.id)?.receipts.allSatisfy { $0.phase == .replied } == true
+                   }, "Each session receives both posts once and in order, with at most four active deliveries")
 
         calls.removeAll()
         holdAll = true
@@ -391,13 +421,17 @@ import Foundation
         release = false
         let archived = try await send()
         try await wait { inFlight == 4 }
-        store.library.sessions[5].archived = true
-        try await wait { shelf.room(id)?.profile.members.count == 5 }
+        guard let departed = archived.targets.first(where: { !calls.contains($0.id) }),
+              let index = store.library.sessions.firstIndex(where: { $0.id == departed.member.sessionID })
+        else { throw AppCheckFailure("Expected a queued member to archive") }
+        try expect(shelf.room(id)?.message(archived.id)?.receipts.first { $0.id == departed.id }?.phase == .queued,
+                   "Archive a queued session regardless of task scheduling order")
+        store.library.sessions[index].archived = true
+        try await wait { shelf.room(id)?.profile.member(departed.member.id) == nil }
         release = true
         try await wait { !shelf.running.contains(id) }
-        let departed = archived.targets[5]
-        try expect(calls.count == 5 && !calls.contains(departed.id) &&
-                   shelf.room(id)?.message(archived.id)?.receipts.last?.phase == .skipped &&
+        try expect(calls.count == 5 && Set(calls).count == 5 && !calls.contains(departed.id) &&
+                   shelf.room(id)?.message(archived.id)?.receipts.first { $0.id == departed.id }?.phase == .skipped &&
                    shelf.room(id)?.messages.filter { $0.departure?.memberID == departed.member.id }.count == 1,
                    "A queued member who leaves is not sent the post and their departure is not overwritten")
     }
@@ -540,6 +574,67 @@ import Foundation
         fake.submit = { _ in throw SourceError.unavailable("PRIVATE request and client details") }
         try await rejection(.uncertain) { try await send() }
         try expect(!outbox.busy(session.id), "Every refusal and error releases only its own lease")
+    }
+
+    // Give the fallback poll a longer delay than the timeout. Only a directory
+    // event and a subsequent lock recheck can finish this request.
+    private static func receiptWakeup(_ session: Session, store: AppStore, home: URL) async throws {
+        let job = home.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try expect(await ConversationTurn.originalReceiptChanges(in: job) == nil,
+                   "Observation must not create a missing journal")
+        try FileManager.default.createDirectory(at: job, withIntermediateDirectories: false)
+        let fd = open(job.appendingPathComponent("worker.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw AppCheckFailure("Missing worker lock") }
+        defer { close(fd) }
+        try expect(flock(fd, LOCK_EX | LOCK_NB) == 0, "Lock the simulated worker")
+        var submits = 0, reads = 0, resolves = 0
+        let fake = GroupTurnDriver.Transport(submit: { turn in
+            submits += 1
+            try turn.originalInput().write(to: job.appendingPathComponent("input"))
+        }, observe: { turn in
+            reads += 1
+            let result = try turn.readOriginalReceipt(in: job)
+            if reads == 1 {
+                try JSONEncoder().encode(receipt(turn)).write(to: job.appendingPathComponent("receipt.json"), options: .atomic)
+            } else if reads == 2 {
+                try expect(result == nil && flock(fd, LOCK_UN) == 0, "The receipt is not final while the worker owns it")
+            }
+            return result
+        }, resolve: { turn, _ in
+            resolves += 1
+            return (turn.source, answer)
+        }, changes: { _ in await ConversationTurn.originalReceiptChanges(in: job) })
+        let driver = GroupTurnDriver(transport: fake, timeout: .seconds(4), interval: .seconds(10))
+        let result = try await driver.send(session: session, directory: home.path, prompt: "Check completion",
+                                           requestID: UUID(), store: store)
+        try expect(result == answer && submits == 1 && reads == 3 && resolves == 1 && !store.conversationOutbox.busy(session.id),
+                   "A receipt appearing during the first read should wake this turn once, without resubmitting")
+
+        let original = store.library
+        defer { store.library = original }
+        for cancel in [true, false] {
+            let (events, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            reads = 0
+            submits = 0
+            let delayed = GroupTurnDriver.Transport(submit: { _ in submits += 1 },
+                observe: { _ in reads += 1; return nil }, resolve: fake.resolve, changes: { _ in events })
+            let pending = Task { @MainActor in
+                try await GroupTurnDriver(transport: delayed, timeout: .seconds(4), interval: .seconds(10))
+                    .send(session: session, directory: home.path, prompt: "Interruption", requestID: UUID(), store: store)
+            }
+            let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+            while reads == 0 && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(2)) }
+            if cancel {
+                pending.cancel()
+            } else {
+                store.library = Library()
+                signal.yield()
+            }
+            try await rejection(cancel ? .uncertain : .mismatch) { try await pending.value }
+            try expect(submits == 1 && reads == 1 && resolves == 1 && !store.conversationOutbox.busy(session.id),
+                       "Cancellation or a changed source must release the session without reading another receipt")
+            guard case .terminated = signal.yield() else { throw AppCheckFailure("A finished turn was still observing changes") }
+        }
     }
 
     private static func interruptions(_ session: Session, store: AppStore, path: String) async throws {

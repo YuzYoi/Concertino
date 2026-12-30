@@ -301,7 +301,6 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard QuitConfirmation.canTerminate(in: store.language) else { return .terminateCancel }
         if let draft = store.proxySettings, draft.edited || draft.saving {
             store.closeProductPage()
             guard let pending = draft.saveTask else {

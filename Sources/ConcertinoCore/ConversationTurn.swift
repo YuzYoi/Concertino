@@ -211,10 +211,36 @@ public struct ConversationTurn: Sendable, Identifiable {
     /// worker is ambiguous. Reading its status must never start a worker,
     /// consume a retry marker, or substitute a more recent message.
     public func readOriginalReceipt() throws -> AgentTurnStatus? {
+        try readOriginalReceipt(in: originalJob)
+    }
+
+    private var originalJob: URL {
         let root = agent == .codex ? "CodexTurns" : "AgentTurns"
-        let job = SessionLinks.supportDirectory.appendingPathComponent(
+        return SessionLinks.supportDirectory.appendingPathComponent(
             "\(root)/Replies/\(source.uuid)/\(id.uuidString.lowercased())", isDirectory: true)
-        return try readOriginalReceipt(in: job)
+    }
+
+    /// A directory notification only prompts a fresh, verified read. Register
+    /// before the first read so an atomic receipt replacement cannot slip past.
+    public func originalReceiptChanges() async -> AsyncStream<Void>? {
+        guard singleSubmission, isReply else { return nil }
+        return await Self.originalReceiptChanges(in: originalJob)
+    }
+
+    static func originalReceiptChanges(in job: URL) async -> AsyncStream<Void>? {
+        let fd = open(job.path, O_EVTONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW)
+        guard fd >= 0 else { return nil }
+        let watch = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .delete, .rename],
+                                                             queue: .global(qos: .userInitiated))
+        let (changes, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        watch.setEventHandler { signal.yield() }
+        watch.setCancelHandler { close(fd) }
+        signal.onTermination = { _ in watch.cancel() }
+        await withCheckedContinuation { ready in
+            watch.setRegistrationHandler { ready.resume() }
+            watch.activate()
+        }
+        return changes
     }
 
     /// Require the exact request and a current-format native reply reference.

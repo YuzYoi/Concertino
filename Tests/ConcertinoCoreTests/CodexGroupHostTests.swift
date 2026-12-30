@@ -47,9 +47,11 @@ enum CodexGroupHostChecks {
         guard case .failure(is CancellationError) = await query.result, cancelled.duration(to: .now) < .seconds(2)
         else { throw Failure(reason: "cancel-list") }
         try checkSingleRequest(listMarker)
-        let blocked = ["old", "numeric", "persistent", "project", "environment", "tools", "network", "instructions",
-                       "wrong-model", "wrong-effort", "key", "hidden", "unknown", "schema", "oversize"]
-        let successful = ["good", "inline", "unrelated-errors"]
+        let denied = ["key", "signed-out", "missing-method", "unexpected-token", "invalid-status",
+                      "account-error", "legacy-key", "legacy-empty"]
+        let blocked = denied + ["old", "numeric", "persistent", "project", "environment", "tools", "network", "instructions",
+                                "wrong-model", "wrong-effort", "hidden", "unknown", "schema", "oversize"]
+        let successful = ["good", "no-token-field", "legacy", "inline", "unrelated-errors"]
         let terminal = ["terminal-before", "terminal-after"]
         for mode in blocked + successful + terminal + ["malformed", "blank", "long", "foreign", "partial", "extra",
                                "zero", "boolean", "duplicate-member", "fractional", "refused", "tool-call", "command", "started", "tool-item",
@@ -75,6 +77,14 @@ enum CodexGroupHostChecks {
             }
             guard fm.fileExists(atPath: marker.path) == sent else { throw Failure(reason: mode + " sent") }
             if sent { try checkSingleRequest(marker) }
+            if denied.contains(mode) || successful.contains(mode) {
+                let profile = server.codexHome.appendingPathComponent("profile")
+                let listed = server.codexHome.appendingPathComponent("listed")
+                try checkSingleRequest(server.codexHome.appendingPathComponent("auth"))
+                if mode.hasPrefix("legacy") { try checkSingleRequest(profile) }
+                guard fm.fileExists(atPath: profile.path) == mode.hasPrefix("legacy"),
+                      fm.fileExists(atPath: listed.path) == sent else { throw Failure(reason: mode + " login") }
+            }
         }
 
         // An app lookup reuses the verified process, account and ephemeral thread.
@@ -114,7 +124,9 @@ enum CodexGroupHostChecks {
         let early = ["early-text", "early-end", "early-raw", "early-start", "early-snapshot"]
         let original = early + ["empty", "during-prepare", "reject", "busy"]
         let noSend = early + ["empty", "during-prepare", "too-long", "cancel-prepare"]
-        for mode in original + ["accept", "wrong-turn", "wrong-thread", "wrong-id", "unknown", "no-id", "timeout", "exit",
+        let repeated = ["twice", "second-refused", "second-ambiguous"]
+        for mode in original + repeated + ["accept", "wrong-turn", "wrong-thread", "wrong-id", "unknown", "no-id", "timeout", "exit",
+                                "rate-limit", "service-unavailable",
                                 "after-ack", "partial-write", "item-before", "raw-before", "end-before", "tool",
                                 "too-long", "cancel-prepare"] {
             let server = try runtime("steer-" + mode)
@@ -122,7 +134,12 @@ enum CodexGroupHostChecks {
             let prepared = home.appendingPathComponent("prepared")
             let rejected = home.appendingPathComponent("rejected")
             let steered = home.appendingPathComponent("steered")
-            let follow = CodexGroupFollowUp(prepare: {
+            let second = home.appendingPathComponent("second")
+            let follow = CodexGroupFollowUp(maximumSupplements: repeated.contains(mode) ? 2 : 1, prepare: {
+                if repeated.contains(mode), FileManager.default.fileExists(atPath: prepared.path) {
+                    try Data().write(to: home.appendingPathComponent("preparedAgain"), options: .withoutOverwriting)
+                    return "Correction"
+                }
                 try Data().write(to: prepared, options: .withoutOverwriting)
                 switch mode {
                 case "empty": return nil
@@ -147,24 +164,31 @@ enum CodexGroupHostChecks {
                 follow.notify()
                 try Data().write(to: home.appendingPathComponent("again"))
             }
+            if repeated.contains(mode) {
+                try await waitForMarker(steered)
+                follow.notify()
+                try await waitForMarker(second)
+                follow.notify()
+            }
             if mode == "cancel-prepare" { try await cancelWhenRunning(work, marker: prepared) }
             switch await work.result {
             case .success(let text):
-                let expected = mode == "accept" ? "updated" : "original"
-                guard (mode == "accept" || original.contains(mode)), text == #"{"assignments":[],"reply":"\#(expected)"}"#
+                let expected = mode == "twice" ? "corrected" : ["accept", "second-refused"].contains(mode) ? "updated" : "original"
+                guard (expected != "original" || original.contains(mode)), text == #"{"assignments":[],"reply":"\#(expected)"}"#
                 else { throw Failure(reason: "wrong answer for " + mode) }
             case .failure(is CancellationError) where mode == "cancel-prepare": break
             case .failure(CodexGroupHost.Failure.timeout):
                 guard mode == "timeout" else { throw Failure(reason: "unexpected timeout " + mode) }
             case .failure(is CodexGroupHost.Failure) where !original.contains(mode)
-                && !["accept", "cancel-prepare", "timeout"].contains(mode): break
+                && !["accept", "twice", "second-refused", "cancel-prepare", "timeout"].contains(mode): break
             default: throw Failure(reason: mode)
             }
             try checkSingleRequest(home.appendingPathComponent("called"))
             guard fm.fileExists(atPath: prepared.path) == !early.contains(mode),
-                  fm.fileExists(atPath: rejected.path) == ["reject", "busy", "during-prepare"].contains(mode),
+                  fm.fileExists(atPath: rejected.path) == ["reject", "busy", "during-prepare", "second-refused"].contains(mode),
                   fm.fileExists(atPath: steered.path) == !noSend.contains(mode) else { throw Failure(reason: "delivery " + mode) }
             if !noSend.contains(mode) { try checkSingleRequest(steered) }
+            if repeated.contains(mode) { try checkSingleRequest(second) }
         }
     }
 
@@ -211,10 +235,27 @@ enum CodexGroupHostChecks {
             assert p['capabilities']['experimentalApi']
             result = {}
         elif method == "initialized": continue
+        elif method == "getAuthStatus":
+            assert p == dict(includeToken=False,refreshToken=False)
+            called("auth")
+            if mode.startswith("legacy") or mode == "account-error":
+                code = -32601 if mode.startswith("legacy") else -32603
+                send(dict(id=request['id'],error=dict(code=code,message="fixture")))
+                continue
+            result = dict(authMethod="chatgpt",authToken=None)
+            if mode == "key": result["authMethod"] = "apikey"
+            if mode == "signed-out": result["authMethod"] = None
+            if mode == "missing-method": del result["authMethod"]
+            if mode == "unexpected-token": result["authToken"] = "fixture"
+            if mode == "invalid-status": result = []
+            if mode == "no-token-field": del result["authToken"]
         elif method == "account/read":
+            called("profile")
             assert p["refreshToken"] is False
-            result = dict(account=dict(type="apiKey" if mode == "key" else "chatgpt"))
+            result = dict(account=dict(type="apiKey" if mode == "legacy-key" else "chatgpt"))
+            if mode == "legacy-empty": result = dict(account=None)
         elif method == "model/list":
+            called("listed")
             assert p['modelProvider'] == "openai"
             if mode == "cancel-list":
                 called()
@@ -331,6 +372,17 @@ enum CodexGroupHostChecks {
             if mode == 'unrelated-errors': continue
             result = dict(turn=dict(id=turn,status="inProgress"))
         elif method == "turn/steer":
+            if mode in ("steer-twice","steer-second-refused","steer-second-ambiguous") and os.path.exists(os.path.join(home,"steered")):
+                assert p == dict(threadId=thread,expectedTurnId=turn,input=[dict(type="text",text="Correction")])
+                called("second")
+                if mode == "steer-second-ambiguous": sys.exit(0)
+                if mode == "steer-second-refused":
+                    send(dict(id=request['id'],error=dict(code=-32001,message="busy")))
+                    answer("updated")
+                else:
+                    send(dict(id=request["id"],result=dict(turnId=turn)))
+                    answer("corrected")
+                continue
             assert p == dict(threadId=thread,expectedTurnId=turn,input=[dict(type="text",text="Follow-up")])
             called("steered")
             if mode == "steer-exit": sys.exit(0)
@@ -338,6 +390,11 @@ enum CodexGroupHostChecks {
             if mode == "steer-item-before": answer(item_only=True)
             if mode == "steer-raw-before": raw(type='agent_message')
             if mode in ("steer-reject","steer-end-before"): answer()
+            if mode in ("steer-rate-limit","steer-service-unavailable"):
+                # A generic service error is not a definitive rejection of this supplement.
+                code = 429 if mode == "steer-rate-limit" else 503
+                send(dict(id=request['id'],error=dict(code=code,message="Unavailable")))
+                continue
             if mode in ("steer-reject","steer-busy","steer-unknown"):
                 message = "no active turn to steer" if mode == "steer-reject" else "unknown outcome"
                 code = -32001 if mode == "steer-busy" else -32600
@@ -350,6 +407,7 @@ enum CodexGroupHostChecks {
             if mode == "steer-wrong-thread": receipt['threadId'] = 'other'
             if mode == "steer-wrong-id": send(dict(id=request['id']+1,result=receipt))
             send(dict(id=request['id'],result=receipt))
+            if mode in ("steer-twice","steer-second-refused","steer-second-ambiguous"): continue
             if mode == "steer-after-ack": sys.exit(0)
             if mode == "steer-accept": wait_for('again')
             answer('updated')

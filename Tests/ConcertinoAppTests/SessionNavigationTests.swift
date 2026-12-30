@@ -90,6 +90,18 @@ import SwiftUI
         try expect(lost != nil && recovered == response, "A cancelled request must not block later checks")
     }
 
+    private static func checkSessionDrafts() throws {
+        let outbox = ConversationOutbox()
+        let text = "🌱 e\u{301}  \n"
+        outbox.edit(text, for: "first")
+        outbox.edit("Another draft", for: "second")
+        try expect(outbox.draft("first").utf8.elementsEqual(text.utf8) && outbox.draft("second") == "Another draft",
+                   "Switching sessions preserves the exact text of each unsent draft")
+        outbox.edit("", for: "second")
+        try expect(outbox.draft("second").isEmpty && outbox.draft("first").utf8.elementsEqual(text.utf8)
+                   && outbox.deliveries.isEmpty, "Clearing one draft cannot change or send another")
+    }
+
     private static func checkQuitConfirmation() throws {
         for language in AppLanguage.allCases {
             let alert = QuitConfirmation.alert(in: language)
@@ -99,10 +111,6 @@ import SwiftUI
                        alert.window.defaultButtonCell === alert.buttons[1].cell &&
                        alert.window.initialFirstResponder === alert.buttons[1],
                        "Return and initial focus should favor Cancel in \(language)")
-            let editing = QuitConfirmation.alert(in: language, unsaved: true)
-            try expect(editing.informativeText == language.text("Your unsaved writing edits will be lost.") &&
-                       editing.buttons.first?.title == language.text("Discard and quit") &&
-                       editing.window.defaultButtonCell === editing.buttons.last?.cell, "Protect unsaved writing")
             let badge = NSHostingView(rootView: SidebarUpdateButton(open: {})
                 .environment(\.appLanguage, language)).fittingSize
             let title = NSHostingView(rootView: Text("Concertino").font(.system(size: 16, weight: .medium))).fittingSize
@@ -667,6 +675,7 @@ import SwiftUI
     static func run() throws {
         try ProjectOrganizationChecks.run()
         try checkHomeNavigation()
+        try checkSessionDrafts()
         try checkQuitConfirmation()
         try checkInitialWindowSize()
         try checkWideLayout()

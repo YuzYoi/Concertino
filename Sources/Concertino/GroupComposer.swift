@@ -14,8 +14,9 @@ struct GroupLongRequest: Equatable, Sendable {
     private let lastReply: UUID?
     private let latestProposal: UUID?
     private let quoteExists: Bool
+    private let language: String
 
-    init?(_ draft: GroupDraft, in room: GroupRoom, available: Set<UUID>, topic: UUID? = nil) {
+    init?(_ draft: GroupDraft, in room: GroupRoom, available: Set<UUID>, topic: UUID? = nil, language: String = "en") {
         guard (Self.threshold...64_000).contains(draft.text.utf8.count) else { return nil }
         group = room.id
         revision = room.workRevision
@@ -26,12 +27,13 @@ struct GroupLongRequest: Equatable, Sendable {
         self.draft = draft
         self.available = available
         self.topic = topic
+        self.language = language
     }
 
     // Receipt-only changes and replies in another topic don't affect these
     // routing inputs. A fresh submit still validates the actual plan.
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.group == rhs.group && lhs.topic == rhs.topic && lhs.draft == rhs.draft &&
+        lhs.group == rhs.group && lhs.topic == rhs.topic && lhs.language == rhs.language && lhs.draft == rhs.draft &&
             lhs.available == rhs.available && lhs.lastReply == rhs.lastReply &&
             lhs.latestProposal == rhs.latestProposal && lhs.quoteExists == rhs.quoteExists &&
             lhs.audience.sameWork(as: rhs.audience)
@@ -39,7 +41,15 @@ struct GroupLongRequest: Equatable, Sendable {
 
     nonisolated func resolve(in room: GroupRoom, discussion: Bool = false) async -> GroupChoice? {
         guard group == room.id, revision == room.workRevision, !Task.isCancelled else { return nil }
-        return GroupChoice.choose(draft, in: room, available: available, topic: topic, discussion: discussion)
+        return GroupChoice.choose(draft, in: room, available: available, topic: topic, discussion: discussion, language: language)
+    }
+
+    // A paste can be followed by Return before routing finishes. Keep that
+    // fast path only when a host turn could safely take the complete draft.
+    var canSubmitWhilePending: Bool {
+        guard draft.quoting == nil else { return false }
+        return audience.host(in: topic) == nil ||
+            GroupHostTurn.accepts(draft.trimmed, quoting: nil, in: audience, language: language)
     }
 
     fileprivate nonisolated func mentions(in profile: GroupProfile) async -> GroupMentionPreview? {
@@ -85,7 +95,26 @@ struct GroupChoice: Equatable, Sendable {
     }
 
     static func choose(_ draft: GroupDraft, in room: GroupRoom, available: Set<UUID>, topic: UUID? = nil,
-                       discussion: Bool = false) -> Self {
+                       discussion: Bool = false, language: String = "en") -> Self {
+        let choice = route(draft, in: room, available: available, topic: topic, discussion: discussion)
+        guard choice.ready, choice.kind != .review else { return choice }
+        let quote = draft.quoting.flatMap(room.message)
+        if choice.kind == .host {
+            return GroupHostTurn.accepts(draft.trimmed, quoting: quote, in: room.profile, language: language)
+                ? choice : .init(kind: .invalid)
+        }
+        guard let quote else { return choice }
+        for (index, id) in choice.ids.enumerated() {
+            guard let member = room.profile.member(id),
+                  (try? GroupPlan.memberPrompt(draft.trimmed, for: member, index: index, count: choice.ids.count,
+                                              planning: choice.roster, discussion: choice.discussion,
+                                              quote: quote, language: language)) != nil else { return .init(kind: .invalid) }
+        }
+        return choice
+    }
+
+    private static func route(_ draft: GroupDraft, in room: GroupRoom, available: Set<UUID>, topic: UUID?,
+                              discussion: Bool) -> Self {
         let members = room.profile.members
         guard draft.text.utf8.count <= 64_000, !draft.namesChanged(in: room.profile) else { return .init(kind: .invalid) }
         let host = room.profile.host(in: topic)
@@ -276,7 +305,7 @@ struct GroupComposer: View {
     @ObservedObject var outbox: ConversationOutbox
     let room: GroupRoom
     let topic: UUID?
-    @Binding var mention: UUID?
+    @Binding var quoteBlocked: Bool
     @Binding var quote: UUID?
     @Binding var jump: UUID?
     @ViewState private var draft = GroupDraft()
@@ -396,9 +425,9 @@ struct GroupComposer: View {
 
     var body: some View {
         let eligible = available(in: room)
-        let request = GroupLongRequest(draft, in: room, available: eligible, topic: topic)
+        let request = GroupLongRequest(draft, in: room, available: eligible, topic: topic, language: lang.rawValue)
         let pending = request != nil && request != resolved?.request
-        let choice = request == nil ? GroupChoice.choose(draft, in: room, available: eligible, topic: topic, discussion: true)
+        let choice = request == nil ? GroupChoice.choose(draft, in: room, available: eligible, topic: topic, discussion: true, language: lang.rawValue)
             : (!pending ? resolved?.choice : nil) ?? GroupChoice(kind: .ask)
         let preview = request == nil ? GroupMentionPreview(draft, in: room.profile) : (pending ? nil : resolved?.preview)
         let suffix: String?
@@ -409,10 +438,10 @@ struct GroupComposer: View {
         let query = showingMembers ? nil : GroupMentionQuery(suffix, in: preview?.ranges ?? [],
             caret: cursor ?? length, length: length, editingAt: field.view?.editingAt)
         let matches = completions(eligible, term: query?.term)
-        let enabled = (choice.ready || pending) && !overLimit && !draft.trimmed.isEmpty && shelf.ready &&
-            shelf.issue == nil
+        let enabled = (choice.ready || (pending && request?.canSubmitWhilePending == true)) &&
+            !overLimit && !draft.trimmed.isEmpty && shelf.ready && shelf.issue == nil
         let suggestion = choice.discussion == nil && choice.kind != .arrange && choice.ids.count == 1 ? choice.ids.first.flatMap {
-            room.suggestedQuote(for: $0, topic: topic, draft: draft)
+            room.suggestedQuote(for: $0, topic: topic, draft: draft, language: lang.rawValue)
         } : nil
         let rendered = draft
         let send = { submit(suggestedQuote: rendered == draft ? suggestion?.id : nil) }
@@ -464,7 +493,7 @@ struct GroupComposer: View {
                 shelf.recoverDraft(key)
             }
         }
-        .onReceive(shelf.inserted) { destination in
+        .onReceive(shelf.draftCleared) { destination in
             guard destination == key else { return }
             handoff = nil
             errorKey = nil
@@ -478,7 +507,7 @@ struct GroupComposer: View {
             let model = await GroupDirection.read(request.draft.text)?.requestedModel
             guard !Task.isCancelled else { return }
             let eligible = shelf.available(in: room, store: store, model: model)
-            guard let current = GroupLongRequest(request.draft, in: room, available: eligible, topic: topic),
+            guard let current = GroupLongRequest(request.draft, in: room, available: eligible, topic: topic, language: lang.rawValue),
                   let result = await current.resolve(in: room, discussion: true), !Task.isCancelled else { return }
             let preview = await current.mentions(in: room.profile)
             guard !Task.isCancelled else { return }
@@ -496,21 +525,16 @@ struct GroupComposer: View {
         .onChange(of: focused) { _, active in
             if !active { showingMembers = false }
         }
+        .onChange(of: handoff != nil || reviewing != nil) { _, blocked in quoteBlocked = blocked }
         .onChange(of: quote) { _, value in
             guard let value else { return }
+            defer { quote = nil }
+            guard handoff == nil, reviewing == nil,
+                  store.currentGroupMessage(value, at: key) != nil else { return }
             draft.declinedQuote = nil
             draft.quoting = value
+            shelf.edit(draft, at: key)
             focused = true
-            quote = nil
-        }
-        .onChange(of: mention) { _, value in
-            // Forwarding should never consume the last word of an existing draft.
-            if let value, let member = room.profile.member(value) {
-                draft.mention(member, in: room.profile, completing: false)
-                showingMembers = false
-                focused = true
-            }
-            mention = nil
         }
     }
 
@@ -604,14 +628,14 @@ struct GroupComposer: View {
               room.profile.contains(topic: topic),
               shelf.ready, shelf.issue == nil else { return }
         let eligible = available(in: room, submitting: true)
-        let request = GroupLongRequest(draft, in: room, available: eligible, topic: topic)
+        let request = GroupLongRequest(draft, in: room, available: eligible, topic: topic, language: lang.rawValue)
         let choice: GroupChoice?
         if let request {
             choice = resolved?.request == request ? resolved?.choice : nil
         } else {
-            choice = GroupChoice.choose(draft, in: room, available: eligible, topic: topic, discussion: true)
+            choice = GroupChoice.choose(draft, in: room, available: eligible, topic: topic, discussion: true, language: lang.rawValue)
         }
-        guard choice?.ready != false else { return }
+        guard choice?.ready ?? (request?.canSubmitWhilePending == true) else { return }
         if choice?.kind == .review {
             guard let proposal = room.latestProposal(in: topic) else { return }
             jump = proposal.id
@@ -665,7 +689,7 @@ struct GroupComposer: View {
                       }) else { throw GroupIssue.stale }
                 var payload = original
                 if let suggestedQuote, selection.discussion == nil, selection.kind != .arrange, selection.ids.count == 1,
-                   let id = selection.ids.first, room.suggestedQuote(for: id, topic: topic, draft: original)?.id == suggestedQuote {
+                   let id = selection.ids.first, room.suggestedQuote(for: id, topic: topic, draft: original, language: language)?.id == suggestedQuote {
                     payload.quoting = suggestedQuote
                 }
                 let plan = try await GroupPlan.prepare(room: current, draft: payload, choice: selection, topic: topic,

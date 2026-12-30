@@ -198,7 +198,7 @@ private struct GroupConversationView: View {
     let room: GroupRoom
     @ViewState private var jump: UUID?
     @ViewState private var quote: UUID?
-    @ViewState private var mention: UUID?
+    @ViewState private var quoteBlocked = false
 
     private var profile: GroupProfile { room.profile }
     private var topic: UUID? { shelf.selectedTopic(in: room) }
@@ -209,15 +209,15 @@ private struct GroupConversationView: View {
             let width = max(260, min(1060, space.size.width) - 48)
             VStack(spacing: 0) {
                 header(width: width)
-                GroupStream(room: room, topic: topic, jump: $jump, quote: $quote, mention: $mention)
+                GroupStream(room: room, topic: topic, jump: $jump, quote: $quote, quoteBlocked: quoteBlocked)
                     .id(topic).frame(maxWidth: .infinity, maxHeight: .infinity)
                 GroupComposer(shelf: shelf, outbox: store.conversationOutbox,
-                              room: room, topic: topic, mention: $mention, quote: $quote, jump: $jump).id(topic)
+                              room: room, topic: topic, quoteBlocked: $quoteBlocked, quote: $quote, jump: $jump).id(topic)
                     .padding(.bottom, 18)
             }
             .frame(width: width).frame(maxWidth: .infinity)
         }
-        .onChange(of: topic) { _, _ in quote = nil; mention = nil; jump = nil }
+        .onChange(of: topic) { _, _ in quote = nil; quoteBlocked = false; jump = nil }
     }
 
     private func header(width: CGFloat) -> some View {

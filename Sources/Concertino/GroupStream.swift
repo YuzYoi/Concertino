@@ -25,6 +25,18 @@ private extension GroupRoom {
     }
 }
 
+extension AppStore {
+    // Recheck the destination even when a context menu outlives its row.
+    // Receipts can advance without changing the identity of the post.
+    func currentGroupMessage(_ id: UUID, at key: GroupDraftKey) -> GroupMessage? {
+        guard !isQuitting, productPage == nil, groupEditor == nil,
+              route == .groups(key.group), trail.isEmpty, groups.lastTopic[key.group] == key.topic,
+              let current = groups.room(key.group), current.profile.contains(topic: key.topic),
+              let message = current.message(id), message.topic == key.topic, message.departure == nil else { return nil }
+        return message
+    }
+}
+
 struct GroupStream: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang
@@ -32,14 +44,13 @@ struct GroupStream: View {
     let topic: UUID?
     @Binding var jump: UUID?
     @Binding var quote: UUID?
-    @Binding var mention: UUID?
+    let quoteBlocked: Bool
     @ViewState private var documents = MessageDocuments()
     @ViewState private var limit = 100
     @ViewState private var atEnd = true
     @ViewState private var bottomHeight: CGFloat?
     @ViewState private var unread = false
     @ViewState private var highlight: UUID?
-    @ViewState private var writing: GroupMessage?
     @ViewState private var starting = false
     @ViewState private var plan: GroupPlan?
 
@@ -76,8 +87,7 @@ struct GroupStream: View {
                         ForEach(messages) { message in
                             GroupLine(message: message, room: room,
                                       parent: message.replyTo.flatMap(room.message), documents: documents,
-                                      quote: { quote = message.id }, forward: { quote = message.id; mention = $0 },
-                                      jump: { jump = $0 }, edit: { writing = message },
+                                      quoteBlocked: quoteBlocked, quote: { quote = message.id }, jump: { jump = $0 },
                                       plan: plan?.message.replyTo == message.id ? plan : nil,
                                       starting: starting, start: start)
                                 .id(message.id)
@@ -128,14 +138,6 @@ struct GroupStream: View {
                     if atEnd || (messages.last?.isAnswer == false && messages.last?.departure == nil) {
                         proxy.scrollTo("group-end", anchor: .bottom)
                     } else { unread = true }
-                }
-                .sheet(item: $writing) { entry in
-                    WritingDraft(text: entry.text) { text in
-                        let key = GroupDraftKey(group: room.id, topic: entry.topic)
-                        guard store.route == .groups(room.id), store.trail.isEmpty,
-                              store.groups.room(room.id)?.message(entry.id) == entry else { return false }
-                        return store.groups.insert(text, into: key, onlyIfEmpty: false)
-                    }
                 }
                 .task(id: jump) {
                     guard let target = jump else { return }
@@ -214,10 +216,9 @@ private struct GroupLine: View {
     private var profile: GroupProfile { room.profile }
     let parent: GroupMessage?
     let documents: MessageDocuments
+    let quoteBlocked: Bool
     let quote: () -> Void
-    let forward: (UUID) -> Void
     let jump: (UUID) -> Void
-    let edit: () -> Void
     let plan: GroupPlan?
     let starting: Bool
     let start: (GroupPlan) -> Void
@@ -225,7 +226,7 @@ private struct GroupLine: View {
     @ViewState private var details = false
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private enum Action { case quote, edit, more, receipts }
+    private enum Action { case quote, copy, receipts }
     @FocusState private var focused: Action?
     private var showTools: Bool { hovering || voiceOver || focused != nil }
     private var isMine: Bool { !message.isAnswer }
@@ -312,9 +313,10 @@ private struct GroupLine: View {
     private var question: some View {
         HStack(alignment: .top, spacing: 4) {
             tools.padding(.top, 6)
-            if !message.receipts.isEmpty { deliveryControl.padding(.top, 6) }
             VStack(alignment: .leading, spacing: 6) {
-                if let parent, parent.proposal == nil {
+                // An approved plan references its proposal but is not a quote.
+                if let parent, parent.proposal == nil || message.isNote ||
+                    message.receipts.contains(where: { $0.context.contains(parent.id) }) {
                     Button { jump(parent.id) } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "arrowshape.turn.up.left")
@@ -349,20 +351,19 @@ private struct GroupLine: View {
             if $0.phase == .busy && message.isGroupCheckIn { return !pending && !replied }
             return true
         }
-        let visible = pending || warning || details || showTools
+        // Reuse the timestamp for delivery details. Queued, sending and
+        // completed posts keep exactly the same width and show no spinner.
+        let visible = warning || details || showTools
         return Button { details.toggle() } label: {
-            if details {
-                Image(systemName: "chevron.up")
-            } else if warning {
-                Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
-            } else if pending {
-                ProgressView().controlSize(.mini).allowsHitTesting(false)
-            } else {
-                Image(systemName: "chevron.down")
+            HStack(spacing: 4) {
+                if warning {
+                    Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+                }
+                time
             }
         }
-        .buttonStyle(actionStyle).font(.system(size: 11)).foregroundStyle(.secondary)
-        .accessibilityLabel(lang.text("Delivery details"))
+        .buttonStyle(actionStyle)
+        .accessibilityLabel(lang.timestamp(message.date) + " · " + lang.text("Delivery details"))
         .accessibilityValue(message.receipts.map { recipient($0) + " " + lang.text($0.title) }.joined(separator: ", "))
         .help(lang.text("Delivery details"))
         .focused($focused, equals: .receipts)
@@ -412,43 +413,44 @@ private struct GroupLine: View {
     // space so revealing them never changes the message width.
     private var tools: some View {
         HStack(spacing: 0) {
-            time.padding(.horizontal, 4)
-            if !isMine && message.proposal == nil {
-                Button(action: edit) { Image(systemName: WorkspaceSymbol.compose) }
-                    .buttonStyle(actionStyle).focused($focused, equals: .edit)
-                    .help(lang.text("Open in editor…")).accessibilityLabel(lang.text("Open in editor…"))
+            if isMine && !message.receipts.isEmpty {
+                deliveryControl
+            } else {
+                time.padding(.horizontal, 4).opacity(showTools ? 1 : 0)
             }
-            Button(action: quote) { Image(systemName: "arrowshape.turn.up.left") }
-                .buttonStyle(actionStyle)
-                .focused($focused, equals: .quote)
-                .help(lang.text("Quote")).accessibilityLabel(lang.text("Quote"))
-            Menu { actions } label: {
-                Image(systemName: "ellipsis")
+            HStack(spacing: 0) {
+                Button(action: requestQuote) { Image(systemName: "arrowshape.turn.up.left") }
+                    .buttonStyle(actionStyle).focused($focused, equals: .quote)
+                    .disabled(quoteBlocked)
+                    .help(lang.text("Quote")).accessibilityLabel(lang.text("Quote"))
+                Button(action: copy) { Image(systemName: "doc.on.doc") }
+                    .buttonStyle(actionStyle).focused($focused, equals: .copy)
+                    .help(lang.text("Copy")).accessibilityLabel(lang.text("Copy"))
             }
-            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(actionStyle)
-            .focused($focused, equals: .more)
-            .help(lang.text("More options")).accessibilityLabel(lang.text("More options"))
+            .opacity(showTools ? 1 : 0)
+            .allowsHitTesting(showTools)
         }
         .font(.system(size: 12, weight: .medium))
         .fixedSize()
-        .opacity(showTools ? 1 : 0)
-        .allowsHitTesting(showTools)
         .animation(reduceMotion ? nil : AppMotion.hover, value: showTools)
     }
 
+    private var current: GroupMessage? {
+        store.currentGroupMessage(message.id, at: GroupDraftKey(group: room.id, topic: message.topic))
+    }
+
+    private func requestQuote() {
+        guard !quoteBlocked, current != nil else { return }
+        quote()
+    }
+
+    private func copy() {
+        guard let current else { return }
+        store.copy(current.visibleText, feedback: "Copied")
+    }
+
     @ViewBuilder private var actions: some View {
-        if canStop { stopButton }
-        Button(lang.text("Quote"), action: quote)
-        Button(lang.text("Open in editor…"), action: edit)
-        if !profile.members.isEmpty {
-            Menu(lang.text("Quote for…")) {
-                ForEach(profile.members) { member in
-                    Button { forward(member.id) } label: {
-                        Text(verbatim: member.alias + " · " + member.agent.name)
-                    }.disabled(member.participation == .paused || store.groups.session(member, store: store) == nil)
-                }
-            }
-        }
-        Button(lang.text("Copy")) { store.copy(message.text, feedback: "Copied") }
+        Button(lang.text("Quote"), action: requestQuote).disabled(quoteBlocked)
+        Button(lang.text("Copy"), action: copy)
     }
 }

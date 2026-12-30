@@ -4,16 +4,12 @@ import AppKit
 /// system termination and update helper go straight to normal shutdown checks.
 @MainActor enum QuitConfirmation {
     private static var presenting = false
-    private static var approvedDiscard = false
 
-    static func alert(in lang: AppLanguage, unsaved: Bool = false) -> NSAlert {
+    static func alert(in lang: AppLanguage) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = lang.text("Quit Concertino?")
-        if unsaved {
-            alert.informativeText = lang.text("Your unsaved writing edits will be lost.")
-        }
-        let quit = alert.addButton(withTitle: lang.text(unsaved ? "Discard and quit" : "Quit"))
+        let quit = alert.addButton(withTitle: lang.text("Quit"))
         let cancel = alert.addButton(withTitle: lang.text("Cancel"))
         quit.keyEquivalent = ""
         alert.window.initialFirstResponder = cancel
@@ -22,23 +18,15 @@ import AppKit
     }
 
     static func request(in lang: AppLanguage) {
-        let unsaved = WritingDraft.hasUnsavedChanges
-        guard confirm(in: lang, unsaved: unsaved) else { return }
-        approvedDiscard = unsaved
-        defer { approvedDiscard = false }
+        guard confirm(in: lang) else { return }
         NSApp.terminate(nil)
     }
 
-    // The status item, updater and system may request termination directly.
-    static func canTerminate(in lang: AppLanguage) -> Bool {
-        approvedDiscard || !WritingDraft.hasUnsavedChanges || confirm(in: lang, unsaved: true)
-    }
-
-    private static func confirm(in lang: AppLanguage, unsaved: Bool) -> Bool {
+    private static func confirm(in lang: AppLanguage) -> Bool {
         guard !presenting else { return false }
         presenting = true
         defer { presenting = false }
-        let alert = alert(in: lang, unsaved: unsaved)
+        let alert = alert(in: lang)
         NSApp.activate()
         // Making Cancel the default replaces its Escape equivalent with Return.
         let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in

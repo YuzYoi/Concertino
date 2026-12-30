@@ -132,6 +132,11 @@ import Foundation
         advance()
     }
 
+    func amended(_ id: UUID, posts: [UUID]) {
+        guard let i = slots.firstIndex(where: { $0.request == id && $0.started && $0.notify != nil }) else { return }
+        slots[i].submittedPosts = Set(posts)
+    }
+
     func finish(_ id: UUID) {
         let slot = slots.first { $0.request == id }
         if slot?.started == true, let client = slot?.opening?.discard() { waitForExit(client) }

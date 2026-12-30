@@ -6,11 +6,15 @@ import os
 /// The app owns queued text. A notification only tells this turn to ask for it.
 public final class CodexGroupFollowUp: Sendable {
     private let pending = OSAllocatedUnfairLock(initialState: false)
+    let maximumSupplements: Int
     let prepare: @Sendable () async throws -> String?
     let rejected: @Sendable () async throws -> Void
 
-    public init(prepare: @escaping @Sendable () async throws -> String?,
+    /// Each accepted supplement must advance the caller's cursor. The default
+    /// protects callers that only know how to prepare a single extra input.
+    public init(maximumSupplements: Int = 1, prepare: @escaping @Sendable () async throws -> String?,
                 rejected: @escaping @Sendable () async throws -> Void) {
+        self.maximumSupplements = maximumSupplements
         self.prepare = prepare
         self.rejected = rejected
     }
@@ -140,8 +144,7 @@ public enum CodexGroupHost {
                 server.checkIO = check
                 server.onNotification = checkNotification
                 try server.initialize(experimental: true)
-                let status = try server.request("account/read", ["refreshToken": false])
-                guard (status["account"] as? Object)?["type"] as? String == "chatgpt" else { throw Failure.unavailable }
+                try Self.checkLogin(server)
                 let match: ((Object) -> Bool)? = selected.map { id in
                     { $0["model"] as? String == id && $0["hidden"] as? Bool != true }
                 }
@@ -160,6 +163,20 @@ public enum CodexGroupHost {
                 try check()
                 // Raw server diagnostics can quote input, account metadata or configuration.
                 throw Failure.unavailable
+            }
+        }
+
+        // Check the native sign-in on every process without fetching a
+        // profile or requesting a token. Only an unsupported RPC can use
+        // the older account check. Never retry a denial or ambiguous result.
+        private static func checkLogin(_ server: CodexAppServer) throws {
+            do {
+                let status = try server.request("getAuthStatus", ["includeToken": false, "refreshToken": false])
+                guard status["authMethod"] as? String == "chatgpt",
+                      status["authToken"] == nil || status["authToken"] is NSNull else { throw Failure.unavailable }
+            } catch let error as CodexAppServer.RequestError where error.code == -32601 {
+                let status = try server.request("account/read", ["refreshToken": false])
+                guard (status["account"] as? Object)?["type"] as? String == "chatgpt" else { throw Failure.unavailable }
             }
         }
     }
@@ -227,16 +244,15 @@ public enum CodexGroupHost {
         activeTurn = id
         guard !earlyFailures.contains(id) else { throw Failure.unavailable }
         let canSteer = turn["status"] as? String == "inProgress" && !containsAnswer(turn)
-        var attempted = false
+        var remaining = followUp?.maximumSupplements ?? 0
         func checkFollowUp() throws {
-            guard let followUp, !attempted, !responding.contains(id), followUp.takeNotification() else { return }
+            guard let followUp, remaining > 0, !responding.contains(id), followUp.takeNotification() else { return }
             try server.drainNotifications(thread: thread, turn: id)
             guard !responding.contains(id) else { return }
             let text: String?
             do { text = try GroupHostInput.wait(cancellation, followUp.prepare) }
             catch { throw PreparationError(cause: error) }
             guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-            attempted = true
             guard text.utf8.count <= 64_000 else { throw Failure.invalid }
             // The original answer may have arrived while the app prepared its queued messages.
             try server.drainNotifications(thread: thread, turn: id)
@@ -248,11 +264,13 @@ public enum CodexGroupHost {
                     guard receipt["turnId"] as? String == id,
                           receipt["threadId"] == nil || receipt["threadId"] as? String == thread,
                           !responding.contains(id) else { throw Failure.incompatible }
+                    remaining -= 1
                     return
                 } catch is CodexAppServer.SteerRejected {
                     // Only an explicit admission rejection is safe to return to the app's queue.
                 }
             }
+            remaining = 0
             do { try GroupHostInput.wait(cancellation, followUp.rejected) }
             catch { throw PreparationError(cause: error) }
         }

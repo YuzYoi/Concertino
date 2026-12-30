@@ -28,6 +28,7 @@ import Foundation
         var ready = false
         var requestingInput = false
         var followUp: CodexGroupFollowUp?
+        var lookup: GroupHostLookup?
         var input: Input?
         var response: CheckedContinuation<String, Never>?
 
@@ -60,12 +61,15 @@ import Foundation
         var deliveries: [(String, String)] = []
         private var closed = false
 
-        func invoke(_ prepare: GroupShelf.PrepareHostInput, followUp: CodexGroupFollowUp?) async throws -> String {
+        func invoke(_ prepare: GroupShelf.PrepareHostInput, followUp: CodexGroupFollowUp?,
+                    lookup: @escaping GroupHostLookup) async throws -> String {
             active += 1
             peak = max(peak, active)
             defer { active -= 1 }
             let call = Call()
             call.followUp = followUp
+            call.lookup = lookup
+            defer { call.lookup = nil }
             calls.append(call)
             try await until("Client initialization was never released") { call.ready || self.closed }
             guard !closed else { throw CancellationError() }
@@ -152,6 +156,53 @@ import Foundation
         }
     }
 
+    private static func checkHostBudget(quoting quote: UUID?, manager: GroupHost, room: GroupRoom,
+                                        shelf: GroupShelf, store: AppStore) async throws {
+        let language = "zh-Hans"
+        let source = GroupMessage(topic: nil, text: "?", replyTo: quote)
+        let turn = GroupHostTurn(host: manager, post: source, room: room, store: store, shelf: shelf)
+        // This synthetic post is outside the journal, so its prompt has no optional history.
+        let prompt = try await turn.prompt(in: room, language: language)
+        let seats = try await turn.checkedSeats()
+        let reserve = seats.reduce(0) { total, seat in
+            total + "no_known_turn".utf8.count - seat.status.utf8.count
+                + "waitingForApproval".utf8.count - seat.activity.rawValue.utf8.count
+        }
+        let budget = 64_000 - prompt.utf8.count + source.text.utf8.count - reserve
+        try expect(budget > 50_000 && !seats.isEmpty, "Host quotes use the host envelope, not a member's quote limit")
+        let available = shelf.available(in: room, store: store)
+        func choice(_ draft: GroupDraft) -> GroupChoice {
+            GroupChoice.choose(draft, in: room, available: available, discussion: true, language: language)
+        }
+        for prefix in ["", "说明\n\"\\"] {
+            let encoded = try JSONEncoder().encode(prefix).count - 2
+            let text = prefix + String(repeating: "x", count: budget - encoded)
+            let valid = GroupDraft(text: text, quoting: quote)
+            let oversized = GroupDraft(text: text + "x", quoting: quote)
+            let previous = choice(valid)
+            try expect(previous.kind == .host && !choice(oversized).ready,
+                       "One byte past the full encoded host input must block sending")
+            if quote != nil {
+                try expect(choice(GroupDraft(text: oversized.text)).kind == .host, "Removing the quote restores sending")
+            }
+            let allowed = GroupLongRequest(valid, in: room, available: available, language: language)
+            let blocked = GroupLongRequest(oversized, in: room, available: available, language: language)
+            try expect(allowed?.canSubmitWhilePending == (quote == nil) && blocked?.canSubmitWhilePending == false,
+                       "Return immediately after paste cannot bypass the host input limit or discard a quotation")
+            try expect(choice(GroupDraft(text: "只记录，" + oversized.text, quoting: quote)).kind == .note,
+                       "A local note never needs room in a host prompt")
+            let plan = try await GroupPlan.prepare(room: room, draft: valid, choice: previous, topic: nil,
+                                                   language: language, store: store)
+            try expect(plan.message.text == text && plan.message.replyTo == quote, "The last valid input stays intact")
+            do {
+                _ = try await GroupPlan.prepare(room: room, draft: oversized, choice: previous, topic: nil,
+                                                language: language, store: store)
+                throw AppCheckFailure("A stale host choice accepted an oversized message")
+            } catch GroupIssue.context {}
+        }
+        try expect(shelf.room(room.id) == room, "Preflight never journals a post or changes an existing receipt")
+    }
+
     static func run() async throws {
         try await expiryCheck()
         try await loginCheck()
@@ -163,8 +214,8 @@ import Foundation
         defer { defaults.removePersistentDomain(forName: suite) }
         let client = Client()
         defer { client.close() }
-        let shelf = GroupShelf(file: home.appendingPathComponent("Archive/Groups.sqlite3"), hostClient: { _, prepare, followUp, _ in
-            try await client.invoke(prepare, followUp: followUp)
+        let shelf = GroupShelf(file: home.appendingPathComponent("Archive/Groups.sqlite3"), hostClient: { _, prepare, followUp, lookup in
+            try await client.invoke(prepare, followUp: followUp, lookup: lookup)
         }, deliver: { session, _, prompt, _, _, _ in
             client.deliveries.append((session.id, prompt))
             return "已完成校对。"
@@ -280,6 +331,22 @@ import Foundation
                 throw AppCheckFailure("Missing reviewable host proposal")
             }
             let approved = try GroupPlan.execution(for: answer, in: snapshot, language: "zh-Hans", store: store)
+            let review = try GroupPlan(room: snapshot, draft: .init(text: "@校对 看看这份安排", quoting: answer.id),
+                                       topic: nil, recipientIDs: [profile.members[0].id], language: "zh-Hans", store: store)
+            try expect(review.targets.first?.prompt.contains("检查页码") == true && review.sequence == nil &&
+                       review.targets.first?.receipt.context == [answer.id], "Quoting a proposal includes visible tasks but never approves them")
+            guard let manager = answer.host else { throw AppCheckFailure("Missing group host") }
+            let question = GroupMessage(topic: nil, text: "说说这份安排。", replyTo: answer.id)
+            let conversation = GroupHostTurn(host: manager, post: question, room: snapshot, store: store, shelf: shelf)
+            let prompt = try await conversation.prompt(in: snapshot, language: "zh-Hans")
+            let input = try JSONDecoder().decode(Input.self, from: Data((prompt.split(separator: "\n").last ?? "").utf8))
+            try expect(input.quote == answer.visibleText && conversation.posts == [question.text],
+                       "Quoted assignments are conversation context, never a new access grant")
+            if previousCalls == 0 {
+                for quote: UUID? in [nil, answer.id] {
+                    try await checkHostBudget(quoting: quote, manager: manager, room: snapshot, shelf: shelf, store: store)
+                }
+            }
             try expect(client.deliveries.count == previousCalls && approved.targets.count == 1,
                        "Neither the proposal nor its preview authorizes delivery")
             let target = approved.targets[0]
@@ -361,12 +428,16 @@ import Foundation
         try expect(extra.contains(time.text) && extra.contains(location.text) && !extra.contains(meeting.text) &&
                    !extra.contains(outside.text) && shelf.sharesHostReply(time.id),
                    "An amendment contains only newly posted text, in the same conversation")
-        activeTurn.answer(#"{"reply":"三点半，三楼。","assignments":[]}"#)
+        let timeCorrection = try await post("再提前十分钟。")
+        guard let latest = try await activeTurn.supplement() else { throw AppCheckFailure("Missing second correction") }
+        try expect(latest.contains(timeCorrection.text) && !latest.contains(time.text) && !latest.contains(location.text) &&
+                   !latest.contains(meeting.text), "An acknowledged correction must not be repeated in the next one")
+        activeTurn.answer(#"{"reply":"三点二十，三楼。","assignments":[]}"#)
         try await drain()
         let corrected = try room()
         let correctedAnswer = corrected.lastReply(topic: nil)
-        try expect(correctedAnswer?.replyTo == location.id && correctedAnswer?.precedingPosts == [meeting.id, time.id] &&
-                   [meeting, time, location].allSatisfy { corrected.message($0.id)?.receipts.first?.phase == .replied },
+        try expect(correctedAnswer?.replyTo == timeCorrection.id && correctedAnswer?.precedingPosts == [meeting.id, time.id, location.id] &&
+                   [meeting, time, location, timeCorrection].allSatisfy { corrected.message($0.id)?.receipts.first?.phase == .replied },
                    "On acceptance, one answer covers the complete corrected turn")
 
         let earlier = try await post("请确认排期。")
@@ -384,15 +455,37 @@ import Foundation
         resumedTurn.answer()
         try await drain()
 
+        let originalTime = try await post("下午二点。")
+        let partiallyAccepted = try await client.next()
+        try await partiallyAccepted.prepare([originalTime])
+        let accepted = try await post("改到三点。")
+        try expect(try await partiallyAccepted.supplement()?.contains(accepted.text) == true, "First correction is eligible")
+        let refused = try await post("再延后十分钟。")
+        try expect(try await partiallyAccepted.supplement()?.contains(refused.text) == true, "Second correction is eligible")
+        try await partiallyAccepted.followUp?.rejected()
+        let partial = try room()
+        try expect(partial.message(accepted.id)?.receipts.first?.phase == .sending &&
+                   partial.message(refused.id)?.receipts.first?.phase == .queued,
+                   "Refusing a later amendment must keep the already accepted posts together")
+        partiallyAccepted.answer()
+        let nextTurn = try await client.next()
+        let nextInput = try await nextTurn.prepare([refused])
+        try expect(nextInput.recent.last?.user == originalTime.text + "\n" + accepted.text,
+                   "The accepted amendment is context, never a second user dispatch")
+        nextTurn.answer()
+        try await drain()
+
         let uncertainPost = try await post("讨论一下装帧。")
         let unconfirmed = try await client.next()
         try await unconfirmed.prepare([uncertainPost])
         let amendment = try await post("还有纸张。")
         _ = try await unconfirmed.supplement()
+        let lastCorrection = try await post("封面先不印。")
+        _ = try await unconfirmed.supplement()
         unconfirmed.answer("malformed")
         try await drain()
         let ambiguous = try room()
-        try expect([uncertainPost, amendment].allSatisfy { ambiguous.message($0.id)?.receipts.first?.phase == .uncertain },
+        try expect([uncertainPost, amendment, lastCorrection].allSatisfy { ambiguous.message($0.id)?.receipts.first?.phase == .uncertain },
                    "An ambiguous outcome may never cause automatic resubmission")
 
         let separatePost = try await post("新一轮讨论。")
@@ -410,6 +503,43 @@ import Foundation
         await shelf.load(retry: true)
         try expect(try room() == beforeReload && client.inspected == client.calls.count,
                    "A reopened amendment must preserve receipts, boundaries and the single answer")
+
+        // A later correction may still be queued in a different native turn.
+        let lookupRequest = #"{"reply":"","assignments":[],"calls":[{"action":"file.read","arguments":"{\"path\":\"index.txt\"}"}]}"#
+        try Data("sample-only-729".utf8).write(to: home.appendingPathComponent("index.txt"))
+        let grant = try await post("请读 index.txt")
+        let granted = try await client.next()
+        try await granted.prepare([grant])
+        let unrelated = try await post("新书名定了吗？", topic: side.id)
+        let neighbor = try await client.next()
+        try await neighbor.prepare([unrelated])
+        guard let report = try await granted.lookup?(lookupRequest) else { throw AppCheckFailure("Missing grant") }
+        try expect(report.contains("sample-only-729"), "A separate topic does not revoke a current grant")
+        neighbor.answer()
+        let withdrawn = try await post("不用了，不要公开。")
+        granted.answer(#"{"reply":"sample-only-729","assignments":[]}"#)
+        let afterWithdrawal = try await client.next()
+        try await afterWithdrawal.prepare([withdrawn])
+        afterWithdrawal.answer()
+        try await drain()
+        try expect(try !room().messages.contains { $0.text.contains("sample-only-729") },
+                   "A private answer cannot be published after consent changes")
+
+        let request = try await post("请读 index.txt")
+        let reading = try await client.next()
+        try await reading.prepare([request])
+        let cancelRead = try await post("不要读了。")
+        try expect(try await reading.supplement()?.contains(cancelRead.text) == true, "Offer the revocation immediately")
+        try await reading.followUp?.rejected()
+        do {
+            _ = try await reading.lookup?(lookupRequest)
+            throw AppCheckFailure("Requeueing a rejected correction must not restore the earlier access grant")
+        } catch is CancellationError {}
+        reading.answer()
+        let correctiveTurn = try await client.next()
+        try await correctiveTurn.prepare([cancelRead])
+        correctiveTurn.answer()
+        try await drain()
 
         let last = try await post("把页码交给校对。")
         let late = try await client.next()

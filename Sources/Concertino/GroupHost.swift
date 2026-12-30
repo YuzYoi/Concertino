@@ -143,11 +143,32 @@ struct GroupHostTurn: Sendable {
         }
     }
 
+    // History can be dropped, but the post and any visible quote must still
+    // fit when a member changes state between composition and delivery.
+    // Reserve the longest status and activity without querying any client.
+    static func accepts(_ text: String, quoting quote: GroupMessage?, in profile: GroupProfile, language: String) -> Bool {
+        let visible = quote?.visibleText
+        guard (visible?.utf8.count ?? 0) + text.utf8.count <= 64_000 else { return false }
+        let seats = profile.discussionMembers.enumerated().map { index, member in
+            Seat(member: index + 1, name: member.alias, role: member.role,
+                 status: "no_known_turn", client: member.agent.rawValue, activity: .waitingForApproval)
+        }
+        let input = Input(members: seats, recent: [], quote: visible, preceding: nil, message: text)
+        return (try? encodePrompt(input, language: language)) != nil
+    }
+
     nonisolated func prompt(in room: GroupRoom, language: String) async throws -> String {
         let quote = post.replyTo.flatMap(room.message)
         guard post.replyTo == nil || (quote != nil && quote?.topic == post.topic && quote?.departure == nil) else {
             throw GroupIssue.stale
         }
+        let input = Input(members: try await checkedSeats(), recent: recent(in: room), quote: quote?.visibleText,
+                          preceding: preceding.isEmpty ? nil : preceding.map(\.text), message: post.text)
+        return try Self.encodePrompt(input, language: language)
+    }
+
+    private static func encodePrompt(_ contents: Input, language: String) throws -> String {
+        var input = contents
         let instructions = """
         You are the group host. Speak directly to the user in their language (fallback \(language)).
         Answer the current user posts (preceding then message) together, applying their latest corrections.
@@ -166,8 +187,6 @@ struct GroupHostTurn: Sendable {
         Return JSON with reply, assignments and calls. Give one useful final reply with calls=[].
         \(GroupHostTools.catalog)
         """
-        var input = Input(members: try await checkedSeats(), recent: recent(in: room), quote: quote?.text,
-                          preceding: preceding.isEmpty ? nil : preceding.map(\.text), message: post.text)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
         while true {

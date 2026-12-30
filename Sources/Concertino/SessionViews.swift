@@ -265,6 +265,22 @@ struct SessionTranscriptState {
         restoring = anchor
     }
 
+    /// Menus and an outgoing animated page can both outlive the displayed message.
+    /// Verify the active pane and the live in-memory row before touching a draft or clipboard.
+    func permitsAction(on message: Message, session: Session, route: Route?, store: AppStore,
+                       generation: Int) -> Bool {
+        guard !store.isQuitting, store.productPage == nil, store.sourceGeneration == generation, session.id == sessionID,
+              store.sessionsByID[sessionID]?.sourceFile == session.sourceFile, let entry,
+              entry.snapshot == nil || entry.snapshot?.sourceFile == session.sourceFile else { return false }
+        if let route {
+            guard store.trail.isEmpty, store.route == route,
+                  store.splitSelection(for: route, in: store.sessionList(for: route).rows)?.id == sessionID else { return false }
+        } else if store.trail.last != sessionID { return false }
+        guard let row = entry.messages.first(where: { $0.id == message.id }) else { return false }
+        return row.isUser == message.isUser && row.timestamp == message.timestamp &&
+            row.text == message.text && row.displayText == message.displayText
+    }
+
     // A popover may still be showing the previous snapshot when a client
     // rewrites a transcript. Never jump to another message with a reused ID.
     mutating func jump(to message: Message, terms: [String]) -> Bool {
@@ -457,36 +473,53 @@ private struct ReaderMessageActions: ViewModifier {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.appLanguage) private var lang
     @ViewState private var hovering = false
-    @FocusState private var focused: Bool
+    private enum Action { case quote, copy }
+    @FocusState private var focused: Action?
     private static let side: CGFloat = 22
-    let message: Message
-    let attribution: String
+    let isUser: Bool
+    let text: String
+    let session: Session
+    let target: SessionQuote
+    let quoteCost: Int?
+    let current: () -> Bool
+    @ViewState private var canQuote = false
     let showsJumpButton: Bool
-    let copy: () -> Void
+    let copyText: () -> Void
+
+    private func quote() {
+        guard current() else { return }
+        target.request(text, for: session)
+    }
+
+    private func copy() {
+        guard current() else { return }
+        copyText()
+    }
 
     @ViewBuilder private var actions: some View {
-        if !message.displayText.isEmpty {
-            Button(lang.text("Copy message"), action: copy)
+        if !text.isEmpty {
+            if canQuote { Button(lang.text("Quote"), action: quote) }
+            Button(lang.text("Copy"), action: copy)
         }
     }
 
     func body(content: Content) -> some View {
-        let edge: Edge.Set = message.isUser ? .leading : .trailing
-        let visible = hovering || focused
+        let edge: Edge.Set = isUser ? .leading : .trailing
+        let visible = hovering || focused != nil
         content
             .accessibilityActions { actions }
-            .contextMenu {
-                if !message.displayText.isEmpty, message.timestamp != nil { Text(verbatim: attribution) }
-                actions
-            }
+            .contextMenu { actions }
             // Borrow the existing side margin and part of the 14 pt row gap.
             // The inverse padding preserves both the proposal and the row size.
             .padding(edge, 28).padding(.vertical, 6)
-            .overlay(alignment: message.isUser ? .leading : .trailing) {
-                if visible || voiceOver || NSApp.isFullKeyboardAccessEnabled, !message.displayText.isEmpty {
+            .overlay(alignment: isUser ? .leading : .trailing) {
+                if visible || voiceOver || NSApp.isFullKeyboardAccessEnabled, !text.isEmpty {
                     GeometryReader { frame in
-                        let top = visible ? position(in: frame) : 0
-                        copyButton
+                        let top = visible ? position(in: frame, count: canQuote ? 2 : 1) : 0
+                        VStack(spacing: 0) {
+                            if canQuote { button(.quote, action: quote) }
+                            button(.copy, action: copy)
+                        }
                             .offset(y: top ?? 0)
                             .opacity(visible && top != nil ? 1 : 0)
                             .allowsHitTesting(visible && top != nil)
@@ -496,33 +529,39 @@ private struct ReaderMessageActions: ViewModifier {
                     .frame(width: Self.side)
                 }
             }
+            .onReceive(target.availability(for: session, bytes: quoteCost)) {
+                if canQuote != $0 { canQuote = $0 }
+            }
             .onHover { hovering = $0 }
             .padding(.vertical, -6).padding(edge, -28)
     }
 
-    // Only the active row follows the scroll view. Keep Copy beside
+    // Only the active row follows the scroll view. Keep both actions beside
     // a long answer even when its first line has scrolled offscreen.
-    private func position(in frame: GeometryProxy) -> CGFloat? {
-        let limit = max(0, frame.size.height - Self.side)
+    private func position(in frame: GeometryProxy, count: Int) -> CGFloat? {
+        let height = CGFloat(count) * Self.side
+        let limit = max(0, frame.size.height - height)
         let start = min(10, limit / 2)
         guard let viewport = frame.bounds(of: .scrollView) else { return start }
         let top = min(limit, max(start, viewport.minY + 4))
-        if showsJumpButton && !message.isUser {
+        if showsJumpButton && !isUser {
             let inset = DetailLayout.readerInset(in: viewport.width)
             let side = SessionDetail.jumpButtonSize
             let jump = CGRect(x: viewport.maxX - inset + 8 - side, y: viewport.maxY - 8 - side, width: side, height: side)
-            if jump.intersects(CGRect(x: 0, y: top, width: Self.side, height: Self.side)) { return nil }
+            if jump.intersects(CGRect(x: 0, y: top, width: Self.side, height: height)) { return nil }
         }
         return top
     }
 
-    private var copyButton: some View {
-        Button(action: copy) {
-            Image(systemName: "doc.on.doc").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+    private func button(_ kind: Action, action: @escaping () -> Void) -> some View {
+        let label = lang.text(kind == .quote ? "Quote" : "Copy")
+        return Button(action: action) {
+            Image(systemName: kind == .quote ? "arrowshape.turn.up.left" : "doc.on.doc")
+                .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
         }
         .buttonStyle(InlineActionStyle(inset: 0, minimumHeight: Self.side, minimumWidth: Self.side))
-        .focused($focused)
-        .help(lang.text("Copy message")).accessibilityLabel(lang.text("Copy message"))
+        .focused($focused, equals: kind)
+        .help(label).accessibilityLabel(label)
     }
 }
 
@@ -542,6 +581,7 @@ struct SessionDetail: View {
     @ViewState private var choosing = false
     @ViewState private var followingLatest: Bool
     @ViewState private var documents = MessageDocuments()
+    @ViewState private var quote = SessionQuote()
 
     init(session: Session, splitRoute: Route? = nil) {
         self.session = session
@@ -579,6 +619,8 @@ struct SessionDetail: View {
     private func bubble(_ message: Message, typography: TranscriptTypography) -> some View {
         let browserStatus = message.annotations?.isBrowserStatus == true
         let reply = CodexQuestionReply(message, agent: session.agent)
+        let text = reply?.plainText ?? message.displayText
+        let generation = store.sourceGeneration
         let author = ReadingOutline.author(message, agent: session.agent.name, in: lang)
         let attribution = message.timestamp.map { author + " · " + lang.timestamp($0) } ?? author
         return VStack(alignment: .leading, spacing: 7) {
@@ -625,8 +667,11 @@ struct SessionDetail: View {
         .chatBubble(fill: message.isUser ? MessageBubbleTint(color: store.profileColor(for: session.agent)) : nil)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: attribution))
-        .modifier(ReaderMessageActions(message: message, attribution: attribution, showsJumpButton: !followingLatest,
-                                       copy: { store.copy(reply?.plainText ?? message.displayText, feedback: "Copied") }))
+        .modifier(ReaderMessageActions(isUser: message.isUser, text: text, session: session, target: quote,
+            quoteCost: SessionQuote.cost(text), current: {
+                transcript.permitsAction(on: message, session: session, route: splitRoute,
+                                         store: store, generation: generation)
+            }, showsJumpButton: !followingLatest, copyText: { store.copy(text, feedback: "Copied") }))
         .frame(maxWidth: message.isUser ? typography.bubbleWidth : nil, alignment: .trailing)
         .padding(message.isUser ? .leading : .trailing, 20)
         .frame(maxWidth: .infinity, alignment: message.isUser ? .trailing : .leading)
@@ -729,7 +774,7 @@ struct SessionDetail: View {
                 // live WebKit content while the window is changing width.
                 conversation(inset: inset).id(transcript.entry != nil)
                 if session.replyDirectory(in: projectPath) != nil {
-                    SessionComposer(outbox: store.conversationOutbox, session: session,
+                    SessionComposer(outbox: store.conversationOutbox, session: session, quote: quote,
                                     recorded: transcript.entry?.snapshot?.replySettings, project: projectPath,
                                     readable: transcript.entry != nil && transcript.readError == nil,
                                     followLatest: latest)

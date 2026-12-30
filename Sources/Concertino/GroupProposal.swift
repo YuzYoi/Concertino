@@ -73,7 +73,7 @@ extension GroupPlan {
         }
         var payload = draft
         if suggestQuote, choice.discussion == nil, choice.kind != .arrange, choice.ids.count == 1, let id = choice.ids.first,
-           let suggestion = room.suggestedQuote(for: id, topic: topic, draft: draft) {
+           let suggestion = room.suggestedQuote(for: id, topic: topic, draft: draft, language: language) {
             payload.quoting = suggestion.id
         }
         let host = choice.kind == .host ? room.profile.host(in: topic) : nil

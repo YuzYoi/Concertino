@@ -51,6 +51,7 @@ enum GroupTurnFailure: String, LocalizedError, Sendable {
         var resolve: @MainActor (ConversationTurn, AgentTurnStatus) async throws -> (session: Session, text: String) = { turn, receipt in
             try await offMain { try turn.confirmedReply(receipt) }
         }
+        var changes: (@MainActor (ConversationTurn) async -> AsyncStream<Void>?)?
 
         private static func offMain<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
             let task = Task.detached(priority: .userInitiated) {
@@ -58,6 +59,29 @@ enum GroupTurnFailure: String, LocalizedError, Sendable {
                 return try operation()
             }
             return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+        }
+    }
+
+    @MainActor private final class ReceiptWait {
+        private var sleeper: Task<Void, Error>?
+        private var retry: Duration?
+
+        func changed() {
+            // A worker publishes before it unlocks. Retry briefly if the first
+            // read races that unlock, which produces no directory notification.
+            retry = .milliseconds(20)
+            sleeper?.cancel()
+        }
+
+        func pause(for maximum: Duration) async throws {
+            let delay = min(retry ?? maximum, maximum)
+            retry = delay * 3 < maximum ? delay * 3 : nil
+            if delay <= .milliseconds(20) { return try await Task.sleep(for: delay) }
+            let nap = Task { try await Task.sleep(for: delay) }
+            sleeper = nap
+            _ = await withTaskCancellationHandler { await nap.result } onCancel: { nap.cancel() }
+            sleeper = nil
+            try Task.checkCancellation()
         }
     }
 
@@ -114,6 +138,13 @@ enum GroupTurnFailure: String, LocalizedError, Sendable {
         }
         do {
             try await transport.submit(turn)
+            try checkObservation()
+            let wake = ReceiptWait()
+            let changes = await transport.changes?(turn)
+            let observation = changes.map { stream in
+                Task { for await _ in stream { wake.changed() } }
+            }
+            defer { observation?.cancel() }
             while true {
                 try checkObservation()
                 let receipt = try await transport.observe(turn)
@@ -134,7 +165,7 @@ enum GroupTurnFailure: String, LocalizedError, Sendable {
                     default: throw GroupTurnFailure.uncertain
                     }
                 }
-                try await Task.sleep(for: min(interval, ContinuousClock.now.duration(to: deadline)))
+                try await wake.pause(for: min(interval, ContinuousClock.now.duration(to: deadline)))
             }
         } catch let failure as GroupTurnFailure {
             throw failure

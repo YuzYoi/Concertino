@@ -327,12 +327,9 @@ private struct GroupRailRow<Label: View, Options: View>: View {
         let state = expanded.map { lang.text($0 ? "Expanded" : "Collapsed") } ?? ""
         HStack(spacing: 0) {
             Button(action: action) {
-                HStack(spacing: 8) {
-                    label().frame(maxWidth: .infinity, alignment: .leading)
-                    if running { ProgressView().controlSize(.mini).accessibilityHidden(true) }
-                }
-                .frame(height: expanded == nil ? ProjectTreeLayout.session : ProjectTreeLayout.folder)
-                .contentShape(Rectangle())
+                label().frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: expanded == nil ? ProjectTreeLayout.session : ProjectTreeLayout.folder)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .focused($focus, equals: .row)

@@ -287,10 +287,92 @@ extension View {
     }
 }
 
+/// One target per reader. Only its mounted reply field can accept a quotation.
+@MainActor final class SessionQuote {
+    struct Target: Equatable {
+        let id: String
+        let source: URL
+        let available: Int
+
+        func allows(_ session: Session, bytes: Int?) -> Bool {
+            guard let bytes else { return false }
+            return session.id == id && session.sourceFile == source && bytes <= available
+        }
+    }
+
+    struct Placement {
+        let target: Target
+        let text: String
+        let ranges: [NSRange]
+        weak var window: NSWindow?
+
+        @MainActor func restore(in editor: NSTextView, for session: Session, draft: String) {
+            guard editor.window === window, session.id == target.id, session.sourceFile == target.source, text == draft,
+                  !editor.hasMarkedText(), editor.string.utf16.elementsEqual(text.utf16) else { return }
+            editor.selectedRanges = ranges.map(NSValue.init(range:))
+        }
+    }
+    fileprivate let target = CurrentValueSubject<Target?, Never>(nil)
+    fileprivate let requests = PassthroughSubject<(Target, String), Never>()
+
+    static func destination(_ session: Session, current: Session?, project: String?, outbox: ConversationOutbox,
+                            draft: String, ready: Bool, marked: Bool) -> Target? {
+        guard ready, !marked, let current, current.id == session.id, current.sourceFile == session.sourceFile,
+              let directory = session.replyDirectory(in: project), current.replyDirectory(in: project) == directory,
+              !outbox.busy(session.id), outbox.deliveries[session.id]?.phase.retryable != true,
+              outbox.draft(session.id) == draft, !draft.utf8.contains(0), draft.utf8.count < 64_000 else { return nil }
+        return Target(id: session.id, source: session.sourceFile, available: 64_000 - draft.utf8.count)
+    }
+
+    static func cost(_ text: String) -> Int? {
+        guard ConversationOutbox.validMessage(text) else { return nil }
+        // Normalize all line separators (including CRLF) to one LF before prefixing.
+        var bytes = 4 + text.utf8.count
+        guard bytes <= 64_000 else { return nil }
+        for character in text where character.isNewline {
+            bytes += 3 - character.utf8.count
+            if bytes > 64_000 { return nil }
+        }
+        return bytes
+    }
+
+    static func inserting(_ text: String, into draft: String) -> String? {
+        guard let bytes = cost(text), bytes + draft.utf8.count <= 64_000, !draft.utf8.contains(0) else { return nil }
+        let block = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map { "> " + $0 }.joined(separator: "\n") + "\n\n"
+        return block + draft
+    }
+
+    static func selection(_ ranges: [NSRange]?, from draft: String, to value: String) -> [NSRange]? {
+        let count = draft.utf16.count
+        let offset = value.utf16.count - count
+        guard offset >= 0 else { return nil }
+        guard let ranges, !ranges.isEmpty else { return [NSRange(location: value.utf16.count, length: 0)] }
+        guard ranges.allSatisfy({ $0.location >= 0 && $0.location <= count &&
+                                  $0.length >= 0 && $0.length <= count - $0.location }) else { return nil }
+        return ranges.map { NSRange(location: $0.location + offset, length: $0.length) }
+    }
+
+    func availability(for session: Session, bytes: Int?) -> some Publisher<Bool, Never> {
+        target.map { $0?.allows(session, bytes: bytes) == true }.removeDuplicates()
+    }
+
+    func request(_ text: String, for session: Session) {
+        guard let current = target.value, current.allows(session, bytes: Self.cost(text)) else { return }
+        requests.send((current, text))
+    }
+}
+
 private struct ConversationField<Controls: View>: View {
     @Environment(\.detailLayout) private var layout
     @Environment(\.appLanguage) private var lang
     @Binding var message: String
+    let quote: SessionQuote
+    let session: Session
+    let quoteTarget: (Bool) -> SessionQuote.Target?
+    @FocusState private var focused: Bool
+    @ViewState private var composing = false
+    @ViewState private var placement: SessionQuote.Placement?
     let agent: Agent
     let prompt: String
     let sendLabel: String
@@ -305,12 +387,35 @@ private struct ConversationField<Controls: View>: View {
         }
         VStack(alignment: .leading, spacing: 4) {
             TextField("", text: $message, prompt: Text(prompt).foregroundColor(.secondary), axis: .vertical)
+                .focused($focused)
                 .font(layout.readerTypography.body)
                 .textFieldStyle(.plain).lineLimit(1...4)
                 .composerReturn(enabled: canSend, action: submit)
                 .help(lang.text("Return to send, Shift-Return for a new line"))
                 .accessibilityLabel(prompt)
                 .padding(.horizontal, 7).padding(.top, 6)
+                .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)
+                    .merge(with: NotificationCenter.default.publisher(for: NSText.didChangeNotification))) { note in
+                    guard focused, let editor = note.object as? NSTextView, editor.window?.firstResponder === editor else { return }
+                    let marked = editor.hasMarkedText()
+                    if marked != composing { composing = marked }
+                    if marked { placement = nil }
+                }
+                .onChange(of: focused) { _, active in
+                    if active { restoreSelection() }
+                    else { composing = false; placement = nil }
+                }
+                // A field that is already focused won't get another focus event.
+                // Let SwiftUI apply the binding to its field editor before moving the selection.
+                .onChange(of: placement?.text) { _, value in
+                    if value != nil { restoreSelection() }
+                }
+                .onChange(of: quoteTarget(composing), initial: true) { _, target in quote.target.send(target) }
+                .onDisappear {
+                    placement = nil
+                    if quote.target.value?.id == session.id { quote.target.send(nil) }
+                }
+                .onReceive(quote.requests) { target, text in insertQuote(text, target: target) }
             HStack(spacing: 4) {
                 Spacer(minLength: 0)
                 controls()
@@ -329,6 +434,27 @@ private struct ConversationField<Controls: View>: View {
                 .allowsHitTesting(false)
         }
     }
+
+    private func insertQuote(_ text: String, target: SessionQuote.Target) {
+        let window = NSApp.keyWindow
+        let editor = focused ? window?.firstResponder as? NSTextView : nil
+        guard quoteTarget(composing || editor?.hasMarkedText() == true) == target,
+              editor == nil || editor?.string.utf16.elementsEqual(message.utf16) == true,
+              let value = SessionQuote.inserting(text, into: message) else { return }
+        // A newly focused field may select all. Put its caret after the untouched draft.
+        let ranges = editor?.selectedRanges.map(\.rangeValue)
+        guard let selection = SessionQuote.selection(ranges, from: message, to: value) else { return }
+        placement = SessionQuote.Placement(target: target, text: value, ranges: selection, window: window)
+        message = value
+        focused = true
+    }
+
+    private func restoreSelection() {
+        guard let placement, focused else { return }
+        self.placement = nil
+        guard !composing, let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
+        placement.restore(in: editor, for: session, draft: message)
+    }
 }
 
 struct SessionComposer: View {
@@ -336,6 +462,7 @@ struct SessionComposer: View {
     @Environment(\.appLanguage) private var lang
     @ObservedObject var outbox: ConversationOutbox
     let session: Session
+    let quote: SessionQuote
     let recorded: RecordedReplySettings?
     let project: String?
     let readable: Bool
@@ -358,6 +485,13 @@ struct SessionComposer: View {
         readable && !busy && delivery?.phase.retryable != true && ConversationOutbox.validMessage(message)
     }
 
+    private func quoteTarget(marked: Bool) -> SessionQuote.Target? {
+        let ready = readable && !busy && desktopIssue == nil && store.movingCodexID != session.id &&
+            store.workspace.enabledAgents.contains(session.agent)
+        return SessionQuote.destination(session, current: store.sessionsByID[session.id], project: project,
+                                        outbox: outbox, draft: message, ready: ready, marked: marked)
+    }
+
     var body: some View {
         if session.replyDirectory(in: project) != nil {
             VStack(alignment: .leading, spacing: 6) {
@@ -367,7 +501,8 @@ struct SessionComposer: View {
                 ConversationField(message: Binding(get: { message }, set: { value in
                     message = value
                     outbox.edit(value, for: session.id)
-                }), agent: session.agent, prompt: lang.text("Reply in %@", session.clientName),
+                }), quote: quote, session: session, quoteTarget: quoteTarget,
+                   agent: session.agent, prompt: lang.text("Reply in %@", session.clientName),
                    sendLabel: lang.text(desktopIssue?.action ?? "Send to this session"),
                    sendHelp: lang.text(desktopIssue?.errorDescription ?? "Send to this session"),
                    canSend: canSend, submit: submit) {

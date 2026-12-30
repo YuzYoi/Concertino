@@ -55,10 +55,11 @@ private enum RoomArchive {
     @MainActor private final class HostBatch {
         var posts: [GroupMessage]
         var turn: GroupHostTurn?
-        var initial: GroupHostTurn?
+        var beforeAmendment: GroupHostTurn?
         var inputReleased = false
         var requested: [GroupArrangement.HostCall] = []
         var finishedChecks = false
+        var hasPrivateResult = false
         init(_ first: GroupMessage) { posts = [first] }
     }
     private var pendingHosts: [UUID: @MainActor () -> Bool] = [:]
@@ -106,7 +107,7 @@ private enum RoomArchive {
         onDisk = file != nil
         self.hostReply = hostClient
         archive = GroupArchive(file: file, exclusive: true)
-        let driver = GroupTurnDriver()
+        let driver = GroupTurnDriver(transport: .init(changes: { await $0.originalReceiptChanges() }))
         self.deliver = deliver ?? { session, path, text, id, options, store in
             try await driver.send(session: session, directory: path, prompt: text, requestID: id,
                                   options: options, store: store)
@@ -192,26 +193,12 @@ private enum RoomArchive {
     func owner(of sessionID: String) -> GroupRoom? {
         rooms.first { $0.profile.members.contains { $0.sessionID == sessionID } }
     }
-    let inserted = PassthroughSubject<GroupDraftKey, Never>()
+    let draftCleared = PassthroughSubject<GroupDraftKey, Never>()
     let draftChanged = PassthroughSubject<GroupDraftKey, Never>()
     let recoveryRequested = PassthroughSubject<GroupDraftKey, Never>()
     func draft(_ key: GroupDraftKey) -> GroupDraft { drafts[key]?.value ?? GroupDraft() }
     func draftID(_ key: GroupDraftKey) -> UUID? { drafts[key]?.id }
 
-    @discardableResult
-    func insert(_ text: String, into key: GroupDraftKey, onlyIfEmpty: Bool) -> Bool {
-        guard let room = room(key.group), room.profile.contains(topic: key.topic),
-              lastTopic[key.group] == key.topic, !text.isEmpty, !text.utf8.contains(0) else { return false }
-        var current = draft(key)
-        if onlyIfEmpty {
-            guard current.isVacant else { return false }
-            current = GroupDraft()
-        }
-        current.replaceText(current.text.isEmpty ? text : current.text + "\n\n" + text, members: room.profile.members)
-        edit(current, at: key)
-        inserted.send(key)
-        return true
-    }
     func edit(_ value: GroupDraft, at key: GroupDraftKey) {
         guard room(key.group)?.profile.contains(topic: key.topic) == true, value != draft(key) else { return }
         drafts[key] = value.isVacant ? nil : (UUID(), value)
@@ -388,7 +375,7 @@ private enum RoomArchive {
         drafts[key] = nil
         unsaved[key] = nil
         lastTopic[id] = selectedTopic(in: next)
-        if topic == nil && lastTopic[id] == nil { inserted.send(key) }
+        if topic == nil && lastTopic[id] == nil { draftCleared.send(key) }
     }
 
     func delete(_ id: UUID, revision: Int) async throws {
@@ -651,7 +638,8 @@ private enum RoomArchive {
     private func amendment(_ plan: GroupPlan, batch: HostBatch, store: AppStore) async throws -> String? {
         let id = plan.groupID
         await waitForWrite(id)
-        guard !Task.isCancelled, issue == nil, batch.initial == nil, batch.inputReleased,
+        guard !Task.isCancelled, issue == nil, batch.inputReleased,
+              batch.requested.isEmpty, !batch.finishedChecks,
               let first = batch.turn, let task = hostTurns[plan.id], !task.isCancelled,
               batch.posts.allSatisfy({ pendingHosts[$0.id]?() == true }), let room = room(id),
               GroupQuota.decision(for: first.host.agent, store: store, model: first.host.model) != true else { return nil }
@@ -660,7 +648,9 @@ private enum RoomArchive {
         let revised = GroupHostTurn(host: first.host, post: last, room: room, store: store, shelf: self,
                                     preceding: batch.posts + additions.dropLast())
         guard revised.roster.map(\.id) == first.roster.map(\.id), revised.seats == first.seats else { return nil }
-        batch.initial = first
+        // The server acknowledges each supplement before it requests another.
+        // Only this latest addition can still be rejected and queued separately.
+        batch.beforeAmendment = first
         batch.turn = revised
         batch.posts += additions
         for post in additions { hostTurns[post.id] = task }
@@ -668,6 +658,9 @@ private enum RoomArchive {
         let input = try await revised.supplement(additions)
         guard !Task.isCancelled, !task.isCancelled, issue == nil,
               batch.posts.allSatisfy({ pendingHosts[$0.id]?() == true }) else { throw CancellationError() }
+        if let request = plan.message.receipts.first?.id {
+            queues[id]?.amended(request, posts: batch.posts.map(\.id))
+        }
         return input
     }
 
@@ -676,7 +669,7 @@ private enum RoomArchive {
     private func requeueAmendment(_ plan: GroupPlan, batch: HostBatch) async throws {
         let id = plan.groupID
         await waitForWrite(id)
-        guard let initial = batch.initial, let room = room(id), issue == nil,
+        guard let initial = batch.beforeAmendment, let room = room(id), issue == nil,
               !Task.isCancelled, batch.posts.allSatisfy({ pendingHosts[$0.id]?() == true })
         else { throw CancellationError() }
         let rejected = Array(batch.posts.dropFirst(initial.preceding.count + 1))
@@ -684,7 +677,10 @@ private enum RoomArchive {
         for post in rejected { hostTurns[post.id] = nil }
         batch.posts = initial.preceding + [initial.post]
         batch.turn = initial
-        batch.initial = nil
+        batch.beforeAmendment = nil
+        if let request = plan.message.receipts.first?.id {
+            queues[id]?.submitted(request, posts: batch.posts.map(\.id))
+        }
     }
 
     // Calls share the original cancellation, source generation, topic and membership.
@@ -693,15 +689,19 @@ private enum RoomArchive {
         guard let turn = batch.turn, !batch.finishedChecks, batch.inputReleased,
               let answer = GroupArrangement.hostAnswer(response, memberCount: turn.roster.count),
               !answer.calls.isEmpty else { throw GroupIssue.invalid }
+        let calls = answer.calls
+        let action = calls.contains(where: GroupHostTools.isOperation)
+        let sensitive = calls.contains { ["web.search", "read", "search", "file.read"].contains($0.action) }
+        // A correction can be durable even when the client could not accept it
+        // mid-turn. Never use an earlier grant after a newer post in this topic.
         let authorized: GroupHostTools.Authorized = { [self] in
             guard !Task.isCancelled, issue == nil, let room = room(plan.groupID),
+                  !(action || sensitive) || room.latestPost(in: turn.post.topic) == turn.post.id,
                   room.profile.discussionMembers == turn.roster,
                   batch.posts.allSatisfy({ pendingHosts[$0.id]?() == true }) else { return false }
             return turn.sessions.allSatisfy { store.groupCandidate($0.id)?.sourceFile == $0.sourceFile }
         }
         guard authorized() else { throw CancellationError() }
-        let calls = answer.calls
-        let action = calls.contains(where: GroupHostTools.isOperation)
         let second = !batch.requested.isEmpty
         let repeatCall = calls.enumerated().contains { index, call in
             batch.requested.contains(call) || calls.prefix(index).contains(call)
@@ -710,7 +710,6 @@ private enum RoomArchive {
         // External or private content must never initiate another call.
         let blocked = action && calls.count != 1 || repeatCall ||
             (second && calls.contains { ["web.search", "open", "refresh"].contains($0.action) })
-        let sensitive = calls.contains { ["web.search", "read", "search", "file.read"].contains($0.action) }
         batch.finishedChecks = true
         batch.requested += calls
         let evidence: [GroupHostObservation]
@@ -729,6 +728,7 @@ private enum RoomArchive {
             throw GroupIssue.quota
         }
         batch.finishedChecks = finish
+        batch.hasPrivateResult = sensitive && evidence.contains { $0.result != nil }
         return next
     }
 
@@ -736,7 +736,8 @@ private enum RoomArchive {
         let id = plan.groupID
         guard let queue = queues[id] else { return }
         let batch = HostBatch(plan.message)
-        let followUp = host.agent == .codex && plan.message.replyTo == nil ? CodexGroupFollowUp(prepare: { [self] in
+        let followUp = host.agent == .codex && plan.message.replyTo == nil ? CodexGroupFollowUp(
+            maximumSupplements: GroupHostTurn.batchLimit - 1, prepare: { [self] in
             try await amendment(plan, batch: batch, store: store)
         }, rejected: { [self] in
             try await requeueAmendment(plan, batch: batch)
@@ -761,7 +762,8 @@ private enum RoomArchive {
             queue.finish(request)
         }
         func permitted() -> Bool {
-            acquired && !Task.isCancelled && batch.posts.allSatisfy { pendingHosts[$0.id]?() == true }
+            acquired && !Task.isCancelled && batch.posts.allSatisfy { pendingHosts[$0.id]?() == true } &&
+                (!batch.hasPrivateResult || room(id)?.latestPost(in: plan.message.topic) == batch.posts.last?.id)
         }
         await waitForWrite(id)
         // An earlier invocation may already have answered this post.
@@ -782,7 +784,7 @@ private enum RoomArchive {
             } catch is CancellationError { result = batch.inputReleased ? .ended : .skipped }
             catch GroupIssue.quota { result = .exhausted }
             catch GroupIssue.context { result = .oversized }
-            catch { result = batch.initial == nil ? .failed : .uncertain }
+            catch { result = batch.beforeAmendment == nil ? .failed : .uncertain }
         }
         await waitForWrite(id)
         guard var latest = room(id), issue == nil else { return }
@@ -822,13 +824,12 @@ private enum RoomArchive {
 
     private func run(_ plan: GroupPlan, store: AppStore, generation: Int,
                      authorized: @escaping @MainActor () -> Bool) async {
-        // A presence question needs no other member’s answer. Keep the group
-        // reservation until all started turns finish, including on stop.
+        // Register all independent readers with the same queue. It already
+        // limits active clients and orders turns per session. Counting waiters
+        // here as well would strand a free session behind busy members.
         if plan.parallelDiscussion {
             await withTaskGroup(of: Void.self) { group in
                 for index in plan.targets.indices {
-                    // Bound the number of native clients even in legacy large groups.
-                    if index >= 4 { await group.next() }
                     group.addTask {
                         _ = await self.runTarget(index, in: plan, store: store, generation: generation,
                                                  authorized: authorized, previous: nil, replies: [])

@@ -39,6 +39,8 @@ import WebKit
         let raw = wrapped(first), user = Message(id: 1, isUser: true, text: raw)
         try expect(parsed(raw)?.plainText == "明天的会议改到几点？\n下午三点" && user.displayText == raw,
                    "Decode complete Codex replies without changing the source message")
+        try expect(parsed(raw).flatMap { SessionQuote.inserting($0.plainText, into: "好") } ==
+                   "> 明天的会议改到几点？\n> 下午三点\n\n好", "Quote the displayed answer without its transport envelope")
         let many = wrapped(first + "," + second)
         guard let reply = parsed(many) else { return try expect(false, "Multiple prompt replies should be visible") }
         try expect(reply.plainText == "明天的会议改到几点？\n下午三点\n\n**Which, \"A\" or B?**\n[A](file:///example)\n<B>",
@@ -652,6 +654,107 @@ import WebKit
                    !message.displayText.contains("response-annotations"), "Keep long quotations readable when copied")
     }
 
+    private static func quotes(_ parent: Session, child: Session, store: AppStore) throws {
+        let text = "第一行\r\n\r\n第二行\u{2028}🎵", draft = "🙂保留这一段"
+        guard let value = SessionQuote.inserting(text, into: draft) else { throw AppCheckFailure("Missing quote") }
+        try expect(value == "> 第一行\n> \n> 第二行\n> 🎵\n\n" + draft && SessionQuote.cost(text) == value.utf8.count - draft.utf8.count,
+                   "Quote every line, including blanks, without changing the draft")
+        let selected = (draft as NSString).range(of: "这一段")
+        let moved = SessionQuote.selection([selected], from: draft, to: value)
+        try expect(moved == [(value as NSString).range(of: "这一段")] &&
+                   SessionQuote.selection(nil, from: draft, to: value) == [NSRange(location: value.utf16.count, length: 0)] &&
+                   SessionQuote.selection([NSRange(location: NSNotFound, length: 0)], from: draft, to: value) == nil,
+                   "Preserve UTF-16 selection and keep an unfocused draft out of select-all")
+        let limit = String(repeating: "x", count: 63_996 - draft.utf8.count)
+        try expect(SessionQuote.inserting(limit, into: draft)?.utf8.count == 64_000 &&
+                   SessionQuote.inserting(limit + "x", into: draft) == nil && SessionQuote.cost(" \n") == nil &&
+                   SessionQuote.cost("a\0b") == nil && SessionQuote.inserting(text, into: "a\0") == nil,
+                   "Reject invalid quotes before inserting any part of them")
+
+        let outbox = ConversationOutbox { _ in throw AppCheckFailure("Quoting must never send") }
+        outbox.edit(draft, for: parent.id)
+        func target(_ session: Session, ready: Bool = true, marked: Bool = false) -> SessionQuote.Target? {
+            SessionQuote.destination(session, current: store.sessionsByID[session.id], project: nil, outbox: outbox,
+                                     draft: draft, ready: ready, marked: marked)
+        }
+        var replacement = parent
+        replacement.sourceFile = parent.sourceFile.appendingPathExtension("new")
+        let available = target(parent)
+        try expect(available?.allows(parent, bytes: SessionQuote.cost(limit)) == true &&
+                   available?.allows(parent, bytes: SessionQuote.cost(limit + "x")) == false &&
+                   available?.allows(replacement, bytes: 1) == false && target(replacement) == nil &&
+                   target(parent, ready: false) == nil && target(parent, marked: true) == nil,
+                   "Do not expose a quote for an incompatible source, unavailable editor, IME or oversized draft")
+        guard let available, let twice = SessionQuote.inserting("再次引用", into: value),
+              let selection = SessionQuote.selection(moved, from: value, to: twice) else {
+            throw AppCheckFailure("Missing consecutive quote")
+        }
+        let placement = SessionQuote.Placement(target: available, text: twice, ranges: selection)
+        let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 140))
+        editor.string = value
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        placement.restore(in: editor, for: parent, draft: twice)
+        try expect(editor.selectedRange().location == 0, "Never apply new offsets to the previous native text")
+        editor.string = twice
+        let end = NSRange(location: twice.utf16.count, length: 0)
+        editor.setSelectedRange(end)
+        placement.restore(in: editor, for: replacement, draft: twice)
+        placement.restore(in: editor, for: child, draft: twice)
+        placement.restore(in: editor, for: parent, draft: "已修改")
+        try expect(editor.selectedRange() == end, "A pending selection belongs only to its original source and draft")
+        placement.restore(in: editor, for: parent, draft: twice)
+        try expect(editor.selectedRange() == (twice as NSString).range(of: "这一段"),
+                   "Keep the same selected characters through a second quote in the focused editor")
+        editor.setMarkedText("这一段", selectedRange: NSRange(location: 1, length: 0),
+                             replacementRange: editor.selectedRange())
+        let candidate = editor.selectedRange()
+        placement.restore(in: editor, for: parent, draft: twice)
+        try expect(editor.hasMarkedText() && editor.string == twice && editor.selectedRange() == candidate,
+                   "Do not replace a marked selection even when the visible draft is identical")
+        editor.unmarkText()
+        let reservation = UUID()
+        try expect(outbox.reserveGroupTurn(parent.id, request: reservation) && target(parent) == nil,
+                   "A busy session cannot accept even an already-open Quote action")
+        outbox.releaseGroupTurn(parent.id, request: reservation)
+        try expect(target(parent) != nil, "Restore quoting when the session can reply again")
+        outbox.edit("新的草稿", for: parent.id)
+        outbox.edit(draft, for: child.id)
+        try expect(target(parent) == nil && target(child) == nil && outbox.draft(parent.id) == "新的草稿" && outbox.deliveries.isEmpty,
+                   "Keep a changed draft and never quote into a read-only child")
+
+        let row = Message(id: 1, isUser: false, text: text), generation = store.sourceGeneration
+        var reader = SessionTranscriptState(sessionID: parent.id)
+        reader.didRead([row])
+        func active(_ session: Session, _ source: Int) -> Bool {
+            reader.permitsAction(on: row, session: session, route: nil, store: store, generation: source)
+        }
+        try expect(active(parent, generation) && !active(replacement, generation) && !active(parent, generation + 1),
+                   "Recheck the source and generation before copying or quoting")
+        store.show(child)
+        var childReader = SessionTranscriptState(sessionID: child.id)
+        childReader.didRead([row])
+        try expect(!active(parent, generation) &&
+                   childReader.permitsAction(on: row, session: child, route: nil, store: store, generation: generation),
+                   "Allow Copy on the read-only foreground record, never on the outgoing page")
+        store.back()
+        reader.didRead([Message(id: row.id, isUser: false, text: "已替换")])
+        try expect(!active(parent, generation), "A recycled row ID cannot replay a prior action")
+        reader.didRead([])
+        try expect(!active(parent, generation), "A removed message cannot touch a draft or clipboard")
+        let route = Route.project(parent.roots[0]), original = store.route
+        store.select(route)
+        reader.didRead([row])
+        func splitActive() -> Bool {
+            reader.permitsAction(on: row, session: parent, route: route, store: store, generation: generation)
+        }
+        try expect(splitActive() && !active(parent, generation), "Only the mounted split reader owns the actions")
+        store.sessionSearches[route] = "no matching conversation"
+        try expect(!splitActive(), "Filtering away a session invalidates its old menu")
+        store.sessionSearches[route] = nil
+        store.select(original)
+        store.show(parent)
+    }
+
     private static func delivery(in home: URL) async throws {
         let suite = UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -679,6 +782,7 @@ import WebKit
         try expect(store.trail == [parent.id, child.id], "A child opens over its own parent")
         store.back()
         try expect(store.trail.last == parent.id, "Back restores the parent")
+        try quotes(parent, child: child, store: store)
         let models = ReplyCatalog.antigravityModels("""
             gemini-4-neon-high\tGemini Neon (High)
             gemini-4-neon-low\tGemini Neon (Low)
