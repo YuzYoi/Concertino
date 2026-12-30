@@ -1587,7 +1587,7 @@
 "WhatsNew.AgentPalette.title" = "设置窗口固定宽度";
 "WhatsNew.AgentPalette.detail" = "切换语言时，窗口和分栏保持原位。配色只列出已检测到的 Agent。";
 "WhatsNew.CompactMenu.title" = "菜单栏弹窗更紧凑";
-"WhatsNew.CompactMenu.detail" = "网络区的「直连」、延迟和上传速度右对齐。米白侧栏的搜索框底色更淡。";
+"WhatsNew.CompactMenu.detail" = "菜单栏弹窗变窄，延迟紧跟节点名，上传和下载速度靠得更近。米白侧栏的搜索框底色更淡。";
 "WhatsNew.GroupDiscussion.title" = "群聊智能回复";
 "WhatsNew.GroupDiscussion.detail" = "直接发消息，由合适的群成员回复。用 @All 请大家都回答，或用 @ 点名。";
 "WhatsNew.GroupCheckIns.title" = "群聊回复更及时";

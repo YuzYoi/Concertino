@@ -1587,7 +1587,7 @@
 "WhatsNew.AgentPalette.title" = "設定視窗固定寬度";
 "WhatsNew.AgentPalette.detail" = "切換語言時，視窗和分欄保持原位。配色只列出已偵測到的 Agent。";
 "WhatsNew.CompactMenu.title" = "選單列視窗更精簡";
-"WhatsNew.CompactMenu.detail" = "網路區的「直連」、延遲與上傳速度靠右對齊。米白側邊欄的搜尋框底色更淡。";
+"WhatsNew.CompactMenu.detail" = "選單列視窗變窄，延遲緊跟節點名稱，上傳與下載速度靠得更近。米白側邊欄的搜尋框底色更淡。";
 "WhatsNew.GroupDiscussion.title" = "群組智慧回覆";
 "WhatsNew.GroupDiscussion.detail" = "直接傳訊息，讓適合的群組成員回覆。用 @All 請大家回答，或用 @ 指定成員。";
 "WhatsNew.GroupCheckIns.title" = "群組回覆更即時";

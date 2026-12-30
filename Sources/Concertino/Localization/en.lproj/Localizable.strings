@@ -1587,7 +1587,7 @@
 "WhatsNew.AgentPalette.title" = "Settings stay in place";
 "WhatsNew.AgentPalette.detail" = "The window keeps its width when you switch languages. Only detected agents appear under Colors.";
 "WhatsNew.CompactMenu.title" = "A more compact menu";
-"WhatsNew.CompactMenu.detail" = "The menu is narrower. Direct, latency and upload speed line up on the right. The ivory sidebar has a softer search field.";
+"WhatsNew.CompactMenu.detail" = "The narrower menu puts latency beside the node and keeps both speeds together. The ivory sidebar has a softer search field.";
 "WhatsNew.GroupDiscussion.title" = "Smart replies in groups";
 "WhatsNew.GroupDiscussion.detail" = "Send a message and let the right people reply. Use @All to ask everyone or @ to name specific members.";
 "WhatsNew.GroupCheckIns.title" = "Faster group check-ins";

@@ -1587,7 +1587,7 @@
 "WhatsNew.AgentPalette.title" = "設定画面の幅を統一";
 "WhatsNew.AgentPalette.detail" = "言語を切り替えてもウインドウの幅と区切りの位置は変わりません。カラー設定には検出されたエージェントだけが並びます。";
 "WhatsNew.CompactMenu.title" = "コンパクトなメニュー";
-"WhatsNew.CompactMenu.detail" = "メニューの幅を狭め、直接接続の表示、遅延、アップロード速度の右端を揃えました。アイボリーのサイドバーでは検索欄の色を淡くしました。";
+"WhatsNew.CompactMenu.detail" = "メニューの幅を狭め、遅延をノード名の横に置き、上下の通信速度を並べました。アイボリーのサイドバーでは検索欄の色を淡くしました。";
 "WhatsNew.GroupDiscussion.title" = "グループでの自動提案";
 "WhatsNew.GroupDiscussion.detail" = "そのまま送信すると、適任のメンバーが返信します。全員に返信を求めるには @All、個別に指名するには @ を使います。";
 "WhatsNew.GroupCheckIns.title" = "グループの返信をすぐに表示";

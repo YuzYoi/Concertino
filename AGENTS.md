@@ -66,8 +66,9 @@
   Align the first icon with the profile and node values. Distribute the
   extra space equally between options in Network. Darken the hovered icon
   and text temporarily and retain the selection on mouse exit. Check all four
-  languages in the 284 pt menu. Keep the network rows compact at 26 pt
-  and align the upload rate with Direct and latency. Use primary ink for
+  languages in the 284 pt menu. Preserve the original 30 pt row height.
+  Keep latency beside the node selector and upload beside download.
+  Check short and long readings, including zero. Use primary ink for
   the selection and secondary for the rest. Check 99, 100, 300, 301 ms and timeout
   in both appearances. Preserve keyboard access without a track, shadow
   or bold. Show Mihomo
