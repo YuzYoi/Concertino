@@ -255,7 +255,7 @@ struct GroupRail: View {
         return VStack(alignment: .leading, spacing: ProjectTreeLayout.gap) {
             header.padding(.top, compact ? 0 : 9)
             if compact {
-                ScrollView { entries(selected: selected) }
+                DetailScrollView { entries(selected: selected) }
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(height: compactHeight)
             } else if !folded {

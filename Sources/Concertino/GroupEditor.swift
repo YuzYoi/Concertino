@@ -543,13 +543,12 @@ struct GroupField: View {
             memberOptions
         } else if case .settings = editor, let members = shelf.room(profile.id)?.profile.members, !members.isEmpty {
             Hairline()
-            ScrollView {
+            DetailScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(members) { memberRow($0) }
                 }
             }
             .frame(height: CGFloat(min(7, members.count) * 38 - 2))
-            .compactScroller()
             .disabled(profile != original || host.changed || removing)
         }
     }
@@ -721,7 +720,7 @@ private struct GroupSessionChoices: View {
                 Text(verbatim: session.displayTitle(in: lang)).lineLimit(1)
             }
         }
-        ScrollView {
+        DetailScrollView {
             LazyVStack(spacing: 2) {
                 if visible.isEmpty {
                     Text(lang.text(query.isEmpty ? "No available sessions" : "No matching sessions"))
@@ -731,7 +730,6 @@ private struct GroupSessionChoices: View {
             }
         }
         .frame(height: CGFloat(min(7, max(1, options.count)) * 38 - 2))
-        .compactScroller()
         .onChange(of: store.libraryRevision, initial: true) { _, _ in options = choices() }
         .onChange(of: store.organization) { options = choices() }
         .onChange(of: occupied) { options = choices() }

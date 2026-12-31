@@ -208,7 +208,7 @@ struct TranscriptLandmark: NSViewRepresentable {
     }
 
     func origin(for row: CGRect, in bounds: CGRect, documentHeight: CGFloat) -> CGFloat? {
-        if let pin { return row.minY + row.height * pin.fraction }
+        if let pin { return row.minY + row.height * pin.fraction - pin.leadingGap }
         // AppKit can clamp to the new bottom before we see the new row
         // position. Apply that correction only once.
         let clamped = clipY + bounds.height > documentHeight && abs(bounds.maxY - documentHeight) <= 1
@@ -224,10 +224,19 @@ struct TranscriptLandmark: NSViewRepresentable {
     func remember(in clip: NSClipView) -> SessionReading.Anchor? {
         self.clip = clip
         let viewport = clip.bounds
-        func visible(_ marker: Marker) -> SessionReading.Anchor? {
+        // Prefer a bubble crossing the reading line. In the 14 + 8 pt
+        // inter-speaker gap the next bubble is the nearest stable landmark.
+        var next: (Marker, CGFloat)?
+        func visible(_ marker: Marker, allowGap: Bool = false) -> SessionReading.Anchor? {
             guard marker.window != nil, marker.enclosingScrollView?.contentView === clip else { return nil }
             let row = marker.convert(marker.bounds, to: clip)
-            guard row.minY <= viewport.minY + 14, row.maxY > viewport.minY, row.height > 0 else { return nil }
+            guard row.maxY > viewport.minY, row.height > 0 else { return nil }
+            if row.minY > viewport.minY, !allowGap {
+                if row.minY - viewport.minY <= 22, row.minY < (next?.1 ?? .infinity) {
+                    next = (marker, row.minY)
+                }
+                return nil
+            }
             current = marker
             rowY = row.minY
             clipY = viewport.minY
@@ -245,12 +254,14 @@ struct TranscriptLandmark: NSViewRepresentable {
                 }
             }
             observe(block ?? marker)
-            return .init(messageID: marker.messageID, fraction: max(0, (clipY - row.minY) / row.height))
+            return .init(messageID: marker.messageID, fraction: max(0, (clipY - row.minY) / row.height),
+                         leadingGap: max(0, row.minY - clipY))
         }
         if let current, let anchor = visible(current) { return anchor }
         for marker in markers.allObjects {
             if let anchor = visible(marker) { return anchor }
         }
+        if let next { return visible(next.0, allowGap: true) }
         forget()
         return nil
     }

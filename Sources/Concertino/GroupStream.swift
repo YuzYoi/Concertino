@@ -74,7 +74,7 @@ struct GroupStream: View {
             rest.frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollViewReader { proxy in
-                ScrollView {
+                DetailScrollView {
                     LazyVStack(alignment: .leading, spacing: 16) {
                         if page.count > limit, let first = messages.first?.id {
                             Button(lang.text("Show earlier messages")) {

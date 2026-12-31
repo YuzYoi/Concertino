@@ -487,6 +487,19 @@ import WebKit
         incoming.stop()
         try expect(rows.observer == nil, "Detach the last observer when the reader closes")
         rows.add(marker)
+        for gap: CGFloat in [0, 9, 14, 14.5, 22, 22.5] {
+            marker.setFrameOrigin(NSPoint(x: 0, y: clip.bounds.minY + gap))
+            rows.pin = rows.remember(in: clip)
+            if gap <= 22 {
+                let resized = NSRect(x: 0, y: 930 + gap, width: 320, height: 1_850)
+                try expect(rows.pin?.leadingGap == gap && rows.origin(for: resized, in: clip.bounds, documentHeight: 3_000) == 930,
+                           "Keep the real gap above a reflowed bubble")
+            } else {
+                try expect(rows.pin == nil, "Do not attach to an unrelated row off the reading line")
+            }
+            rows.pin = nil
+        }
+        marker.setFrameOrigin(NSPoint(x: 0, y: 600))
         let line = rows.remember(in: clip)
         try expect(line?.messageID == 31 && line?.fraction == 0.25, "Remember the actual visible line")
         marker.setFrameOrigin(NSPoint(x: 0, y: 919))

@@ -59,6 +59,7 @@ public struct TranscriptVersion: Equatable, Sendable {
 /// Check the file itself, not just the timestamp reported by a session index.
 public struct TranscriptSnapshot: Sendable {
     public let messages: [Message]
+    public let activity: TranscriptActivity?
     public let replySettings: RecordedReplySettings
     public let sourceFile: URL
     public let byteCost: Int
@@ -68,27 +69,33 @@ public struct TranscriptSnapshot: Sendable {
     /// Two reads are interchangeable only when both finished on a stable
     /// revision. A missing version must always refresh the reader.
     public func isSameRevision(as other: Self) -> Bool {
-        version != nil && version == other.version && sessionID == other.sessionID && sourceFile == other.sourceFile
+        (activity == nil) == (other.activity == nil) && version != nil && version == other.version
+            && sessionID == other.sessionID && sourceFile == other.sourceFile
     }
 
-    public static func load(_ session: Session, cached: Self? = nil) throws -> Self {
+    public static func load(_ session: Session, cached: Self? = nil, includeActivity: Bool = false) throws -> Self {
         let start = TranscriptVersion(session)
         if let start, let cached, cached.sessionID == session.id, cached.sourceFile == session.sourceFile,
-           cached.version == start {
+           cached.version == start, (cached.activity != nil) == includeActivity {
             return cached
         }
-        let messages: [Message], settings: RecordedReplySettings
+        let messages: [Message], settings: RecordedReplySettings, activity: TranscriptActivity?
         switch session.agent {
         case .codex:
-            let transcript = try CodexSource.transcript(in: session, turn: nil, answer: nil, includeSettings: true)
+            let reader = includeActivity ? CodexActivityReader() : nil
+            let transcript = try CodexSource.transcript(in: session, turn: nil, answer: nil, includeSettings: true,
+                                                        activity: reader)
+            activity = reader?.finish()
             (messages, settings) = (transcript.messages, transcript.settings)
         case .antigravity:
-            let transcript = try AntigravitySource.transcript(in: session, includeSettings: true, includeAssignments: true)
+            let transcript = try AntigravitySource.transcript(in: session, includeSettings: true, includeAssignments: true,
+                                                              includeActivity: includeActivity)
+            activity = includeActivity ? TranscriptActivity(replyModels: transcript.replyModels, messages: transcript.messages) : nil
             (messages, settings) = (transcript.messages, transcript.settings)
         }
         let stable = start != nil && start == TranscriptVersion(session)
-        let cost = messages.reduce(messages.count * MemoryLayout<Message>.stride) { $0 + $1.storageBytes }
-        return Self(messages: messages, replySettings: settings, sourceFile: session.sourceFile, byteCost: cost,
+        let cost = messages.reduce(messages.count * MemoryLayout<Message>.stride + (activity?.byteCost ?? 0)) { $0 + $1.storageBytes }
+        return Self(messages: messages, activity: activity, replySettings: settings, sourceFile: session.sourceFile, byteCost: cost,
                     sessionID: session.id, version: stable ? start : nil)
     }
 }

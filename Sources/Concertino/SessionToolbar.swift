@@ -1,8 +1,7 @@
 import ConcertinoCore
 import SwiftUI
 
-/// Keep the reading area independent of the number of links, projects and
-/// subagents. Lists live in their own popovers, anchored to the active session.
+/// The parent link stays with a child session. Descendants are listed in the inspector.
 struct SessionToolbar: View {
     @Environment(\.appLanguage) private var lang
     @EnvironmentObject private var store: AppStore
@@ -10,9 +9,6 @@ struct SessionToolbar: View {
     let project: String?
     let link: () -> Void
     @ViewState private var showingLinks = false
-    @ViewState private var showingChildren = false
-
-    private var children: [Session] { store.childrenBySession[session.id] ?? [] }
     private var parent: Session? { session.parentSessionID.flatMap { store.sessionsByID[$0] } }
     private var pairs: [IndexedSessionPair] { store.linked(to: session) }
     private var canLink: Bool { store.canCollaborate && session.canPairForReading }
@@ -21,10 +17,10 @@ struct SessionToolbar: View {
         VStack(alignment: .leading, spacing: 3) {
             SessionMetadata(session: session)
             HStack(spacing: 4) {
-                if !children.isEmpty || (parent?.agent == session.agent && parent?.id != session.id) {
+                if let parent, parent.agent == session.agent, parent.id != session.id {
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) { folder; relationships.fixedSize() }
-                        VStack(alignment: .leading, spacing: 3) { folder; relationships }
+                        HStack(spacing: 12) { folder; parentLink(parent).fixedSize() }
+                        VStack(alignment: .leading, spacing: 3) { folder; parentLink(parent) }
                     }.font(.callout)
                 } else {
                     folder
@@ -91,62 +87,21 @@ struct SessionToolbar: View {
         }
     }
 
-    private var relationships: some View {
-        HStack(spacing: 12) {
-            if let parent, parent.agent == session.agent, parent.id != session.id {
-                Button { store.showLinked(parent, from: session) } label: {
-                    HStack(spacing: RailGlyph.labelSpacing) {
-                        RailGlyph(icon: .symbol("arrow.turn.up.left"))
-                        Text(lang.text("Parent session"))
-                    }
-                }.help(parent.displayTitle(in: lang))
-            }
-            if !children.isEmpty {
-                let title = lang.text("Subagents") + " · " + lang.number(children.count)
-                Button { showingChildren.toggle() } label: {
-                    HStack(spacing: RailGlyph.labelSpacing) {
-                        RailGlyph(icon: .symbol(CardIcon.Kind.subagents.symbolName))
-                        Text(title).truncationMode(.middle)
-                    }
-                }
-                .help(title)
-                .popover(isPresented: $showingChildren) { childList }
+    private func parentLink(_ parent: Session) -> some View {
+        let target = InspectorTarget.session(session.id, session.sourceFile, store.sourceGeneration)
+        return Button {
+            guard target.isCurrent(in: store), let child = store.sessionsByID[session.id],
+                  child.parentSessionID == parent.id, let live = store.sessionsByID[parent.id],
+                  live.sourceFile == parent.sourceFile, live.agent == child.agent else { return }
+            store.showLinked(live, from: child)
+        } label: {
+            HStack(spacing: RailGlyph.labelSpacing) {
+                RailGlyph(icon: .symbol("arrow.turn.up.left"))
+                Text(lang.text("Parent session"))
             }
         }
+        .help(parent.displayTitle(in: lang))
         .buttonStyle(TextActionStyle(color: .secondary)).lineLimit(1)
-    }
-
-    private var childList: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(lang.text("Subagents")).font(AppTypography.sectionTitle)
-            DetailScrollView {
-                LazyVStack(spacing: 3) {
-                    ForEach(children) { child in
-                        let name = child.displayTitle(in: lang)
-                        let role = child.childRole(in: lang)
-                        Button {
-                            showingChildren = false
-                            store.showLinked(child, from: session)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Text(child.agent == .antigravity ? name : role)
-                                        .font(.callout).lineLimit(1).truncationMode(.middle)
-                                    Spacer()
-                                    Text(lang.timestamp(child.updated)).foregroundStyle(.secondary).font(.caption)
-                                }
-                                if name != role && (child.agent != .antigravity || child.title != Session.untitledTitle) {
-                                    Text(child.agent == .antigravity ? role : name)
-                                        .lineLimit(1).foregroundStyle(.secondary)
-                                }
-                            }
-                            .padding(8).contentShape(Rectangle())
-                        }.buttonStyle(DetailRowStyle())
-                    }
-                }
-            }
-            .frame(height: min(306, CGFloat(children.count) * 56))
-        }.padding(14).frame(width: 350)
     }
 
     private var linkedList: some View {

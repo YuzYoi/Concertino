@@ -1,3 +1,4 @@
+import ConcertinoCore
 import SwiftUI
 
 struct MessageBody: View, Equatable {
@@ -7,15 +8,21 @@ struct MessageBody: View, Equatable {
     let typography: TranscriptTypography
     let assistantSession: String?
     var canPreviewHTML = true
+    var showsSessionScreenshots = false
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.documents === rhs.documents && lhs.typography == rhs.typography &&
             lhs.text == rhs.text && lhs.terms == rhs.terms && lhs.assistantSession == rhs.assistantSession &&
-            lhs.canPreviewHTML == rhs.canPreviewHTML
+            lhs.canPreviewHTML == rhs.canPreviewHTML && lhs.showsSessionScreenshots == rhs.showsSessionScreenshots
+    }
+
+    var renderedDocument: MessageDocument {
+        documents.document(text, assistant: assistantSession != nil,
+                           screenshotsFor: showsSessionScreenshots ? assistantSession : nil)
     }
 
     var body: some View {
-        let blocks = documents.document(text, assistant: assistantSession != nil).blocks
+        let blocks = renderedDocument.blocks
         let paragraphLimit = assistantSession == nil ? nil : DesignTokens.maximumParagraphWidth
         let firstPreview = blocks.firstIndex { if case .code(_, _, true) = $0 { return true }; return false }
         VStack(alignment: .leading, spacing: 10) {
@@ -36,6 +43,9 @@ struct MessageBody: View, Equatable {
                     if let assistantSession {
                         ConversationFigure(path: path, sessionID: assistantSession).id(path)
                     }
+                case .screenshot(let photo, let alt):
+                    SessionScreenshot(photo: photo, alt: alt, terms: terms)
+                        .font(typography.body).id(photo)
                 case .typeset(let html, let original):
                     if FormulaResources.assets != nil {
                         MessageHTML(source: html, mode: .math, fallback: original, terms: terms).id(html)
@@ -84,6 +94,32 @@ struct MessageBody: View, Equatable {
         .padding(.leading, CGFloat(min(6, max(0, item.indent - 1))) * 15)
         .padding(.leading, item.quotation ? 11 : 0)
         .overlay(alignment: .leading) { if item.quotation { Capsule().fill(.tertiary).frame(width: 3) } }
+    }
+}
+
+private struct SessionScreenshot: View {
+    let photo: VisualizationFile.Screenshot
+    let alt: String
+    let terms: [String]
+    @ViewState private var image: CGImage?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let image {
+                let aspect = CGFloat(image.width) / CGFloat(image.height)
+                Image(image, scale: 2, label: Text(verbatim: alt))
+                    .resizable().scaledToFit()
+                    .frame(maxWidth: min(CGFloat(image.width) / 2, 540 * aspect), alignment: .leading)
+            }
+            if image == nil || terms.contains(where: { alt.range(of: $0, options: MessageQuery.options) != nil }) {
+                Text(MessageHighlight.string(alt, terms: terms)).fixedSize(horizontal: false, vertical: true)
+            }
+        }.task(id: photo) {
+            guard image == nil else { return }
+            let picture = await TranscriptPictures.shared.load(photo)
+            guard !Task.isCancelled else { return }
+            image = picture
+        }
     }
 }
 

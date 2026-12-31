@@ -212,7 +212,7 @@ struct APIEstimateDetails: View {
             }
             ViewThatFits(in: .vertical) {
                 modelRows.fixedSize(horizontal: false, vertical: true)
-                ScrollView { modelRows }.frame(height: 342)
+                DetailScrollView { modelRows }.frame(height: 342)
             }
             .frame(maxHeight: 342)
         }

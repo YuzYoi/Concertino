@@ -186,7 +186,7 @@ struct RuleConnectionsCard: View {
                 .foregroundStyle(.secondary)
                 .accessibilityAddTraits(.isHeader)
             Hairline()
-            ScrollView {
+            DetailScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(0..<total, id: \.self) { position in
                         columns(row(at: position, in: displayed))

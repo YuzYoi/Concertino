@@ -120,6 +120,8 @@ final class SessionReading {
     struct Anchor: Equatable {
         let messageID: Int
         let fraction: CGFloat
+        // Space above the next bubble stays in points when that bubble reflows.
+        var leadingGap: CGFloat = 0
     }
 
     var expanded = false
@@ -152,10 +154,11 @@ struct SessionTranscriptState {
 
     // Parse just the preceding band off the main actor. The view task is
     // cancelled when its band leaves the reading window.
-    nonisolated static func prepareEarlier(_ preceding: ArraySlice<Message>, in documents: MessageDocuments) async {
+    nonisolated static func prepareEarlier(_ preceding: ArraySlice<Message>, in documents: MessageDocuments,
+                                           sessionID: String? = nil) async {
         for message in preceding.suffix(bandSize).reversed() {
             guard !Task.isCancelled else { return }
-            _ = documents.document(message.bodyText, assistant: !message.isUser)
+            _ = documents.document(message.bodyText, assistant: !message.isUser, screenshotsFor: sessionID)
         }
     }
 
@@ -226,6 +229,12 @@ struct SessionTranscriptState {
                 bandOffset = (Self.bandSize - index % Self.bandSize) % Self.bandSize
             }
         }
+    }
+
+    func currentEntry(for session: Session) -> Entry? {
+        guard session.id == sessionID, let entry,
+              entry.snapshot == nil || entry.snapshot?.sourceFile == session.sourceFile else { return nil }
+        return entry
     }
 
     // Keep the first rendered row stable while this view is open. On reopening,
@@ -441,7 +450,7 @@ extension MessageBody {
     // and long answers keep the full proposal without another measurement.
     private var usesIntrinsicWidth: Bool {
         guard assistantSession != nil, text.utf8.count <= 2_048 else { return false }
-        return documents.document(text).blocks.allSatisfy { block in
+        return renderedDocument.blocks.allSatisfy { block in
             switch block {
             case .paragraph, .literal, .table: true
             default: false
@@ -575,6 +584,7 @@ struct SessionDetail: View {
     @ViewState private var retryCount = 0
     private struct ReadRequest: Equatable {
         let refreshed: Date
+        let file: URL
         let retryCount: Int
         let visit: Int
     }
@@ -591,6 +601,8 @@ struct SessionDetail: View {
         _followingLatest = ViewState(initialValue: reader.reading.anchor == nil)
     }
 
+    private var displayed: SessionTranscriptState.Entry? { transcript.currentEntry(for: session) }
+
     private var heading: some View {
         VStack(alignment: .leading, spacing: 10) {
             SessionToolbar(session: session, project: projectPath, link: { choosing = true })
@@ -600,7 +612,7 @@ struct SessionDetail: View {
                     VStack(alignment: .leading, spacing: 3) {
                         let reason = lang.diagnostic(readError)
                         Text(verbatim: reason).lineLimit(2).help(reason)
-                        if let cached = transcript.entry {
+                        if let cached = displayed {
                             Text(lang.text("Showing messages last read %@.", lang.timestamp(cached.readAt))).font(.caption)
                         }
                     }.foregroundStyle(.secondary)
@@ -651,7 +663,7 @@ struct SessionDetail: View {
                     CodexQuestionReply.Content(reply: reply, terms: terms, typography: typography)
                 } else if !message.bodyText.isEmpty {
                     MessageBody(text: message.bodyText, terms: terms, documents: documents, typography: typography,
-                                assistantSession: message.isUser ? nil : session.id)
+                                assistantSession: message.isUser ? nil : session.id, showsSessionScreenshots: true)
                         .bubbleContent()
                 }
             }
@@ -685,8 +697,11 @@ struct SessionDetail: View {
         return store.trail.last == session.id
     }
 
-    private func trackedBubble(_ message: Message, typography: TranscriptTypography) -> some View {
-        bubble(message, typography: typography)
+    private func trackedBubble(_ message: Message, step: TranscriptActivity.Step?, typography: TranscriptTypography) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            if let step { TranscriptActivityView(step: step) }
+            bubble(message, typography: typography)
+        }
             .background {
                 TranscriptLandmark(position: transcript.alignment, messageID: message.id)
                     .allowsHitTesting(false).accessibilityHidden(true)
@@ -704,7 +719,8 @@ struct SessionDetail: View {
             TranscriptBand(count: block.count, required: range.overlaps(block.indices)) {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(Array(zip(block.indices, block)), id: \.1.id) { index, message in
-                        trackedBubble(message, typography: typography)
+                        trackedBubble(message, step: displayed?.snapshot?.activity?.step(before: index, in: messages),
+                                      typography: typography)
                             .background {
                                 if message.id == transcript.pinnedID {
                                     ReadingAlignment(messageID: message.id, position: transcript.alignment,
@@ -716,7 +732,8 @@ struct SessionDetail: View {
                     }
                 }
                 .task(id: block.first?.id, priority: .utility) {
-                    await SessionTranscriptState.prepareEarlier(history[..<block.startIndex], in: documents)
+                    await SessionTranscriptState.prepareEarlier(history[..<block.startIndex], in: documents,
+                                                                 sessionID: session.id)
                 }
             }
         }
@@ -731,15 +748,18 @@ struct SessionDetail: View {
         TranscriptViewport(inset: inset, following: Binding(get: { followingLatest }, set: { value in
             if value { latest() }
             else { followingLatest = false }
-        }), revision: transcript.entry?.messages.count ?? 0, position: transcript.alignment, didScroll: { anchor in
+        }), revision: displayed?.messages.count ?? 0, position: transcript.alignment, didScroll: { anchor in
             if tracksReading { transcript.reading.anchor = anchor }
         }, willReflow: {
             if tracksReading { transcript.restoreReadingPosition() }
         }) { typography in
             VStack(alignment: .leading, spacing: 14) {
-                if let messages = transcript.entry?.messages {
+                if let messages = displayed?.messages {
                     let earlier = transcript.earlierCount
-                    if messages.isEmpty { Text(lang.text("No local messages to display.")).foregroundStyle(.secondary) }
+                    let end = displayed?.snapshot?.activity?.trailing
+                    if messages.isEmpty && end?.isEmpty != false {
+                        Text(lang.text("No local messages to display.")).foregroundStyle(.secondary)
+                    }
                     if earlier > 0 {
                         Button(lang.text(earlier == 1 ? "Show %@ earlier message" : "Show %@ earlier messages", lang.number(earlier))) {
                             followingLatest = false
@@ -747,11 +767,12 @@ struct SessionDetail: View {
                         }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12)).font(.callout)
                     }
                     rows(messages, from: earlier, typography: typography)
+                    if let end, !end.isEmpty { TranscriptActivityView(step: end) }
                 } else if transcript.readError == nil { DetailLoadingIndicator() }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
         .overlay(alignment: .bottomTrailing) {
-            if !followingLatest && transcript.entry?.messages.isEmpty == false {
+            if !followingLatest && displayed?.messages.isEmpty == false {
                 Button(action: latest) {
                     Image(systemName: "arrow.down").frame(width: Self.jumpButtonSize, height: Self.jumpButtonSize)
                         .background(Surface.paper, in: Circle())
@@ -763,7 +784,7 @@ struct SessionDetail: View {
         }
     }
 
-    var body: some View {
+    private var reader: some View {
         GeometryReader { frame in
             let inset = DetailLayout.readerInset(in: frame.size.width)
             VStack(spacing: 0) {
@@ -772,30 +793,48 @@ struct SessionDetail: View {
                 // A loading indicator must not consume the initial scroll anchor.
                 // A new reading marker must not destroy the scroll view and its
                 // live WebKit content while the window is changing width.
-                conversation(inset: inset).id(transcript.entry != nil)
+                conversation(inset: inset).id(displayed != nil)
                 if session.replyDirectory(in: projectPath) != nil {
                     SessionComposer(outbox: store.conversationOutbox, session: session, quote: quote,
-                                    recorded: transcript.entry?.snapshot?.replySettings, project: projectPath,
-                                    readable: transcript.entry != nil && transcript.readError == nil,
+                                    recorded: displayed?.snapshot?.replySettings, project: projectPath,
+                                    readable: displayed != nil && transcript.readError == nil,
                                     followLatest: latest)
                         .padding(.horizontal, inset)
                         .padding(.top, 7).padding(.bottom, 14)
                 }
             }
         }
+    }
+
+    var body: some View {
+        let generation = store.sourceGeneration
+        let target = InspectorTarget.session(session.id, session.sourceFile, generation)
+        let hasDetails = store.childrenBySession[session.id]?.isEmpty == false ||
+            displayed?.messages.isEmpty == false
+        ConversationColumns(target: hasDetails ? target : nil) {
+            reader
+        } inspector: {
+            SessionInspector(session: session, target: target, project: projectPath, entry: displayed,
+                             validate: { message in
+                transcript.permitsAction(on: message, session: session, route: splitRoute,
+                                         store: store, generation: generation)
+            }, reveal: { message in
+                if transcript.jump(to: message, terms: []) { followingLatest = false }
+            })
+        }
         .sheet(isPresented: $choosing) { PairPicker(session: session) }
         // Validate on navigation and each scan. A retry after a failed read always goes to disk.
-        .task(id: ReadRequest(refreshed: store.library.refreshed, retryCount: retryCount, visit: store.messageVisitID)) {
+        .task(id: ReadRequest(refreshed: store.library.refreshed, file: session.sourceFile, retryCount: retryCount, visit: store.messageVisitID)) {
             let generation = store.sourceGeneration
             let visitID = store.messageVisitID
             do {
                 let target = store.pendingInsightReply
                 let visit = store.pendingMessage.flatMap { $0.address.sessionID == session.id ? $0 : nil }
-                let cached = transcript.readError == nil ? transcript.entry?.snapshot : nil
+                let cached = transcript.readError == nil ? displayed?.snapshot : nil
                 let renderer = documents
                 let load = Task.detached(priority: .userInitiated) {
                     try Task.checkCancellation()
-                    let result = try TranscriptSnapshot.load(session, cached: cached)
+                    let result = try TranscriptSnapshot.load(session, cached: cached, includeActivity: true)
                     try Task.checkCancellation()
                     let jump = visit?.address.messageID(in: result.messages, sessionID: session.id)
                         ?? (target?.sessionID == session.id ? target?.messageID(in: result.messages) : nil)
@@ -803,13 +842,13 @@ struct SessionDetail: View {
                         SessionTranscriptState.appends(result.messages, to: cached?.messages)
                     // Prepare the visible end without blocking window events.
                     if let jump, let target = result.messages.first(where: { $0.id == jump }) {
-                        _ = renderer.document(target.bodyText, assistant: !target.isUser)
+                        _ = renderer.document(target.bodyText, assistant: !target.isUser, screenshotsFor: session.id)
                     }
                     if jump == nil && (cached == nil || appended || cached?.messages.count != result.messages.count) {
                         let start = SessionTranscriptState.previewStart(result.messages)
                         for message in result.messages[start...].reversed() {
                             try Task.checkCancellation()
-                            _ = renderer.document(message.bodyText, assistant: !message.isUser)
+                            _ = renderer.document(message.bodyText, assistant: !message.isUser, screenshotsFor: session.id)
                         }
                     }
                     return (result, jump, appended)

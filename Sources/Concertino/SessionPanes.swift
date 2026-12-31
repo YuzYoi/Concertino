@@ -5,10 +5,11 @@ import SwiftUI
 struct SidebarSizing {
     let window: CGFloat
     let pixel: CGFloat
+    var minimumDetail: CGFloat = DesignTokens.minimumConversationWidth
 
     func width(_ preferred: CGFloat?) -> CGFloat {
         let minimum = DesignTokens.railExpandedWidth
-        let maximum = min(340, ((window - DesignTokens.minimumConversationWidth - pixel) / pixel).rounded(.down) * pixel)
+        let maximum = min(340, ((window - minimumDetail - pixel) / pixel).rounded(.down) * pixel)
         guard let preferred, preferred.isFinite else { return minimum }
         return max(minimum, min(maximum, (preferred / pixel).rounded() * pixel))
     }

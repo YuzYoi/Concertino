@@ -391,6 +391,7 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
     private(set) var messages: [GroupMessage] = []
     private var index: [UUID: Int] = [:]
     private var latest: [UUID?: Int] = [:]
+    private var lastPlan: [UUID?: Int] = [:]
     private(set) var recall = GroupRecall()
     private var departedMotifs: [UUID: Int] = [:]
     var id: UUID { profile.id }
@@ -448,6 +449,11 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
         for member in boundaries[messages.count] ?? [] { next.profile.members[member].joinedAfter = next.messages.count }
         return (next, removed)
     }
+    /// For reading only. An earlier plan isn't a live proposal to act on.
+    func lastPlanMessage(in topic: UUID?) -> GroupMessage? {
+        lastPlan[topic].map { messages[$0] }
+    }
+
     func latestProposal(in topic: UUID?) -> GroupMessage? {
         guard let offset = latest[topic], messages[offset].proposal != nil else { return nil }
         return messages[offset]
@@ -473,6 +479,9 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
             departedMotifs[departure.memberID] = departure.motif
         } else if advancesTurn(message) {
             latest[message.topic] = messages.count
+        }
+        if message.departure == nil, message.proposal?.parts.isEmpty == false {
+            lastPlan[message.topic] = messages.count
         }
         index[message.id] = messages.count
         messages.append(message)

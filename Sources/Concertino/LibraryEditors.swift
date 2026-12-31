@@ -57,7 +57,7 @@ private struct ProjectManager: View {
                 if sources.count <= 2 {
                     sourceList
                 } else {
-                    ScrollView {
+                    DetailScrollView {
                         sourceList.padding(.trailing, 8)
                     }
                     .frame(height: 270)
@@ -212,7 +212,7 @@ private struct SessionMover: View {
                     Text(lang.text("Standalone"))
                 }.tag("")
             }
-            .listStyle(.inset)
+            .listStyle(.inset).compactScroller()
             if session.agent == .codex, !session.isCodexCLI, session.replyDirectory() != nil {
                 Toggle(lang.text("Also update the project in Codex"), isOn: $syncCodex)
                     .disabled(change == nil || failed)

@@ -4146,6 +4146,8 @@ private enum LibraryChecks {
             try await LibraryChecks.hookQueryRecovery()
             try LibraryChecks.mcpRegistration()
             try LibraryChecks.codexTranscriptKeyOrder()
+            try TranscriptActivityChecks.run()
+            try AntigravityActivityChecks.run()
             try LibraryChecks.codexQuotaRefresh()
             try LibraryChecks.projectConnectionTargets()
             try LibraryChecks.projectDisconnect()

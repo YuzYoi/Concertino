@@ -341,7 +341,7 @@ struct ProxyNodes: View {
             }
             Hairline()
             ScrollViewReader { scroll in
-                ScrollView {
+                DetailScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if rows.isEmpty {
                             Text(lang.text("No matching results")).foregroundStyle(.secondary).padding(.vertical, 8)

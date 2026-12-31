@@ -569,6 +569,11 @@ struct LibraryView: View {
             }
         }
 
+        var usesConversationActions: Bool {
+            if case .root(.groups) = self { return true }
+            return isReader
+        }
+
         var quotaAgents: Set<Agent> {
             switch self {
             case .root(.groups): Set(Agent.allCases)
@@ -589,6 +594,9 @@ struct LibraryView: View {
     @ViewState private var enteringLink = false
     @ViewState private var enteredLink = ""
     @ViewState private var sidebarChoice: Bool?
+    @ViewState private var inspectorChoice = InspectorLayout.Choice()
+    @ViewState private var inspectorTarget: InspectorTarget?
+    @ViewState private var inspectorRefresh = 0
     @ViewState private var compactWindow = false
     private var sidebar: Bool {
         sidebarChoice ?? (!compactWindow || searchFocus || !searching.isEmpty)
@@ -1022,8 +1030,19 @@ struct LibraryView: View {
         .lineLimit(1)
     }
 
-    @ViewBuilder private var headerActions: some View {
-        if page == .root(.network), store.networkTab != .ip {
+    @ViewBuilder private func headerActions(_ inspector: InspectorLayout) -> some View {
+        if page.usesConversationActions {
+            if let target = inspectorTarget {
+                let label = lang.text(inspector.visible ? "Hide conversation details" : "Show conversation details")
+                HeaderIconButton {
+                    guard inspectorTarget == target, target.isCurrent(in: store) else { return }
+                    inspectorChoice.toggle(target, in: inspector)
+                } label: {
+                    InspectorMark(active: inspector.visible)
+                }
+                .help(label).accessibilityLabel(label)
+            }
+        } else if page == .root(.network), store.networkTab != .ip {
             switch store.networkTab {
             case .vps: AddVPSButton(store: vps)
             case .profiles: AddProfileMenu(proxy: vps.network)
@@ -1036,21 +1055,21 @@ struct LibraryView: View {
         }
     }
 
-    private func topHeaderBar(leadingInset: CGFloat, gutter: CGFloat) -> some View {
+    private func topHeaderBar(leadingInset: CGFloat, gutter: CGFloat, inspector: InspectorLayout) -> some View {
         HStack(spacing: 6) {
             headerTitle
                 .padding(.leading, leadingInset)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if showsPageSelector { pageSelector }
-            headerActions
+            headerActions(inspector)
                 .padding(.trailing, gutter + DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
                 .frame(maxWidth: showsPageSelector ? .infinity : nil, alignment: .trailing)
         }
     }
 
-    private func columns(_ sizes: LibraryColumns) -> some View {
+    private func columns(_ sizes: LibraryColumns, inspector: InspectorLayout) -> some View {
         let toggleX = sizes.toggleLeading
-        let gutter = sizes.gutter(for: page)
+        let gutter = page.usesConversationActions ? 0 : sizes.gutter(for: page)
         let headerLeading = sizes.titleLeading(back: store.canGoBack, toggleLeading: toggleX, gutter: gutter)
 
         return LibraryPanes(railWidth: sizes.railWidth, headerHeight: headerHeight) {
@@ -1066,20 +1085,32 @@ struct LibraryView: View {
                 .transition(.identity)
             }
         } header: {
-            topHeaderBar(leadingInset: headerLeading, gutter: gutter)
+            topHeaderBar(leadingInset: headerLeading, gutter: gutter, inspector: inspector)
         } detail: {
             detailPane(sizes)
+                .environment(\.conversationInspector, inspector)
+                .onPreferenceChange(InspectorPreference.self) { next in
+                    guard inspectorTarget != next else { return }
+                    inspectorChoice.narrow = nil
+                    inspectorTarget = next
+                }
         }
         .overlay(alignment: .topLeading) { sidebarToggle.offset(x: toggleX) }
     }
 
     var body: some View {
         GeometryReader { window in
-            let sizing = SidebarSizing(window: window.size.width, pixel: railPixel)
-            let expanded = sizing.width(draggingWidth ?? store.sessionListWidth)
+            let preferred = draggingWidth ?? store.sessionListWidth
+            let natural = SidebarSizing(window: window.size.width, pixel: railPixel).width(preferred)
+            let inspector = InspectorLayout(window: window.size.width, rail: sidebar ? natural : compactRailWidth,
+                                            pixel: railPixel, target: page.usesConversationActions ? inspectorTarget : nil,
+                                            choice: inspectorChoice, refreshID: inspectorRefresh)
+            let minimum = inspector.minimumDetail(pixel: railPixel)
+            let sizing = SidebarSizing(window: window.size.width, pixel: railPixel, minimumDetail: minimum)
+            let expanded = sizing.width(preferred)
             LibrarySplit(animatableData: sidebar ? expanded : compactRailWidth,
                          windowWidth: window.size.width, expanded: expanded) { sizes in
-                columns(sizes)
+                columns(sizes, inspector: inspector)
                     .environment(\.detailLayout, DetailLayout(
                         viewport: CGSize(width: sizes.detailWidth, height: window.size.height),
                         windowWidth: window.size.width
@@ -1094,9 +1125,30 @@ struct LibraryView: View {
                         .transition(.identity)
                 }
             }
+            .onChange(of: inspector.wide) { _, _ in inspectorChoice.narrow = nil }
             .onChange(of: window.size.width < DesignTokens.expandedWindowWidth, initial: true) { _, compact in
                 compactWindow = compact
                 if !compact && sidebarChoice == nil { showProjectsPopover = false }
+            }
+        }
+        .background {
+            // Register the existing window shortcut even when the toolbar
+            // contains only the inspector. Key presses in native editors
+            // don't necessarily bubble up to the SwiftUI reader.
+            if page.usesConversationActions {
+                Button {
+                    guard page.usesConversationActions, store.productPage == nil,
+                          store.groupEditor == nil, !refreshDisabled else { return }
+                    inspectorRefresh &+= 1
+                    refresh()
+                } label: { Color.clear }
+                .buttonStyle(.plain)
+                .keyboardShortcut("r")
+                .disabled(refreshDisabled || store.groupEditor != nil)
+                .frame(width: 0, height: 0)
+                .focusable(false)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
         }
         .disabled(store.productPage != nil)

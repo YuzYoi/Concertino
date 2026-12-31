@@ -59,6 +59,11 @@ import AppKit
             print("Passed: transcript refresh failure and recovery")
             try SessionNavigationChecks.run()
             print("Passed: split and compact navigation, transcript bookmarks, handoff readiness and retry diagnostics")
+            try await GitWorkingChangesChecks.run()
+            try await ConversationReferencesTests.run()
+            try ConversationInspectorChecks.run()
+            try await ReaderScreenshotChecks.run()
+            try await CompactScrollerChecks.run()
             try await ConversationReadingChecks.run()
             print("Passed: Markdown, equations, local figures, reading position, subagents and conversation deliveries")
             try ReviewElicitationChecks.run()
@@ -128,6 +133,10 @@ final class AppStateTests: XCTestCase {
     @MainActor func testTranscriptRefresh() throws { try UsageChecks.transcriptRefresh() }
     @MainActor func testQuotaCalibration() throws { try QuotaWorkloadChecks.run() }
     @MainActor func testSessionNavigation() throws { try SessionNavigationChecks.run() }
+    @MainActor func testConversationReferences() async throws { try await ConversationReferencesTests.run() }
+    @MainActor func testConversationInspector() throws { try ConversationInspectorChecks.run() }
+    @MainActor func testReaderScreenshots() async throws { try await ReaderScreenshotChecks.run() }
+    @MainActor func testCompactScrollers() async throws { try await CompactScrollerChecks.run() }
     @MainActor func testConversationReading() async throws { try await ConversationReadingChecks.run() }
     func testReviewElicitation() throws { try ReviewElicitationChecks.run() }
     @MainActor func testSevenDayUsage() throws { try UsageChecks.sevenDayUsage() }

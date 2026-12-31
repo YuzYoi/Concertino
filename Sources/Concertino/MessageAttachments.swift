@@ -9,6 +9,15 @@ actor TranscriptPictures {
 
     func load(_ attachment: MessageAttachment, preview: Bool) -> CGImage? {
         guard !Task.isCancelled, let bytes = attachment.imageData(), !Task.isCancelled else { return nil }
+        return decode(bytes, maxPixels: preview ? 3072 : 600)
+    }
+
+    func load(_ screenshot: VisualizationFile.Screenshot) -> CGImage? {
+        guard !Task.isCancelled, let bytes = screenshot.data(), !Task.isCancelled else { return nil }
+        return decode(bytes, maxPixels: 1600)
+    }
+
+    private func decode(_ bytes: Data, maxPixels: Int) -> CGImage? {
         return autoreleasepool {
             guard let source = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
                   let type = CGImageSourceGetType(source) as String?,
@@ -22,7 +31,7 @@ actor TranscriptPictures {
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceThumbnailMaxPixelSize: preview ? 3072 : 600
+                kCGImageSourceThumbnailMaxPixelSize: maxPixels
             ] as CFDictionary)
         }
     }
@@ -172,7 +181,7 @@ private struct AttachmentPreview: View {
                 if let image {
                     let picture = Image(decorative: image, scale: 1)
                     if zoomed {
-                        ScrollView([.horizontal, .vertical]) { picture }
+                        ScrollView([.horizontal, .vertical]) { picture.compactScrollContent() }
                     } else {
                         picture.resizable().scaledToFit().frame(maxWidth: CGFloat(image.width), maxHeight: CGFloat(image.height))
                     }

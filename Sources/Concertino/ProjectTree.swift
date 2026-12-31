@@ -3,7 +3,11 @@ import SwiftUI
 
 /// Section disclosure only changes the sidebar, never the current page.
 struct RailSectionHeader: View {
-    enum Section: String { case projects = "Projects", tools = "Tools" }
+    enum Section: String {
+        case projects = "Projects", tools = "Tools"
+        case changes = "Changes", requests = "Pull requests", children = "Subagents"
+        case sources = "Sources", context = "Context", assignments = "Assignments"
+    }
     let section: Section
     @EnvironmentObject private var store: AppStore
     @Environment(\.appLanguage) private var lang

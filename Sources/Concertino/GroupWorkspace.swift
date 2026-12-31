@@ -77,7 +77,7 @@ private struct GroupLanding: View {
     var body: some View {
         GeometryReader { space in
             let rooms = recent
-            ScrollView {
+            DetailScrollView {
                 if let latest = rooms.first {
                     VStack(alignment: .leading, spacing: 0) {
                         create.frame(maxWidth: .infinity, alignment: .trailing)
@@ -204,7 +204,7 @@ private struct GroupConversationView: View {
     private var topic: UUID? { shelf.selectedTopic(in: room) }
     private var running: Bool { shelf.running.contains(room.id) }
 
-    var body: some View {
+    private var conversation: some View {
         GeometryReader { space in
             let width = max(260, min(1060, space.size.width) - 48)
             VStack(spacing: 0) {
@@ -216,6 +216,15 @@ private struct GroupConversationView: View {
                     .padding(.bottom, 18)
             }
             .frame(width: width).frame(maxWidth: .infinity)
+        }
+    }
+
+    var body: some View {
+        let key = GroupDraftKey(group: room.id, topic: topic)
+        ConversationColumns(target: room.latestPost(in: topic) == nil ? nil : .group(key)) {
+            conversation
+        } inspector: {
+            GroupInspector(room: room, topic: topic, jump: $jump)
         }
         .onChange(of: topic) { _, _ in quote = nil; quoteBlocked = false; jump = nil }
     }

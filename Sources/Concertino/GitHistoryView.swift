@@ -18,17 +18,17 @@ struct GitHistoryButton: View {
                         ForEach(available) { repository in
                             Button(displayPath(repository.path)) { opened = repository }
                         }
-                    } label: { Image(systemName: "arrow.triangle.branch") }
+                    } label: { RepositoryGlyph(kind: .branch) }
                     .menuStyle(.button).menuIndicator(.hidden).buttonStyle(DetailIconStyle())
                 } else if labeled {
                     Button { opened = first } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: "arrow.triangle.branch")
+                            RepositoryGlyph(kind: .branch)
                             Text(verbatim: "Git")
                         }.font(.callout).foregroundStyle(.secondary).fixedSize()
                     }.buttonStyle(InlineActionStyle(minimumHeight: DesignTokens.sessionMetadataHeight))
                 } else {
-                    HeaderIconButton(action: { opened = first }) { Image(systemName: "arrow.triangle.branch") }
+                    HeaderIconButton(action: { opened = first }) { RepositoryGlyph(kind: .branch) }
                 }
             }
         }
@@ -103,7 +103,7 @@ struct GitHistorySheet: View {
     }
 
     private func log(_ page: ProjectGit.Page, current: String) -> some View {
-        ScrollView {
+        DetailScrollView {
             LazyVStack(spacing: 0) {
                 ForEach(page.rows) { row in
                     let item = row.commit
@@ -268,7 +268,7 @@ private struct GitCommitView: View {
                         Text(verbatim: lang.number(changes.files.count) + (changes.truncated ? "+" : ""))
                             .font(.callout).foregroundStyle(.secondary)
                     }
-                    ScrollView {
+                    DetailScrollView {
                         LazyVStack(alignment: .leading, spacing: 1) {
                             ForEach(changes.files) { item in
                                 Button { file = item } label: {
@@ -350,7 +350,7 @@ private struct GitPatchView: View {
                     Text(verbatim: file.label).font(.callout).textSelection(.enabled).lineLimit(3).help(file.label)
                     Text(lang.text("File contents unchanged.")).font(.callout).foregroundStyle(.secondary)
                 } else if !patch.lines.isEmpty {
-                    ScrollView {
+                    DetailScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(patch.lines) { GitPatchLine(line: $0) }
                         }
@@ -373,7 +373,7 @@ private struct GitPatchView: View {
     private func original(_ patch: ProjectGit.Patch) -> some View {
         ScrollView([.vertical, .horizontal]) {
             Text(verbatim: patch.raw).font(.system(.caption, design: .monospaced))
-                .textSelection(.enabled).fixedSize()
+                .textSelection(.enabled).fixedSize().compactScrollContent()
         }
     }
 }

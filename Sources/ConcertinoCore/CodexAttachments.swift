@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// A reference to bytes in a specific user message. A filename in the
+/// A reference to bytes in a specific chat message. A filename in the
 /// transcript is a label only, never permission to open a file or URL.
 public struct MessageAttachment: Hashable, Sendable {
     public let name: String?
@@ -46,8 +46,15 @@ public struct MessageAttachment: Hashable, Sendable {
     // Keep missing and remote images in order. Skipping a slot would show
     // the next picture under the wrong filename.
     static func images(in payload: NSDictionary) -> [String] {
-        if payload["type"] as? String == "user_message" {
+        if let type = payload["type"] as? String, type == "user_message" || type == "agent_message" {
             return payload["images"] as? [String] ?? []
+        }
+        if payload["role"] as? String == "assistant",
+           let parts = payload["content"] as? [[String: Any]] {
+            return parts.compactMap {
+                guard $0["type"] as? String == "output_image" else { return nil }
+                return $0["image_url"] as? String ?? ""
+            }
         }
         guard payload["role"] as? String == "user",
               let parts = payload["content"] as? [[String: Any]] else { return [] }

@@ -19,13 +19,49 @@ struct DetailLoadingIndicator: View {
     }
 }
 
-/// The visual width of the scroll thumb is set by AppKit, independently
-/// of SwiftUI's content control size. Keep native gestures and autohiding.
+/// Let AppKit position, track and fade the same short knob we draw. Simply
+/// painting a shorter thumb inside the stock one leaves its travel too short.
+final class CompactScrollBar: NSScroller {
+    override class var isCompatibleWithOverlayScrollers: Bool { true }
+
+    override var knobProportion: CGFloat {
+        get { super.knobProportion }
+        set {
+            let track = rect(for: .knobSlot).height
+            // Preserve a full knob when the document fits. AppKit enforces
+            // its own minimum draggable height for very long documents.
+            super.knobProportion = newValue < 1 && track > 0 ? min(newValue, 28 / track) : newValue
+        }
+    }
+
+    override func drawKnob() {
+        if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+            super.drawKnob()
+            return
+        }
+        let knob = rect(for: .knob)
+        guard !knob.isEmpty else { return }
+        let width = min(3, knob.width)
+        let thumb = knob.insetBy(dx: (knob.width - width) / 2, dy: 0)
+        let ink: NSColor = knobStyle == .light ? .white : knobStyle == .dark ? .black : .labelColor
+        ink.withAlphaComponent(hitPart == .knob ? 0.38 : 0.20).setFill()
+        NSBezierPath(roundedRect: thumb, xRadius: width / 2, yRadius: width / 2).fill()
+    }
+}
+
 private struct CompactScroller: NSViewRepresentable {
-    func makeNSView(context: Context) -> Anchor { Anchor() }
+    let insideContent: Bool
+
+    func makeNSView(context: Context) -> Anchor {
+        let view = Anchor()
+        view.insideContent = insideContent
+        return view
+    }
     func updateNSView(_ view: Anchor, context: Context) { view.apply() }
 
     final class Anchor: NSView {
+        var insideContent = false
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             apply()
@@ -35,28 +71,42 @@ private struct CompactScroller: NSViewRepresentable {
         // List and TextEditor provide their own scroll view. Match only
         // the control occupying this background, never another pane.
         private var matchingControl: NSScrollView? {
-            guard let host = superview?.superview, !bounds.isEmpty else { return nil }
-            let area = convert(bounds, to: host)
-            for container in host.subviews where container.frame == area {
-                if let scroll = container as? NSScrollView { return scroll }
-                if let scroll = container.subviews.first(where: { $0 is NSScrollView }) as? NSScrollView {
-                    return scroll
+            guard !bounds.isEmpty else { return nil }
+            // SwiftUI may wrap the background in a separate graphics view.
+            var branch: NSView = self
+            for _ in 0..<3 {
+                guard let host = branch.superview, !(host is NSScrollView) else { break }
+                let area = convert(bounds, to: host)
+                for sibling in host.subviews where sibling !== branch && sibling.frame == area {
+                    if let scroll = sibling as? NSScrollView { return scroll }
+                    for case let scroll as NSScrollView in sibling.subviews where scroll.frame == sibling.bounds {
+                        return scroll
+                    }
                 }
+                branch = host
             }
             return nil
         }
 
         func apply() {
-            guard let bar = (matchingControl ?? enclosingScrollView)?.verticalScroller,
-                  bar.controlSize != .mini else { return }
+            guard window != nil, let scroll = insideContent ? enclosingScrollView : matchingControl,
+                  scroll.hasVerticalScroller, let original = scroll.verticalScroller,
+                  !(original is CompactScrollBar) else { return }
+            let bar = CompactScrollBar(frame: original.frame)
             bar.controlSize = .mini
+            scroll.verticalScroller = bar
+            scroll.reflectScrolledClipView(scroll.contentView)
         }
     }
 }
 
 extension View {
     func compactScroller() -> some View {
-        background { CompactScroller().allowsHitTesting(false).accessibilityHidden(true) }
+        background { CompactScroller(insideContent: false).allowsHitTesting(false).accessibilityHidden(true) }
+    }
+
+    func compactScrollContent() -> some View {
+        background { CompactScroller(insideContent: true).allowsHitTesting(false).accessibilityHidden(true) }
     }
 }
 
@@ -65,7 +115,7 @@ struct DetailScrollView<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            content.compactScroller()
+            content.compactScrollContent()
         }
         .scrollIndicators(.automatic, axes: .vertical)
     }

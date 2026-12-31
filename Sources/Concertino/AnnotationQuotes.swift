@@ -59,7 +59,7 @@ struct AnnotationPopover: View {
     let references: [ResponseAnnotations.Selection]
 
     var body: some View {
-        ScrollView {
+        DetailScrollView {
             AnnotationQuotes(selections: references, terms: [])
                 .frame(maxWidth: .infinity, alignment: .leading).padding(14)
         }

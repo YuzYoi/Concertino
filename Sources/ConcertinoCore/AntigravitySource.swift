@@ -523,8 +523,10 @@ enum AntigravitySource {
             return observed
         }
 
+        var effortInID: String? { ReplyCatalog.antigravityEfforts.first { id.hasSuffix("-" + $0) } }
+
         var replySettings: RecordedReplySettings {
-            let suffix = ReplyCatalog.antigravityEfforts.first { id.hasSuffix("-" + $0) }
+            let suffix = effortInID
             let level = ReplyCatalog.antigravityEfforts.first { label.lowercased().hasSuffix(" (" + $0 + ")") }
             let model = suffix.map { String(id.dropLast($0.count + 1)) } ?? id
             let title = level.map { String(label.dropLast($0.count + 3)) } ?? (label == id ? model : label)
@@ -610,20 +612,59 @@ enum AntigravitySource {
     struct Transcript {
         var messages: [Message] = []
         var settings = RecordedReplySettings()
+        var replyModels: [Int: RecordedReplySettings] = [:]
         var sidecarInputs: Set<Int> = []
         var endedInputs: Set<Int> = []
     }
 
+    // A generation can also belong to a tool or a summary. Only join on
+    // the exact request bytes from this reply, never on order or model enum.
+    private static func replyModels(in db: ReadDatabase, requests: [Int: Data]) throws -> [Int: RecordedReplySettings] {
+        guard !requests.isEmpty else { return [:] }
+        var wanted = Set(requests.values)
+        var matched: [Data: RecordedReplySettings] = [:]
+        do {
+            try db.rows("SELECT data FROM gen_metadata WHERE length(data) BETWEEN 1 AND 4194304") { row in
+                try Task.checkCancellation()
+                guard let generation = GenerationModel(row.bytes(0)),
+                      let index = wanted.firstIndex(of: generation.requestID) else { return }
+                let key = wanted[index]
+                let settings = generation.replySettings
+                if settings.model == nil || generation.effortInID.map({ $0 != settings.effort }) == true
+                    || matched[key].map({ $0 != settings }) == true {
+                    // Never resolve contradictory labels or duplicates by picking the latest.
+                    wanted.remove(key)
+                    matched[key] = nil
+                } else {
+                    matched[key] = settings
+                }
+            }
+        } catch is SourceError {
+            // Older stores may have only steps. Keep their transcript readable.
+            return [:]
+        }
+        return requests.compactMapValues { matched[$0] }
+    }
+
     static func transcript(in session: Session, checkTermination: Bool = false, forSearch: Bool = false,
-                           includeSettings: Bool = false, includeAssignments: Bool = false) throws -> Transcript {
+                           includeSettings: Bool = false, includeAssignments: Bool = false,
+                           includeActivity: Bool = false) throws -> Transcript {
+        if includeActivity { try Task.checkCancellation() }
         let db = try ReadDatabase(session.sourceFile)
+        if includeActivity { try db.rows("BEGIN") { _ in } }
         var transcript = Transcript()
+        var requests: [Int: Data] = [:]
         var currentInput: Int?
-        let columns = checkTermination || forSearch ? try db.columns("steps") : []
+        let columns = checkTermination || forSearch || includeActivity ? try db.columns("steps") : []
         let statusColumns = columns.isSuperset(of: ["step_type", "status"]) ? "step_type, status" : "0, 0"
-        let metadata = forSearch && columns.contains("metadata") ? ", metadata" : ""
+        let payloadOnly = !columns.contains("step_type") && !columns.contains("status")
+        let metadata: String
+        if forSearch && columns.contains("metadata") { metadata = ", metadata" }
+        else if includeActivity && columns.contains("metadata") {
+            metadata = ", CASE WHEN length(metadata) BETWEEN 1 AND 4194304 THEN metadata END"
+        } else { metadata = "" }
         try db.rows("SELECT idx, step_payload, \(statusColumns)\(metadata) FROM steps ORDER BY idx") { r in
-            if forSearch || includeSettings { try Task.checkCancellation() }
+            if forSearch || includeSettings || includeActivity { try Task.checkCancellation() }
             let id = Int(r.number(0))
             let step = WireMessage(r.bytes(1))
             let input = step.message(19), response = step.message(20), systemMessage = step.message(114)
@@ -676,9 +717,16 @@ enum AntigravitySource {
             if let text, !text.isEmpty {
                 var message = Message(id: id, isUser: isUser, text: text)
                 message.isDelegatedTask = delegated
-                if !metadata.isEmpty {
+                if !metadata.isEmpty, forSearch || !isUser {
                     let meta = WireMessage(r.bytes(4))
-                    message.timestamp = meta.message(8)?.timestamp ?? meta.message(7)?.timestamp ?? meta.message(1)?.timestamp
+                    if forSearch {
+                        message.timestamp = meta.message(8)?.timestamp ?? meta.message(7)?.timestamp ?? meta.message(1)?.timestamp
+                    }
+                    if includeActivity, !isUser, payloadOnly || (r.number(2) == 15 && r.number(3) == 3),
+                       let request = meta.message(9)?.message(11)?.data, (1...512).contains(request.count) {
+                        // A Data slice would keep the entire metadata blob alive.
+                        requests[id] = request.withUnsafeBytes { Data($0) }
+                    }
                 }
                 transcript.messages.append(message)
             }
@@ -686,6 +734,10 @@ enum AntigravitySource {
         if includeSettings, let reply = transcript.messages.last(where: { !$0.isUser }),
            let model = try? GenerationModel.read(in: db, reply: reply.id, recentOnly: true) {
             transcript.settings = model.replySettings
+        }
+        if includeActivity {
+            transcript.replyModels = try replyModels(in: db, requests: requests)
+            try Task.checkCancellation()
         }
         return transcript
     }

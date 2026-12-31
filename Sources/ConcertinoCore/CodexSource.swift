@@ -925,15 +925,7 @@ enum CodexSource {
             }
             if let payload = context {
                 let id = payload["turn_id"] as? String
-                let collaboration = payload["collaboration_mode"] as? NSDictionary
-                let settings = collaboration?["settings"] as? NSDictionary
-                let mode = collaboration?["mode"] as? String ?? payload["collaboration_mode_kind"] as? String
-                value = RecordedReplySettings(
-                    model: payload["model"] as? String ?? settings?["model"] as? String,
-                    effort: payload["effort"] as? String ?? payload["reasoning_effort"] as? String
-                        ?? settings?["reasoning_effort"] as? String,
-                    mode: mode ?? (id != nil && id == startID ? startMode : nil),
-                    speed: payload["service_tier"] as? String ?? settings?["service_tier"] as? String)
+                value = RecordedReplySettings(codexContext: payload, startMode: id != nil && id == startID ? startMode : nil)
             }
             pending.removeAll(keepingCapacity: true)
             bytes = 0
@@ -944,23 +936,47 @@ enum CodexSource {
     // Compaction records can embed megabytes of previous "message" items.
     // Match only a known outer JSONL header. Nonstandard key order and any
     // unfamiliar record still go through the normal message decoder below.
+    private static let turnIDMarker = Data("\"turn_id\"".utf8)
     private static let nonChatHeader = try? NSRegularExpression(pattern: #"""
         (?x) ^\{ (?:"timestamp":"[0-9T.:Z+-]+",)? (?:"ordinal":[0-9]+,)?
         "type":(?:
-            "compacted"
-          | "response_item","payload":\{"type":"(?:reasoning|(?:custom_tool|function)_call(?:_output)?)"
-          | "event_msg","payload":\{"type":"(?:item_started|item_completed|token_count)"
+            "(?<compaction>compacted)"
+          | "response_item","payload":\{"type":"(?:(?<thinking>reasoning)|(?<call>(?:custom_tool|function)_call)(?<result>_output)?)"
+          | "event_msg","payload":\{"type":"(?:item_started|(?<completed>item_completed)|token_count)"
         )
         """#)
 
-    private static func isLargeNonChatRecord(_ line: Data) -> Bool {
+    private static func isLargeNonChatRecord(_ line: Data, activity: CodexActivityReader? = nil) -> Bool {
         guard line.count >= 8 * 1024, let nonChatHeader else { return false }
         let header = String(decoding: line.prefix(256), as: UTF8.self)
-        return nonChatHeader.firstMatch(in: header, range: NSRange(header.startIndex..., in: header)) != nil
+        guard let match = nonChatHeader.firstMatch(in: header, range: NSRange(header.startIndex..., in: header)) else {
+            return false
+        }
+        guard let activity else { return true }
+        func matches(_ name: String) -> Bool { match.range(withName: name).location != NSNotFound }
+        if matches("compaction") { activity.compacted() }
+        else if matches("thinking") && line.range(of: turnIDMarker) == nil { activity.thought() }
+        else if line.count <= 1_048_576,
+                matches("completed") || matches("thinking") || (matches("call") && (!matches("result") || activity.hasPending)),
+                let event = try? JSONSerialization.jsonObject(with: line) as? NSDictionary {
+            activity.read(event)
+        }
+        return true
+    }
+
+    private static func mayContainActivity(_ line: Data) -> Bool {
+        // Field order varies between clients. Validate the type after decoding.
+        line.containsMarker("\"turn_context\"") || line.containsMarker("\"compacted\"") ||
+            line.containsMarker("\"task_started\"") || line.containsMarker("\"turn_aborted\"") ||
+            line.containsMarker("\"task_complete\"") || line.containsMarker("\"context_compacted\"") ||
+            line.containsMarker("\"reasoning\"") || line.containsMarker("\"agent_reasoning\"") ||
+            line.containsMarker("\"exec_command_end\"") || line.containsMarker("\"item_completed\"") ||
+            line.containsMarker("\"function_call") || line.containsMarker("\"custom_tool_call")
     }
 
     static func transcript(in session: Session, turn: String?, answer: String?, forSearch: Bool = false,
-                           includeSettings: Bool = false, tailRecords: [Data]? = nil) throws
+                           includeSettings: Bool = false, tailRecords: [Data]? = nil,
+                           activity: CodexActivityReader? = nil) throws
         -> (messages: [Message], reply: Message?, settings: RecordedReplySettings) {
         let clock = forSearch ? TimestampReader() : nil
         var settings = TurnSettings()
@@ -980,7 +996,11 @@ enum CodexSource {
                 awaitingHeader = false
                 try validate(metadata(from: line), for: session)
             }
-            if isLargeNonChatRecord(line) { return true }
+            if isLargeNonChatRecord(line, activity: activity) { return true }
+            if let activity, line.count <= 1_048_576, Self.mayContainActivity(line),
+               let event = try? JSONSerialization.jsonObject(with: line) as? NSDictionary {
+                activity.read(event)
+            }
             if readingSettings { settings.read(line) }
             // Every supported chat record contains "message". Skip long tool
             // outputs in one pass, but still inspect turn boundaries for handoffs.
@@ -1016,11 +1036,21 @@ enum CodexSource {
                 fromItem = false
                 images = isUser ? (payload["images"] as? [String])?.count ?? 0 : 0
             } else { return true }
+            let duplicate = lastWasItem.map { $0 != fromItem } == true &&
+                messages.last?.isUser == isUser && messages.last?.text == text
+            let current = activity.flatMap { $0.belongsToTurn(payload["turn_id"] as? String) ? $0 : nil }
+            if let activity = current {
+                let pictures = isUser ? [] : MessageAttachment.images(in: payload)
+                activity.pictures(pictures, fromItem: fromItem, emptyText: text.isEmpty,
+                                  duplicateOf: duplicate ? messages.last : nil,
+                                  source: .init(file: session.sourceFile, offset: offset, line: line,
+                                                singleImage: pictures.count == 1 ? pictures[0] : nil))
+            }
             guard !text.isEmpty || images > 0 else { return true }
             let record = readingSettings && images > 0
                 ? MessageAttachment.Record(file: session.sourceFile, offset: offset, line: line,
                                            singleImage: images == 1 ? MessageAttachment.images(in: payload).first : nil) : nil
-            if let origin = lastWasItem, origin != fromItem, let last = messages.last, last.isUser == isUser && last.text == text {
+            if duplicate, let last = messages.last {
                 if images > 0, readingSettings || forSearch,
                    fromItem || last.annotations?.attachments.contains(where: { $0.record != nil }) != true {
                     messages[messages.count - 1].annotations = annotations.read(text, isUser: true, imageCount: images, record: record)
@@ -1033,6 +1063,7 @@ enum CodexSource {
                 message.annotations = annotations.read(text, isUser: isUser, imageCount: images, record: record)
             }
             if let clock, let stamp = obj["timestamp"] as? String { message.timestamp = clock.read(stamp) }
+            current?.message(message)
             messages.append(message)
             if let turn, active == turn, !isUser, text == answer {
                 reply = messages.last
@@ -1049,7 +1080,9 @@ enum CodexSource {
                 if try !autoreleasepool(invoking: { try consume(line) }) { break }
             }
         } else {
-            try readLines(session.sourceFile, consume)
+            // An activity record can contain a large tool result. Release
+            // transient JSON objects as we go, including on detached tasks.
+            try readLines(session.sourceFile) { line in try autoreleasepool { try consume(line) } }
         }
         if includeSettings || tailRecords != nil { try Task.checkCancellation() }
         return (messages, reply, replySettings ?? settings.resolve())

@@ -32,6 +32,7 @@ struct MessageDocument: Sendable {
         case rule
         case code(language: String, source: String, preview: Bool)
         case visualization(path: String)
+        case screenshot(VisualizationFile.Screenshot, alt: String)
         case typeset(html: String, original: String)
         case table(Table)
         case literal(String)
@@ -51,7 +52,7 @@ struct MessageDocument: Sendable {
         }
     }
 
-    init(_ raw: String, assistant: Bool = true) {
+    init(_ raw: String, assistant: Bool = true, screenshots: (session: String, home: URL)? = nil) {
         let text = assistant ? ResponseAnnotations.removingMemoryFooter(raw) ?? raw : raw
         guard text.utf8.count <= Self.maxBytes else { blocks = [.literal(text)]; return }
         // A complete HTML document may contain blank lines and Markdown-like
@@ -72,6 +73,7 @@ struct MessageDocument: Sendable {
         var table: Table?
         var cells = 0
         var passageLines = 0
+        var pictureCount = 0
 
         func typeset(_ html: String, original: String) {
             // A derivation often alternates between equations and short
@@ -114,20 +116,46 @@ struct MessageDocument: Sendable {
             currentTable = nil
         }
 
+        func appendParagraph(_ paragraph: Paragraph) {
+            if let html = math.paragraph(paragraph) {
+                typeset(html, original: math.original(String(paragraph.content.characters)))
+            } else { result.append(.paragraph(paragraph)) }
+        }
+
         for (intent, range) in rich.runs[\.presentationIntent] {
             guard result.count < 512 else { blocks = [.literal(text)]; return }
             let components = intent?.components ?? []
             var content = AttributedString(rich[range])
             content.presentationIntent = nil
-            // Only inline text is needed. Never fetch a Markdown image or
-            // register a link that opens a file, app URL or custom command.
-            content.imageURL = nil
             for (url, subrange) in content.runs[\.link] {
-                if let url, !Self.webLink(url) { content[subrange].link = nil }
+                if let url {
+                    content[subrange].imageURL = nil
+                    if !Self.webLink(url) { content[subrange].link = nil }
+                }
             }
             for (intent, range) in content.runs[\.inlinePresentationIntent].reversed() where intent?.contains(.softBreak) == true {
                 content.replaceSubrange(range, with: AttributedString("\n"))
             }
+            // Only Markdown's actual image runs qualify. Strip the attribute
+            // before handing any prose to Text, including rejected images.
+            var pictures: [(Range<AttributedString.Index>, VisualizationFile.Screenshot)] = []
+            if assistant, let screenshots, case .paragraph = components.first?.kind,
+               !components.contains(where: { if case .blockQuote = $0.kind { return true }; return false }),
+               !content.runs.contains(where: { $0.inlinePresentationIntent?.contains(.inlineHTML) == true }) {
+                for run in content.runs {
+                    guard pictureCount < 12 else { break }
+                    // An invalid outer Markdown link can leave its inner
+                    // image active, with literal brackets around the run.
+                    guard let url = run.imageURL, run.inlinePresentationIntent?.contains(.code) != true,
+                          content.characters[..<run.range.lowerBound].last != "[" ||
+                            content.characters[run.range.upperBound...].first != "]",
+                          let picture = VisualizationFile.Screenshot(url, sessionID: screenshots.session,
+                                                                     home: screenshots.home) else { continue }
+                    pictures.append((run.range, picture))
+                    pictureCount += 1
+                }
+            }
+            content.imageURL = nil
             if case .table(let columns) = components.last?.kind, let id = components.last?.identity,
                case .tableCell(let column) = components.first?.kind, columns.indices.contains(column) {
                 if currentTable != id {
@@ -179,9 +207,26 @@ struct MessageDocument: Sendable {
                     default: break
                     }
                 }
-                if let html = math.paragraph(paragraph) {
-                    typeset(html, original: math.original(String(content.characters)))
-                } else { result.append(.paragraph(paragraph)) }
+                guard !pictures.isEmpty else { appendParagraph(paragraph); continue }
+                // Keep prose on either side in order, including inline styling
+                // and formulas. The image block itself supplies line spacing.
+                func prose(_ range: Range<AttributedString.Index>) {
+                    var fragment = content[range]
+                    if fragment.characters.first == "\n" { fragment = fragment[fragment.characters.index(after: fragment.startIndex)...] }
+                    if fragment.characters.last == "\n" { fragment = fragment[..<fragment.characters.index(before: fragment.endIndex)] }
+                    guard !fragment.characters.allSatisfy(\.isWhitespace) else { return }
+                    paragraph.content = AttributedString(fragment)
+                    appendParagraph(paragraph)
+                    paragraph.marker = nil
+                }
+                var cursor = content.startIndex
+                for (range, picture) in pictures {
+                    prose(cursor..<range.lowerBound)
+                    let alt = math.original(String(content[range].characters))
+                    result.append(.screenshot(picture, alt: alt == "\u{fffc}" ? "" : alt))
+                    cursor = range.upperBound
+                }
+                prose(cursor..<content.endIndex)
             }
         }
         finishTable()
@@ -200,20 +245,26 @@ struct MessageDocument: Sendable {
 final class MessageDocuments: @unchecked Sendable {
     private final class Box {
         let document: MessageDocument
-        init(_ text: String, assistant: Bool) { document = MessageDocument(text, assistant: assistant) }
+        init(_ document: MessageDocument) { self.document = document }
     }
 
     private let cache = NSCache<NSString, Box>()
-    init() {
+    private let home: URL?
+
+    init(home: URL? = nil) {
+        self.home = home
         cache.countLimit = 96
         cache.totalCostLimit = 4 * 1024 * 1024
     }
 
-    func document(_ text: String, assistant: Bool = true) -> MessageDocument {
+    func document(_ text: String, assistant: Bool = true, screenshotsFor session: String? = nil) -> MessageDocument {
         guard text.utf8.count <= MessageDocument.maxBytes else { return MessageDocument(text, assistant: assistant) }
-        let key = ((assistant ? "a" : "u") + text) as NSString
+        let reader = assistant && session?.hasPrefix("codex/") == true && text.contains("![") ? session : nil
+        let prefix = reader.map { "s" + $0 + "\u{0}" } ?? (assistant ? "a" : "u")
+        let key = (prefix + text) as NSString
         if let stored = cache.object(forKey: key) { return stored.document }
-        let box = Box(text, assistant: assistant)
+        let screenshots = reader.map { ($0, home ?? LocalIndex.codexDirectory()) }
+        let box = Box(MessageDocument(text, assistant: assistant, screenshots: screenshots))
         cache.setObject(box, forKey: key, cost: text.utf8.count * 3 + box.document.blocks.count * 256)
         return box.document
     }
