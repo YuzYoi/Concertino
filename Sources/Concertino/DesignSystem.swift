@@ -838,7 +838,7 @@ struct DailyUsageBar: View {
     }
 }
 
-/// Shared 7-Day Visual Bar Chart used in Overview (compact) and Usage pages (interactive).
+/// Seven days of token usage. Keep the entire day selectable even when its bar is narrow.
 struct SevenDayBarChart: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -945,7 +945,7 @@ struct SevenDayBarChart: View {
             }
             DailyUsageBar(fraction: CGFloat(count) / CGFloat(peak), tint: tint, height: barHeight,
                           width: barWidth, today: isToday, active: isActive, dimmed: activeIndex != nil && !isActive)
-                .frame(maxWidth: showDayLabels ? 48 : nil)
+                .frame(maxWidth: showDayLabels ? 24 : nil)
             if showDayLabels {
                 Text(interval.day.formatted(.dateTime.weekday(.narrow).locale(lang.locale)))
                     .font(.subheadline)

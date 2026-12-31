@@ -51,6 +51,7 @@
 "Today" = "今日";
 "Last 7 Days" = "過去7日間";
 "No local session index is available for this agent." = "このエージェントのローカルセッション索引が見つかりません。";
+"Token usage" = "トークン使用量";
 "Remaining quota" = "残りの利用枠";
 "5-hour" = "5時間";
 "Weekly" = "週間";
@@ -1586,6 +1587,8 @@
 "WhatsNew.GroupDelivery.detail" = "送信時と返信待ちの間、メッセージ横とサイドバーに回転表示が出なくなりました。送信時刻をクリックすると配信状況を確認できます。";
 "WhatsNew.MessageActions.title" = "引用とコピー";
 "WhatsNew.MessageActions.detail" = "メッセージにポインタを合わせると、下書きへの引用や本文のコピーができます。";
+"WhatsNew.TokenUsageCard.title" = "エージェント別のトークン使用量";
+"WhatsNew.TokenUsageCard.detail" = "見出しにエージェントのロゴを添えました。過去7日間のグラフは棒を細くし、日ごとの値を読み取りやすくしました。";
 "WhatsNew.GroupHost.title" = "グループごとに専属のホスト";
 "WhatsNew.GroupHost.detail" = "Codex または Antigravity のモデルと推論の強度を一つのメニューで選べます。同じホストが会話ごとに文脈を分けて応答します。";
 "WhatsNew.GroupFollowUps.title" = "返事を待たずに追記";

@@ -51,6 +51,7 @@
 "Today" = "Today";
 "Last 7 Days" = "Last 7 Days";
 "No local session index is available for this agent." = "No local session index is available for this agent.";
+"Token usage" = "Token usage";
 "Remaining quota" = "Remaining quota";
 "5-hour" = "5-hour";
 "Weekly" = "Weekly";
@@ -1586,6 +1587,8 @@
 "WhatsNew.GroupDelivery.detail" = "Messages stay in place without a spinner. Click the time on a sent message to check delivery.";
 "WhatsNew.MessageActions.title" = "Quote and copy";
 "WhatsNew.MessageActions.detail" = "Hover over a message to quote it in your draft or copy it directly.";
+"WhatsNew.TokenUsageCard.title" = "Token usage by agent";
+"WhatsNew.TokenUsageCard.detail" = "The usage card shows the agent’s logo beside the title. Narrower bars leave more space between days.";
 "WhatsNew.GroupHost.title" = "One host per group";
 "WhatsNew.GroupHost.detail" = "Choose a Codex or Antigravity model and reasoning effort in one menu. The same host manages each conversation separately.";
 "WhatsNew.GroupFollowUps.title" = "Keep chatting";

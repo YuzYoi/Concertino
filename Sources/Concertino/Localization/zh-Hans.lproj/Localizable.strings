@@ -51,6 +51,7 @@
 "Today" = "今天";
 "Last 7 Days" = "最近 7 天";
 "No local session index is available for this agent." = "未找到这个智能体的本地会话索引。";
+"Token usage" = "Token 用量";
 "Remaining quota" = "剩余额度";
 "5-hour" = "5 小时";
 "Weekly" = "每周";
@@ -1586,6 +1587,8 @@
 "WhatsNew.GroupDelivery.detail" = "发出消息和等待回复时，消息旁和侧边栏都不再转圈。点消息时间仍可查看送达详情。";
 "WhatsNew.MessageActions.title" = "引用与复制";
 "WhatsNew.MessageActions.detail" = "鼠标移到消息上，就能直接引用到草稿或复制正文。";
+"WhatsNew.TokenUsageCard.title" = "Token 用量卡片";
+"WhatsNew.TokenUsageCard.detail" = "标题旁显示对应的 Agent 图标。最近七天的柱子更细，每天的数值更容易区分。";
 "WhatsNew.GroupHost.title" = "每个群一位管家";
 "WhatsNew.GroupHost.detail" = "在同一个菜单里选择 Codex 或 Antigravity 的模型和推理强度。管家负责全群，各个会话的上下文互相独立。";
 "WhatsNew.GroupFollowUps.title" = "随时补充消息";

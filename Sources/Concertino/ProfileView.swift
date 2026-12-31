@@ -104,7 +104,12 @@ struct ProfileView: View {
     private func tokenMetricsCard(now: Date, tint: Color) -> some View {
         SectionCard {
             let entry = store.combinedUsage.entries.first { $0.id == agent }
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: DesignTokens.cardTitleSpacing) {
+                    RailGlyph(icon: .agent(agent))
+                    Text(lang.text("Token usage")).font(AppTypography.sectionTitle).lineLimit(1)
+                }
+
                 HStack(spacing: 18) {
                     metric(entry?.today, label: "Today", since: Calendar.current.startOfDay(for: now), through: now)
                     metric(entry?.week, label: "Last 7 Days", since: store.combinedUsage.period.lowerBound, through: now)
@@ -115,8 +120,8 @@ struct ProfileView: View {
                     intervals: entry?.intervals ?? [], tint: tint, barWidth: nil,
                     maxHeight: twoColumns ? 78 : 60, spacing: 8, showDayLabels: true, interactive: true
                 )
-                // Leave room for a wrapped forecast in the adjacent card without moving the chart footer.
-                Spacer(minLength: twoColumns ? 12 : 0)
+                .frame(maxHeight: .infinity, alignment: .top)
+
                 if let entry {
                     Button { showEstimate.toggle() } label: {
                         HStack(spacing: 6) {
@@ -147,7 +152,7 @@ struct ProfileView: View {
 
         return SectionCard {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 8) {
+                HStack(spacing: DesignTokens.cardTitleSpacing) {
                     CardIcon(kind: .windows, color: tint)
                     Text(lang.text("Remaining quota")).font(AppTypography.sectionTitle).lineLimit(1)
                     if refreshing { ProgressView().controlSize(.mini) }

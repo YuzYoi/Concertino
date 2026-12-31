@@ -51,6 +51,7 @@
 "Today" = "今天";
 "Last 7 Days" = "過去 7 天";
 "No local session index is available for this agent." = "找不到這個代理程式的本機對話索引。";
+"Token usage" = "Token 用量";
 "Remaining quota" = "剩餘額度";
 "5-hour" = "5 小時";
 "Weekly" = "每週";
@@ -1586,6 +1587,8 @@
 "WhatsNew.GroupDelivery.detail" = "傳送訊息和等待回覆時，訊息旁和側邊欄都不再轉圈。點選訊息時間仍可查看送達詳情。";
 "WhatsNew.MessageActions.title" = "引用與複製";
 "WhatsNew.MessageActions.detail" = "將游標移到訊息上，就能直接引用到草稿或複製內文。";
+"WhatsNew.TokenUsageCard.title" = "Token 用量卡片";
+"WhatsNew.TokenUsageCard.detail" = "標題旁顯示對應的 Agent 圖示。最近七天的長條更細，每天的數值更容易區分。";
 "WhatsNew.GroupHost.title" = "每個群組一位管家";
 "WhatsNew.GroupHost.detail" = "在同一個選單中選擇 Codex 或 Antigravity 的模型和推理強度。管家負責整個群組，各段對話的內容彼此獨立。";
 "WhatsNew.GroupFollowUps.title" = "隨時補充訊息";
