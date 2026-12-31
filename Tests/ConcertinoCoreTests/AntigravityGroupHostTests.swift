@@ -137,7 +137,7 @@ enum AntigravityGroupHostChecks {
             do {
                 let answer = try AntigravityGroupHost.withClient(executable: executable, cancellation: progress, run: mock) { client in
                     try client.reply(prompt: { prompts += 1; return prompt }, model: "sample", effort: "low",
-                                     schema: GroupArrangement.hostSchema) { json in
+                                     schema: GroupArrangement.hostSchema, lookup: { json in
                         lookups += 1
                         let call = GroupArrangement.HostCall(action: "activity", arguments: #"{"offset":\#(lookups)}"#)
                         guard sent == lookups, GroupArrangement.hostAnswer(json, memberCount: 0)?.calls == [call]
@@ -147,13 +147,110 @@ enum AntigravityGroupHostChecks {
                         if mode == "blank" { return " " }
                         if mode == "large" { return String(repeating: "x", count: 64_001) }
                         return "approved \(lookups)"
-                    }
+                    })
                 }
                 guard ok, GroupArrangement.hostAnswer(answer, memberCount: 0)?.reply == "Ready",
                       closes == (mode == "end" ? 0 : 1) else { throw Failure(reason: "accepted continuation " + mode) }
             } catch is CancellationError where progress.isCancelled {}
             catch is SourceError where !ok && !progress.isCancelled {}
             guard launches == 1, prompts == 1, sent == inputs, lookups == checks else { throw Failure(reason: "repeated input " + mode) }
+        }
+    }
+
+    private static func earlyStart(_ executable: URL) throws {
+        let fm = FileManager.default
+        let schema = GroupArrangement.hostSchema
+        let contract = try JSONSerialization.jsonObject(with: schema)
+        let opened = ["login", "start"]
+        let waiting = opened + ["wait"]
+        let admitted = waiting + ["post", "login"]
+        for (mode, expected) in [
+            ("signed-out", ["login"]), ("launch-error", opened), ("silent-start", opened), ("bad-init", opened),
+            ("cancel", waiting), ("cancel-return", waiting), ("changed-binary", waiting + ["post"]),
+            ("login-lost", admitted), ("workspace-gone", admitted), ("cancel-login", admitted),
+            ("sent", admitted + ["prepare", "send", "close"])
+        ] {
+            var events: [String] = []
+            var root: URL?
+            var probe: URL?
+            let progress = Progress(totalUnitCount: 1)
+            let mock: AntigravityGroupHost.Runner = { command, receive in
+                if events.contains("post") {
+                    guard command.root != root, probe == nil || probe == command.root,
+                          !command.multiTurn else { throw Failure(reason: "status probe reused a live client") }
+                    probe = command.root
+                } else {
+                    guard root == nil || root == command.root else { throw Failure(reason: "unexpected restart") }
+                    root = command.root
+                }
+                guard !command.arguments.joined().contains(prompt),
+                      !command.environment.values.joined().contains(prompt) else {
+                    throw Failure(reason: "unexpected restart or draft in launch")
+                }
+                let args = command.arguments
+                if args == ["--help"] { _ = try receive(Data(help.utf8)); return }
+                if args == ["--no-server", "help", "login"] { _ = try receive(Data("--status".utf8)); return }
+                if args == ["--no-server", "login", "--status"] {
+                    events.append("login")
+                    if mode == "signed-out" || (mode == "login-lost" && events.contains("post")) {
+                        throw AntigravityGroupHost.LoginCheckFailed()
+                    }
+                    if events.contains("post") {
+                        if mode == "workspace-gone", let root { try fm.removeItem(at: root.appendingPathComponent("work")) }
+                        if mode == "cancel-login" { progress.cancel() }
+                    }
+                    return
+                }
+                events.append("start")
+                guard command.multiTurn else { throw Failure(reason: "unexpected early command") }
+                if mode == "silent-start" {
+                    try AntigravityGroupHost.checkDeadline(now: 16, start: 0, deadline: 85, awaitingInit: true, receivedBytes: 0)
+                    throw Failure(reason: "continued silent early start")
+                }
+                if mode == "launch-error" {
+                    _ = try receive(Data("Error: startup failed".utf8))
+                    throw Failure(reason: "continued failed early start")
+                }
+                let id = UUID().uuidString
+                let info: Object = ["cwd": command.workspace.path, "model": "sample-low", "json_schema": contract,
+                                    "permission_mode": mode == "bad-init" ? "default" : "strict"]
+                let header: Object = ["event": "init", "conversation_id": id, "init": info]
+                guard let message = try receive(JSONSerialization.data(withJSONObject: header)),
+                      let user = try JSONSerialization.jsonObject(with: message) as? Object,
+                      user["event"] as? String == "user", (user["message"] as? Object)?["content"] as? String == prompt
+                else { throw Failure(reason: "wrong early input") }
+                events.append("send")
+                let output: Object = ["reply": "Ready", "assignments": [], "calls": []]
+                let result: Object = ["conversation_id": id, "status": "SUCCESS", "num_turns": 1,
+                                      "json_schema": contract, "structured_output": output]
+                let frame: Object = ["event": "result", "result": result]
+                guard try receive(JSONSerialization.data(withJSONObject: frame)) == Data()
+                else { throw Failure(reason: "early client left open") }
+                events.append("close")
+            }
+            do {
+                let output = try AntigravityGroupHost.withClient(executable: executable, cancellation: progress, run: mock) { client in
+                    try client.reply(prompt: {
+                        events.append("prepare")
+                        guard AntigravityGroupHost.inputDeadline != nil else { throw Failure(reason: "missing early input cutoff") }
+                        return prompt
+                    }, model: "sample", effort: "low", schema: schema, waitForPost: {
+                        events.append("wait")
+                        guard AntigravityGroupHost.inputDeadline == nil else { throw Failure(reason: "input exposed before admission") }
+                        if mode == "cancel" { progress.cancel(); throw CancellationError() }
+                        if mode == "cancel-return" { progress.cancel(); return }
+                        if mode == "changed-binary" { try Data("replacement".utf8).write(to: executable, options: .atomic) }
+                        events.append("post")
+                    }, lookup: { _ in throw Failure(reason: "unexpected lookup") })
+                }
+                guard mode == "sent", GroupArrangement.hostAnswer(output, memberCount: 0)?.reply == "Ready"
+                else { throw Failure(reason: "unexpected early answer " + mode) }
+            } catch is CancellationError where progress.isCancelled {
+            } catch is AntigravityGroupHost.LoginCheckFailed where mode == "signed-out" || mode == "login-lost" {
+            } catch is SourceError where ["launch-error", "silent-start", "bad-init", "changed-binary", "workspace-gone"].contains(mode) {}
+            guard events == expected, AntigravityGroupHost.inputDeadline == nil, let root, !fm.fileExists(atPath: root.path),
+                  probe.map({ !fm.fileExists(atPath: $0.path) }) ?? true
+            else { throw Failure(reason: "early admission " + mode + " " + events.joined(separator: ",")) }
         }
     }
 
@@ -164,6 +261,7 @@ enum AntigravityGroupHostChecks {
         try Data("fixture".utf8).write(to: executable, options: .withoutOverwriting)
         defer { try? fm.removeItem(at: executable) }
         try continuations(executable)
+        try earlyStart(executable)
         var directories: Set<String> = []
         let modern = ["lookup", "final", "legacy-init", "legacy-result", "missing-calls", "mixed", "bad-arguments"]
         for mode in modern + ["ok", "chat", "old", "no-status", "signed-out", "no-effort", "unknown-model", "bad-effort", "schema",

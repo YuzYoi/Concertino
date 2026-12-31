@@ -320,14 +320,40 @@ struct GroupComposer: View {
     @ViewState private var highlighted: GroupAddress.ID?
     @ViewState private var hoveredAddress: GroupAddress.ID?
     @ViewState private var focused = false
+    private struct TypedPaste {
+        let id: UUID
+        let generation: Int
+        let host: GroupHost
+        let deadline = ContinuousClock.now.advanced(by: .seconds(AntigravityGroupHost.startupTimeout))
+    }
+    @ViewState private var typedLongDraft: TypedPaste?
 
     private var key: GroupDraftKey { GroupDraftKey(group: room.id, topic: topic) }
+    private var editingCurrentDraft: Bool {
+        guard isCurrentConversation, store.contentVisible, let editor = field.view else { return false }
+        return editor.window?.isKeyWindow == true && editor.window?.firstResponder === editor &&
+            !editor.hasMarkedText() && editor.string == draft.text
+    }
+
+    private func stopPreparing() {
+        typedLongDraft = nil
+        shelf.stopPreparing(at: key)
+    }
+
     private var message: Binding<String> {
         Binding(get: { draft.text }, set: {
             errorKey = nil
             draft.replaceText($0, members: room.profile.members)
             // AppKit can deliver Return before SwiftUI publishes onChange.
             shelf.edit(draft, at: key)
+            if editingCurrentDraft {
+                if (GroupLongRequest.threshold...64_000).contains(draft.text.utf8.count),
+                   !shelf.running.contains(key.group), let id = shelf.draftID(key),
+                   let host = room.profile.host(in: topic), host.agent == .antigravity {
+                    typedLongDraft = TypedPaste(id: id, generation: store.sourceGeneration, host: host)
+                } else if typedLongDraft != nil { typedLongDraft = nil }
+                shelf.prepareHostWhileTyping(at: key, store: store, language: lang.rawValue)
+            }
         })
     }
     private var overLimit: Bool { draft.text.utf8.count > 64_000 }
@@ -512,6 +538,14 @@ struct GroupComposer: View {
             let preview = await current.mentions(in: room.profile)
             guard !Task.isCancelled else { return }
             resolved = (current, result, preview, model)
+            // A later reply can refresh the preview without another edit.
+            // Only the first resolution for the original keystroke can start a client.
+            guard let paste = typedLongDraft, paste.id == shelf.draftID(key),
+                  current.draft == shelf.draft(key) else { return }
+            typedLongDraft = nil
+            guard editingCurrentDraft, .now < paste.deadline, store.sourceGeneration == paste.generation,
+                  shelf.room(key.group)?.profile.host(in: topic) == paste.host else { return }
+            shelf.prepareHostWhileTyping(at: key, store: store, language: lang.rawValue, resolved: (current, result))
         }
         .onChange(of: draft) { _, value in
             guard value == draft else { return }
@@ -523,7 +557,18 @@ struct GroupComposer: View {
             highlighted = nil; hoveredAddress = nil; cancelledHint = nil; showingMembers = false
         }
         .onChange(of: focused) { _, active in
-            if !active { showingMembers = false }
+            if !active {
+                showingMembers = false
+                stopPreparing()
+            }
+        }
+        .onDisappear { stopPreparing() }
+        .onChange(of: isCurrentConversation && store.contentVisible) { _, visible in
+            if !visible { stopPreparing() }
+        }
+        .onChange(of: store.sourceGeneration) { _, _ in stopPreparing() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
+            if let window = note.object as? NSWindow, window === field.view?.window { stopPreparing() }
         }
         .onChange(of: handoff != nil || reviewing != nil) { _, blocked in quoteBlocked = blocked }
         .onChange(of: quote) { _, value in
@@ -713,7 +758,7 @@ struct GroupComposer: View {
                     handoff = (plan, original, id)
                 } else {
                     guard !review else { throw GroupIssue.stale }
-                    try await deliver(plan)
+                    try await deliver(plan, draftID: draftID)
                 }
                 unsaved = nil
             } catch {
@@ -758,8 +803,8 @@ struct GroupComposer: View {
         }
     }
 
-    private func deliver(_ plan: GroupPlan) async throws {
-        try await shelf.submit(plan, store: store)
+    private func deliver(_ plan: GroupPlan, draftID: UUID? = nil) async throws {
+        try await shelf.submit(plan, store: store, draftID: draftID)
         if isCurrentConversation { jump = plan.id }
     }
 }

@@ -1575,7 +1575,7 @@
 "WhatsNew.UsageHome.title" = "啟動時查看用量";
 "WhatsNew.UsageHome.detail" = "啟動時顯示用量。在設定中啟用網路功能後，網路選項、工具中的網路入口及選單列網路面板會一併顯示。";
 "WhatsNew.GroupReplyTiming.title" = "群組回覆更快";
-"WhatsNew.GroupReplyTiming.detail" = "Codex 管家能更快確認登入狀態。連續追問時，Gemini 可省去重複啟動的時間。成員的回覆經過查證後立即顯示。";
+"WhatsNew.GroupReplyTiming.detail" = "輸入群組訊息時，Antigravity 可預先連線，送出後才會收到內容。Codex 登入檢查更快，成員回覆確認後立即顯示。";
 "WhatsNew.GroupMemberContext.title" = "根據上下文回答";
 "WhatsNew.GroupMemberContext.detail" = "向所有人詢問進度時，成員可以根據各自對話中已知且可分享的事實回答。";
 "WhatsNew.GroupDelivery.title" = "傳送時不再轉圈";

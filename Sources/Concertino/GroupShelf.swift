@@ -67,6 +67,10 @@ private enum RoomArchive {
     private let onDisk: Bool
     private let deliver: Deliver
     private let hostReply: HostReply
+    private let prepareClient: GroupHostPreparation.Launch?
+    private var typing: GroupHostPreparation?
+    private var retiringClient: Task<Void, Never>?
+    private var claimedClients = [UUID: GroupHostPreparation]()
     private var hostTurns = [UUID: Task<String, Error>]()
     @Published private(set) var rooms: [GroupRoom] = []
     @Published private(set) var ready = false
@@ -90,12 +94,17 @@ private enum RoomArchive {
     private var activeDirectories = [UUID: Set<String>]()
     // A second message may have exactly the same text as its predecessor.
     // Use edit identity, never string equality alone, to clear a draft.
-    private var drafts: [GroupDraftKey: (id: UUID, value: GroupDraft)] = [:]
+    private var drafts: [GroupDraftKey: (id: UUID, value: GroupDraft, attempted: Bool)] = [:]
     private var unsaved: [GroupDraftKey: [GroupDraft]] = [:]
-    @Published var lastTopic: [UUID: UUID] = [:]
+    @Published var lastTopic: [UUID: UUID] = [:] {
+        didSet {
+            if let key = typing?.key, lastTopic[key.group] != key.topic { stopPreparing(at: key) }
+        }
+    }
 
     convenience init(file: URL?, deliver: Deliver? = nil) {
-        self.init(file: file, hostClient: { try await $0.reply(to: $1, followUp: $2, lookup: $3) }, deliver: deliver)
+        self.init(file: file, hostClient: { try await $0.reply(to: $1, followUp: $2, lookup: $3) },
+                  prepareClient: GroupHostPreparation.connect, deliver: deliver)
     }
 
     convenience init(file: URL?, hostReply: @escaping @Sendable (GroupHost, String) async throws -> String,
@@ -103,9 +112,11 @@ private enum RoomArchive {
         self.init(file: file, hostClient: { host, prepare, _, _ in try await hostReply(host, prepare()) }, deliver: deliver)
     }
 
-    init(file: URL?, hostClient: @escaping HostReply, deliver: Deliver? = nil) {
+    init(file: URL?, hostClient: @escaping HostReply, prepareClient: GroupHostPreparation.Launch? = nil,
+         deliver: Deliver? = nil) {
         onDisk = file != nil
         self.hostReply = hostClient
+        self.prepareClient = prepareClient
         archive = GroupArchive(file: file, exclusive: true)
         let driver = GroupTurnDriver(transport: .init(changes: { await $0.originalReceiptChanges() }))
         self.deliver = deliver ?? { session, path, text, id, options, store in
@@ -123,6 +134,7 @@ private enum RoomArchive {
 
     func load(retry: Bool = false) async {
         guard !loading, !ready || retry, running.isEmpty, locked.isEmpty else { return }
+        stopPreparing()
         loading = true
         ready = false
         defer { loading = false }
@@ -201,7 +213,63 @@ private enum RoomArchive {
 
     func edit(_ value: GroupDraft, at key: GroupDraftKey) {
         guard room(key.group)?.profile.contains(topic: key.topic) == true, value != draft(key) else { return }
-        drafts[key] = value.isVacant ? nil : (UUID(), value)
+        // Repeated edits, leaving and returning, and adding/removing an @
+        // must not keep starting new clients for the same composition.
+        let attempted = drafts[key]?.attempted == true && !value.trimmed.isEmpty
+        drafts[key] = value.isVacant ? nil : (UUID(), value, attempted)
+        if typing?.key == key && (!attempted || !canPrepare(value)) { stopPreparing(at: key) }
+    }
+
+    private func canPrepare(_ value: GroupDraft) -> Bool {
+        guard value.text.utf8.count <= 64_000, !value.text.contains("@"), !value.text.contains("＠"),
+              !value.trimmed.isEmpty else { return false }
+        // The composer's asynchronous preview resolves large pastes.
+        if value.text.utf8.count >= GroupLongRequest.threshold { return true }
+        return GroupRouter.hostRoute(value.text, candidates: []) == .ask
+    }
+
+    // Only a committed edit in the active text view calls this. Reopening
+    // a draft, composing marked text or focusing the window does not.
+    func prepareHostWhileTyping(at key: GroupDraftKey, store: AppStore, language: String,
+                                resolved: (GroupLongRequest, GroupChoice)? = nil) {
+        let value = draft(key)
+        if let (request, choice) = resolved {
+            guard request.draft == value, request.group == key.group, request.topic == key.topic,
+                  request.revision == room(key.group)?.workRevision else { return }
+            guard choice.kind == .host else { stopPreparing(at: key); return }
+        } else if value.text.utf8.count >= GroupLongRequest.threshold { return }
+        guard let prepareClient, ready, !loading, !editingRoster, issue == nil,
+              !store.isQuitting, store.workspace.enabledAgents.contains(.antigravity),
+              !running.contains(key.group), lastTopic[key.group] == key.topic,
+              let room = room(key.group), room.profile.contains(topic: key.topic),
+              let host = room.profile.host(in: key.topic), host.agent == .antigravity, host.valid,
+              GroupQuota.decision(for: host.agent, store: store, model: host.model) != true else {
+            stopPreparing(at: key)
+            return
+        }
+        if let typing, typing.key == key, typing.host == host, typing.generation == store.sourceGeneration { return }
+        stopPreparing()
+        guard drafts[key]?.attempted == false, canPrepare(value),
+              resolved != nil || GroupChoice.choose(value, in: room, available: [], topic: key.topic, discussion: true, language: language).kind == .host
+        else { return }
+        drafts[key]?.attempted = true
+        typing = GroupHostPreparation(key: key, host: host, generation: store.sourceGeneration,
+                                      after: retiringClient, launch: prepareClient)
+    }
+
+    func stopPreparing(at key: GroupDraftKey? = nil) {
+        guard let typing, key == nil || key == typing.key else { return }
+        retire(typing)
+        self.typing = nil
+    }
+
+    private func retire(_ preparation: GroupHostPreparation?) {
+        guard let exiting = preparation?.discard() else { return }
+        let previous = retiringClient
+        retiringClient = Task {
+            await previous?.value
+            _ = await exiting.result
+        }
     }
 
     func takeDraft(_ key: GroupDraftKey, id: UUID, enqueue: Bool = false) -> GroupDraft? {
@@ -209,6 +277,10 @@ private enum RoomArchive {
               ready, !loading, issue == nil, !(editingRoster && workLocked(key.group)),
               room(key.group)?.profile.contains(topic: key.topic) == true else { return nil }
         postingDrafts[key, default: []].append(id)
+        if typing?.key == key {
+            claimedClients[id] = typing
+            typing = nil
+        }
         let value = drafts.removeValue(forKey: key)?.value
         draftChanged.send(key)
         return value
@@ -226,6 +298,7 @@ private enum RoomArchive {
 
     func finishDraft(_ key: GroupDraftKey, id: UUID, failed: GroupDraft? = nil, composing: Bool = false) {
         guard postingDrafts[key]?.first == id else { return }
+        retire(claimedClients.removeValue(forKey: id))
         postingDrafts[key]?.removeFirst()
         if let failed { unsaved[key, default: []].append(failed) }
         if let next = postingDrafts[key]?.first {
@@ -356,6 +429,9 @@ private enum RoomArchive {
             }
         }
         guard eligible() else { throw GroupIssue.missing }
+        if let key = typing?.key, key.group == profile.id, profile.host(in: key.topic) != typing?.host {
+            stopPreparing(at: key)
+        }
         do { try await persist(next, changes: [], motifsOnly: motifsOnly, authorized: eligible) }
         catch is CancellationError { throw GroupIssue.missing }
         // A scan could have completed during the SQLite transaction.
@@ -372,6 +448,7 @@ private enum RoomArchive {
         guard next.valid(in: rooms) else { throw GroupIssue.invalid }
         try await persist(next, changes: [], removing: removed)
         let key = GroupDraftKey(group: id, topic: topic)
+        stopPreparing(at: key)
         drafts[key] = nil
         unsaved[key] = nil
         lastTopic[id] = selectedTopic(in: next)
@@ -385,6 +462,7 @@ private enum RoomArchive {
         defer { unlock(id); editingRoster = false }
         do {
             try await archive.remove(id: id, expectedRevision: revision)
+            if typing?.key.group == id { stopPreparing() }
             rooms.removeAll { $0.id == id }
             drafts = drafts.filter { $0.key.group != id }
             unsaved = unsaved.filter { $0.key.group != id }
@@ -405,6 +483,9 @@ private enum RoomArchive {
     }
 
     func cancelHostRequests() {
+        stopPreparing()
+        for client in claimedClients.values { retire(client) }
+        claimedClients.removeAll()
         for (group, posts) in activePlans {
             for post in posts where pendingHosts[post] != nil {
                 stopAfterCurrent(group, plan: post)
@@ -527,7 +608,7 @@ private enum RoomArchive {
 
     /// Commit the user message and ALL request IDs before the first native
     /// turn. A new view, crash or missing receipt can never restart the queue.
-    func submit(_ plan: GroupPlan, store: AppStore, immediate: Bool = false,
+    func submit(_ plan: GroupPlan, store: AppStore, immediate: Bool = false, draftID: UUID? = nil,
                 authorized: @escaping @MainActor () -> Bool = { true }) async throws {
         let id = plan.groupID
         let posting = !immediate && plan.sequence == nil
@@ -548,6 +629,15 @@ private enum RoomArchive {
             try await persist(room, changes: [plan.message], authorized: authorized)
             return
         }
+        let key = GroupDraftKey(group: id, topic: plan.message.topic)
+        let prepared: GroupHostPreparation?
+        if let draftID, let client = claimedClients[draftID], postingDrafts[key]?.first == draftID,
+           client.key == key, client.host == plan.host, client.generation == generation, activePlans[id] == nil {
+            prepared = claimedClients.removeValue(forKey: draftID)
+        } else {
+            prepared = nil
+        }
+        if typing?.key.group == id { stopPreparing() }
         let queue = queues[id] ?? GroupTurnQueue()
         queues[id] = queue
         queue.register(plan)
@@ -555,6 +645,7 @@ private enum RoomArchive {
         activePlans[id, default: []].insert(plan.id)
         do { try await persist(room, changes: [plan.message], authorized: authorized) }
         catch {
+            retire(prepared)
             finish(id, plan: plan.id)
             throw error
         }
@@ -570,7 +661,7 @@ private enum RoomArchive {
         Task { [self, store] in
             defer { finish(id, plan: plan.id) }
             if let host = plan.host, let receipt = plan.message.receipts.first {
-                await runHost(host, request: receipt.id, in: plan, store: store)
+                await runHost(host, request: receipt.id, in: plan, store: store, prepared: prepared)
                 return
             }
             await run(plan, store: store, generation: generation, authorized: authorized)
@@ -732,7 +823,9 @@ private enum RoomArchive {
         return next
     }
 
-    private func runHost(_ host: GroupHost, request: UUID, in plan: GroupPlan, store: AppStore) async {
+    private func runHost(_ host: GroupHost, request: UUID, in plan: GroupPlan, store: AppStore,
+                         prepared: GroupHostPreparation?) async {
+        defer { retire(prepared) }
         let id = plan.groupID
         guard let queue = queues[id] else { return }
         let batch = HostBatch(plan.message)
@@ -746,14 +839,25 @@ private enum RoomArchive {
             try await prepareHost(host, plan: plan, store: store, batch: batch, followUp: followUp)
         }, open: { [self] prepare in
             Task { [self] in
-                try Task.checkCancellation()
-                guard self.issue == nil, self.pendingHosts[plan.id]?() == true else { throw CancellationError() }
-                guard GroupQuota.decision(for: host.agent, store: store, model: host.model) != true else {
-                    throw GroupIssue.quota
+                @MainActor func check() throws {
+                    try Task.checkCancellation()
+                    guard self.issue == nil, self.pendingHosts[plan.id]?() == true else { throw CancellationError() }
+                    guard GroupQuota.decision(for: host.agent, store: store, model: host.model) != true else {
+                        throw GroupIssue.quota
+                    }
                 }
-                return try await self.hostReply(host, prepare, followUp) { [self] response in
+                try check()
+                let lookup: GroupHostLookup = { [self] response in
                     try await self.answerHost(response, batch: batch, plan: plan, store: store)
                 }
+                if let prepared {
+                    if let reply = try await prepared.use(prepare: prepare, lookup: lookup) { return reply }
+                    try check()
+                } else if host.agent == .antigravity, let retiring = self.retiringClient {
+                    await retiring.value
+                    try check()
+                }
+                return try await self.hostReply(host, prepare, followUp, lookup)
             }
         })
         let acquired = await queue.acquire(request, opening: opening)

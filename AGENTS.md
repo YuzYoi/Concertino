@@ -146,6 +146,12 @@
   submissions, quoted posts, cancellation, recovery, and separate topics.
   Match follow-ups to the same conversation and active turn. Keep every
   post in history. Retry only a confirmed rejection or an unsent message.
+  An actual edit of an ordinary group message may start one empty
+  Antigravity client per draft. Never start on focus, restore or marked
+  text alone. Never supply a prompt or lookup before the post is saved
+  and its turn authorized. Recheck the client at handoff. Retire an
+  unused connection on cancellation, focus loss, rerouting or timeout.
+  Check cold sends and typing overlap separately, including failed logins.
   Time storage and visible answers separately using isolated test messages
   when live checks are authorized. Never infer availability from missing data.
   Run tests offscreen without taking focus, typing or changing input methods.

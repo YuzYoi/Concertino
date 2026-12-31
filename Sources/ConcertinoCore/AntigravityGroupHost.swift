@@ -10,7 +10,7 @@ public enum AntigravityGroupHost {
     // Login, a discarded launch and other conversations have separate clocks.
     @TaskLocal private static var preparationDeadline: ContinuousClock.Instant?
     public static var inputDeadline: ContinuousClock.Instant? { preparationDeadline }
-    private static let startupTimeout: TimeInterval = 25
+    public static let startupTimeout: TimeInterval = 25
     private static let replyTimeout = 60
     private static var unavailable: SourceError { .unavailable("Couldn’t load models from the original client.") }
     private static var invalid: SourceError { .unavailable("Could not verify the group host’s response.") }
@@ -29,15 +29,19 @@ public enum AntigravityGroupHost {
     }
 
     public static func reply(prompt: @escaping @Sendable () async throws -> String, model: String, effort: String, schema: Data,
-                             localProxyPort: Int? = nil, lookup: GroupHostLookup? = nil) async throws -> String {
+                             localProxyPort: Int? = nil, waitForPost: (@Sendable () async throws -> Void)? = nil,
+                             lookup: GroupHostLookup? = nil) async throws -> String {
         try await GroupHostInput.run(prepare: prompt) { cancellation, input in
+            let admission = waitForPost.map { wait in
+                { try GroupHostInput.wait(cancellation, wait) }
+            }
             let followUp = lookup.map { ask in
                 { (output: String) throws -> String? in
                     try GroupHostInput.wait(cancellation) { try await ask(output) }
                 }
             }
             return try withClient(localProxyPort: localProxyPort, cancellation: cancellation) {
-                try $0.reply(prompt: input, model: model, effort: effort, schema: schema, lookup: followUp)
+                try $0.reply(prompt: input, model: model, effort: effort, schema: schema, waitForPost: admission, lookup: followUp)
             }
         }
     }
@@ -180,10 +184,14 @@ public enum AntigravityGroupHost {
         }
 
         func reply(prompt: () throws -> String, model: String, effort: String, schema: Data,
+                   waitForPost: (() throws -> Void)? = nil,
                    lookup: ((String) throws -> String?)? = nil) throws -> String {
             do {
-                return try attempt(prompt: prompt, model: model, effort: effort, schema: schema, lookup: lookup)
+                return try attempt(prompt: prompt, model: model, effort: effort, schema: schema,
+                                   waitForPost: waitForPost, lookup: lookup)
             } catch is LaunchDiagnostic {
+                // An empty client is expendable. Never open another one for a draft.
+                guard waitForPost == nil else { throw unavailable }
                 // A signed-in CLI can stall or exit with a plain diagnostic
                 // before init. The prompt is still in the queue. Re-open once
                 // in a clean workspace and verify the entire handshake again.
@@ -200,6 +208,7 @@ public enum AntigravityGroupHost {
         }
 
         private func attempt(prompt: () throws -> String, model: String, effort: String, schema: Data,
+                             waitForPost: (() throws -> Void)? = nil,
                              lookup: ((String) throws -> String?)?) throws -> String {
             guard let expected = GroupArrangement.checkedHostSchema(schema) else { throw invalid }
             let outputSchema = String(decoding: expected, as: UTF8.self)
@@ -248,6 +257,25 @@ public enum AntigravityGroupHost {
                           AntigravityCLI.physicalPath(command.workspace) == command.workspace.path,
                           matchesSchema(info["json_schema"], expected) else { throw invalid }
                     conversation = id
+                    if let waitForPost {
+                        try waitForPost()
+                        // Sign-in and the executable can change while the user types.
+                        // Do not even request the post until both checks pass again.
+                        try Task.checkCancellation()
+                        guard cancellation?.isCancelled != true else { throw CancellationError() }
+                        // The interactive client can replace files in its temporary
+                        // home during startup. Run the status probe in its own
+                        // empty home, never mutate or reuse the live client's files.
+                        try withClient(executable: URL(fileURLWithPath: binary.path), localProxyPort: localProxyPort,
+                                       cancellation: cancellation, run: native ? nil : run) { probe in
+                            guard probe.binary == binary else { throw unavailable }
+                            try probe.checkLogin()
+                        }
+                        guard ContinuousClock.now < deadline, Binary(binary.path) == binary,
+                              AntigravityCLI.physicalPath(command.workspace) == command.workspace.path else { throw unavailable }
+                    }
+                    try Task.checkCancellation()
+                    guard cancellation?.isCancelled != true else { throw CancellationError() }
                     return try $preparationDeadline.withValue(deadline) { try input(prompt()) }
                 case "step_update":
                     guard let conversation, let step = event["step_update"] as? Object,
@@ -393,6 +421,7 @@ public enum AntigravityGroupHost {
         let start = ProcessInfo.processInfo.systemUptime
         var deadline = start + command.timeout
         let writer = input.fileHandleForWriting, reader = output.fileHandleForReading
+        try checkCancellation()
         try process.run()
         if status { try? output.fileHandleForWriting.close() }
         defer {
@@ -402,7 +431,9 @@ public enum AntigravityGroupHost {
                 process.terminate()
                 let end = ProcessInfo.processInfo.systemUptime + 0.15
                 while process.isRunning && ProcessInfo.processInfo.systemUptime < end { Thread.sleep(forTimeInterval: 0.01) }
-                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                if process.isRunning, kill(process.processIdentifier, SIGKILL) == 0 {
+                    process.waitUntilExit()
+                }
             }
         }
         var sent = 0, closed = false, total = 0

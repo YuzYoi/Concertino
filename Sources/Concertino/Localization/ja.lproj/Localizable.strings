@@ -1575,7 +1575,7 @@
 "WhatsNew.UsageHome.title" = "起動時に使用状況を表示";
 "WhatsNew.UsageHome.detail" = "起動時に使用状況を表示します。ネットワーク機能を有効にすると、詳細設定と「ツール」、メニューバーにネットワーク項目が表示されます。";
 "WhatsNew.GroupReplyTiming.title" = "グループの応答を高速化";
-"WhatsNew.GroupReplyTiming.detail" = "Codex のログイン確認が速くなりました。返信を待つ間に追加で質問すると、Gemini は再起動せずに回答できるようになりました。メンバーの返信は確認後すぐに表示されます。";
+"WhatsNew.GroupReplyTiming.detail" = "グループでの入力中に Antigravity が接続を開始できます。本文が渡るのは送信後です。Codex のログイン確認も速くなり、メンバーの返信は確認後すぐに表示されます。";
 "WhatsNew.GroupMemberContext.title" = "これまでの経緯を踏まえた回答";
 "WhatsNew.GroupMemberContext.detail" = "全員に進捗を尋ねると、メンバーは各自のセッションで確認した共有可能な内容をもとに回答できます。";
 "WhatsNew.GroupDelivery.title" = "送信中もすっきりした表示";

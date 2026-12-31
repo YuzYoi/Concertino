@@ -121,6 +121,191 @@ import Foundation
                    "Only the new client receives input after the previous one expired")
     }
 
+    @MainActor private final class EmptyClients {
+        var launched = 0
+        var admitted = 0
+        var closed = 0
+        var cold = 0
+        var sent = [String]()
+        var failBefore = false
+        var failAfter = false
+        var holdLogin = false
+        var overlapping = false
+
+        func answer(_ prepare: GroupShelf.PrepareHostInput) async throws -> String {
+            guard let payload = try await prepare().split(separator: "\n").last else { throw GroupIssue.invalid }
+            sent.append(try JSONDecoder().decode(Input.self, from: Data(payload.utf8)).message)
+            if failAfter { throw GroupIssue.unavailable }
+            return #"{"reply":"收到。","assignments":[],"calls":[]}"#
+        }
+
+        func open(_ wait: GroupHostPreparation.WaitForPost, _ prepare: GroupShelf.PrepareHostInput) async throws -> String {
+            if launched != closed { overlapping = true }
+            launched += 1
+            defer { closed += 1 }
+            do {
+                try await until("Login did not finish") { !self.holdLogin || Task.isCancelled }
+                try Task.checkCancellation()
+                if failBefore { throw AntigravityGroupHost.LoginCheckFailed() }
+                try await wait()
+                admitted += 1
+                return try await answer(prepare)
+            } catch is CancellationError {
+                // The process can outlive the cancellation signal.
+                await Task.detached { try? await Task.sleep(for: .milliseconds(12)) }.value
+                throw CancellationError()
+            }
+        }
+
+        func fresh(_ prepare: GroupShelf.PrepareHostInput) async throws -> String {
+            if launched != closed { overlapping = true }
+            cold += 1
+            return try await answer(prepare)
+        }
+    }
+
+    private static func typingCheck(_ profile: GroupProfile, library: Library, defaults: UserDefaults,
+                                    home: URL, host: GroupHost, side: UUID) async throws {
+        let clients = EmptyClients()
+        let shelf = GroupShelf(file: nil, hostClient: { _, prepare, _, _ in
+            try await clients.fresh(prepare)
+        }, prepareClient: { _, wait, prepare, _ in
+            try await clients.open(wait, prepare)
+        }, deliver: { _, _, _, _, _, _ in throw AppCheckFailure("Unexpected member delivery") })
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home), groupShelf: shelf,
+                             fetchAntigravityQuota: { nil }, fetchCodexQuota: { nil })
+        store.library = library
+        let key = GroupDraftKey(group: profile.id, topic: nil)
+        await shelf.load()
+        try await shelf.save(profile, revision: 0)
+        func edit(_ text: String) {
+            var draft = GroupDraft()
+            draft.replaceText(text, members: profile.members)
+            shelf.edit(draft, at: key)
+            shelf.prepareHostWhileTyping(at: key, store: store, language: "zh-Hans")
+        }
+        func submit(authorized: Bool = true) async throws -> UUID {
+            let draft = shelf.draft(key)
+            guard let room = shelf.room(key.group), let id = shelf.draftID(key),
+                  shelf.takeDraft(key, id: id, enqueue: true) == draft,
+                  await shelf.waitForDraftTurn(key, id: id) else { throw GroupIssue.stale }
+            var unsaved: GroupDraft? = draft
+            defer { shelf.finishDraft(key, id: id, failed: unsaved) }
+            shelf.stopPreparing(at: key) // Composer disappeared during persistence.
+            let choice = GroupChoice.choose(draft, in: room, available: [], discussion: true)
+            let plan = try await GroupPlan.prepare(room: room, draft: draft, choice: choice,
+                                                   topic: nil, language: "zh-Hans", store: store)
+            try await shelf.submit(plan, store: store, draftID: id, authorized: { authorized })
+            unsaved = nil
+            return plan.id
+        }
+        func finish(_ id: UUID, _ expected: GroupReceipt.Phase = .replied) async throws {
+            try await until("The claimed turn never completed") { shelf.running.isEmpty }
+            try expect(shelf.room(key.group)?.message(id)?.receipts.first?.phase == expected, "Wrong final receipt")
+        }
+        for text in [" ", "@", "@All 请确认", "＠校对 你好", "只记录，明天开会"] { edit(text) }
+        edit("")
+        shelf.edit(GroupDraft(text: "恢复的草稿"), at: key)
+        try expect(clients.launched == 0 && shelf.running.isEmpty, "No login on restore, mention, empty draft or note")
+        edit("早点")
+        try await until("No blank client") { clients.launched == 1 }
+        edit("早点开会")
+        try expect(clients.admitted == 0 && clients.sent.isEmpty && shelf.running.isEmpty &&
+                   shelf.room(key.group)?.messages.isEmpty == true, "No model input or journal entry while typing")
+        edit("早点开会 @")
+        edit("早点开会")
+        try await finish(submit())
+        try expect(clients.launched == 1 && clients.cold == 1 && clients.sent == ["早点开会"] && !clients.overlapping,
+                   "Removing @ cannot reopen a draft login or race the exiting process")
+        edit("未发送")
+        try await until("Second composition did not open") { clients.launched == 2 }
+        shelf.lastTopic[key.group] = side
+        try await until("Switching topics did not cancel the empty client") { clients.closed == 2 }
+        shelf.lastTopic[key.group] = nil
+        try expect(shelf.draft(key).text == "未发送" && clients.admitted == 0, "Changing topics stays local")
+        edit("")
+        edit("明天")
+        try await until("Third composition did not open") { clients.launched == 3 }
+        edit("明天下午三点。")
+        try await finish(submit())
+        try expect(clients.admitted == 1 && clients.sent.last == "明天下午三点。" && clients.cold == 1,
+                   "Claiming survives clearing and losing focus; only the final submitted words are released")
+        clients.holdLogin = true
+        edit("很快发出")
+        let quick = try await submit()
+        try expect(shelf.room(key.group)?.message(quick) != nil && clients.admitted == 1, "Sending never waits for init")
+        clients.holdLogin = false
+        try await finish(quick)
+        clients.failBefore = true
+        edit("可重新连接")
+        try await until("Failed startup not observed") { clients.closed == 5 }
+        edit("可重新连接一次")
+        try await finish(submit())
+        try expect(clients.launched == 5 && clients.cold == 2, "An empty failure may recover on actual submit only")
+        clients.failBefore = false
+        clients.failAfter = true
+        edit("不可重发")
+        try await finish(submit(), .failed)
+        try expect(clients.cold == 2 && clients.sent.filter { $0 == "不可重发" }.count == 1, "Never replay after input")
+        clients.failAfter = false
+        edit("保留我的草稿")
+        try await until("Missing launch before revocation") { clients.launched == 7 }
+        let count = shelf.room(key.group)?.messages.count
+        do {
+            _ = try await submit(authorized: false)
+            throw AppCheckFailure("Revoked post accepted")
+        } catch is CancellationError {}
+        try await until("Failed save leaked the login") { clients.closed == 7 }
+        try expect(shelf.room(key.group)?.messages.count == count && shelf.draft(key).text == "保留我的草稿" &&
+                   clients.sent.count == 5 && !clients.overlapping, "Revoked send preserves the draft, never dispatches")
+
+        edit("")
+        let long = String(repeating: "文", count: GroupLongRequest.threshold / 3)
+        edit(long)
+        guard let room = shelf.room(key.group),
+              let request = GroupLongRequest(shelf.draft(key), in: room, available: []),
+              let choice = await request.resolve(in: room, discussion: true) else { throw GroupIssue.invalid }
+        edit("@All 明天")
+        shelf.prepareHostWhileTyping(at: key, store: store, language: "zh-Hans", resolved: (request, choice))
+        try expect(clients.launched == 7, "Stale long-text preview cannot preconnect for a mention")
+        edit(long)
+        shelf.prepareHostWhileTyping(at: key, store: store, language: "zh-Hans", resolved: (request, choice))
+        try await until("Valid long draft did not use its routing result") { clients.launched == 8 }
+        shelf.cancelHostRequests()
+        try await until("Source change leaked the login") { clients.closed == 8 }
+        try expect(shelf.draft(key).text == long && clients.sent.count == 5, "Cancelling a source is local")
+        let admission = Admissions()
+        let expired = GroupHostPreparation(key: key, host: host, generation: 0, limit: .zero) { _, _, _, _ in
+            await admission.input()
+        }
+        let answer = try await expired.use(prepare: { await admission.input() }, lookup: { _ in nil })
+        try expect(answer == nil && admission.inputs == 0, "Use a fresh login after the empty process expires")
+
+        edit("")
+        clients.holdLogin = true
+        edit("提交后停止")
+        try await until("Missing protected launch") { clients.launched == 9 }
+        let stop = try await submit()
+        shelf.cancelHostRequests()
+        clients.holdLogin = false
+        try await finish(stop, .skipped)
+        try await until("Revoked active turn leaked the client") { clients.closed == 9 }
+        try expect(clients.sent.count == 5 && clients.cold == 2, "Stop after commit neither releases nor retries the input")
+
+        edit("换管家")
+        try await until("Missing launch before the host changes") { clients.launched == 10 }
+        guard let live = shelf.room(key.group) else { throw GroupIssue.storage }
+        var updated = live.profile
+        updated.setHost(GroupHost(agent: .codex, model: "replacement", effort: "medium"))
+        try await shelf.save(updated, revision: live.revision)
+        try await until("Host change did not close the empty client") { clients.closed == 10 }
+        edit("")
+        edit("新管家")
+        try await finish(submit())
+        try expect(clients.launched == 10 && clients.cold == 3 && clients.sent.last == "新管家",
+                   "Changing to a Codex host never reuses an Antigravity launch")
+    }
+
     private static func loginCheck() async throws {
         for mode in ["recover", "still-out", "after-input", "cold", "cancel"] {
             let admission = Admissions()
@@ -239,6 +424,7 @@ import Foundation
         let host = GroupHost(agent: .antigravity, model: "batch-test", effort: "medium")
         profile.setHost(host)
         let id = profile.id
+        try await typingCheck(profile, library: library, defaults: defaults, home: home, host: host, side: side.id)
         await shelf.load()
         try await shelf.save(profile, revision: 0)
 

@@ -1,6 +1,109 @@
 import ConcertinoCore
 import Foundation
 
+/// An empty, single-use Antigravity process. Until the post is committed
+/// and its queue slot admitted this object has no path to a draft, history
+/// or lookup. A cancelled launch must exit before a replacement starts.
+@MainActor final class GroupHostPreparation {
+    typealias WaitForPost = @Sendable () async throws -> Void
+    typealias Launch = @Sendable (GroupHost, @escaping WaitForPost, @escaping GroupShelf.PrepareHostInput,
+                                 @escaping GroupHostLookup) async throws -> String
+    let key: GroupDraftKey
+    let host: GroupHost
+    let generation: Int
+    private let deadline: ContinuousClock.Instant
+    private var client: Task<String, Error>?
+    private var expiration: Task<Void, Never>?
+    private var waiting: CheckedContinuation<Void, Error>?
+    private var admitted: (input: GroupShelf.PrepareHostInput, lookup: GroupHostLookup)?
+    private var requested = false
+
+    nonisolated static let connect: Launch = { host, wait, input, lookup in
+        let port = SystemProxy.quotaPort()
+        return try await AntigravityGroupHost.reply(prompt: input, model: host.model, effort: host.effort,
+                                                    schema: GroupArrangement.hostSchema, localProxyPort: port,
+                                                    waitForPost: {
+            try await wait()
+            try Task.checkCancellation()
+            guard SystemProxy.quotaPort() == port else { throw CancellationError() }
+        }, lookup: lookup)
+    }
+
+    init(key: GroupDraftKey, host: GroupHost, generation: Int, after previous: Task<Void, Never>? = nil,
+         limit: Duration = .seconds(AntigravityGroupHost.startupTimeout), launch: @escaping Launch) {
+        self.key = key
+        self.host = host
+        self.generation = generation
+        let deadline = ContinuousClock.now.advanced(by: limit)
+        self.deadline = deadline
+        client = Task { [weak self] in
+            await previous?.value
+            try Task.checkCancellation()
+            guard host.agent == .antigravity, .now < deadline else { throw CancellationError() }
+            return try await launch(host, { [weak self] in
+                guard let self else { throw CancellationError() }
+                try await self.waitForPost()
+            }, { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await self.input()
+            }, { [weak self] response in
+                guard let self else { throw CancellationError() }
+                return try await self.lookup(response)
+            })
+        }
+        expiration = Task { [weak self] in
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            self?.discard()
+        }
+    }
+
+    private func waitForPost() async throws {
+        guard !Task.isCancelled, client?.isCancelled == false, waiting == nil, .now < deadline else { throw CancellationError() }
+        if admitted == nil {
+            try await withCheckedThrowingContinuation { waiting = $0 }
+        }
+        try Task.checkCancellation()
+    }
+
+    private func input() async throws -> String {
+        guard let admitted, !requested, !Task.isCancelled, client?.isCancelled == false else { throw CancellationError() }
+        requested = true
+        return try await admitted.input()
+    }
+
+    private func lookup(_ response: String) async throws -> String? {
+        guard let admitted, requested, !Task.isCancelled, client?.isCancelled == false else { throw CancellationError() }
+        return try await admitted.lookup(response)
+    }
+
+    @discardableResult func discard() -> Task<String, Error>? {
+        guard admitted == nil else { return nil }
+        expiration?.cancel()
+        client?.cancel()
+        waiting?.resume(throwing: CancellationError())
+        waiting = nil
+        return client
+    }
+
+    func use(prepare: @escaping GroupShelf.PrepareHostInput, lookup: @escaping GroupHostLookup) async throws -> String? {
+        guard let client, admitted == nil else { throw CancellationError() }
+        if .now >= deadline { discard() }
+        expiration?.cancel()
+        admitted = (prepare, lookup)
+        waiting?.resume()
+        waiting = nil
+        let result = await withTaskCancellationHandler {
+            await client.result
+        } onCancel: { client.cancel() }
+        admitted = nil
+        self.client = nil
+        try Task.checkCancellation()
+        // A failed empty launch costs time, never a duplicate model request.
+        guard requested else { return nil }
+        return try result.get()
+    }
+}
+
 /// A separate, single-use client for an already posted follow-up. It can sign
 /// in while its predecessor is answering, but cannot read the conversation
 /// until that answer is committed. A discarded client never receives a post.
