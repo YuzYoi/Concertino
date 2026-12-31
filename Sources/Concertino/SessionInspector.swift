@@ -76,7 +76,7 @@ struct SessionInspector: View {
             }
             let context = context
             if !context.isEmpty {
-                InspectorSection(section: .context) {
+                InspectorSection(section: .messages) {
                     ForEach(context) { message in
                         let title = CodexQuestionReply(message, agent: session.agent)?.pairs.first?.answer
                             ?? ReadingOutline.excerpt(message, terms: [])

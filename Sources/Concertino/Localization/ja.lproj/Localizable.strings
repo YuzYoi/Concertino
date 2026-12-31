@@ -1220,7 +1220,7 @@
 "Changes" = "変更";
 "Pull requests" = "プルリクエスト";
 "Sources" = "ソース";
-"Context" = "コンテキスト";
+"Messages" = "メッセージ";
 "Assignments" = "分担案";
 "Show conversation details" = "会話の詳細を表示";
 "Hide conversation details" = "会話の詳細を隠す";
@@ -1594,7 +1594,7 @@
 "WhatsNew.UsageHome.title" = "起動時に使用状況を表示";
 "WhatsNew.UsageHome.detail" = "起動時に使用状況を表示します。ネットワーク機能を有効にすると、詳細設定と「ツール」、メニューバーにネットワーク項目が表示されます。";
 "WhatsNew.ConversationSidebar.title" = "会話のサイドバー";
-"WhatsNew.ConversationSidebar.detail" = "右上のボタンから参照元、サブエージェント、最近の質問を確認できます。グループでは今の話題の分担案も表示します。ウインドウが広いと右側に自動で開きます。";
+"WhatsNew.ConversationSidebar.detail" = "右上のボタンから参照元、サブエージェント、最近送ったメッセージを確認できます。グループでは今の話題の分担案も表示します。ウインドウが広いと右側に自動で開きます。";
 "WhatsNew.ConversationChanges.title" = "プロジェクトの変更";
 "WhatsNew.ConversationChanges.detail" = "Git が追跡するファイルの追加・削除行数と、会話内でリンクされたプルリクエストを確認できます。";
 "WhatsNew.RecordedActivity.title" = "返信の間の作業記録";
@@ -1602,7 +1602,7 @@
 "WhatsNew.SessionScreenshots.title" = "会話のスクリーンショット";
 "WhatsNew.SessionScreenshots.detail" = "Codex の返信内で埋め込み画像やその会話に保存されたスクリーンショットを、Markdown や数式と一緒に表示できます。";
 "WhatsNew.ReadingScrollbars.title" = "読んでいた位置を維持";
-"WhatsNew.ReadingScrollbars.detail" = "スクロールバーを短く、細く、淡い色にしました。サイドバーを開閉しても、読んでいた箇所を画面に残します。";
+"WhatsNew.ReadingScrollbars.detail" = "左側はバーを表示せずにスクロールできます。本文と右側のスクロールバーは短く、細く、淡い色にしました。右側を開閉しても、読んでいた箇所が画面に残ります。";
 "WhatsNew.GroupReplyTiming.title" = "グループでの返信を高速化";
 "WhatsNew.GroupReplyTiming.detail" = "メンバーの状況はこの Mac で確認し、残りの利用枠は一度のやり取りで回答できます。Antigravity は続きの質問を入力中に接続し、送信後に本文を受け取ります。";
 "WhatsNew.GroupRecall.title" = "前の決定を踏まえて回答";

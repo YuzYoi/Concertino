@@ -812,7 +812,7 @@ struct LibraryView: View {
                 .buttonStyle(.plain).foregroundStyle(.secondary)
                 .padding(.horizontal, 11).padding(.bottom, 10)
             }
-            DetailScrollView {
+            ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 3) {
                     if query.isEmpty && !agents.isEmpty {
                         section("Usage", top: 6)
@@ -854,6 +854,7 @@ struct LibraryView: View {
                     .id(RailSectionHeader.Section.tools)
                 }.padding(.horizontal, 8)
             }
+            .scrollIndicators(.never)
             Hairline().padding(.horizontal, 14)
             SidebarFooter(compact: false) { store.openProductPage(.settings) }
         }

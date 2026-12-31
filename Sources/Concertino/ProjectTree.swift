@@ -6,7 +6,7 @@ struct RailSectionHeader: View {
     enum Section: String {
         case projects = "Projects", tools = "Tools"
         case changes = "Changes", requests = "Pull requests", children = "Subagents"
-        case sources = "Sources", context = "Context", assignments = "Assignments"
+        case sources = "Sources", messages = "Messages", assignments = "Assignments"
     }
     let section: Section
     @EnvironmentObject private var store: AppStore

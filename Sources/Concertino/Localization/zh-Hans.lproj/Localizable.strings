@@ -1220,7 +1220,7 @@
 "Changes" = "项目变更";
 "Pull requests" = "拉取请求";
 "Sources" = "来源";
-"Context" = "上下文";
+"Messages" = "消息";
 "Assignments" = "分工方案";
 "Show conversation details" = "显示会话信息";
 "Hide conversation details" = "收起会话信息";
@@ -1594,7 +1594,7 @@
 "WhatsNew.UsageHome.title" = "启动时查看用量";
 "WhatsNew.UsageHome.detail" = "启动时显示用量。在设置中启用网络功能后，网络选项、工具中的网络入口和菜单栏网络面板会同时显示。";
 "WhatsNew.ConversationSidebar.title" = "会话右栏";
-"WhatsNew.ConversationSidebar.detail" = "点右上角可查看来源、子智能体和最近的问题。群聊里还能查看当前话题的分工方案。窗口足够宽时，右栏会自动展开。";
+"WhatsNew.ConversationSidebar.detail" = "点右上角可查看来源、子智能体和你最近发的消息。群聊里还能查看当前话题的分工方案。窗口足够宽时，右栏会自动展开。";
 "WhatsNew.ConversationChanges.title" = "项目改动";
 "WhatsNew.ConversationChanges.detail" = "在右栏查看 Git 已跟踪文件的增删行数，以及会话中提到的拉取请求链接。";
 "WhatsNew.RecordedActivity.title" = "回复间的操作记录";
@@ -1602,7 +1602,7 @@
 "WhatsNew.SessionScreenshots.title" = "会话截图";
 "WhatsNew.SessionScreenshots.detail" = "阅读 Codex 回复时，可以在正文中查看内嵌图片和本会话保存的截图。Markdown 和公式照常显示。";
 "WhatsNew.ReadingScrollbars.title" = "阅读位置";
-"WhatsNew.ReadingScrollbars.detail" = "滚动条更短、更细，颜色也更浅。展开或收起右栏时，正在阅读的段落会保留在原处。";
+"WhatsNew.ReadingScrollbars.detail" = "左栏隐藏滚动条，仍可正常滚动。正文和右栏的滚动条更短、更细、颜色更浅。展开或收起右栏时，正在阅读的段落会留在原处。";
 "WhatsNew.GroupReplyTiming.title" = "群聊追问更快";
 "WhatsNew.GroupReplyTiming.detail" = "问“谁有空？”时，管家会在本机核对成员状态。查剩余额度时可少等一轮。Antigravity 能在你输入追问时提前连接，发送后才会收到正文。";
 "WhatsNew.GroupRecall.title" = "接着上次的决定聊";

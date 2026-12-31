@@ -47,7 +47,7 @@ struct GroupInspector: View {
             }
         }
         if !data.context.isEmpty {
-            InspectorSection(section: .context) {
+            InspectorSection(section: .messages) {
                 ForEach(data.context) { post in
                     Button { reveal(post) } label: {
                         InspectorRow {
