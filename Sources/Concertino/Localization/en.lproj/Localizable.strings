@@ -1593,6 +1593,14 @@
 "WhatsNew.RemotePaused.detail" = "iPhone access is paused in this build. Your saved pairings are preserved.";
 "WhatsNew.UsageHome.title" = "Usage at launch";
 "WhatsNew.UsageHome.detail" = "Concertino opens on Usage. Enable Network in Settings to show its controls, Tools entry and menu bar panel.";
+"WhatsNew.GroupReading.title" = "Reading group chats";
+"WhatsNew.GroupReading.detail" = "Short chats start at the top. Longer chats open at the latest message. When you scroll back, new replies won’t move you from your place.";
+"WhatsNew.UsageWidth.title" = "More room for usage";
+"WhatsNew.UsageWidth.detail" = "Headings, cards and charts on both Codex and Antigravity usage pages now fill the available width as you resize the window.";
+"WhatsNew.HourlyBars.title" = "Today’s hourly usage";
+"WhatsNew.HourlyBars.detail" = "Slim bars show usage by hour. The darkest bar marks the peak, and dots mark hours with no usage.";
+"WhatsNew.TokenColumns.title" = "Compare token counts";
+"WhatsNew.TokenColumns.detail" = "The legend spans the breakdown chart. Token counts line up in their own column in the model list and the 30-day API equivalent details.";
 "WhatsNew.ConversationSidebar.title" = "Conversation details";
 "WhatsNew.ConversationSidebar.detail" = "Use the top-right button to find sources, subagents and your recent messages. Group chats show the current topic’s task plan. The sidebar opens automatically in wide windows.";
 "WhatsNew.ConversationChanges.title" = "Project changes";

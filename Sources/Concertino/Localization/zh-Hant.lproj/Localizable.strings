@@ -1593,6 +1593,14 @@
 "WhatsNew.RemotePaused.detail" = "此版本暫不支援 iPhone 遠端存取，已配對的裝置記錄會保留。";
 "WhatsNew.UsageHome.title" = "啟動時查看用量";
 "WhatsNew.UsageHome.detail" = "啟動時顯示用量。在設定中啟用網路功能後，網路選項、工具中的網路入口及選單列網路面板會一併顯示。";
+"WhatsNew.GroupReading.title" = "群組對話的閱讀位置";
+"WhatsNew.GroupReading.detail" = "短對話從頂端開始排列，長對話開啟時顯示最新訊息。往上翻閱時，收到新回覆也會保留閱讀位置。";
+"WhatsNew.UsageWidth.title" = "用量頁隨視窗展開";
+"WhatsNew.UsageWidth.detail" = "拉寬視窗時，Codex 和 Antigravity 用量頁的標題、卡片和圖表會一起填滿右側。";
+"WhatsNew.HourlyBars.title" = "今日每小時用量";
+"WhatsNew.HourlyBars.detail" = "細長條顯示每小時用量，最深色的長條標示尖峰時段，圓點代表該小時沒有用量。";
+"WhatsNew.TokenColumns.title" = "逐列比較 Token 用量";
+"WhatsNew.TokenColumns.detail" = "組成圖例橫向排開。模型分布和近 30 天 API 等值明細中的 Token 數各自對齊成欄，方便上下比較。";
 "WhatsNew.ConversationSidebar.title" = "對話右側欄";
 "WhatsNew.ConversationSidebar.detail" = "按右上角即可查看來源、子代理與你最近傳送的訊息。群組對話還可查看目前話題的分工方案。視窗夠寬時，右側欄會自動展開。";
 "WhatsNew.ConversationChanges.title" = "專案變更";

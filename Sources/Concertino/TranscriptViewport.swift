@@ -40,37 +40,57 @@ struct TranscriptViewport<Content: View>: View {
     static var reflowDelay: Duration { .milliseconds(105) }
 
     var body: some View {
-        GeometryReader { frame in
-            let proposed = TranscriptMeasure(width: max(1, frame.size.width - 2 * inset),
+        ConversationScrollView(following: $following, revision: revision,
+                               position: position, didScroll: didScroll) { size in
+            let proposed = TranscriptMeasure(width: max(1, size.width - 2 * inset),
                                              typography: layout.readerTypography)
             let measure = settled ?? proposed
+            content(measure.typography)
+                .environment(\.transcriptLandmarks, position)
+                .frame(width: measure.width, alignment: .leading)
+                .padding(.horizontal, inset).padding(.vertical, 14)
+                .frame(width: max(1, size.width), alignment: .topLeading)
+                .onAppear { if proposed.width > 1 { settled = proposed } }
+                .task(id: proposed) {
+                    guard proposed.width > 1, settled != proposed else { return }
+                    if settled != nil {
+                        do { try await Task.sleep(for: Self.reflowDelay) } catch { return }
+                    }
+                    guard !Task.isCancelled else { return }
+                    if settled != nil { willReflow() }
+                    settled = proposed
+                }
+        }
+        .clipped()
+    }
+}
+
+/// Start long conversations on the latest message without bottom-aligning a
+/// short one. Only the indicator's track shrinks when just a few lines overflow.
+struct ConversationScrollView<Content: View>: View {
+    @Binding var following: Bool
+    let revision: Int
+    var position: SessionTranscriptState.Position?
+    var didScroll: ((SessionReading.Anchor) -> Void)?
+    @ViewBuilder let content: (CGSize) -> Content
+    @ViewState private var indicatorInset: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { viewport in
+            let height = viewport.size.height
             DetailScrollView {
-                content(measure.typography)
-                    .environment(\.transcriptLandmarks, position)
-                    .frame(width: measure.width, alignment: .leading)
-                    .padding(.horizontal, inset).padding(.vertical, 14)
-                    .frame(width: max(1, frame.size.width), alignment: .topLeading)
-                    .frame(minHeight: frame.size.height, alignment: .topLeading)
+                content(viewport.size)
+                    .frame(minHeight: height, alignment: .topLeading)
                     .background {
                         TranscriptEnd(following: $following, revision: revision, position: position, didScroll: didScroll)
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
+                    .onGeometryChange(for: CGFloat.self) { frame in
+                        CompactScrollBar.conversationInset(viewport: height, document: frame.size.height)
+                    } action: { indicatorInset = $0 }
             }
-            // Give SwiftUI the starting edge before it realizes the lazy rows.
-            // A bookmark or a search jump owns its own initial position.
+            .contentMargins(.vertical, indicatorInset, for: .scrollIndicators)
             .modifier(InitialTranscriptAnchor(atEnd: following))
-            .frame(width: frame.size.width, height: frame.size.height)
-            .clipped()
-            .onAppear { if proposed.width > 1 { settled = proposed } }
-            .task(id: proposed) {
-                guard proposed.width > 1, settled != proposed else { return }
-                if settled != nil {
-                    do { try await Task.sleep(for: Self.reflowDelay) } catch { return }
-                }
-                guard !Task.isCancelled else { return }
-                if settled != nil { willReflow() }
-                settled = proposed
-            }
         }
     }
 }
@@ -93,9 +113,9 @@ private struct InitialTranscriptAnchor: ViewModifier {
 struct TranscriptEnd: NSViewRepresentable {
     @Binding var following: Bool
     let revision: Int
-    let position: SessionTranscriptState.Position
+    let position: SessionTranscriptState.Position?
+    let didScroll: ((SessionReading.Anchor) -> Void)?
 
-    let didScroll: (SessionReading.Anchor) -> Void
     func makeNSView(context: Context) -> Marker { Marker() }
     func updateNSView(_ view: Marker, context: Context) {
         view.didScroll = didScroll
@@ -174,6 +194,12 @@ struct TranscriptEnd: NSViewRepresentable {
             documentHeight = document.frame.height
             clipHeight = clip.bounds.height
             guard clipHeight > 0, documentHeight > 0 else { return }
+            // A jump or resize can leave the whole group visible. No scroll
+            // gesture is possible then, so there is nothing left to catch up on.
+            if !following, position == nil, documentHeight <= clipHeight {
+                following = true
+                binding?.wrappedValue = true
+            }
             var bounds = clip.bounds
             if following {
                 bounds.origin.y = documentHeight - clipHeight

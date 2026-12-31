@@ -23,6 +23,14 @@ struct DetailLoadingIndicator: View {
 /// painting a shorter thumb inside the stock one leaves its travel too short.
 final class CompactScrollBar: NSScroller {
     override class var isCompatibleWithOverlayScrollers: Bool { true }
+    nonisolated private static let thumbLength: CGFloat = 28
+
+    // Limit the knob's travel to the distance the conversation can scroll.
+    // Mini scrollers leave 3 pt at either end of their slot.
+    nonisolated static func conversationInset(viewport: CGFloat, document: CGFloat) -> CGFloat {
+        let overflow = max(0, document - viewport)
+        return max(0, (viewport - overflow - thumbLength - 6) / 2)
+    }
 
     override var knobProportion: CGFloat {
         get { super.knobProportion }
@@ -30,7 +38,7 @@ final class CompactScrollBar: NSScroller {
             let track = rect(for: .knobSlot).height
             // Preserve a full knob when the document fits. AppKit enforces
             // its own minimum draggable height for very long documents.
-            super.knobProportion = newValue < 1 && track > 0 ? min(newValue, 28 / track) : newValue
+            super.knobProportion = newValue < 1 && track > 0 ? min(newValue, Self.thumbLength / track) : newValue
         }
     }
 

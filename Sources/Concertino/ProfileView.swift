@@ -79,11 +79,10 @@ struct ProfileView: View {
 
                     incompleteCard(profile)
                 }
-                .frame(maxWidth: pageLayout.dashboardWidth, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, DetailLayout.pageInset)
                 .padding(.top, pageLayout.topInset)
                 .padding(.bottom, 28)
-                .frame(maxWidth: .infinity)
             }
         }
         .task(id: store.library.refreshed) {
@@ -343,16 +342,6 @@ struct ProfileView: View {
         .padding(.horizontal, 3)
     }
 
-    private func usageAmount(_ tokens: Int, total: Int) -> some View {
-        HStack(spacing: 6) {
-            Text(verbatim: compactNumber(tokens))
-            Text(verbatim: lang.usageShare(tokens, total: total))
-                .font(.subheadline).foregroundStyle(.secondary)
-                .frame(minWidth: 35, alignment: .trailing)
-        }
-        .monospacedDigit().fixedSize()
-    }
-
     // MARK: - Token breakdown, models and hourly activity
 
     private func tokenBreakdownCard(profile: Profile, tint: Color) -> some View {
@@ -363,6 +352,14 @@ struct ProfileView: View {
             ("Input", breakdown.input, AppPalette.cobalt),
             ("Output", breakdown.output, AppPalette.outputOrange)
         ]
+
+        func legend(stacked: Bool) -> some View {
+            UsageColumns(isLegend: true) {
+                breakdownLegend(items[0], stacked: stacked)
+                breakdownLegend(items[1], stacked: stacked)
+                breakdownLegend(items[2], stacked: stacked)
+            }
+        }
 
         return SectionCard {
             VStack(alignment: .leading, spacing: 12) {
@@ -392,22 +389,9 @@ struct ProfileView: View {
                     .frame(height: 8).accessibilityHidden(true)
 
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 14) {
-                            ForEach(items.indices, id: \.self) { index in
-                                let item = items[index]
-                                breakdownLegend(item.0, count: item.1, color: item.2).fixedSize()
-                            }
-                        }
-                        .fixedSize()
-                        HStack(alignment: .top, spacing: 8) {
-                            ForEach(items.indices, id: \.self) { index in
-                                let item = items[index]
-                                breakdownLegend(item.0, count: item.1, color: item.2, stacked: true)
-                                    .frame(maxWidth: .infinity, alignment: .center)
-                            }
-                        }
+                        legend(stacked: false)
+                        legend(stacked: true)
                     }
-                    .frame(maxWidth: .infinity, alignment: .center)
                 } else {
                     emptyWeeklyUsage(profile, breakdown: true)
                 }
@@ -420,10 +404,12 @@ struct ProfileView: View {
                             Text(lang.text("Last 7 Days"))
                         }.font(.caption).foregroundStyle(.secondary)
                         ForEach(Array(models.prefix(4)), id: \.key) { model, tokens in
-                            HStack(spacing: 8) {
+                            UsageColumns(countPosition: 0.57) {
                                 Text(verbatim: model).font(.callout).lineLimit(1).truncationMode(.middle)
-                                Spacer(minLength: 6)
-                                usageAmount(tokens, total: profile.recordedWeekTokens)
+                                    .help(Text(verbatim: model))
+                                Text(verbatim: compactNumber(tokens)).monospacedDigit()
+                                Text(verbatim: lang.usageShare(tokens, total: profile.recordedWeekTokens))
+                                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                             }
                         }
                     }
@@ -480,33 +466,36 @@ struct ProfileView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     GeometryReader { geometry in
-                        HStack(alignment: .bottom, spacing: 3) {
-                            ForEach(0..<24, id: \.self) { hour in
+                        let column = geometry.size.width / CGFloat(hours.count)
+                        let plotHeight = max(0, geometry.size.height - 10)
+                        HStack(alignment: .bottom, spacing: 0) {
+                            ForEach(hours.indices, id: \.self) { hour in
                                 let count = hours[hour]
-                                let ratio = count == 0 ? 0.08 : max(0.16, CGFloat(count) / CGFloat(peakVal))
-                                let isPeak = hour == peakHour
                                 let isActive = activeHour == hour
                                 let dimmed = activeHour != nil && !isActive
+                                let emphasis = (activeHour ?? peakHour) == hour
 
                                 Button {
                                     selectedHour = (selectedHour == hour) ? nil : hour
                                 } label: {
-                                    VStack {
-                                        Spacer(minLength: 0)
-                                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                            .fill(
-                                                count == 0
-                                                    ? Color.primary.opacity(isActive ? 0.16 : 0.07)
-                                                    : (isActive
-                                                        ? tint
-                                                        : (dimmed
-                                                            ? tint.opacity(0.22)
-                                                            : (isPeak ? tint : tint.opacity(0.45 + 0.4 * Double(ratio)))))
-                                            )
-                                            .frame(maxWidth: .infinity)
-                                            .frame(height: max(4, (geometry.size.height - 4) * ratio))
+                                    Group {
+                                        if count == 0 {
+                                            Circle().fill(isActive ? tint : Color.primary.opacity(0.13))
+                                                .frame(width: 3, height: 3).padding(.bottom, 1.5)
+                                        } else {
+                                            let ratio = CGFloat(count) / CGFloat(peakVal)
+                                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                                .fill(LinearGradient(colors: [
+                                                    tint.opacity(emphasis ? 1 : 0.64),
+                                                    tint.opacity(emphasis ? 0.74 : 0.32)
+                                                ], startPoint: .top, endPoint: .bottom))
+                                                .frame(width: min(9, column * 0.52), height: max(4, plotHeight * ratio))
+                                                .padding(.bottom, 3)
+                                                .opacity(dimmed ? 0.35 : 1)
+                                        }
                                     }
-                                    .frame(maxHeight: .infinity)
+                                    // The entire hour remains interactive, including empty hours.
+                                    .frame(width: column, height: geometry.size.height, alignment: .bottom)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -521,7 +510,19 @@ struct ProfileView: View {
                                 }
                             }
                         }
+                        .background {
+                            Path { guides in
+                                for step in 0...3 {
+                                    let y = geometry.size.height - 3 - plotHeight * CGFloat(step) / 3
+                                    guides.move(to: CGPoint(x: 0, y: y))
+                                    guides.addLine(to: CGPoint(x: geometry.size.width, y: y))
+                                }
+                            }
+                            .stroke(.primary.opacity(0.09), style: StrokeStyle(lineWidth: 0.5, dash: [3, 4]))
+                            .allowsHitTesting(false)
+                        }
                     }
+                    .padding(.horizontal, 4)
                     .frame(minHeight: 76, maxHeight: .infinity)
                     .onKeyPress(.leftArrow) {
                         guard let hour = focusedHour, hour > 0 else { return .ignored }
@@ -535,12 +536,15 @@ struct ProfileView: View {
                     }
                     .animation(reduceMotion ? nil : AppMotion.hover, value: activeHour)
 
-                    HStack {
-                        ForEach(["00", "06", "12", "18", "23"], id: \.self) { mark in
-                            if mark != "00" { Spacer() }
-                            Text(verbatim: mark).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    GeometryReader { geometry in
+                        let column = geometry.size.width / CGFloat(hours.count)
+                        ForEach([0, 6, 12, 18, 23], id: \.self) { hour in
+                            Text(verbatim: String(format: "%02d", hour))
+                                .font(.caption).foregroundStyle(.secondary).monospacedDigit().fixedSize()
+                                .position(x: (CGFloat(hour) + 0.5) * column, y: geometry.size.height / 2)
                         }
                     }
+                    .frame(height: 12).padding(.horizontal, 4)
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
@@ -565,7 +569,8 @@ struct ProfileView: View {
         return lengths
     }
 
-    private func breakdownLegend(_ label: String, count: Int, color: Color, stacked: Bool = false) -> some View {
+    private func breakdownLegend(_ item: (String, Int, Color), stacked: Bool) -> some View {
+        let (label, count, color) = item
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .center, spacing: 3))
                              : AnyLayout(HStackLayout(spacing: 5))
         return layout {

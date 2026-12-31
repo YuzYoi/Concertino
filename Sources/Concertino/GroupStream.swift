@@ -47,8 +47,8 @@ struct GroupStream: View {
     let quoteBlocked: Bool
     @ViewState private var documents = MessageDocuments()
     @ViewState private var limit = 100
-    @ViewState private var atEnd = true
-    @ViewState private var bottomHeight: CGFloat?
+    @ViewState private var following = true
+    @ViewState private var readingStart: UUID?
     @ViewState private var unread = false
     @ViewState private var highlight: UUID?
     @ViewState private var starting = false
@@ -63,8 +63,10 @@ struct GroupStream: View {
     }
 
     var body: some View {
-        let page = room.recentTimeline(topic: topic, limit: limit)
-        let messages = page.suffix(limit)
+        // While reading back, don't evict the first loaded row for every new reply.
+        let loaded = max(limit, readingStart.flatMap { room.rowsThrough($0, topic: topic) } ?? 0)
+        let page = room.recentTimeline(topic: topic, limit: loaded)
+        let messages = page.suffix(loaded)
         let proposed = room.latestProposal(in: topic)
         let key = proposed.map {
             PlanKey(proposal: $0.id, revision: room.workRevision, library: store.libraryRevision,
@@ -74,12 +76,12 @@ struct GroupStream: View {
             rest.frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollViewReader { proxy in
-                DetailScrollView {
+                ConversationScrollView(following: $following, revision: room.revision) { _ in
                     LazyVStack(alignment: .leading, spacing: 16) {
-                        if page.count > limit, let first = messages.first?.id {
+                        if page.count > loaded, let first = messages.first?.id {
                             Button(lang.text("Show earlier messages")) {
-                                bottomHeight = nil
-                                limit += 120
+                                following = false
+                                limit = loaded + 120
                                 Task { @MainActor in
                                     await Task.yield()
                                     proxy.scrollTo(first, anchor: .top)
@@ -100,29 +102,16 @@ struct GroupStream: View {
                                     }
                                 }
                         }
-                        Color.clear.frame(height: 1).padding(.bottom, 8).id("group-end")
-                            .onAppear { atEnd = true; unread = false }
-                            .onDisappear { atEnd = false }
                     }
-                    .padding(.top, 8).padding(.horizontal, 6)
-                    // A lazy row can stay mounted offscreen. Reinforce the bottom
-                    // anchor only while both layouts are following the last line.
-                    .onGeometryChange(for: CGFloat?.self) { frame in
-                        guard let clip = frame.bounds(of: .scrollView(axis: .vertical)),
-                              clip.height > 0, clip.maxY >= frame.size.height - 1 else { return nil }
-                        return clip.height
-                    } action: { height in
-                        let previous = bottomHeight
-                        bottomHeight = height
-                        if let previous, let height, height < previous, jump == nil {
-                            proxy.scrollTo("group-end", anchor: .bottom)
-                        }
-                    }
+                    .padding(.top, 8).padding(.bottom, 25).padding(.horizontal, 6)
                 }
-                .defaultScrollAnchor(.bottom)
+                .onChange(of: following ? nil : messages.first?.id) { _, first in
+                    readingStart = first
+                    if following { unread = false }
+                }
                 .overlay(alignment: .bottom) {
-                    if unread && !atEnd {
-                        Button { proxy.scrollTo("group-end", anchor: .bottom) } label: {
+                    if unread && !following {
+                        Button { following = true } label: {
                             Label(lang.text("New messages"), systemImage: "arrow.down")
                         }.buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
                             .background(Surface.page, in: Capsule())
@@ -137,9 +126,9 @@ struct GroupStream: View {
                     }
                 }
                 .onChange(of: messages.last?.id) { _, _ in
-                    if atEnd || (messages.last?.isAnswer == false && messages.last?.departure == nil) {
-                        proxy.scrollTo("group-end", anchor: .bottom)
-                    } else { unread = true }
+                    if messages.last?.isAnswer == false && messages.last?.departure == nil {
+                        following = true
+                    } else if !following { unread = true }
                 }
                 .task(id: jump) {
                     guard let target = jump else { return }
@@ -150,8 +139,9 @@ struct GroupStream: View {
                     await Task.yield()
                     guard !Task.isCancelled else { return }
                     if target == messages.last?.id, messages.last?.isAnswer == false {
-                        proxy.scrollTo("group-end", anchor: .bottom)
+                        following = true
                     } else {
+                        following = false
                         proxy.scrollTo(target, anchor: .center)
                         highlight = target
                         try? await Task.sleep(for: .milliseconds(1100))

@@ -52,14 +52,14 @@ struct DetailLayout: EnvironmentKey, Equatable {
     static let trailingControlCenter: CGFloat = 28
     static let networkControlSize = DesignTokens.iconButtonSize
 
-    // Page children receive a width including the two standard insets. Extra
-    // space outside the centered column must never affect a graph or a split.
+    // Resolve any page width limit before sizing its cards. The usage pages
+    // take the full detail pane, including the two standard insets.
     static func pageWidth(in pane: CGFloat, limit: CGFloat) -> CGFloat {
         min(pane, limit + 2 * pageInset)
     }
 
     static func contentWidth(in pane: CGFloat) -> CGFloat {
-        max(0, pageWidth(in: pane, limit: DesignTokens.contentMaxWidth) - 2 * pageInset)
+        max(0, pane - 2 * pageInset)
     }
 
     static func cardContentWidth(in pane: CGFloat) -> CGFloat {
@@ -478,6 +478,7 @@ struct LibraryColumns {
     }
 
     func gutter(for page: LibraryView.Page) -> CGFloat {
+        if case .root(.profile) = page { return 0 }
         let margin: CGFloat
         if page.isReader {
             margin = DetailLayout.readerInset(in: detailWidth) - DetailLayout.pageInset
@@ -1295,7 +1296,8 @@ struct LibraryView: View {
             }
             .frame(width: sizes.detailWidth)
         case .insights: InsightsView(vps: vps).frame(width: sizes.detailWidth)
-        case .profile(let agent): ProfileView(agent: agent, availableWidth: layoutWidth).frame(width: sizes.detailWidth)
+        case .profile(let agent):
+            ProfileView(agent: agent, availableWidth: sizes.detailWidth).frame(width: sizes.detailWidth)
         }
     }
 }

@@ -213,9 +213,9 @@ import SwiftUI
 
     private static func checkWideLayout() throws {
         let reader = LibraryView.Page.session("s", depth: 1)
-        let dashboard = LibraryView.Page.root(.profile(.codex))
+        let profiles = [LibraryView.Page.root(.profile(.codex)), .root(.profile(.antigravity))]
         let groups = LibraryView.Page.root(.groups(nil))
-        try expect(!groups.isReader && !dashboard.isReader && !LibraryView.Page.root(.insights).isReader &&
+        try expect(!groups.isReader && profiles.allSatisfy { !$0.isReader } && !LibraryView.Page.root(.insights).isReader &&
                    LibraryView.Page.root(.project("/A")).isReader &&
                    LibraryView.Page.root(.chats).isReader && reader.isReader,
                    "The top bar must use the width of its current page")
@@ -228,10 +228,16 @@ import SwiftUI
                     try expect(inset >= DetailLayout.pageInset && transcript >= pane.detailWidth * 0.8 &&
                                (pane.detailWidth > 900 || inset == DetailLayout.pageInset),
                                "Wide sessions should use the pane while compact sessions keep normal page margins")
-                    for page in [reader, dashboard, groups] {
-                        let used = page.isReader ? transcript + 2 * DetailLayout.pageInset
-                            : pane.dashboardPageWidth
+                    let usageWidth = pane.detailWidth - 2 * DetailLayout.pageInset
+                    try expect(DetailLayout.contentWidth(in: pane.detailWidth) == usageWidth &&
+                               DetailLayout.cardContentWidth(in: pane.detailWidth) == usageWidth - 2 * DesignTokens.cardPadding,
+                               "Usage rankings and activity must use the full pane at every sidebar width")
+                    for page in profiles + [reader, .root(.insights), .root(.network)] {
+                        let used = profiles.contains(page) ? pane.detailWidth :
+                            (page.isReader ? transcript + 2 * DetailLayout.pageInset : pane.dashboardPageWidth)
                         let margin = pane.gutter(for: page)
+                        try expect(!profiles.contains(page) || margin == 0,
+                                   "The usage title and refresh button must follow the card edges")
                         try expect(margin.truncatingRemainder(dividingBy: pixel) == 0 &&
                                    abs(used + 2 * margin - pane.detailWidth) <= pixel,
                                    "Center the page within the space remaining beside the sidebar")

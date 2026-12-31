@@ -44,6 +44,34 @@ import SwiftUI
         try expect(styled.contains { $0.hasHorizontalScroller && !($0.horizontalScroller is CompactScrollBar) },
                    "Keep the system horizontal scrollbar on zoomed content")
 
+        // Use the actual conversation viewport so a bottom anchor cannot move
+        // a short document below the top of its clip on older macOS versions.
+        for extra: CGFloat in [-180, 0, 1, 40, 700] {
+            let conversation = ConversationScrollView(following: .constant(true), revision: 0) { _ in
+                Color.clear.frame(height: frame.height + extra)
+            }
+            let reader = NSHostingView(rootView: conversation)
+            reader.sizingOptions = []
+            reader.frame = frame
+            panel.contentView = reader
+            for _ in 0..<3 {
+                reader.layoutSubtreeIfNeeded()
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.main.async { continuation.resume() }
+                }
+            }
+            guard let scroll = scrolls(reader).first, let bar = scroll.verticalScroller as? CompactScrollBar,
+                  let document = scroll.documentView else { throw AppCheckFailure("Missing conversation scroller") }
+            let clip = scroll.contentView.bounds
+            try expect(abs(clip.minY - max(0, extra)) <= 0.5 && document.frame.height >= clip.height,
+                       "Start short conversations at the top and long ones at the latest message")
+            if extra > 0 {
+                let travel = bar.rect(for: .knobSlot).height - bar.rect(for: .knob).height
+                try expect(travel > 0 && travel <= extra + 1 && (extra <= 40 || travel > 240),
+                           "Short overflows must not fling the knob across the entire track")
+            }
+        }
+
         let scroll = NSScrollView(frame: frame)
         panel.contentView = scroll
         scroll.autohidesScrollers = true

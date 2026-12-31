@@ -445,7 +445,8 @@ import WebKit
         scroll.documentView = document
         let end = TranscriptEnd.Marker()
         document.addSubview(end)
-        end.install(.constant(true), revision: 1)
+        var following = true
+        end.install(Binding(get: { following }, set: { following = $0 }), revision: 1)
         defer { end.stop() }
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }
@@ -458,10 +459,27 @@ import WebKit
         try expect(abs(clip.bounds.maxY - document.frame.height) < 1, "Keep the last line visible during a resize")
         document.setFrameSize(NSSize(width: 420, height: 2_120))
         try expect(abs(clip.bounds.maxY - document.frame.height) < 1, "Follow newly measured rows without a gap")
-        end.install(.constant(false), revision: 1)
+        clip.scroll(to: CGPoint(x: 0, y: clip.bounds.minY - 18))
+        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+        let reading = clip.bounds.minY
+        document.setFrameSize(NSSize(width: 420, height: 2_190))
+        try expect(!following && clip.bounds.minY == reading, "A reply must not pull a reader back down, even one line up")
         clip.scroll(to: CGPoint(x: 0, y: 520))
         clip.setFrameSize(NSSize(width: 420, height: 320))
         try expect(abs(clip.bounds.minY - 520) < 1, "Resizing while reading history must not jump to the end")
+        clip.scroll(to: CGPoint(x: 0, y: document.frame.height - clip.bounds.height))
+        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+        document.setFrameSize(NSSize(width: 420, height: 2_240))
+        try expect(following && abs(clip.bounds.maxY - document.frame.height) < 1,
+                   "Returning to the bottom must resume following replies")
+        clip.scroll(to: CGPoint(x: 0, y: clip.bounds.minY - 30))
+        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+        try expect(!following, "Reading earlier messages pauses following")
+        document.setFrameSize(NSSize(width: 420, height: clip.bounds.height))
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        try expect(following, "Resume when the entire group becomes visible without another scroll gesture")
     }
 
     private static func readingLine() throws {

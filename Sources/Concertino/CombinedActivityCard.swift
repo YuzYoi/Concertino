@@ -181,6 +181,35 @@ struct ActivityEstimateButton: View {
     }
 }
 
+/// Pin the outer edges. Counts share a center line across model rows, while
+/// a legend can shift its middle item just enough to fit longer translations.
+struct UsageColumns: Layout {
+    var countPosition: CGFloat = 0.5
+    var isLegend = false
+    private let gap: CGFloat = 10
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 3 else { return .zero }
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let ideal = sizes.reduce(2 * gap) { $0 + $1.width }
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? ideal
+        return CGSize(width: width, height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        let half = subviews[1].sizeThatFits(.unspecified).width / 2
+        let end = bounds.maxX - subviews[2].sizeThatFits(.unspecified).width - gap
+        let target = bounds.minX + bounds.width * countPosition
+        let start = isLegend ? bounds.minX + subviews[0].sizeThatFits(.unspecified).width + gap + half : bounds.minX
+        let center = min(max(start, target), end - half)
+        let label = ProposedViewSize(width: max(0, center - half - gap - bounds.minX), height: bounds.height)
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: label)
+        subviews[1].place(at: CGPoint(x: center, y: bounds.midY), anchor: .center, proposal: .unspecified)
+        subviews[2].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
+    }
+}
+
 struct APIEstimateDetails: View {
     @Environment(\.appLanguage) private var lang
     let entries: [CombinedUsage.Entry]
@@ -235,13 +264,11 @@ struct APIEstimateDetails: View {
                             .help(entry.priceHint(in: lang))
                     }.font(.callout)
                     ForEach(entry.estimate?.lines ?? []) { line in
-                        HStack(spacing: 8) {
+                        UsageColumns() {
                             Text(verbatim: line.id).lineLimit(1).truncationMode(.middle)
                                 .help(Text(verbatim: line.id))
-                            Spacer(minLength: 0)
-                            Text(lang.tokens(line.tokens, compact: true)).foregroundStyle(.secondary).layoutPriority(1)
+                            Text(lang.tokens(line.tokens, compact: true)).foregroundStyle(.secondary)
                             Text(verbatim: CombinedUsage.usd(line.dollars))
-                                .frame(minWidth: 68, alignment: .trailing).layoutPriority(1)
                         }
                         .font(.subheadline).monospacedDigit()
                     }

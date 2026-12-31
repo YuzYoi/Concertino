@@ -1593,6 +1593,14 @@
 "WhatsNew.RemotePaused.detail" = "このバージョンでは iPhone からの接続を一時停止しています。ペアリング情報は保持されます。";
 "WhatsNew.UsageHome.title" = "起動時に使用状況を表示";
 "WhatsNew.UsageHome.detail" = "起動時に使用状況を表示します。ネットワーク機能を有効にすると、詳細設定と「ツール」、メニューバーにネットワーク項目が表示されます。";
+"WhatsNew.GroupReading.title" = "グループでの閲覧位置";
+"WhatsNew.GroupReading.detail" = "短い会話は上から並び、長い会話は最新のメッセージから開きます。過去のやり取りを読んでいる間に返信が届いても、表示位置は変わりません。";
+"WhatsNew.UsageWidth.title" = "ウインドウ幅に合わせた使用状況の表示";
+"WhatsNew.UsageWidth.detail" = "Codex と Antigravity の使用状況ページで、見出し、カード、グラフが右側の表示領域いっぱいに広がります。";
+"WhatsNew.HourlyBars.title" = "今日の時間別使用量";
+"WhatsNew.HourlyBars.detail" = "時間ごとの使用量を細い棒で表示します。最も濃い棒がピークを示し、使用量がゼロの時間には点が付きます。";
+"WhatsNew.TokenColumns.title" = "トークン数の比較";
+"WhatsNew.TokenColumns.detail" = "内訳の凡例がグラフの幅に合わせて並びます。モデル別の一覧と 30 日間の API 換算額の明細では、トークン数の列を縦に揃えました。";
 "WhatsNew.ConversationSidebar.title" = "会話のサイドバー";
 "WhatsNew.ConversationSidebar.detail" = "右上のボタンから参照元、サブエージェント、最近送ったメッセージを確認できます。グループでは今の話題の分担案も表示します。ウインドウが広いと右側に自動で開きます。";
 "WhatsNew.ConversationChanges.title" = "プロジェクトの変更";
