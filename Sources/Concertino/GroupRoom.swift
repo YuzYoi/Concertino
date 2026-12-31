@@ -294,6 +294,12 @@ struct GroupReceipt: Codable, Equatable, Identifiable, Sendable {
 }
 
 struct GroupMessage: Identifiable, Codable, Equatable, Sendable {
+    // Provenance is recorded once, at delivery. Never infer it from the
+    // answer's wording. Legacy answers have no such provenance.
+    enum HostRecall: String, Codable, Sendable {
+        case exchange, decisions, excluded
+    }
+
     struct Departure: Codable, Equatable, Sendable {
         let memberID: UUID
         let alias: String
@@ -312,6 +318,11 @@ struct GroupMessage: Identifiable, Codable, Equatable, Sendable {
     // The group host has a reserved portrait, not a native session.
     var host: GroupHost?
     var addressedHost: UUID?
+    // Only an explicit, unquoted broadcast or a confirmed host plan can
+    // share results. Enumerating the same people is still a directed post.
+    // Never infer an audience from the text or receipt count of old entries.
+    var sharedWithHost: UUID?
+    var hostRecall: HostRecall?
     // A single reply may address consecutive posts typed during sign-in.
     // Preserve the exact preceding IDs so context never crosses a mention.
     var precedingPosts: [UUID]?
@@ -380,6 +391,7 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
     private(set) var messages: [GroupMessage] = []
     private var index: [UUID: Int] = [:]
     private var latest: [UUID?: Int] = [:]
+    private(set) var recall = GroupRecall()
     private var departedMotifs: [UUID: Int] = [:]
     var id: UUID { profile.id }
     init(_ profile: GroupProfile) { self.profile = profile }
@@ -387,21 +399,24 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
     func position(_ id: UUID) -> Int? { index[id] }
 
     func hostRequest(for answer: GroupMessage) -> String? {
+        hostPosts(for: answer)?.map(\.text).joined(separator: "\n")
+    }
+    func hostPosts(for answer: GroupMessage) -> [GroupMessage]? {
         guard let host = answer.host, let last = answer.replyTo else { return nil }
         let previous = answer.precedingPosts ?? []
         guard previous.count < GroupHostTurn.batchLimit else { return nil }
         var boundary = -1
-        var texts = [String]()
+        var posts = [GroupMessage]()
         for id in previous + [last] {
             guard let offset = position(id), offset > boundary else { return nil }
             let post = messages[offset]
             guard post.topic == answer.topic, post.addressedHost == host.id, !post.isAnswer,
                   post.receipts.count == 1, post.receipts[0].memberID == host.id,
                   post.receipts[0].phase == .replied, previous.isEmpty || post.replyTo == nil else { return nil }
-            texts.append(post.text)
+            posts.append(post)
             boundary = offset
         }
-        return texts.joined(separator: "\n")
+        return posts
     }
     func motif(for member: GroupMember) -> Int {
         profile.member(member.id)?.motif ?? departedMotifs[member.id] ?? member.motif
@@ -453,6 +468,7 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
     }
 
     mutating func append(_ message: GroupMessage) {
+        recall.record(message, at: messages.count, parent: message.replyTo.flatMap(self.message))
         if let departure = message.departure {
             departedMotifs[departure.memberID] = departure.motif
         } else if advancesTurn(message) {
@@ -537,6 +553,10 @@ struct GroupRoom: Identifiable, Equatable, Sendable {
               draft.text.utf8.count < 4096, GroupRouter.suggestsQuote(draft.text),
               (try? GroupRouter.prompt(draft.trimmed, context: [last.visibleText], language: language)) != nil
         else { return nil }
+        if let host = profile.host(in: topic) {
+            guard let parent = last.replyTo.flatMap(message), parent.sharedWithHost == host.id,
+                  parent.receipts.contains(where: { $0.memberID == id }) else { return nil }
+        }
         return last
     }
 }
@@ -627,6 +647,10 @@ struct GroupPlan: Identifiable, Sendable {
     let discussion: GroupRouter.Discussion?
     let goal: String
     var id: UUID { message.id }
+    var localActivity: Bool {
+        host != nil && message.replyTo == nil && !audience.discussionMembers.isEmpty &&
+            GroupQuickReply.supports(message.text)
+    }
     var parallelDiscussion: Bool {
         discussion == .round && (message.isGroupCheckIn || audience.host(in: message.topic) != nil ||
                                   audience.needsHost(in: message.topic))
@@ -696,6 +720,7 @@ struct GroupPlan: Identifiable, Sendable {
         var goal = draft.trimmed
         if let executing {
             guard let proposal, planning.isEmpty, shared == nil, room.lastReply(topic: topic)?.id == executing.id,
+                  !proposal.hasExplicitOrder || executing.host != nil,
                   room.message(executing.id) == executing, proposal.parts.map(\.memberID) == recipientIDs,
                   ((executing.host == nil ? 2 : 1)...4).contains(recipientIDs.count), proposal.matches(room.profile),
                   let parent = executing.replyTo.flatMap(room.message), parent.text == draft.trimmed,
@@ -751,6 +776,9 @@ struct GroupPlan: Identifiable, Sendable {
             post.addressedHost = host.id
             post.receipts = [GroupReceipt(id: UUID(), memberID: host.id, alias: lang.text("Group host"),
                                           context: shared.map { [$0.id] } ?? [], phase: .queued)]
+        } else if let reader = room.profile.host(in: topic), shared == nil,
+                  (discussion == .round && draft.addressesAll(in: room.profile)) || executing?.host == reader {
+            post.sharedWithHost = reader.id
         }
         self.message = post
     }

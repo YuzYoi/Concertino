@@ -292,6 +292,7 @@ import Foundation
         let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home), groupShelf: shelf,
                              fetchAntigravityQuota: { nil }, fetchCodexQuota: { nil })
         await shelf.load()
+        try GroupRecallChecks.run(profile, host: main, store: store, shelf: shelf)
         try await shelf.save(profile, revision: 0)
         func current() throws -> GroupRoom {
             guard let room = shelf.room(group) else { throw GroupIssue.storage }
@@ -360,7 +361,7 @@ import Foundation
         probe.busy = first.sessionID
         let all = try await post("@All 窗边还是过道？")
         try await until("Other members should not have to wait for the first") {
-            shelf.room(group)?.message(all.id)?.receipts.last?.phase == .replied
+            probe.delivered.count == 3 && shelf.room(group)?.message(all.id)?.receipts.last?.phase == .replied
         }
         try expect(all.targets.count == 2 && probe.delivered.count == 3 && probe.spoken.count == 1,
                    "Only eligible members hear the broadcast")
@@ -368,9 +369,11 @@ import Foundation
         let pending = try await post("谁还在处理？")
         try await until("The host must be reachable while a member is busy") { probe.spoken.count == 2 }
         let prompt = probe.spoken[1].1
-        try expect(prompt.contains("in_progress") && prompt.contains("明天下午") && !prompt.contains("仅点名")
-                   && !prompt.contains("8272") && !prompt.contains("窗边") && !prompt.contains(first.sessionID)
-                   && !prompt.contains(home.path), "Share only the host's own context and verifiable roster information")
+        try expect(prompt.contains("in_progress") && prompt.contains("\"canPropose\":true") &&
+                   prompt.contains("明天下午") && !prompt.contains("仅点名")
+                   && !prompt.contains("8272") && prompt.contains("窗边") && prompt.contains("独立答复 设计")
+                   && !prompt.contains("独立答复 Allen") && !prompt.contains(first.sessionID)
+                   && !prompt.contains(home.path), "Use only published broadcast replies, not private or pending turns")
         let secondPost = try await post("接着刚才说。")
         try await post("帮我留个靠窗的位置。", at: topic.id)
         try await until("One group host handles unrelated conversations independently") {
@@ -387,6 +390,29 @@ import Foundation
         probe.busy = nil
         try await drain()
         try expect(try current().lastReply(topic: nil)?.replyTo == secondPost.id, "A slow member cannot take over the host turn")
+
+        // A status read is independent of the busy host. It must not join
+        // the previous request or consume the next one on either client.
+        probe.held = probe.spoken.count
+        let held = try await post("把刚才的选项整理一下。")
+        try await until("The model has the earlier request") { probe.spoken.count == 5 }
+        let quick = try await post("谁有空？")
+        try await until("A plain activity check cannot wait behind a model turn") {
+            shelf.room(group)?.message(quick.id)?.receipts.first?.phase == .replied
+        }
+        let checked = try current()
+        let replies = checked.messages.filter { $0.replyTo == quick.id }
+        try expect(replies.count == 1 && replies.first?.host == main && replies[0].text.contains("Allen") &&
+                   replies[0].text.contains("设计") && !replies[0].text.contains("仅点名")
+                   && checked.message(held.id)?.receipts.first?.phase == .sending &&
+                   probe.spoken.count == 5 && probe.delivered.count == 3,
+                   "A status query names only current participants and has no new model or member turn")
+        probe.held = nil
+        try await drain()
+        try await post("谁有空？", quote: hello.id)
+        try await drain()
+        try expect(probe.spoken.count == 6 && probe.spoken[5].1.contains(hello.message.text),
+                   "A quoted question always reaches the model with its exact reference")
 
         probe.result = #"{"reply":"可以让设计先看一眼。","assignments":[{"member":2,"task":"检查文字大小"}]}"#
         try await post("找人看一下按钮。")
@@ -448,6 +474,8 @@ import Foundation
         let count = probe.spoken.count
         await shelf.load(retry: true)
         try expect(try current() == final && probe.spoken.count == count, "Reopen without replaying model turns")
+        try GroupQuickReplyChecks.run()
+        try await GroupDependencyChecks.run()
         try await GroupHostBatchChecks.run()
         try GroupHostFileChecks.run()
         try await GroupHostSessionChecks.run()

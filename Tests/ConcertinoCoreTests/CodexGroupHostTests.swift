@@ -87,6 +87,23 @@ enum CodexGroupHostChecks {
             }
         }
 
+        for mode in ["graph", "graph-chat", "graph-omitted", "graph-forward", "graph-decimal",
+                     "legacy-graph", "serial-plan", "serial-graph"] {
+            let server = try runtime(mode)
+            let contract = mode.hasPrefix("serial-") ? GroupArrangement.serialHostSchema :
+                mode == "legacy-graph" ? schema : GroupArrangement.hostSchema
+            let valid = ["graph", "graph-chat", "serial-plan"].contains(mode)
+            do {
+                let answer = try await server.reply(prompt: { "Fixture only" }, model: "sample", effort: "medium",
+                                                    schema: contract)
+                let order: [[Int]?] = mode == "graph-chat" ? [] : mode == "serial-plan" ? [nil] : [[], [], [1, 2]]
+                guard valid, let decoded = GroupArrangement.hostAnswer(answer, memberCount: order.count),
+                      decoded.reply == "ok", decoded.calls.isEmpty, decoded.assignments.map(\.after) == order
+                else { throw Failure(reason: mode) }
+            } catch is CodexGroupHost.Failure where !valid {}
+            try checkSingleRequest(server.codexHome.appendingPathComponent("called"))
+        }
+
         // An app lookup reuses the verified process, account and ephemeral thread.
         // Refuse a replayed turn, missing schema field, unbounded calls or a lost grant.
         for mode in ["lookup-once", "lookup-twice", "lookup-timeout", "lookup-replay", "lookup-more",
@@ -350,6 +367,20 @@ enum CodexGroupHostChecks {
                 failure(retry=True)
                 failure(retry=0)
             payload = dict(reply='ok',assignments=[dict(member=1,task='Review')])
+            if mode.startswith("graph") or mode == "legacy-graph" or mode.startswith("serial-"):
+                expected = p['outputSchema']['properties']['assignments']['items']
+                if mode.startswith("graph"):
+                    assert expected['required'] == ['member', 'task', 'after']
+                    assert expected['properties']['after'] == dict(type='array',items=dict(type='integer'))
+                else: assert expected['required'] == ['member', 'task']
+                if mode != "legacy-graph": payload['calls'] = []
+                if mode == "graph-chat": payload['assignments'] = []
+                elif mode == "graph":
+                    payload['assignments'] = [dict(member=3,task='Draft',after=[]),dict(member=1,task='Check',after=[]),
+                                              dict(member=2,task='Review',after=[1,2])]
+                elif mode not in ("graph-omitted","serial-plan"):
+                    source = 1.0 if mode == "graph-decimal" else 2 if mode == "graph-forward" else 1
+                    payload['assignments'] = [dict(member=2,task='Draft',after=[]),dict(member=1,task='Review',after=[source])]
             if mode == "blank": payload = dict(reply='   ',assignments=[])
             if mode == "long": payload["reply"] = "x"*64000
             if mode == "extra": payload["action"] = "run"

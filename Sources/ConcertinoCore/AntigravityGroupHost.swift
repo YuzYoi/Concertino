@@ -228,7 +228,7 @@ public enum AntigravityGroupHost {
                 "--model", slug, "--json-schema", outputSchema
             ], timeout: startupTimeout + Double(replyTimeout), trusted: native ? binary : nil,
                localProxyPort: localProxyPort, cancellation: cancellation,
-               multiTurn: lookup != nil && expected == GroupArrangement.hostSchema)
+               multiTurn: lookup != nil && GroupArrangement.supportsLookups(expected))
             var conversation: String?
             var answer: String?
             var sent = 0
@@ -288,8 +288,7 @@ public enum AntigravityGroupHost {
                           let turns = result["num_turns"] as? NSNumber, CFGetTypeID(turns) != CFBooleanGetTypeID(),
                           !CFNumberIsFloatType(turns), turns.stringValue == String(sent), matchesSchema(result["json_schema"], expected),
                           let output = result["structured_output"] as? Object else { throw invalid }
-                    guard (output["calls"] != nil) == (expected == GroupArrangement.hostSchema),
-                          let decoded = GroupArrangement.hostAnswer(output, memberCount: Int.max),
+                    guard let decoded = GroupArrangement.hostAnswer(output, memberCount: Int.max, schema: expected),
                           let data = try? JSONSerialization.data(withJSONObject: output, options: .sortedKeys),
                           data.count <= 16_384 else { throw invalid }
                     let value = String(decoding: data, as: UTF8.self)

@@ -127,7 +127,8 @@ public enum GroupMentions {
         try! NSRegularExpression(pattern: $0.pattern, options: .caseInsensitive)
     }
 
-    static func excludingReferences(in text: String) -> String {
+    /// Prose outside quotes, code and links, for classifying the author's own words.
+    public static func excludingReferences(in text: String) -> String {
         var prose = references.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ")
         if ["://", "www.", "mailto:"].contains(where: { prose.range(of: $0, options: .literal) != nil }) {
             prose = links.stringByReplacingMatches(in: prose, range: NSRange(prose.startIndex..., in: prose), withTemplate: " ")

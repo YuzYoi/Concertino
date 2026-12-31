@@ -60,6 +60,15 @@ private enum RoomArchive {
         var requested: [GroupArrangement.HostCall] = []
         var finishedChecks = false
         var hasPrivateResult = false
+        var recall: GroupMessage.HostRecall {
+            if requested.isEmpty { return .exchange }
+            // Never replay observations. Only keep independent user decisions
+            // alongside a public lookup, never a private request or operation.
+            guard posts.count > 1, requested.allSatisfy({
+                !GroupHostTools.isSensitive($0) && !GroupHostTools.isOperation($0)
+            }) else { return .excluded }
+            return .decisions
+        }
         init(_ first: GroupMessage) { posts = [first] }
     }
     private var pendingHosts: [UUID: @MainActor () -> Bool] = [:]
@@ -225,7 +234,8 @@ private enum RoomArchive {
               !value.trimmed.isEmpty else { return false }
         // The composer's asynchronous preview resolves large pastes.
         if value.text.utf8.count >= GroupLongRequest.threshold { return true }
-        return GroupRouter.hostRoute(value.text, candidates: []) == .ask
+        return (value.quoting != nil || !GroupQuickReply.supports(value.text)) &&
+            GroupRouter.hostRoute(value.text, candidates: []) == .ask
     }
 
     // Only a committed edit in the active text view calls this. Reopening
@@ -593,7 +603,9 @@ private enum RoomArchive {
         if let host = plan.host {
             guard !immediate, !store.isQuitting, room.profile.host(in: plan.message.topic) == host,
                   store.workspace.enabledAgents.contains(host.agent) else { throw GroupIssue.unavailable }
-            guard GroupQuota.decision(for: host.agent, store: store, model: host.model) != true else { throw GroupIssue.quota }
+            if !plan.localActivity, GroupQuota.decision(for: host.agent, store: store, model: host.model) == true {
+                throw GroupIssue.quota
+            }
         }
         for target in plan.targets {
             guard room.profile.member(target.member.id)?.sameAssignment(as: target.member) == true else { throw GroupIssue.stale }
@@ -631,7 +643,7 @@ private enum RoomArchive {
         }
         let key = GroupDraftKey(group: id, topic: plan.message.topic)
         let prepared: GroupHostPreparation?
-        if let draftID, let client = claimedClients[draftID], postingDrafts[key]?.first == draftID,
+        if !plan.localActivity, let draftID, let client = claimedClients[draftID], postingDrafts[key]?.first == draftID,
            client.key == key, client.host == plan.host, client.generation == generation, activePlans[id] == nil {
             prepared = claimedClients.removeValue(forKey: draftID)
         } else {
@@ -640,7 +652,9 @@ private enum RoomArchive {
         if typing?.key.group == id { stopPreparing() }
         let queue = queues[id] ?? GroupTurnQueue()
         queues[id] = queue
-        queue.register(plan)
+        // A verified activity snapshot consumes no model slot, even while
+        // this conversation has an outstanding question or approved work.
+        if !plan.localActivity { queue.register(plan) }
         activeDirectories[plan.id] = Set(plan.targets.map { $0.member.directory })
         activePlans[id, default: []].insert(plan.id)
         do { try await persist(room, changes: [plan.message], authorized: authorized) }
@@ -676,6 +690,7 @@ private enum RoomArchive {
             bytes += post.text.utf8.count
             guard batch.posts.count + additions.count < GroupHostTurn.batchLimit, bytes <= 6_000,
                   post.addressedHost == host.id, post.replyTo == nil, post.receipts.count == 1,
+                  room.profile.discussionMembers.isEmpty || !GroupQuickReply.supports(post.text),
                   post.receipts.first?.phase == .queued, pendingHosts[post.id]?() == true else { break }
             additions.append(post)
         }
@@ -782,7 +797,7 @@ private enum RoomArchive {
               !answer.calls.isEmpty else { throw GroupIssue.invalid }
         let calls = answer.calls
         let action = calls.contains(where: GroupHostTools.isOperation)
-        let sensitive = calls.contains { ["web.search", "read", "search", "file.read"].contains($0.action) }
+        let sensitive = calls.contains(where: GroupHostTools.isSensitive)
         // A correction can be durable even when the client could not accept it
         // mid-turn. Never use an earlier grant after a newer post in this topic.
         let authorized: GroupHostTools.Authorized = { [self] in
@@ -860,10 +875,10 @@ private enum RoomArchive {
                 return try await self.hostReply(host, prepare, followUp, lookup)
             }
         })
-        let acquired = await queue.acquire(request, opening: opening)
+        let acquired = plan.localActivity ? true : await queue.acquire(request, opening: opening)
         defer {
             for post in batch.posts { hostTurns[post.id] = nil }
-            queue.finish(request)
+            if !plan.localActivity { queue.finish(request) }
         }
         func permitted() -> Bool {
             acquired && !Task.isCancelled && batch.posts.allSatisfy { pendingHosts[$0.id]?() == true } &&
@@ -876,14 +891,30 @@ private enum RoomArchive {
         var answer: GroupMessage?
         if permitted() {
             do {
-                guard GroupQuota.decision(for: host.agent, store: store, model: host.model) != true else {
-                    throw GroupIssue.quota
+                if plan.localActivity {
+                    guard let current = room(id) else { throw GroupIssue.stale }
+                    let turn = GroupHostTurn(host: host, post: plan.message, room: current, store: store, shelf: self)
+                    let checked = try await turn.checkedSeats()
+                    guard permitted(), let latest = room(id), latest.profile.discussionMembers == turn.roster,
+                          turn.sessions.allSatisfy({ store.groupCandidate($0.id)?.sourceFile == $0.sourceFile }),
+                          let text = GroupQuickReply.answer(plan.message.text, seats: checked, language: plan.language)
+                    else { throw CancellationError() }
+                    answer = GroupMessage(topic: plan.message.topic, text: text, replyTo: plan.id)
+                    answer?.host = host
+                    answer?.hostRecall = .excluded
+                } else {
+                    guard GroupQuota.decision(for: host.agent, store: store, model: host.model) != true else {
+                        throw GroupIssue.quota
+                    }
+                    let task = opening.start()
+                    hostTurns[plan.id] = task
+                    let response = try await task.value
+                    guard permitted(), let turn = batch.turn else { throw CancellationError() }
+                    answer = try turn.answer(response)
+                    // Live observations belong to this turn only. A later
+                    // question should use a fresh check, never stale data.
+                    answer?.hostRecall = batch.recall
                 }
-                let task = opening.start()
-                hostTurns[plan.id] = task
-                let response = try await task.value
-                guard permitted(), let turn = batch.turn else { throw CancellationError() }
-                answer = try turn.answer(response)
                 result = .replied
             } catch is CancellationError { result = batch.inputReleased ? .ended : .skipped }
             catch GroupIssue.quota { result = .exhausted }
@@ -928,6 +959,10 @@ private enum RoomArchive {
 
     private func run(_ plan: GroupPlan, store: AppStore, generation: Int,
                      authorized: @escaping @MainActor () -> Bool) async {
+        if let sequence = plan.sequence, sequence.hasExplicitOrder {
+            await runAssignments(sequence, in: plan, store: store, generation: generation, authorized: authorized)
+            return
+        }
         // Register all independent readers with the same queue. It already
         // limits active clients and orders turns per session. Counting waiters
         // here as well would strand a free session behind busy members.
@@ -936,7 +971,7 @@ private enum RoomArchive {
                 for index in plan.targets.indices {
                     group.addTask {
                         _ = await self.runTarget(index, in: plan, store: store, generation: generation,
-                                                 authorized: authorized, previous: nil, replies: [])
+                                                 authorized: authorized)
                     }
                 }
             }
@@ -954,11 +989,49 @@ private enum RoomArchive {
         }
     }
 
+    private func runAssignments(_ sequence: GroupProposal, in plan: GroupPlan, store: AppStore, generation: Int,
+                                authorized: @escaping @MainActor () -> Bool) async {
+        let id = plan.groupID
+        let prerequisites = plan.targets.indices.map { sequence.prerequisites(for: $0) }
+        var pending = Set(plan.targets.indices)
+        var committed = [Int: GroupMessage]()
+        await withTaskGroup(of: (Int, GroupMessage?).self) { tasks in
+            while issue == nil && !stopping.contains(plan.id) && generation == store.sourceGeneration &&
+                    !store.isQuitting && !Task.isCancelled && authorized() {
+                for index in plan.targets.indices where pending.contains(index) {
+                    let sources = prerequisites[index]
+                    guard sources.allSatisfy({ committed[$0] != nil }) else { continue }
+                    pending.remove(index)
+                    let inputs = committed.filter { sources.contains($0.key) }
+                    tasks.addTask {
+                        let answer = await self.runTarget(index, in: plan, store: store, generation: generation,
+                                                          authorized: authorized, inputs: inputs)
+                        return (index, answer)
+                    }
+                }
+                // A child returns an answer only after its receipt and message
+                // commit together. Release its dependents without a round barrier.
+                guard let (index, answer) = await tasks.next() else { break }
+                committed[index] = answer
+            }
+        }
+        // No successful path remains to these steps. Settle their receipts
+        // together without acquiring a client or advancing a later post.
+        guard !pending.isEmpty else { return }
+        await waitForWrite(id)
+        guard issue == nil, var latest = room(id) else { return }
+        for index in pending {
+            _ = latest.setPhase(.skipped, request: plan.targets[index].id, messageID: plan.id)
+        }
+        if let entry = latest.message(plan.id) { try? await persist(latest, changes: [entry]) }
+    }
+
     private func runTarget(_ index: Int, in plan: GroupPlan, store: AppStore, generation: Int,
-                           authorized: @MainActor () -> Bool, previous: String?,
-                           replies: [GroupMessage]) async -> GroupMessage? {
+                           authorized: @MainActor () -> Bool, previous: String? = nil,
+                           replies: [GroupMessage] = [], inputs: [Int: GroupMessage] = [:]) async -> GroupMessage? {
         let target = plan.targets[index]
         let id = plan.groupID
+        let explicitOrder = plan.sequence?.hasExplicitOrder == true
         guard let queue = queues[id] else { return nil }
         let acquired = await queue.acquire(target.id)
         defer { queue.finish(target.id) }
@@ -975,11 +1048,16 @@ private enum RoomArchive {
         if permitted(), current.profile.member(member.id)?.sameAssignment(as: member) == true {
             let delivery: (String, [UUID])
             do {
-                delivery = try GroupConversation.delivery(target.prompt, replies: replies, language: plan.language)
+                if explicitOrder, let sequence = plan.sequence {
+                    let prompt = try sequence.prompt(plan.goal, at: index, inputs: inputs.mapValues(\.text), language: plan.language)
+                    delivery = (prompt, sequence.prerequisites(for: index).compactMap { inputs[$0]?.id })
+                } else {
+                    delivery = try GroupConversation.delivery(target.prompt, replies: replies, language: plan.language)
+                }
             } catch {
                 guard let failed = current.setPhase(.handoff, request: target.id, messageID: plan.id) else { return nil }
                 do { try await persist(current, changes: [failed]) } catch { return nil }
-                stopAfterCurrent(id, plan: plan.id)
+                if !explicitOrder { stopAfterCurrent(id, plan: plan.id) }
                 return nil
             }
             guard let pending = current.setPhase(.sending, request: target.id, messageID: plan.id,
@@ -994,7 +1072,7 @@ private enum RoomArchive {
                     else { throw CancellationError() }
                     let initial = try destination(target, store: store)
                     let prompt: String
-                    if let sequence = plan.sequence, index > 0 {
+                    if !explicitOrder, let sequence = plan.sequence, index > 0 {
                         guard let previous else { throw CancellationError() }
                         do { prompt = try sequence.prompt(plan.goal, at: index, previous: previous, language: plan.language) }
                         catch { throw GroupIssue.workSize }
@@ -1028,21 +1106,26 @@ private enum RoomArchive {
                 catch { result = .uncertain }
             }
         }
+        // A native turn with no verifiable outcome may have made changes.
+        // Stop before yielding for another write, so no new branch starts.
+        if explicitOrder && [.uncertain, .ended, .failed, .oversized].contains(result) {
+            stopAfterCurrent(id, plan: plan.id)
+        }
         await waitForWrite(id)
         guard var latest = room(id), issue == nil else { return nil }
         if answer != nil && (latest.profile.member(member.id) == nil ||
                              session(member, store: store)?.sourceFile != target.source) {
             answer = nil
             result = .uncertain
+            if explicitOrder { stopAfterCurrent(id, plan: plan.id) }
         }
         guard let entry = latest.setPhase(result, request: target.id, messageID: plan.id, quiet: quiet) else { return nil }
         var changes = [entry]
         if let answer { latest.append(answer); changes.append(answer) }
         do { try await persist(latest, changes: changes) } catch { return nil }
-        // A failed turn can have side effects even without a usable reply.
-        // Only independent, read-only check-ins may still start another member.
+        // Preserve the original stop-on-failure behavior of serial plans.
         let incompleteDiscussion = plan.discussion != nil && [.ended, .failed, .oversized].contains(result)
-        if !plan.parallelDiscussion,
+        if !explicitOrder, !plan.parallelDiscussion,
            result == .uncertain || incompleteDiscussion || (plan.sequence != nil && result != .replied) {
             stopAfterCurrent(id, plan: plan.id)
         }

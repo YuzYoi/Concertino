@@ -109,10 +109,12 @@ import Foundation
                    !observed[0].contains(folder) && !observed[0].contains(session.uuid),
                    "Resolve safe calls inside the app without a socket, extra model startup or another member")
         let change = call("settings.appearance", #"{"value":"dark"}"#)
-        let bad = try await post("Who is working?", [[
+        let bad = try await post("Who is working on the redesign?", [[
             call("search", #"{"query":"unscoped"}"#), call("read", #"{"session":"Design"}"#),
             call("file.read", #"{"path":"fixture.jsonl"}"#), call("shell")
         ]])
+        try expect(fixture.inputs.last?.contains("Check usage, status, members and settings") == false,
+                   "A live status observation is valid only for the turn that requested it")
         try expect(try results(bad[0]).allSatisfy { $0["error"] != nil }, "A name or an unscoped call never grants content")
         let mixed = try await post("Check the settings", [[call("settings"), change]])
         try expect(mixed.first?.contains("Not executed") == true && fixture.approvals.isEmpty,

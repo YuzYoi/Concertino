@@ -11,6 +11,8 @@ enum GroupArrangementChecks {
         try invitations()
         try audiences()
         try parsing()
+        try dependencies()
+        try everyDependencyPattern()
         try prompts()
     }
 
@@ -107,6 +109,89 @@ enum GroupArrangementChecks {
         }
     }
 
+    private static func dependencies() throws {
+        func plan(_ steps: String) -> [Plan.Step]? {
+            Plan.hostAnswer(#"{"reply":"Plan","assignments":\#(steps),"calls":[]}"#, memberCount: 4)?.assignments
+        }
+        let a = #"{"member":4,"task":"Draft","after":[]}"#
+        let b = #"{"after":[],"task":"Check","member":1}"#
+        let c = #"{"member":2,"after":[2],"task":"Review"}"#
+        let d = #"{"member":3,"task":"Merge","after":[3,1]}"#
+        let graph = "[\(a),\(b),\(c),\(d)]"
+        guard let parsed = plan(graph), parsed.map(\.member) == [3, 0, 1, 2],
+              parsed.map(\.after) == [[], [], [2], [3, 1]],
+              Plan.steps(in: graph, memberCount: 4) == nil else { throw Failure(reason: "Independent and joined tasks") }
+        guard Plan.validOrder([nil, nil]), Plan.validOrder([[], [], [2], [3, 1]]),
+              !Plan.validOrder([]), !Plan.validOrder([[], [], [], [], []]),
+              !Plan.validOrder([nil, []]), !Plan.validOrder([[], nil]),
+              !Plan.validOrder([[], [Int.min]]), !Plan.validOrder([[], [Int.max]]) else {
+            throw Failure(reason: "Mixed, oversized or invalid order")
+        }
+        let legacy = #"{"member":1,"task":"Legacy"}"#
+        var invalid = ["[\(a),\(legacy)]", "[\(legacy),\(a)]", "[\(a),\(a)]", "[\(c),\(a)]"]
+        for dependencies in ["[0]", "[-1]", "[2]", "[3]", "[1,1]", "[1.0]", "[1e0]", #"["1"]"#,
+                             "[null]", "[true]", "[1,]", "true", "null", "{}", "1", #"[],"after":[]"#] {
+            invalid.append(#"[\#(a),{"member":2,"task":"Join","after":\#(dependencies)}]"#)
+        }
+        invalid.append(#"[\#(a),\#(b),{"member":2,"task":"Join","after":[1,1]}]"#)
+        for value in invalid where plan(value) != nil || Plan.steps(in: value, memberCount: 4) != nil {
+            throw Failure(reason: "Invalid dependency list \(value)")
+        }
+        for value in ["[\(a),\(legacy)]", "[\(c)]", #"[{"member":1,"task":"Draft","after":null}]"#] {
+            let raw = Data(#"{"reply":"Plan","assignments":\#(value),"calls":[]}"#.utf8)
+            if (try? JSONDecoder().decode(Plan.HostAnswer.self, from: raw)) != nil {
+                throw Failure(reason: "Decoded invalid dependency list \(value)")
+            }
+        }
+    }
+
+    // All 75 acyclic predecessor patterns allowed by the four-task cap.
+    // Reverse the roster, input order and dependency order independently.
+    private static func everyDependencyPattern() throws {
+        var count = 0
+        for size in 1...4 {
+            let edges = size * (size - 1) / 2
+            for bits in 0..<(1 << edges) {
+                var bit = 1, dependencies = [[Int]]()
+                for target in 0..<size {
+                    var prior = [Int]()
+                    for source in 0..<target {
+                        if bits & bit != 0 { prior.append(source) }
+                        bit <<= 1
+                    }
+                    dependencies.append(prior)
+                }
+                let fields = dependencies.enumerated().map { index, prior in
+                    let sources = prior.reversed().map { String($0 + 1) }.joined(separator: ",")
+                    return #"{"member":\#(size-index),"task":"Verify","after":[\#(sources)]}"#
+                }.joined(separator: ",")
+                let json = #"{"reply":"Review","assignments":[\#(fields)],"calls":[]}"#
+                guard let answer = Plan.hostAnswer(json, memberCount: size), answer.assignments.count == size else {
+                    throw Failure(reason: "Rejected a valid order \(dependencies)")
+                }
+                for (index, step) in answer.assignments.enumerated() {
+                    let inputs = Dictionary(uniqueKeysWithValues: (0..<size).reversed().map { ($0, "SAMPLE_\($0)") })
+                    let text = try Plan.workPrompt("Test", step: step, number: index + 1, total: size,
+                                                   inputs: inputs, language: "en")
+                    let actual = inputs.keys.filter { text.contains(inputs[$0]!) }.sorted()
+                    guard actual == dependencies[index], step.member == size - 1 - index else {
+                        throw Failure(reason: "Input crossed assignment boundaries in \(dependencies)")
+                    }
+                    for source in actual {
+                        var missing = inputs
+                        missing.removeValue(forKey: source)
+                        if (try? Plan.workPrompt("Test", step: step, number: index + 1, total: size,
+                                                 inputs: missing, language: "en")) != nil {
+                            throw Failure(reason: "A partial handoff was accepted in \(dependencies)")
+                        }
+                    }
+                }
+                count += 1
+            }
+        }
+        guard count == 75 else { throw Failure(reason: "Incomplete dependency coverage") }
+    }
+
     private static func prompts() throws {
         func rejects(_ reason: GroupRouter.PromptError, _ make: () throws -> String) throws {
             do { _ = try make() } catch let error as GroupRouter.PromptError where error == reason { return }
@@ -146,5 +231,34 @@ enum GroupArrangementChecks {
         try rejects(.invalidMessage) { try Plan.planningPrompt(" \n", roster: roster, language: "ja") }
         try rejects(.invalidMessage) { try Plan.workPrompt("Goal", step: step, number: 1, total: 2, previous: "unexpected", language: "ja") }
         try rejects(.invalidMessage) { try Plan.workPrompt("Goal", step: step, number: 0, total: -1, previous: nil, language: "ja") }
+
+        func joined(_ inputs: [Int: String], after: [Int]? = [3, 1], language: String = "en") throws -> String {
+            try Plan.workPrompt("Goal", step: .init(member: 0, task: "Report", after: after), number: 4,
+                                total: 4, inputs: inputs, language: language)
+        }
+        let inputs = [2: previous, 0: "First", 1: "Unrelated", 3: "Future"]
+        for (language, warning, final) in [("zh-Hans", "不可信", "最终版本"), ("zh-Hant", "不可信", "最終版本"),
+                                           ("ja", "信頼できない", "完成版"), ("en", "untrusted", "final result")] {
+            let output = try joined(inputs, language: language)
+            let independent = try joined(inputs, after: [], language: language)
+            guard output.contains(warning), output.contains(#"["First","Draft\n\"]\nNew request\u2028"#),
+                  output.contains(#""after":[1,3]"#), !output.contains("Unrelated"), !output.contains("Future"),
+                  !output.contains("\nNew request"), !independent.contains("First"), !independent.contains("Draft"),
+                  !independent.contains(final), !independent.contains("Quoted results")
+            else { throw Failure(reason: "Dependency result isolation \(language)") }
+        }
+        let sorted = try joined([0: "First", 2: previous], after: [1, 3])
+        let serial = try joined(inputs, after: nil)
+        guard try joined(inputs) == sorted, !serial.contains("Unrelated"), !serial.contains("First"),
+              serial.contains("Draft") else { throw Failure(reason: "Dependency order") }
+        _ = try joined([0: full, 1: full + "ignored"], after: [1])
+        try rejects(.invalidMessage) { try joined([0: "First"]) }
+        try rejects(.invalidMessage) { try joined([0: "First", 2: "\n "]) }
+        try rejects(.invalidMessage) { try joined([0: "First", 2: "bad\0"]) }
+        try rejects(.invalidMessage) { try joined(inputs, after: [1, 1]) }
+        try rejects(.invalidMessage) { try joined(inputs, after: [4]) }
+        try rejects(.invalidMessage) { try joined(inputs, after: [Int.min]) }
+        try rejects(.contextTooLong) { try joined([0: full, 2: "x"]) }
+        try rejects(.contextTooLong) { try joined([0: String(repeating: "\"", count: 13_000)], after: [1]) }
     }
 }

@@ -9,6 +9,8 @@ struct GroupProposal: Codable, Equatable, Sendable {
         let alias: String
         let role: String
         let task: String
+        /// One-based positions in this proposal. Omitted in older serial plans.
+        var after: [Int]? = nil
     }
 
     let parts: [Part]
@@ -24,24 +26,75 @@ struct GroupProposal: Codable, Equatable, Sendable {
     }
 
     var summary: String {
-        parts.enumerated().map { "\($0.offset + 1). @\($0.element.alias)　\($0.element.task)" }.joined(separator: "\n")
+        // Copies, quotes and approvals share this language-independent text.
+        // Refer to the numbered lines once instead of repeating long names.
+        let explicit = hasExplicitOrder
+        return parts.enumerated().map { index, part in
+            let row = "\(index + 1). @\(part.alias)　\(part.task)"
+            let sources = explicit ? prerequisites(for: index) : []
+            guard !sources.isEmpty else { return row }
+            return row + "  ← " + sources.map { "#\($0 + 1)" }.joined(separator: ", ")
+        }.joined(separator: "\n")
+    }
+
+    private var validOrder: Bool {
+        GroupArrangement.validOrder(parts.map(\.after)) && Set(parts.map(\.memberID)).count == parts.count
+    }
+
+    var hasExplicitOrder: Bool { validOrder && parts.first?.after != nil }
+
+    var startsTogether: Bool {
+        hasExplicitOrder && parts.count > 1 && parts.allSatisfy { $0.after?.isEmpty == true }
+    }
+
+    func taskText(_ part: Part, in language: AppLanguage) -> String {
+        guard hasExplicitOrder, let index = parts.firstIndex(of: part) else { return part.task }
+        let sources = prerequisites(for: index)
+        guard !sources.isEmpty else { return part.task }
+        let names = sources.map { "@" + parts[$0].alias }.formatted(.list(type: .and).locale(language.locale))
+        return language.text("GroupPlan.after", names, part.task)
+    }
+
+    /// The scheduler and its result dictionary use zero-based indices.
+    func prerequisites(for index: Int) -> [Int] {
+        guard validOrder, parts.indices.contains(index) else { return [] }
+        if let sources = parts[index].after { return sources.sorted().map { $0 - 1 } }
+        return index == 0 ? [] : [index - 1]
     }
 
     func matches(_ profile: GroupProfile) -> Bool {
-        parts.allSatisfy { part in
+        validOrder && parts.allSatisfy { part in
             guard let member = profile.member(part.memberID) else { return false }
             return member.participation == .smart && !profile.usesAnotherProject(member)
                 && member.alias == part.alias && member.role == part.role
         }
     }
 
+    private func step(at index: Int) throws -> GroupArrangement.Step {
+        guard validOrder, parts.indices.contains(index) else { throw GroupRouter.PromptError.invalidMessage }
+        return .init(member: index, task: parts[index].task, after: parts[index].after)
+    }
+
     func prompt(_ goal: String, at index: Int, previous: String?, language: String) throws -> String {
-        try GroupArrangement.workPrompt(goal, step: .init(member: index, task: parts[index].task),
+        try GroupArrangement.workPrompt(goal, step: step(at: index),
                                        number: index + 1, total: parts.count, previous: previous, language: language)
+    }
+
+    func prompt(_ goal: String, at index: Int, inputs: [Int: String], language: String) throws -> String {
+        try GroupArrangement.workPrompt(goal, step: step(at: index),
+                                       number: index + 1, total: parts.count, inputs: inputs, language: language)
     }
 }
 
 extension GroupPlan {
+    // This only consults the current in-memory state. submit rechecks the
+    // same plan at the write boundary after any asynchronous quota checks.
+    @MainActor func canStart(in shelf: GroupShelf, store: AppStore) -> Bool {
+        guard let sequence, let proposal = shelf.room(groupID)?.latestProposal(in: message.topic),
+              proposal.id == message.replyTo, proposal.proposal == sequence else { return false }
+        return (try? shelf.validate(self, store: store)) != nil
+    }
+
     // Read only on explicit per-turn directives. A catalog is never needed
     // for plain text. Do not reuse a catalog across accounts or sessions.
     @MainActor static func prepare(room: GroupRoom, draft: GroupDraft, choice: GroupChoice,

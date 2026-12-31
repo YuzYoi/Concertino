@@ -16,7 +16,7 @@ import Foundation
     private struct Input: Decodable {
         struct Exchange: Decodable {
             let user: String
-            let host: String
+            let host: String?
         }
         let recent: [Exchange]
         let quote: String?
@@ -30,6 +30,7 @@ import Foundation
         var followUp: CodexGroupFollowUp?
         var lookup: GroupHostLookup?
         var input: Input?
+        var payload = ""
         var response: CheckedContinuation<String, Never>?
 
         @discardableResult func prepare(_ posts: [GroupMessage], quote: String? = nil) async throws -> Input {
@@ -59,6 +60,7 @@ import Foundation
         var active = 0
         var peak = 0
         var deliveries: [(String, String)] = []
+        var fixtureReplies: [String: String] = [:]
         private var closed = false
 
         func invoke(_ prepare: GroupShelf.PrepareHostInput, followUp: CodexGroupFollowUp?,
@@ -77,6 +79,7 @@ import Foundation
             let prompt = try await prepare()
             guard !closed, let payload = prompt.split(separator: "\n").last else { throw CancellationError() }
             call.input = try JSONDecoder().decode(Input.self, from: Data(payload.utf8))
+            call.payload = String(payload)
             // A native client may finish even after cancellation. Let the test
             // explicitly return a valid answer and check that it is discarded.
             return await withCheckedContinuation { call.response = $0 }
@@ -388,6 +391,225 @@ import Foundation
         try expect(shelf.room(room.id) == room, "Preflight never journals a post or changes an existing receipt")
     }
 
+    private static func legacyBroadcast(_ profile: GroupProfile, file: URL) async throws {
+        // A pre-upgrade post can look exactly like a new broadcast. Its journal
+        // never recorded the host that the user agreed to include.
+        let receipts = profile.members.map {
+            GroupReceipt(id: UUID(), memberID: $0.id, alias: $0.alias, context: [], phase: .replied)
+        }
+        let post = GroupMessage(topic: nil, text: "@All 核对旧版本 OLD72。", receipts: receipts)
+        let messages = [post] + profile.members.map {
+            GroupMessage(topic: nil, text: "旧记录 LEGACY59。", author: $0, replyTo: post.id)
+        }
+        let archive = GroupArchive(file: file, exclusive: true), encoder = JSONEncoder()
+        let rows = try messages.map { GroupArchive.Entry(id: $0.id, data: try encoder.encode($0)) }
+        _ = try await archive.commit(id: profile.id, expectedRevision: 0, header: encoder.encode(profile), entries: rows)
+        await archive.close()
+    }
+
+    // Replay through the journal, routing and the actual host input builder.
+    // Only the two client boundaries are simulated. In particular, two named
+    // recipients and @All have the same people but different audiences.
+    private static func replayHistory(_ base: GroupProfile, first: Session, side: UUID,
+                                      home: URL, defaults: UserDefaults) async throws {
+        let client = Client()
+        defer { client.close() }
+        let file = home.appendingPathComponent("History/Groups.sqlite3")
+        let shelf = GroupShelf(file: file, hostClient: { _, prepare, followUp, lookup in
+            try await client.invoke(prepare, followUp: followUp, lookup: lookup)
+        }, deliver: { session, _, prompt, _, _, _ in
+            guard let reply = client.fixtureReplies[session.id] else { throw GroupIssue.invalid }
+            client.deliveries.append((session.id, prompt))
+            return reply
+        })
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home), groupShelf: shelf,
+                             fetchAntigravityQuota: { nil }, fetchCodexQuota: { nil })
+        let uuid = UUID().uuidString.lowercased()
+        let second = Session(agent: .codex, uuid: uuid, title: "开发", roots: [home.path], updated: .now,
+                             archived: false, isChild: false, isSideChat: false, projectID: nil,
+                             sourceFile: home.appendingPathComponent(".codex/sessions/\(uuid).jsonl"),
+                             codexDirectory: home.path, codexProjectID: "project")
+        var library = Library()
+        library.sessions = [first, second]
+        library.projects = [Project(path: home.path, agents: [.codex], sessions: library.sessions)]
+        store.library = library
+        var profile = base
+        let unavailable = profile.unavailableMemberMotifs()
+        guard let motif = (0..<ScoreTheme.count).first(where: { !unavailable.contains($0) }),
+              profile.set(GroupMember(session: second, directory: home.path, alias: "开发", role: "",
+                                      motif: motif, participation: .smart, joinedAfter: 0)) else {
+            throw AppCheckFailure("Both fixture members need distinct available portraits")
+        }
+        try await legacyBroadcast(profile, file: file)
+        await shelf.load()
+        func room() throws -> GroupRoom {
+            guard let room = shelf.room(base.id) else { throw GroupIssue.storage }
+            return room
+        }
+        func drain() async throws {
+            try await until("Memory replay did not settle") { !shelf.running.contains(base.id) }
+            try expect(shelf.issue == nil && client.inspected == client.calls.count, "Unexpected host call in replay")
+        }
+        func post(_ text: String, topic: UUID?, quote: GroupMessage? = nil) async throws -> GroupMessage {
+            let state = try room()
+            var draft = GroupDraft(quoting: quote?.id)
+            draft.replaceText(text, members: state.profile.members)
+            let choice = GroupChoice.choose(draft, in: state, available: shelf.available(in: state, store: store),
+                                            topic: topic, discussion: true)
+            let plan = try await GroupPlan.prepare(room: state, draft: draft, choice: choice, topic: topic,
+                                                   language: "zh-Hans", store: store)
+            try await shelf.submit(plan, store: store)
+            return plan.message
+        }
+        @discardableResult
+        func ask(_ text: String, topic: UUID? = nil, quote: GroupMessage? = nil,
+                 response: String = #"{"reply":"收到。","assignments":[]}"#, file: Bool = false) async throws -> String {
+            let message = try await post(text, topic: topic, quote: quote)
+            let call = try await client.next()
+            try await call.prepare([message], quote: quote?.visibleText)
+            if file {
+                let request = #"{"reply":"","assignments":[],"calls":[{"action":"file.read","arguments":"{\"path\":\"sample.txt\"}"}]}"#
+                let answer = try await call.lookup?(request)
+                try expect(answer?.contains("BOOK71") == true, "The current post explicitly requests a fixture file")
+            }
+            call.answer(response)
+            try await drain()
+            try expect(try room().messages.contains { $0.replyTo == message.id && $0.host != nil },
+                       "Expected a durable host answer")
+            return call.payload
+        }
+        func replies(to message: GroupMessage) async throws -> [GroupMessage] {
+            try await drain()
+            let rows = try room().messages.filter { $0.replyTo == message.id && $0.author != nil }
+            try expect(rows.count == client.fixtureReplies.count &&
+                       Set(rows.map(\.text)) == Set(client.fixtureReplies.values),
+                       "Missing answer to \(message.text), got \(rows.map(\.text)); \(try room().message(message.id)?.receipts.map(\.phase) ?? [])")
+            return rows
+        }
+        var failures: [String] = []
+        func check(_ label: String, _ payload: String, includes: [String] = [], excludes: [String] = []) {
+            for marker in includes where !payload.contains(marker) { failures.append("\(label) missing \(marker)") }
+            for marker in excludes where payload.contains(marker) { failures.append("\(label) leaked \(marker)") }
+        }
+        func reload() async throws {
+            let snapshot = try room(), count = client.calls.count, deliveries = client.deliveries.count
+            await shelf.load(retry: true)
+            try expect(try room() == snapshot && client.calls.count == count && client.deliveries.count == deliveries,
+                       "Reopen must preserve history without dispatch")
+        }
+
+        try expect(try room().messages.count == 3, "Missing legacy fixture")
+        check("legacy broadcast", try await ask("决定：本轮只修导出，验收代号 MOON98。"), excludes: ["OLD72", "LEGACY59"])
+        client.fixtureReplies = [first.id: "导出仍有错位，编号 FISH72。", second.id: "启动已达标，记录 BIRD15。"]
+        let all = try await post("@All 报一下你们各自的进度。", topic: nil)
+        _ = try await replies(to: all)
+        let shared = ["FISH72", "BIRD15"]
+        check("follow-up", try await ask("刚才两个人说的，哪一项还没过？"), includes: shared)
+        try await reload()
+        check("reopened broadcast", try await ask("现在还差哪一步？"), includes: shared)
+        check("another topic", try await ask("排期定在周三，标记 RAIN60。", topic: side), excludes: shared + ["MOON98"])
+        client.fixtureReplies = [first.id: "排期已定 SAIL83。", second.id: "收到排期 WIND24。"]
+        _ = try await replies(to: post("@All 排期都看过了吗？", topic: side))
+        check("side broadcast", try await ask("大家都确认了吗？", topic: side),
+              includes: ["SAIL83", "WIND24"], excludes: shared + ["MOON98"])
+        try await ask("决定：封面采用海蓝色，色号 AQUA06。")
+        client.fixtureReplies = [first.id: "私下确认编号 MANGO09。"]
+        let named = try await post("@校对 单独核对 LIME02。", topic: nil)
+        let answers = try await replies(to: named)
+        guard let reply = answers.first else { throw AppCheckFailure("Missing named answer") }
+        client.fixtureReplies = [first.id: "内部校样 CORAL08。", second.id: "内部版本 PEAR17。"]
+        _ = try await replies(to: post("@校对 @开发 分别说一下内部编号 PEACH66。", topic: nil))
+        let directed = ["MANGO09", "LIME02", "PEACH66", "CORAL08", "PEAR17", "RAIN60", "SAIL83", "WIND24"]
+        check("named recipients", try await ask("还有公开的消息吗？"), excludes: directed)
+        check("explicit quote", try await ask("这条回复的编号是什么？", quote: reply,
+              response: #"{"reply":"这一条是 MANGO09。","assignments":[]}"#),
+              includes: ["MANGO09"], excludes: Array(directed.dropFirst()))
+        try Data("BOOK71".utf8).write(to: home.appendingPathComponent("sample.txt"))
+        let privateFacts = directed + ["sample.txt", "BOOK71"]
+        check("after quote", try await ask("请读 sample.txt", response: #"{"reply":"文件里是 BOOK71。","assignments":[]}"#,
+              file: true), excludes: directed)
+        try await reload()
+        check("after lookup", try await ask("最近进度如何？"), excludes: privateFacts)
+
+        let count = client.deliveries.count
+        try await ask("请安排两项只读检查，校对查术语，开发查启动时间。",
+                      response: #"{"reply":"安排两项检查。","assignments":[{"member":1,"task":"独立只读核对术语"},{"member":2,"task":"独立只读检查启动时间"}]}"#)
+        let pending = try room()
+        guard let proposal = pending.lastReply(topic: nil) else { throw AppCheckFailure("No pending proposal") }
+        let approved = try GroupPlan.execution(for: proposal, in: pending, language: "zh-Hans", store: store)
+        try expect(approved.targets.count == 2 && client.deliveries.count == count, "No execution before approval")
+        client.fixtureReplies = [first.id: "术语一致 JADE14。", second.id: "启动耗时合格 PLUM09。"]
+        try await shelf.submit(approved, store: store)
+        _ = try await replies(to: approved.message)
+        try await reload()
+        let results = ["JADE14", "PLUM09"]
+        check("approved work", try await ask("两项检查各自的结果呢？"), includes: results, excludes: privateFacts)
+        for turn in 1...7 { try await ask("再看一下第\(turn)页。") }
+        try await ask("请看这段样文。" + String(repeating: "示例", count: 2020))
+        try await reload()
+        check("decision", try await ask("之前的验收代号是什么？"), includes: ["MOON98", "AQUA06"], excludes: privateFacts)
+        try await ask("更正：验收代号改为 SUN43，本轮仍不发布。")
+        for turn in 1...7 { try await ask("再看第\(turn)幅图。") }
+        try await reload()
+        check("correction", try await ask("最后采用哪个代号？封面色号呢？"),
+              includes: ["SUN43", "AQUA06"], excludes: privateFacts + ["MOON98"])
+        let revision = try await post("更正：验收代号改为 LAND25。", topic: nil)
+        let mixed = try await client.next()
+        let lookup = try await post("请查一下成员名单。", topic: nil)
+        try await mixed.prepare([revision, lookup])
+        let members = #"{"reply":"","assignments":[],"calls":[{"action":"members","arguments":"{}"}]}"#
+        let snapshot = try await mixed.lookup?(members)
+        try expect(snapshot?.contains("members") == true, "Check the roster in the same turn as the correction")
+        mixed.answer(#"{"reply":"LAND25，当前名单 TOOL27。","assignments":[],"calls":[]}"#)
+        try await drain()
+        try await reload()
+        check("decision next to lookup", try await ask("验收代号是什么？"), includes: ["LAND25", "AQUA06"],
+              excludes: privateFacts + ["SUN43", "MOON98", "TOOL27", lookup.text])
+        client.fixtureReplies = [first.id: "复检通过 OAK84。", second.id: "没有新增异常 ASH37。"]
+        _ = try await replies(to: post("@All 最后一次复检完成了吗？", topic: nil))
+        check("current host", try await ask("复检结论呢？"), includes: ["OAK84", "ASH37"], excludes: privateFacts)
+        // Both kinds of public reports can otherwise reintroduce an old
+        // decision when it or its replacement leaves the recent exchanges.
+        for approval in [false, true] {
+            let old = approval ? "PINE93" : "TREE82", new = approval ? "GOLD25" : "PEACH57"
+            let independent = approval ? "LAYOUT62" : "LAYOUT14"
+            try await ask("决定：交付口令为 \(old)。")
+            let short = "仍是 \(old)。"
+            let long = String(repeating: "检查结束。", count: 110) + "交付口令为 \(old)。"
+            client.fixtureReplies = [first.id: approval ? long : short, second.id: "版面无误 \(independent)。"]
+            if approval {
+                try await ask("请按交付口令 \(old) 安排校对和开发分别核对口令和版面。",
+                              response: #"{"reply":"按 PINE93 核验。","assignments":[{"member":1,"task":"核对交付口令 PINE93","after":[]},{"member":2,"task":"核对版面","after":[]}]}"#)
+                let state = try room()
+                guard let suggestion = state.lastReply(topic: nil) else { throw GroupIssue.stale }
+                let work = try GroupPlan.execution(for: suggestion, in: state, language: "zh-Hans", store: store)
+                try await shelf.submit(work, store: store)
+                _ = try await replies(to: work.message)
+            } else {
+                _ = try await replies(to: post("@All 核对好了吗？", topic: nil))
+            }
+            try await reload()
+            check("report before revision", try await ask("两项检查结果呢？"), includes: [old, independent])
+            check("report at revision", try await ask("更正：交付口令改为 \(new)。"), includes: [new, independent], excludes: [old])
+            for item in ["决定：周五开会。", "决定：封面采用蓝色。", "决定：本周不发布。", "决定：预算五千元。"] {
+                try await ask(item)
+            }
+            for _ in 0..<8 { try await ask("再看一页。") }
+            try await reload()
+            check("report after revision", try await ask("现在用的代称是什么？"),
+                  includes: [new, independent], excludes: [old] + privateFacts)
+        }
+        let previous = try room()
+        var changed = previous.profile
+        guard let host = changed.host(in: nil) else { throw AppCheckFailure("Missing original host") }
+        changed.setHost(GroupHost(agent: host.agent, model: host.model, effort: host.effort))
+        try await shelf.save(changed, revision: previous.revision)
+        try await reload()
+        check("replacement host", try await ask("还有之前的决定吗？"),
+              excludes: shared + results + privateFacts + ["MOON98", "SUN43", "LAND25", "TOOL27", "AQUA06", "OAK84", "ASH37"])
+        try expect(failures.isEmpty, failures.joined(separator: ", "))
+    }
+
     static func run() async throws {
         try await expiryCheck()
         try await loginCheck()
@@ -423,6 +645,7 @@ import Foundation
                                 motif: 0, participation: .smart, joinedAfter: 0))
         let host = GroupHost(agent: .antigravity, model: "batch-test", effort: "medium")
         profile.setHost(host)
+        try await replayHistory(profile, first: session, side: side.id, home: home, defaults: defaults)
         let id = profile.id
         try await typingCheck(profile, library: library, defaults: defaults, home: home, host: host, side: side.id)
         await shelf.load()

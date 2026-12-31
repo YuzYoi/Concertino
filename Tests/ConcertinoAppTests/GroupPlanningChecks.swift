@@ -13,6 +13,7 @@ import Foundation
     private enum Scenario: CaseIterable { case complete, malformed, stop, failed, longReply }
 
     static func run() async throws {
+        try proposalText()
         let suite = "GroupPlanningChecks." + UUID().uuidString
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -42,6 +43,37 @@ import Foundation
         for scenario in Scenario.allCases {
             try await exercise(scenario, profile: profile, topic: topic.id, store: store)
         }
+    }
+
+    private static func proposalText() throws {
+        let aliases = (1...3).map { String(repeating: "W", count: 16) + String($0) + String(repeating: "W", count: 15) }
+        let order = [[], [], [2, 1]]
+        let parts = aliases.enumerated().map { index, name in
+            GroupProposal.Part(memberID: UUID(), alias: name, role: "", task: "Task \(index + 1)", after: order[index])
+        }
+        let plan = GroupProposal(parts: parts)
+        let shown = plan.summary
+        try expect(!plan.startsTogether && shown.hasSuffix("Task 3  ← #1, #2") &&
+                   aliases.allSatisfy { shown.components(separatedBy: "@" + $0).count == 2 },
+                   "Keep full names and sorted prerequisites in copied and approved text without repeating names")
+        try expect(GroupProposal(parts: Array(parts.prefix(2))).startsTogether &&
+                   !GroupProposal(parts: [parts[0]]).startsTogether,
+                   "Only plans with two or more independent steps start together")
+        for lang in AppLanguage.allCases {
+            let combined = plan.taskText(parts[2], in: lang)
+            try expect(plan.taskText(parts[0], in: lang) == "Task 1" &&
+                       combined.contains("@" + aliases[0]) && combined.contains("@" + aliases[1]) &&
+                       !combined.contains(aliases[2]) && combined.contains("Task 3"),
+                       "Display the same full prerequisite names as the approved order")
+        }
+        let serial = GroupProposal(parts: parts.map { part in
+            var old = part
+            old.after = nil
+            return old
+        })
+        let original = aliases.enumerated().map { "\($0.offset + 1). @\($0.element)　Task \($0.offset + 1)" }
+        try expect(!serial.startsTogether && serial.summary == original.joined(separator: "\n"),
+                   "Do not change stored serial summaries")
     }
 
     private static func rejects(_ issue: GroupIssue, _ operation: () async throws -> Void) async throws {
@@ -153,6 +185,12 @@ import Foundation
                        "Richer messages stay in the conversation")
         }
         try shelf.validate(work, store: store)
+        try expect(work.canStart(in: shelf, store: store), "A current proposal can start")
+        let reservation = UUID()
+        try expect(store.conversationOutbox.reserveGroupTurn(editor.sessionID, request: reservation) &&
+                   !work.canStart(in: shelf, store: store), "A newly busy session blocks approval before clicking")
+        store.conversationOutbox.releaseGroupTurn(editor.sessionID, request: reservation)
+        try expect(work.canStart(in: shelf, store: store), "An available session restores approval")
         try expect(calls.count == 1 && work.targets.map(\.member) == [writer, editor] &&
                    work.targets[0].prompt.contains("起草短文") && work.targets[1].prompt.contains("审校并交付定稿"),
                    "The second preview binds tasks to the proposed order without sending")
@@ -173,6 +211,7 @@ import Foundation
         try await shelf.submit(work, store: store)
         try await rejects(.stale) { try await shelf.submit(work, store: store) }
         let finished = try await settled()
+        try expect(!work.canStart(in: shelf, store: store), "A superseded proposal cannot be started twice")
         let phases = finished.message(work.id)?.receipts.map(\.phase)
         try expect(calls.count == (scenario == .complete ? 3 : 2) && calls[1].session == writer.sessionID &&
                    calls[1].id == work.targets[0].id && calls[1].prompt == work.targets[0].prompt &&

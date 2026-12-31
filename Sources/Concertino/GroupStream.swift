@@ -58,6 +58,7 @@ struct GroupStream: View {
         let proposal: UUID
         let revision: Int
         let library: Int
+        let generation: Int
         let language: AppLanguage
     }
 
@@ -66,7 +67,8 @@ struct GroupStream: View {
         let messages = page.suffix(limit)
         let proposed = room.latestProposal(in: topic)
         let key = proposed.map {
-            PlanKey(proposal: $0.id, revision: room.workRevision, library: store.libraryRevision, language: lang)
+            PlanKey(proposal: $0.id, revision: room.workRevision, library: store.libraryRevision,
+                    generation: store.sourceGeneration, language: lang)
         }
         if messages.isEmpty {
             rest.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -88,7 +90,7 @@ struct GroupStream: View {
                             GroupLine(message: message, room: room,
                                       parent: message.replyTo.flatMap(room.message), documents: documents,
                                       quoteBlocked: quoteBlocked, quote: { quote = message.id }, jump: { jump = $0 },
-                                      plan: plan?.message.replyTo == message.id ? plan : nil,
+                                      plan: proposed?.id == message.id && plan?.message.replyTo == message.id ? plan : nil,
                                       starting: starting, start: start)
                                 .id(message.id)
                                 .background {
@@ -164,13 +166,9 @@ struct GroupStream: View {
     private func start(_ plan: GroupPlan) {
         guard !starting else { return }
         let shelf = store.groups
-        guard plan.sequence != nil, plan.groupID == room.id, plan.message.topic == topic,
+        guard plan.groupID == room.id, plan.message.topic == topic,
               store.route == .groups(room.id), store.trail.isEmpty,
-              shelf.lastTopic[room.id] == topic, let parent = plan.message.replyTo,
-              shelf.room(room.id)?.latestProposal(in: topic)?.id == parent else {
-            store.alert = GroupIssue.stale.rawValue
-            return
-        }
+              shelf.lastTopic[room.id] == topic, plan.canStart(in: shelf, store: store) else { return }
         starting = true
         Task {
             defer { starting = false }
@@ -204,6 +202,52 @@ struct GroupStream: View {
 
     private var addMember: some View {
         HeaderAddButton(title: lang.text("Add member")) { store.groupEditor = .join(room.id, nil) }
+    }
+}
+
+// Measure both columns at their final wrapping widths. Grid can otherwise
+// reserve a single line for a wrapped task and push approval under the editor.
+private struct AssignmentRows: Layout {
+    private let gap: CGFloat = 10
+    struct Widths {
+        var name: CGFloat = 0
+        var task: CGFloat = 0
+    }
+
+    func makeCache(subviews: Subviews) -> Widths {
+        var widths = Widths()
+        for (index, cell) in subviews.enumerated() {
+            let width = ceil(cell.sizeThatFits(.unspecified).width)
+            if index.isMultiple(of: 2) { widths.name = max(widths.name, width) }
+            else { widths.task = max(widths.task, width) }
+        }
+        return widths
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Widths) -> CGSize {
+        arrange(subviews, natural: cache, width: proposal.width, origin: nil)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Widths) {
+        _ = arrange(subviews, natural: cache, width: bounds.width, origin: bounds.origin)
+    }
+
+    private func arrange(_ cells: Subviews, natural: Widths, width: CGFloat?, origin: CGPoint?) -> CGSize {
+        let available = min(natural.name + natural.task, max(0, (width ?? .infinity) - gap))
+        let name = min(natural.name, available - min(natural.task, available * 0.6))
+        let left = ProposedViewSize(width: name, height: nil)
+        let right = ProposedViewSize(width: available - name, height: nil)
+        var y: CGFloat = 0
+        for row in 0..<(cells.count / 2) {
+            let alias = cells[row * 2], task = cells[row * 2 + 1]
+            if row > 0 { y += 8 }
+            if let origin {
+                alias.place(at: CGPoint(x: origin.x, y: origin.y + y), anchor: .topLeading, proposal: left)
+                task.place(at: CGPoint(x: origin.x + name + gap, y: origin.y + y), anchor: .topLeading, proposal: right)
+            }
+            y += ceil(max(alias.sizeThatFits(left).height, task.sizeThatFits(right).height))
+        }
+        return CGSize(width: available + gap, height: y)
     }
 }
 
@@ -274,20 +318,19 @@ private struct GroupLine: View {
                         if message.host != nil && !message.text.isEmpty {
                             answerText
                         }
-                        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                        AssignmentRows {
                             ForEach(proposal.parts, id: \.memberID) { part in
-                                GridRow(alignment: .firstTextBaseline) {
-                                    Text(verbatim: "@" + part.alias).lineLimit(1).truncationMode(.middle)
-                                    Text(verbatim: part.task).lineSpacing(3)
-                                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                                }
+                                Text(verbatim: "@" + part.alias).lineSpacing(3)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(verbatim: proposal.taskText(part, in: lang)).lineSpacing(3)
+                                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                             }
                         }
                         if let plan {
-                            Button(lang.text("Start work")) { start(plan) }
+                            Button(lang.text(proposal.startsTogether ? "Start in parallel" : "Start work")) { start(plan) }
                                 .font(.system(size: 13))
                                 .buttonStyle(InlineActionStyle(appearance: .primary, inset: 14, minimumHeight: 30))
-                                .disabled(starting || store.groups.running.contains(plan.groupID))
+                                .disabled(starting || !plan.canStart(in: store.groups, store: store))
                         }
                     }.chatBubble(fill: tint)
                 } else {

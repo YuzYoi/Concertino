@@ -128,8 +128,10 @@
   keep messaging available and suppress only additions. Match the band's
   front-facing, level, eyes-open and neutral portraits in both vector styles.
   In a hosted group the chosen Codex or Antigravity client answers ordinary
-  posts. Report verified native activity by member, distinct from local work
-  in flight. The model can check Concertino data on demand. Limit private
+  posts. Answer only unquoted, unambiguous roster status questions from
+  verified local readings. Distinguish native activity from group work
+  in flight. Unknown activity alone cannot disqualify someone from a plan.
+  The model can check Concertino data on demand. Limit private
   conversations and files to the exact objects the user explicitly requests
   in the current posts. Respect corrections and revocations. Never derive
   access from a quotation, previous exchange, result or ambiguous name.
@@ -137,6 +139,15 @@
   results transient and never use them as instructions. Preserve confirmation
   for changes and member work. Keep all lookups within one isolated client
   conversation and test both the granted and rejected paths.
+  Build follow-up context from the original posts and published answers in
+  this conversation under the same host. Include explicit @All reports and
+  approved results. Exclude directed exchanges, quoted turns, private lookup
+  answers and transient status. Check corrections and withdrawals inside
+  combined replies, on reopening and after deleting a conversation.
+  Show dependencies before approval. Only approved independent tasks may
+  run together. Give each dependent task only its committed direct inputs.
+  Keep older plans serial. Replay a blocked prerequisite, uncertain delivery,
+  stop, membership changes and a follow-up while other work is running.
   @All and @member go directly to the eligible
   audience. Use shareable facts from the addressed session for discussion.
   Treat quoted text as reference only. Include visible task details when

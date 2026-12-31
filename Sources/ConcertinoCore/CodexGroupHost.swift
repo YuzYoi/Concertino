@@ -77,8 +77,8 @@ public enum CodexGroupHost {
                    schema: Data, followUp: CodexGroupFollowUp? = nil,
                    lookup: GroupHostLookup? = nil) async throws -> String {
             try await GroupHostInput.run(prepare: prompt) { cancellation, input in
-                let output = try checkedSchema(schema)
-                guard ReplyOptions.validID(model), ReplyOptions.validID(effort) else { throw Failure.invalid }
+                guard let output = GroupArrangement.checkedHostSchema(schema),
+                      ReplyOptions.validID(model), ReplyOptions.validID(effort) else { throw Failure.invalid }
                 return try withServer(timeout: timeout, cancellation: cancellation, selected: model) { server, cwd, models, resetTimeout in
                     guard models.contains(where: { $0.id == model && $0.efforts.contains(effort) }) else { throw Failure.invalid }
                     let thread = try start(server, cwd: cwd, model: model, effort: effort)
@@ -205,7 +205,7 @@ public enum CodexGroupHost {
     }
 
     private static func turn(_ server: CodexAppServer, thread: String, prompt: String,
-                             schema: Object, model: String, effort: String, followUp: CodexGroupFollowUp?,
+                             schema: Data, model: String, effort: String, followUp: CodexGroupFollowUp?,
                              cancellation: Progress, seen: inout Set<String>) throws -> String {
         var answers: [String: String] = [:]
         var responding = Set<String>()
@@ -236,7 +236,7 @@ public enum CodexGroupHost {
         }
         let started = try server.request("turn/start", [
             "threadId": thread, "model": model, "effort": effort, "environments": [], "runtimeWorkspaceRoots": [],
-            "input": [["type": "text", "text": prompt]], "outputSchema": schema
+            "input": [["type": "text", "text": prompt]], "outputSchema": try JSONSerialization.jsonObject(with: schema)
         ])
         guard let turn = started["turn"] as? Object, let id = turn["id"] as? String, !id.isEmpty,
               seen.insert(id).inserted else { throw Failure.invalid }
@@ -278,9 +278,8 @@ public enum CodexGroupHost {
                                               whileWaiting: followUp != nil && canSteer ? checkFollowUp : nil) { nil }
         guard finished["status"] as? String == "completed",
               let text = (finished["items"] as? [Object])?.compactMap(finalText).last ?? answers[id],
-              GroupArrangement.hostAnswer(text, memberCount: Int.max) != nil,
-              let value = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? Object,
-              (value["calls"] != nil) == ((schema["properties"] as? Object)?["calls"] != nil) else { throw Failure.invalid }
+              text.utf8.count <= 16_384, let value = GroupArrangement.hostObject(Data(text.utf8)),
+              GroupArrangement.hostAnswer(value, memberCount: Int.max, schema: schema) != nil else { throw Failure.invalid }
         let output = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
         guard output.count <= 64_000 else { throw Failure.invalid }
         return String(decoding: output, as: UTF8.self)
@@ -329,11 +328,5 @@ public enum CodexGroupHost {
     private static func boolean(_ value: Any?, is expected: Bool) -> Bool {
         guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return false }
         return number.boolValue == expected
-    }
-
-    private static func checkedSchema(_ schema: Data) throws -> Object {
-        guard let data = GroupArrangement.checkedHostSchema(schema),
-              let expected = try JSONSerialization.jsonObject(with: data) as? Object else { throw Failure.invalid }
-        return expected
     }
 }

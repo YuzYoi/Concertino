@@ -47,6 +47,10 @@ struct GroupHostObservation: Encodable, Sendable {
         Action(rawValue: call.action)?.isQuery == false
     }
 
+    nonisolated static func isSensitive(_ call: Call) -> Bool {
+        ["web.search", "read", "search", "file.read"].contains(call.action)
+    }
+
     static func check(_ calls: [Call], turn: GroupHostTurn, store: AppStore,
                       authorized: @escaping Authorized) async throws -> [GroupHostObservation] {
         try await withThrowingTaskGroup(of: (Int, GroupHostObservation).self) { group in

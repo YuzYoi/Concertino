@@ -38,10 +38,17 @@ enum AntigravityGroupHostChecks {
             "properties": ["action": ["type": "string"], "arguments": ["type": "string"]], "required": ["action", "arguments"]]]
         contract["properties"] = fields
         contract["required"] = ["reply", "assignments", "calls"]
+        let previous = try JSONSerialization.data(withJSONObject: contract, options: .sortedKeys)
+        fields["assignments"] = ["type": "array", "items": ["type": "object", "additionalProperties": false,
+            "properties": ["member": ["type": "integer"], "task": ["type": "string"],
+                           "after": ["type": "array", "items": ["type": "integer"]]],
+            "required": ["member", "task", "after"]]]
+        contract["properties"] = fields
         let encoded = try JSONSerialization.data(withJSONObject: contract, options: .sortedKeys)
         let duplicate = String(decoding: encoded, as: UTF8.self).replacingOccurrences(of: #""type":"array""#,
                                                                                    with: #""type":"array","type":"array""#)
-        guard encoded == Plan.hostSchema, Plan.checkedHostSchema(Data(duplicate.utf8)) == nil
+        guard encoded == Plan.hostSchema, previous == Plan.serialHostSchema, Plan.checkedHostSchema(previous) == previous,
+              Plan.checkedHostSchema(Data(duplicate.utf8)) == nil
         else { throw Failure(reason: "schema fields") }
         func parse(_ text: String) -> Plan.HostAnswer? { Plan.hostAnswer(text, memberCount: 2) }
         func request(_ args: String, count: Int = 1) throws -> String {
@@ -263,15 +270,17 @@ enum AntigravityGroupHostChecks {
         try continuations(executable)
         try earlyStart(executable)
         var directories: Set<String> = []
-        let modern = ["lookup", "final", "legacy-init", "legacy-result", "missing-calls", "mixed", "bad-arguments"]
-        for mode in modern + ["ok", "chat", "old", "no-status", "signed-out", "no-effort", "unknown-model", "bad-effort", "schema",
+        let modern = ["lookup", "final", "legacy-init", "legacy-result", "missing-calls", "mixed", "bad-arguments",
+                      "missing-after", "invalid-after", "graph-chat", "graph", "decimal-after"]
+        for mode in modern + ["serial-plan", "serial-graph", "ok", "chat", "old", "no-status", "signed-out", "no-effort", "unknown-model", "bad-effort", "schema",
                      "changed-client", "withdrawn", "invalid-slug",
                      "unconfirmed", "cwd", "wrong-model", "permissions", "wrong-schema", "agent", "duplicate",
                      "tool", "subagent", "foreign", "denied", "incomplete", "resumed", "result-schema",
                      "extra", "zero", "boolean", "fraction", "empty", "duplicate-member", "decimal", "unexpected-calls",
                      "startup-once", "startup-twice", "after-init", "cancel-startup", "recheck", "login-changed",
                      "warning", "json-diagnostic", "too-long", "eof-init", "silent", "eof-failure", "eof-result"] {
-            let contract = modern.contains(mode) ? GroupArrangement.hostSchema : schema
+            let contract = modern.contains(mode) ? GroupArrangement.hostSchema :
+                mode.hasPrefix("serial-") ? GroupArrangement.serialHostSchema : schema
             var root: String?
             let progress = Progress(totalUnitCount: 1)
             var previousRoot: String?
@@ -372,6 +381,10 @@ enum AntigravityGroupHostChecks {
                         let value = mode == "decimal" ? #""member":1.0"# : #""member":1,"member":1"#
                         data = Data(String(decoding: data, as: UTF8.self).replacingOccurrences(of: #""member":1"#, with: value).utf8)
                     }
+                    if mode == "decimal-after" {
+                        data = Data(String(decoding: data, as: UTF8.self)
+                            .replacingOccurrences(of: #""after":[1,2]"#, with: #""after":[1.0,2]"#).utf8)
+                    }
                     guard let input = try receive(data) else { return }
                     sends += 1
                     guard input.last == 10, let request = try JSONSerialization.jsonObject(with: input) as? Object,
@@ -401,6 +414,7 @@ enum AntigravityGroupHostChecks {
                 try emit(["event": "step_update", "step_update": ["conversation_id": id, "step_type": "finish"]])
                 if mode == "incomplete" { return }
                 var task: Object = ["member": 1, "task": "Discuss"]
+                if modern.contains(mode) && mode != "missing-after" { task["after"] = mode == "invalid-after" ? [1] : [] }
                 switch mode {
                 case "zero": task["member"] = 0
                 case "boolean": task["member"] = true
@@ -409,8 +423,13 @@ enum AntigravityGroupHostChecks {
                 case "extra": task["execute"] = true
                 default: break
                 }
-                var output: Object = ["reply": "Ready", "assignments": mode == "chat" ? [] : [task]]
-                if (modern.contains(mode) && mode != "missing-calls") || mode == "unexpected-calls" { output["calls"] = [] }
+                var output: Object = ["reply": "Ready", "assignments": ["chat", "graph-chat"].contains(mode) ? [] : [task]]
+                if (contract != schema && mode != "missing-calls") || mode == "unexpected-calls" { output["calls"] = [] }
+                if ["graph", "decimal-after", "serial-graph"].contains(mode) {
+                    output["assignments"] = [["member": 3, "task": "Draft", "after": []],
+                                             ["member": 1, "task": "Check", "after": []],
+                                             ["member": 2, "task": "Review", "after": [1, 2]]] as [Object]
+                }
                 if ["lookup", "mixed", "bad-arguments"].contains(mode) {
                     if mode != "mixed" { output = ["reply": "", "assignments": []] }
                     output["calls"] = [["action": "activity", "arguments": mode == "bad-arguments" ? #"{"q":[]}"# : #"{"limit":3}"#]]
@@ -428,7 +447,8 @@ enum AntigravityGroupHostChecks {
                     try emit(response)
                 }
             }
-            let ok = ["ok", "chat", "lookup", "final", "startup-once", "silent", "eof-failure", "eof-result"].contains(mode)
+            let ok = ["ok", "chat", "lookup", "final", "startup-once", "silent", "eof-failure", "eof-result",
+                      "graph", "graph-chat", "serial-plan"].contains(mode)
             do {
                 let answer = try AntigravityGroupHost.withClient(executable: executable, cancellation: progress, run: mock) { client in
                     if mode == "ok" || mode == "withdrawn" {
@@ -453,9 +473,12 @@ enum AntigravityGroupHostChecks {
                        effort: mode == "bad-effort" ? "max" : mode == "invalid-slug" ? " --help" : "low",
                        schema: mode == "schema" ? Data(#"{"type":"object"}"#.utf8) : contract)
                 }
-                guard AntigravityGroupHost.inputDeadline == nil, ok, let result = GroupArrangement.hostAnswer(answer, memberCount: 1),
+                let order: [[Int]?] = ["chat", "graph-chat", "lookup"].contains(mode) ? [] :
+                    mode == "graph" ? [[], [], [1, 2]] : mode == "final" ? [[]] : [nil]
+                guard AntigravityGroupHost.inputDeadline == nil, ok,
+                      let result = GroupArrangement.hostAnswer(answer, memberCount: order.count),
                       result.reply == (mode == "lookup" ? "" : "Ready"),
-                      result.assignments.count == (["chat", "lookup"].contains(mode) ? 0 : 1),
+                      result.assignments.map(\.after) == order,
                       result.calls == (mode == "lookup" ? [.init(action: "activity", arguments: #"{"limit":3}"#)] : [])
                 else { throw Failure(reason: "accepted " + mode) }
             } catch is CancellationError where mode == "cancel-startup" {}
