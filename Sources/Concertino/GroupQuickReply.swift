@@ -56,13 +56,19 @@ enum GroupQuickReply {
         try! NSRegularExpression(pattern: #"\A(?:"# + cases.joined(separator: "|") + #")\z"#)
     }
 
-    private static let english = whole([
-        #"(?:who(?: is|['’]s)|is (?:anyone|anybody|everyone|everybody)|are (?:you all|all of you)) (?:currently )?(?:free|available|idle|busy|working)(?: (?:right )?now)?(?: ?[?？])?"#,
-        #"(?:anyone|anybody|everyone|everybody|you all) (?:free|available|idle|busy|working)(?: (?:right )?now)? ?[?？]"#
-    ])
+    private static let english: NSRegularExpression = {
+        let who = #"who(?: is|['’]s)"#
+        let state = #" (?:currently )?(?:free|available|idle|busy|working)(?: (?:right )?now)?"#
+        return whole([
+            "(?:" + who + #"|is (?:anyone|anybody|everyone|everybody)|are (?:you all|all of you))"# + state + #"(?: ?[?？])?"#,
+            #"(?:anyone|anybody|everyone|everybody|you all)"# + state + #" ?[?？]"#,
+            who + state + #",? and "# + who + state + #"(?: ?[?？])?"#
+        ])
+    }()
 
     private static let japanese = whole([
-        #"(?:今[、,]?)?誰が(?:今)?(?:(?:手が)?空いて(?:る|います)|忙しい(?:です)?|作業中(?:です)?)(?:か|の)?[?？]?"#,
+        #"(?:今[、,]?)?誰が(?:今)?(?:(?:忙しくて[、,]?誰が)?(?:手が)?空いて(?:る|います)|忙しい(?:です)?|作業中(?:です)?)(?:か|の)?[?？]?"#,
+        #"(?:今[、,]?)?誰が(?:手が)?空いてて[、,]?誰が(?:忙しい|作業中)(?:ですか|の)?[?？]?"#,
         #"(?:今[、,]?)?(?:みんな|皆さん|みなさん|全員|誰か)[、,]?(?:今|いま)?(?:(?:手が)?空いて(?:る|います)|忙しい(?:です)?|作業中(?:です)?)(?:か[?？]?|の?[?？])"#
     ])
 
@@ -73,8 +79,10 @@ enum GroupQuickReply {
         let busy = #"(?:在?忙|(?:正在|在)(?:工作|working))"#
         let state = "(?:" + free + "|" + busy + ")"
         let or = #"[，,]?[还還]是"#
+        let who = #"[谁誰]"# + now + #"[还還]?"#
         return whole([
             now + #"(?:群[里裡])?(?:有?[谁誰]|哪些成[员員])"# + now + state + #"[呢呀啊]?[?？]?"#,
+            now + who + state + #"[，,、]"# + who + state + #"[呢呀啊]?[?？]?"#,
             group + state + #"(?:[吗嗎么麼嘛][?？]?|[?？])"#,
             group + #"(?:忙不忙|有[没沒]有空)[呢呀啊]?[?？]?"#,
             group + free + or + "(?:" + busy + "|工作|working)[呢呀啊]?[?？]?",

@@ -1574,8 +1574,8 @@
 "WhatsNew.RemotePaused.detail" = "此版本暫不支援 iPhone 遠端存取，已配對的裝置記錄會保留。";
 "WhatsNew.UsageHome.title" = "啟動時查看用量";
 "WhatsNew.UsageHome.detail" = "啟動時顯示用量。在設定中啟用網路功能後，網路選項、工具中的網路入口及選單列網路面板會一併顯示。";
-"WhatsNew.GroupReplyTiming.title" = "更快查看成員狀態";
-"WhatsNew.GroupReplyTiming.detail" = "直接問「誰有空？」，管家會在本機核對成員狀態。Antigravity 可在輸入時預先連線，送出後才會收到內容。";
+"WhatsNew.GroupReplyTiming.title" = "群聊追問更快";
+"WhatsNew.GroupReplyTiming.detail" = "問「誰有空？」時，管家會在本機確認成員狀態。查詢剩餘額度時可少等一輪。Antigravity 能在你輸入追問時預先連線，送出後才會收到內容。";
 "WhatsNew.GroupRecall.title" = "接著上次的決定聊";
 "WhatsNew.GroupRecall.detail" = "在同一段群組對話中追問時，管家會參考你更正過的決定、@All 的回覆和已核准工作的結果。";
 "WhatsNew.GroupWorkOrder.title" = "依分工順序協作";

@@ -59,8 +59,10 @@ private enum RoomArchive {
         var inputReleased = false
         var requested: [GroupArrangement.HostCall] = []
         var finishedChecks = false
+        var suppliedSnapshot = false
         var hasPrivateResult = false
         var recall: GroupMessage.HostRecall {
+            if suppliedSnapshot { return .excluded }
             if requested.isEmpty { return .exchange }
             // Never replay observations. Only keep independent user decisions
             // alongside a public lookup, never a private request or operation.
@@ -238,6 +240,12 @@ private enum RoomArchive {
             GroupRouter.hostRoute(value.text, candidates: []) == .ask
     }
 
+    func canPrepareHost(at key: GroupDraftKey, claiming draftID: UUID? = nil) -> Bool {
+        guard !postingDrafts.contains(where: { $0.key.group == key.group && $0.value.first != draftID }),
+              let host = room(key.group)?.profile.host(in: key.topic), host.agent == .antigravity else { return false }
+        return queues[key.group]?.canPrepareDraft(host: host.id, topic: key.topic) != false
+    }
+
     // Only a committed edit in the active text view calls this. Reopening
     // a draft, composing marked text or focusing the window does not.
     func prepareHostWhileTyping(at key: GroupDraftKey, store: AppStore, language: String,
@@ -250,7 +258,7 @@ private enum RoomArchive {
         } else if value.text.utf8.count >= GroupLongRequest.threshold { return }
         guard let prepareClient, ready, !loading, !editingRoster, issue == nil,
               !store.isQuitting, store.workspace.enabledAgents.contains(.antigravity),
-              !running.contains(key.group), lastTopic[key.group] == key.topic,
+              canPrepareHost(at: key), lastTopic[key.group] == key.topic,
               let room = room(key.group), room.profile.contains(topic: key.topic),
               let host = room.profile.host(in: key.topic), host.agent == .antigravity, host.valid,
               GroupQuota.decision(for: host.agent, store: store, model: host.model) != true else {
@@ -521,8 +529,11 @@ private enum RoomArchive {
         activeDirectories[plan] = nil
         stopping.remove(plan)
         if activePlans[id]?.count == 1 {
-            queues[id] = nil
             activePlans[id] = nil
+            queues[id]?.releaseAfterExit { [weak self] in
+                guard let self, self.activePlans[id] == nil else { return }
+                self.queues[id] = nil
+            }
         } else {
             activePlans[id]?.remove(plan)
         }
@@ -644,22 +655,27 @@ private enum RoomArchive {
         let key = GroupDraftKey(group: id, topic: plan.message.topic)
         let prepared: GroupHostPreparation?
         if !plan.localActivity, let draftID, let client = claimedClients[draftID], postingDrafts[key]?.first == draftID,
-           client.key == key, client.host == plan.host, client.generation == generation, activePlans[id] == nil {
+           client.key == key, client.host == plan.host, client.generation == generation,
+           canPrepareHost(at: key, claiming: draftID) {
             prepared = claimedClients.removeValue(forKey: draftID)
         } else {
             prepared = nil
+        }
+        if plan.host != nil && !plan.localActivity {
+            for (draft, client) in claimedClients where client.key.group == id {
+                retire(claimedClients.removeValue(forKey: draft))
+            }
         }
         if typing?.key.group == id { stopPreparing() }
         let queue = queues[id] ?? GroupTurnQueue()
         queues[id] = queue
         // A verified activity snapshot consumes no model slot, even while
         // this conversation has an outstanding question or approved work.
-        if !plan.localActivity { queue.register(plan) }
+        if !plan.localActivity { queue.register(plan, prepared: prepared) }
         activeDirectories[plan.id] = Set(plan.targets.map { $0.member.directory })
         activePlans[id, default: []].insert(plan.id)
         do { try await persist(room, changes: [plan.message], authorized: authorized) }
         catch {
-            retire(prepared)
             finish(id, plan: plan.id)
             throw error
         }
@@ -675,7 +691,7 @@ private enum RoomArchive {
         Task { [self, store] in
             defer { finish(id, plan: plan.id) }
             if let host = plan.host, let receipt = plan.message.receipts.first {
-                await runHost(host, request: receipt.id, in: plan, store: store, prepared: prepared)
+                await runHost(host, request: receipt.id, in: plan, store: store)
                 return
             }
             await run(plan, store: store, generation: generation, authorized: authorized)
@@ -719,20 +735,43 @@ private enum RoomArchive {
         guard GroupQuota.decision(for: host.agent, store: store, model: host.model) != true else {
             throw GroupIssue.quota
         }
-        let additions = adjacentPosts(to: batch, in: room, host: host)
-        for post in additions { hostTurns[post.id] = task }
-        batch.posts += additions
-        try await setHostPhase(.sending, for: batch.posts, in: room)
-        guard let last = batch.posts.last, let saved = self.room(id) else { throw GroupIssue.stale }
-        let turn = GroupHostTurn(host: host, post: last, room: saved, store: store, shelf: self,
-                                 preceding: Array(batch.posts.dropLast()))
-        batch.turn = turn
-        let text = try await turn.prompt(in: saved, language: plan.language)
-        guard !Task.isCancelled, !task.isCancelled, issue == nil,
-              batch.posts.allSatisfy({ pendingHosts[$0.id]?() == true }) else { throw CancellationError() }
+        func compose(adding additions: [GroupMessage], in snapshot: GroupRoom) async throws -> GroupHostTurn.Prepared {
+            for post in additions { hostTurns[post.id] = task }
+            batch.posts += additions
+            try await setHostPhase(.sending, for: batch.turn == nil ? batch.posts : additions, in: snapshot)
+            guard let last = batch.posts.last, let saved = self.room(id) else { throw GroupIssue.stale }
+            let turn = GroupHostTurn(host: host, post: last, room: saved, store: store, shelf: self,
+                                     preceding: Array(batch.posts.dropLast()))
+            batch.turn = turn
+            let text = try await turn.prepare(in: saved, language: plan.language)
+            guard !Task.isCancelled, !task.isCancelled, issue == nil,
+                  batch.posts.allSatisfy({ pendingHosts[$0.id]?() == true }) else { throw CancellationError() }
+            return text
+        }
+        var prepared = try await compose(adding: adjacentPosts(to: batch, in: room, host: host), in: room)
+        // A correction can commit while we check native activity. Take one
+        // last snapshot without waiting for the next post or an active write.
+        if !locked.contains(id), let latest = self.room(id), latest.messages.count > room.messages.count {
+            let late = adjacentPosts(to: batch, in: latest, host: host)
+            if !late.isEmpty { prepared = try await compose(adding: late, in: latest) }
+        }
+        // Sample only after login, persistence and the last opportunity to merge
+        // corrections. No suspension between checking the post and handing it off.
+        let text: String
+        if batch.posts.count == 1, plan.message.replyTo == nil, !locked.contains(id),
+           self.room(id)?.latestPost(in: plan.message.topic) == plan.id,
+           let query = GroupHostFacts.Question(plan.message.text),
+           let snapshot = GroupHostFacts.observation(query, store: store, now: Date()),
+           let answer = prepared.answering(with: snapshot, language: plan.language) {
+            batch.suppliedSnapshot = true
+            batch.finishedChecks = true
+            text = answer
+        } else {
+            text = prepared.text
+        }
         batch.inputReleased = true
         if let request = plan.message.receipts.first?.id {
-            queues[id]?.submitted(request, posts: batch.posts.map(\.id), notify: followUp.map { input in
+            queues[id]?.submitted(request, posts: batch.posts.map(\.id), notify: batch.suppliedSnapshot ? nil : followUp.map { input in
                 { input.notify() }
             })
         }
@@ -838,9 +877,7 @@ private enum RoomArchive {
         return next
     }
 
-    private func runHost(_ host: GroupHost, request: UUID, in plan: GroupPlan, store: AppStore,
-                         prepared: GroupHostPreparation?) async {
-        defer { retire(prepared) }
+    private func runHost(_ host: GroupHost, request: UUID, in plan: GroupPlan, store: AppStore) async {
         let id = plan.groupID
         guard let queue = queues[id] else { return }
         let batch = HostBatch(plan.message)
@@ -865,7 +902,7 @@ private enum RoomArchive {
                 let lookup: GroupHostLookup = { [self] response in
                     try await self.answerHost(response, batch: batch, plan: plan, store: store)
                 }
-                if let prepared {
+                if let prepared = queue.preparation(for: request) {
                     if let reply = try await prepared.use(prepare: prepare, lookup: lookup) { return reply }
                     try check()
                 } else if host.agent == .antigravity, let retiring = self.retiringClient {
@@ -910,7 +947,9 @@ private enum RoomArchive {
                     hostTurns[plan.id] = task
                     let response = try await task.value
                     guard permitted(), let turn = batch.turn else { throw CancellationError() }
-                    answer = try turn.answer(response)
+                    let reply = try turn.answer(response)
+                    if batch.suppliedSnapshot, reply.proposal != nil { throw GroupIssue.invalid }
+                    answer = reply
                     // Live observations belong to this turn only. A later
                     // question should use a fresh check, never stale data.
                     answer?.hostRecall = batch.recall

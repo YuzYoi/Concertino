@@ -2796,6 +2796,36 @@ private enum LibraryChecks {
             }
             try check(other.deadline == 3646, "File changes still extend observation for linked chats")
         }
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("steps.db")
+        try database(file, "CREATE TABLE steps (idx INTEGER PRIMARY KEY); INSERT INTO steps VALUES (7)")
+        func expectReply(_ regular: Bool, _ early: Bool, _ reason: String) throws {
+            let normal = try AntigravityWorkflow.DesktopObservation.groupReplyReady(in: file, step: 7, early: false)
+            let accelerated = try AntigravityWorkflow.DesktopObservation.groupReplyReady(in: file, step: 7, early: true)
+            try check(normal == regular && accelerated == early, reason)
+        }
+        try expectReply(true, false, "Legacy desktop steps keep the original cadence")
+        try database(file, "ALTER TABLE steps ADD COLUMN step_type INTEGER; ALTER TABLE steps ADD COLUMN status INTEGER")
+        try expectReply(true, false, "Older rows without step metadata never fast-track a reply")
+        try database(file, "UPDATE steps SET step_type=15,status=1")
+        try expectReply(false, false, "An idle summary cannot make a streaming reply final")
+        try database(file, "UPDATE steps SET status=3")
+        try expectReply(true, true, "The completed planner can be collected at the earlier check")
+        try database(file, "INSERT INTO steps VALUES(8, 17, 3)")
+        try expectReply(true, true, "Trailing checkpoints leave the completed reply intact")
+        try database(file, "INSERT INTO steps VALUES(9, 21, 1)")
+        try expectReply(false, false, "An intermediate planner with a tool in flight is not an answer")
+        try database(file, "INSERT INTO steps VALUES(10, 15, 3)")
+        try expectReply(false, false, "Another completed step cannot verify the earlier planner")
+        let canWake = try AntigravityWorkflow.DesktopObservation.groupReplyReady(in: file, step: nil, early: true)
+        try check(canWake, "Wake only to recheck the corresponding post and its own reply")
+        try database(file, "DELETE FROM steps WHERE idx>8; INSERT INTO steps VALUES(9, 101, 3)")
+        try expectReply(true, false, "A different user's post cannot wake or suppress the earlier answer")
+        let other = try AntigravityWorkflow.DesktopObservation.groupReplyReady(in: file, step: nil, early: true)
+        try check(!other, "A new input is not a completed planner")
     }
 
     static func linkCandidates() throws {

@@ -201,23 +201,48 @@ import Foundation
         var waiting: CheckedContinuation<Bool, Never>?
         var started = false
         var opening: GroupHostOpening?
+        var draft: GroupHostPreparation?
         var submittedPosts: Set<UUID>?
         var notify: (() -> Void)?
     }
 
     private var slots = [Slot]()
     private var exclusive: UUID?
-    private var preparing: GroupHostOpening?
-    private var retiring = 0
+    private var preparing: UUID?
+    private var retiring = Set<UUID>()
+    private var release: (() -> Void)?
 
-    func register(_ plan: GroupPlan) {
+    // While a single batch is already answering in this topic, its input
+    // is sealed. Its successor can sign in but must wait for that answer
+    // before reading anything. Never jump ahead of another posted turn.
+    func canPrepareDraft(host: UUID, topic: UUID?) -> Bool {
+        guard preparing == nil, retiring.isEmpty else { return false }
+        let sealed = slots.first { $0.lane == .host(host, topic) && $0.started && $0.notify == nil }?.submittedPosts
+        return slots.allSatisfy {
+            if case .host = $0.lane { return sealed?.contains($0.plan) == true }
+            return true
+        }
+    }
+
+    // A stopped login can outlive the post that started it. Reuse this
+    // queue's remaining capacity if the group receives another post.
+    func releaseAfterExit(_ action: @escaping () -> Void) {
+        if retiring.isEmpty { action() } else { release = action }
+    }
+
+    func register(_ plan: GroupPlan, prepared: GroupHostPreparation? = nil) {
         if plan.sequence != nil { exclusive = plan.id }
         if let host = plan.host, let receipt = plan.message.receipts.first {
-            slots.append(Slot(plan: plan.id, request: receipt.id, lane: .host(host.id, plan.message.topic)))
+            slots.append(Slot(plan: plan.id, request: receipt.id, lane: .host(host.id, plan.message.topic), draft: prepared))
+            if prepared != nil { preparing = receipt.id }
         }
         for target in plan.targets {
             slots.append(Slot(plan: plan.id, request: target.id, lane: .session(target.member.sessionID)))
         }
+    }
+
+    func preparation(for id: UUID) -> GroupHostPreparation? {
+        slots.first { $0.request == id && $0.started }?.draft
     }
 
     func owns(_ session: String, in outbox: ConversationOutbox) -> Bool {
@@ -247,11 +272,14 @@ import Foundation
 
     func finish(_ id: UUID) {
         let slot = slots.first { $0.request == id }
-        if slot?.started == true, let client = slot?.opening?.discard() { waitForExit(client) }
+        if let slot { discard(slot) }
         let batch = slot?.submittedPosts ?? []
         let joined = slots.filter { !$0.started && batch.contains($0.plan) }
         slots.removeAll { $0.request == id || batch.contains($0.plan) }
-        for slot in joined { slot.waiting?.resume(returning: false) }
+        for slot in joined {
+            discard(slot)
+            slot.waiting?.resume(returning: false)
+        }
         advance()
     }
 
@@ -259,7 +287,7 @@ import Foundation
         let cancelled = slots.filter { $0.plan == plan && !$0.started }
         slots.removeAll { $0.plan == plan && !$0.started }
         for slot in cancelled {
-            if let preparing, slot.opening === preparing { retireOpening() }
+            discard(slot)
             slot.waiting?.resume(returning: false)
         }
         advance()
@@ -270,17 +298,20 @@ import Foundation
         stop(plan)
     }
 
-    private func retireOpening() {
-        defer { preparing = nil }
-        if let client = preparing?.discard() { waitForExit(client) }
-    }
-
-    private func waitForExit(_ client: GroupHostOpening.Reply) {
-        retiring += 1
+    private func discard(_ slot: Slot) {
+        guard preparing == slot.request || slot.started else { return }
+        if preparing == slot.request { preparing = nil }
+        guard let client = slot.draft?.discard() ?? slot.opening?.discard() else { return }
+        let id = slot.request
+        retiring.insert(id)
         Task { [self] in
             _ = await client.result
-            retiring -= 1
+            retiring.remove(id)
             advance()
+            if retiring.isEmpty {
+                release?()
+                release = nil
+            }
         }
     }
 
@@ -288,7 +319,7 @@ import Foundation
         // A conversation can still be consulted while all four member turns
         // are occupied. It never opens one of their native sessions.
         var remaining = 4
-        var hosts = 2 - retiring
+        var hosts = 2 - retiring.count
         for slot in slots where slot.started {
             switch slot.lane {
             case .session: remaining -= 1
@@ -306,15 +337,17 @@ import Foundation
                 guard remaining > 0, exclusive == nil || slots[i].plan == exclusive else { continue }
                 remaining -= 1
             case .host:
-                guard hosts > 0 else { continue }
-                if let preparing {
-                    if preparing === slots[i].opening {
-                        self.preparing = nil
-                    } else {
-                        retireOpening()
-                        hosts -= 1
-                        guard hosts > 0 else { continue }
-                    }
+                guard hosts > 0, !retiring.contains(slots[i].request) else { continue }
+                if preparing == slots[i].request {
+                    preparing = nil
+                } else if hosts == 1, let preparing,
+                          let index = slots.firstIndex(where: { $0.request == preparing }) {
+                    // A ready conversation takes priority. Keep both the
+                    // client and its lane occupied until cancellation settles.
+                    discard(slots[index])
+                    slots[index].draft = nil
+                    hosts -= 1
+                    continue
                 }
                 hosts -= 1
             }
@@ -336,7 +369,7 @@ import Foundation
               let current = slots.first(where: { $0.submittedPosts != nil && $0.notify == nil }),
               let included = current.submittedPosts,
               let next = slots.first(where: { $0.lane == current.lane && !included.contains($0.plan) }),
-              let opening = next.opening else { return }
-        if opening.begin() { preparing = opening }
+              !retiring.contains(next.request), let opening = next.opening else { return }
+        if opening.begin() { preparing = next.request }
     }
 }

@@ -17,10 +17,14 @@ enum GroupQuickReplyChecks {
             ("你们目前是空闲的 还是在 working 呢", "空闲", "工作"),
             ("你们现在是空闲还是在 working 呀", "空闲", "工作"),
             ("你們目前是空閒的，還是在工作呢？", "空閒", "工作"),
+            ("现在谁还在忙，谁有空？", "空闲", "工作"), ("誰有空，誰還在工作？", "空閒", "工作"),
             ("誰現在有空？", "空閒", "工作"), ("你們忙嗎？", "空閒", "工作"),
             ("Who is free?", "idle", "working"), ("  Who’s   busy right now? ", "idle", "working"),
             ("Who is working?", "idle", "working"), ("Are you all available right now?", "idle", "working"),
             ("Who is currently free？", "idle", "working"),
+            ("Who is busy and who’s free?", "idle", "working"),
+            ("Who is free, and who is working right now?", "idle", "working"),
+            ("今誰が忙しくて誰が空いてる？", "空いて", "作業中"),
             ("みんな、今手が空いてる？", "空いて", "作業中"),
             ("今、誰が空いていますか？", "空いて", "作業中"), ("みんな忙しい？", "空いて", "作業中")
         ] {
@@ -32,6 +36,8 @@ enum GroupQuickReplyChecks {
         for query in [
             "", "忙吗？", "开发忙吗？", "校对和开发有空吗？", "大家都在忙什么？", "谁有空帮我审一下？", "谁还在处理？",
             "谁有空？请安排一下。", "谁有空？\n大家忙吗？", "大家明天有空吗？", "谁最适合接任务？", "大家忙还是忙？",
+            "谁有空，谁能负责？", "现在谁还在忙，谁有空帮我提交？", "谁今天忙，谁明天有空？",
+            "Who is busy and who is available to deploy?", "今誰が忙しくて誰が空いてる？割り当てて",
             "> 谁有空？", "「誰有空？」", "@All 谁有空？", "＠开发 大家忙吗？", "谁有空？\u{200B}",
             "Who is free tomorrow?", "Who is free? Tell me why.", "Who is working on this?",
             "Is UI Review free?", "Are you busy?", "`Who is free?`", "Do not ask who is free.",

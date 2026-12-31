@@ -223,6 +223,7 @@ public enum AntigravityWorkflow {
             var ticket = Ticket(prompt: prompt, root: root, target: target, surface: mode, selection: selection,
                                 independentReview: independentReview ? true : nil, replyProject: reply ? source.projectID : nil,
                                 replyMode: replyMode, projectStart: reply && target == nil ? true : nil)
+            if firstOnly { ticket.singleSubmission = true }
             let details = (selection?.fingerprint ?? "") + (independentReview ? "\0independent_review" : "")
                 + (replyMode.map { "\0mode=" + $0.rawValue } ?? "")
                 + (approval == nil ? "" : "\0propose_review")
@@ -334,6 +335,7 @@ public enum AntigravityWorkflow {
         var replyMode: ReplyOptions.Mode?
         var projectStart: Bool?
         var selectionFingerprint: Data?
+        var singleSubmission: Bool?
     }
 
     public static func work(owner: String, request: String, reply: Bool = false) {
@@ -363,8 +365,10 @@ public enum AntigravityWorkflow {
             } else if ticket.projectStart != nil { throw SourceError.unavailable("Invalid conversation ID.") }
             guard source.roots.contains(ticket.root) else { throw SourceError.unavailable("The caller's project has changed.") }
             if ticket.surface == "desktop" {
-                if try !finishDesktop(source: source, request: request, job: job, ticket: ticket) {
-                    try observeDesktop(source: source, request: request, job: job, ticket: ticket)
+                let group = reply && ticket.singleSubmission == true && source.agent == .antigravity && ticket.target == source.uuid
+                let wait = GroupReplyWait(group ? DesktopAgentTurn.desktopBody(source.uuid) : nil)
+                if try !finishDesktop(source: source, request: request, job: job, ticket: ticket, wait: wait) {
+                    try observeDesktop(source: source, request: request, job: job, ticket: ticket, wait: wait)
                 }
             } else { try finish(source: source, request: request, job: job, ticket: ticket) }
         } catch {
@@ -509,9 +513,80 @@ public enum AntigravityWorkflow {
             // making progress. Idle observers eventually wake only every 10 s.
             interval = original && now - lastProgress < 60 ? 1 : min(interval * 2, 10)
         }
+
+        // A planner can be readable before its generation has finished, even
+        // when the summary still says idle. Only a completed planner with no
+        // intervening work can shorten the wait. Checkpoints have no reply.
+        static func groupReplyReady(in body: URL, step: Int?, early: Bool) throws -> Bool {
+            let db = try ReadDatabase(body, waitIfBusy: !early)
+            guard try db.columns("steps").isSuperset(of: ["step_type", "status"]) else { return !early }
+            var ready = false
+            let selection = step.map { "idx >= \($0) AND" } ?? ""
+            let order = step == nil ? "DESC LIMIT 1" : "ASC LIMIT 2"
+            try db.rows("""
+                SELECT idx, step_type, status FROM steps
+                WHERE \(selection) (step_type IS NULL OR step_type != 17) ORDER BY idx \(order)
+                """) { row in
+                if let step, row.number(0) != step {
+                    // A later user post does not invalidate this completed turn.
+                    ready = ready && !early && [14, 101].contains(row.number(1))
+                } else if row.number(1) == 15 && !row.string(2).isEmpty {
+                    ready = row.number(2) == 3
+                } else {
+                    ready = !early
+                }
+            }
+            return ready
+        }
     }
 
-    private static func observeDesktop(source: Session, request: String, job: URL, ticket: Ticket) throws {
+    // Only observe this member's own files. Never poll the shared project
+    // index faster for unrelated sessions or for a stream of partial tokens.
+    private final class GroupReplyWait {
+        let files: [URL]
+        private var stamps: [FileStamp?]
+        private let until = ProcessInfo.processInfo.systemUptime + 60
+        private var nextCheck: TimeInterval = 0
+        private var recheck = false
+        private(set) var early = false
+
+        init(_ body: URL?) {
+            files = body.map { [$0, URL(fileURLWithPath: $0.path + "-wal")] } ?? []
+            stamps = files.map(FileStamp.init)
+        }
+
+        func pause(_ interval: TimeInterval) {
+            early = false
+            let now = ProcessInfo.processInfo.systemUptime
+            guard let body = files.first, now < until, interval == 1 else {
+                Thread.sleep(forTimeInterval: interval)
+                return
+            }
+            // An early wake must not postpone the next regular check.
+            if nextCheck == 0 { nextCheck = now + interval }
+            while true {
+                let left = nextCheck - ProcessInfo.processInfo.systemUptime
+                guard left > 0 else { break }
+                Thread.sleep(forTimeInterval: min(0.16, left))
+                if ProcessInfo.processInfo.systemUptime >= nextCheck { break }
+                let current = files.map(FileStamp.init)
+                let changed = current != stamps
+                if !changed && !recheck { continue }
+                recheck = false
+                stamps = current
+                if (try? DesktopObservation.groupReplyReady(in: body, step: nil, early: true)) == true {
+                    // The summary can become idle just after the body commit.
+                    recheck = changed
+                    early = true
+                    return
+                }
+            }
+            recheck = false
+            nextCheck = 0
+        }
+    }
+
+    private static func observeDesktop(source: Session, request: String, job: URL, ticket: Ticket, wait: GroupReplyWait) throws {
         let uuid = try String(contentsOf: job.appendingPathComponent("desktop-id"), encoding: .utf8)
         let project = try String(contentsOf: job.appendingPathComponent("desktop-project"), encoding: .utf8)
         try AgentTurnWorker.observing(in: job) {
@@ -522,14 +597,14 @@ public enum AntigravityWorkflow {
             var stamps = files.map(FileStamp.init)
             var observation = DesktopObservation(source: source, target: ticket.target, now: ProcessInfo.processInfo.systemUptime)
             while ProcessInfo.processInfo.systemUptime < observation.deadline {
-                Thread.sleep(forTimeInterval: observation.interval)
+                wait.pause(observation.interval)
                 try DesktopAgentTurn.checkWorker(project: project)
                 let current = files.map(FileStamp.init)
                 observation.advance(at: ProcessInfo.processInfo.systemUptime, changed: current != stamps)
                 stamps = current
                 let activity = current[0] == nil ? nil : try DesktopAgentTurn.activity(uuid, project: project)
                 if activity == .idle,
-                   try finishDesktop(source: source, request: request, job: job, ticket: ticket, observationSeconds: 0) {
+                   try finishDesktop(source: source, request: request, job: job, ticket: ticket, wait: wait, observationSeconds: 0) {
                     try? fm.removeItem(at: job.appendingPathComponent("syncing"))
                     return
                 }
@@ -541,7 +616,7 @@ public enum AntigravityWorkflow {
     }
 
     private static func finishDesktop(source: Session, request: String, job: URL, ticket: Ticket,
-                                      observationSeconds: TimeInterval = 12) throws -> Bool {
+                                      wait: GroupReplyWait, observationSeconds: TimeInterval = 12) throws -> Bool {
         let project = try desktopProject(for: ticket, job: job, owner: source.uuid, request: request)
         let variant = ticket.selection?.desktopVariant
         // Only a direct reply in the app can use agentapi's user surface.
@@ -656,25 +731,32 @@ public enum AntigravityWorkflow {
             // The official send call can return before the model responds. Polling this
             // request reuses its dispatch receipt, including after an MCP disconnect.
             let observationDeadline = ProcessInfo.processInfo.systemUptime + observationSeconds
+            let body = DesktopAgentTurn.desktopBody(uuid)
+            let files = confirmed == nil && uncertain == nil ? wait.files : []
             while true {
-                let activity = fm.fileExists(atPath: DesktopAgentTurn.desktopBody(uuid).path)
+                let activity = fm.fileExists(atPath: body.path)
                     ? try DesktopAgentTurn.activity(uuid, project: project) : nil
                 if activity == .idle {
                     let agent = try indexed(uuid, root: ticket.root)
                     guard agent.projectID == project else { throw SourceError.unavailable("Unexpected desktop project.") }
                     var native = agent
-                    native.sourceFile = DesktopAgentTurn.desktopBody(uuid)
+                    native.sourceFile = body
+                    let before = files.map(FileStamp.init)
                     let transcript = try AntigravitySource.transcript(in: native, checkTermination: confirmed == nil)
                     let messages = transcript.messages
                     let delta = afterStep.map { step in messages.drop(while: { $0.id <= step }) } ?? messages.dropFirst(legacyCount)
                     let input = desktopInput(in: delta, prompt: prompt,
                                              sidecarInputs: ticket.target == nil || userSelection ? nil : transcript.sidecarInputs,
                                              allowLegacyPrefix: acknowledged != nil && ticket.target != nil)
-                    let reply: Message?
+                    var reply: Message?
                     if let confirmed { reply = messages.first(where: confirmed.matches) }
                     else if let input { reply = delta.suffix(from: delta.index(after: input)).prefix(while: { !$0.isUser }).last }
                     else { reply = nil }
                     let ended = input.map { transcript.endedInputs.contains(delta[$0].id) } == true
+                    if !files.isEmpty, let candidate = reply {
+                        let ready = try? DesktopObservation.groupReplyReady(in: body, step: candidate.id, early: wait.early)
+                        if ended || ready != true || before != files.map(FileStamp.init) { reply = nil }
+                    }
                     if ticket.target == nil, ticket.projectStart != true, confirmed == nil, reply != nil || ended {
                         try prepareInitialLink(in: job)
                         try linkCreatedChat(agent, to: source, job: job)
@@ -731,7 +813,7 @@ public enum AntigravityWorkflow {
                     try AgentTurnWorker.markObservation(in: job, running: activity == .running)
                     return false
                 }
-                Thread.sleep(forTimeInterval: 1)
+                wait.pause(1)
             }
         }
     }

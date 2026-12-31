@@ -195,24 +195,23 @@ final class CodexAppServer {
         }
     }
 
-    func waitForTurn(thread: String, turn: String, whileWaiting: (() throws -> Void)? = nil,
+    func waitForTurn(thread: String, turn: String, whileWaiting: (() throws -> Int32?)? = nil,
                      readTurn: () throws -> Object?) throws -> Object {
         let key = thread + "/" + turn
         var interval: TimeInterval = 3
         var deadline = ProcessInfo.processInfo.systemUptime + interval
         while true {
             if let result = completed.removeValue(forKey: key) { return result }
-            if let whileWaiting {
-                try whileWaiting()
-                if let result = completed.removeValue(forKey: key) { return result }
-            }
-            // A group follow-up can be pending even when the model is silent. Keep the existing poll cadence.
+            let signal = try whileWaiting?()
+            if let result = completed.removeValue(forKey: key) { return result }
+            // Keep cancellation and fallback checks on the original cadence.
+            // A supplement can now interrupt the wait without moving the history deadline.
             let wake = whileWaiting == nil ? deadline : min(deadline, ProcessInfo.processInfo.systemUptime + 0.25)
-            if let message = try receive(until: wake) {
+            if let message = try receive(until: wake, signal: signal) {
                 _ = try handleEvent(message, until: deadline)
                 continue
             }
-            if wake < deadline { continue }
+            if ProcessInfo.processInfo.systemUptime < deadline { continue }
             // The turn may already be durable even if its completion event never arrived.
             let record: Object?
             do { record = try readTurn() }
@@ -243,8 +242,10 @@ final class CodexAppServer {
         return true
     }
 
-    private func receive(until deadline: TimeInterval) throws -> Object? {
+    private func receive(until deadline: TimeInterval, signal: Int32? = nil) throws -> Object? {
         let fd = output.fileHandleForReading.fileDescriptor
+        var events = [pollfd(fd: fd, events: Int16(POLLIN), revents: 0)]
+        if let signal { events.append(pollfd(fd: signal, events: Int16(POLLIN), revents: 0)) }
         var bytes = [UInt8](repeating: 0, count: 16_384)
         while true {
             try checkIO?()
@@ -255,10 +256,14 @@ final class CodexAppServer {
                 return message
             }
             guard let wait = Self.pollWait(until: deadline) else { return nil }
-            var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            let ready = poll(&event, 1, wait)
+            let ready = poll(&events, nfds_t(events.count), wait)
             if ready == 0 || (ready < 0 && errno == EINTR) { continue }
             guard ready > 0 else { throw ConnectionLost() }
+            // Buffered and newly arrived server events always win over a wake.
+            if events[0].revents == 0 {
+                guard events.count == 2, events[1].revents & Int16(POLLIN) != 0 else { throw ConnectionLost() }
+                return nil
+            }
             let count = Darwin.read(fd, &bytes, bytes.count)
             if count < 0 && errno == EINTR { continue }
             guard count > 0, buffered.count + count <= 32 * 1024 * 1024 else { throw ConnectionLost() }

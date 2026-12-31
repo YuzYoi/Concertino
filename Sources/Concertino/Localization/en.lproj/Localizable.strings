@@ -1574,8 +1574,8 @@
 "WhatsNew.RemotePaused.detail" = "iPhone access is paused in this build. Your saved pairings are preserved.";
 "WhatsNew.UsageHome.title" = "Usage at launch";
 "WhatsNew.UsageHome.detail" = "Concertino opens on Usage. Enable Network in Settings to show its controls, Tools entry and menu bar panel.";
-"WhatsNew.GroupReplyTiming.title" = "Faster status checks";
-"WhatsNew.GroupReplyTiming.detail" = "Ask “Who’s free?” to check member activity on this Mac. Antigravity can connect as you type and only receives your message after you send it.";
+"WhatsNew.GroupReplyTiming.title" = "Faster group replies";
+"WhatsNew.GroupReplyTiming.detail" = "The host checks member activity on this Mac and can answer quota questions in one round. Antigravity can connect as you type a follow-up. It only receives the text after you send it.";
 "WhatsNew.GroupRecall.title" = "Pick up where you left off";
 "WhatsNew.GroupRecall.detail" = "The host can refer back to corrected decisions, replies to @All and approved work results in the same conversation.";
 "WhatsNew.GroupWorkOrder.title" = "Coordinate work in order";

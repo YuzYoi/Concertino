@@ -1574,8 +1574,8 @@
 "WhatsNew.RemotePaused.detail" = "このバージョンでは iPhone からの接続を一時停止しています。ペアリング情報は保持されます。";
 "WhatsNew.UsageHome.title" = "起動時に使用状況を表示";
 "WhatsNew.UsageHome.detail" = "起動時に使用状況を表示します。ネットワーク機能を有効にすると、詳細設定と「ツール」、メニューバーにネットワーク項目が表示されます。";
-"WhatsNew.GroupReplyTiming.title" = "メンバーの状況をすぐに確認";
-"WhatsNew.GroupReplyTiming.detail" = "「今誰が空いてる？」と聞くと、ホストがこの Mac で状況を確認します。Antigravity は入力中に接続し、送信後に本文を受け取ります。";
+"WhatsNew.GroupReplyTiming.title" = "グループでの返信を高速化";
+"WhatsNew.GroupReplyTiming.detail" = "メンバーの状況はこの Mac で確認し、残りの利用枠は一度のやり取りで回答できます。Antigravity は続きの質問を入力中に接続し、送信後に本文を受け取ります。";
 "WhatsNew.GroupRecall.title" = "前の決定を踏まえて回答";
 "WhatsNew.GroupRecall.detail" = "同じ会話での質問には、ホストが訂正後の決定事項や @All への返信、承認済みの作業結果を参照します。";
 "WhatsNew.GroupWorkOrder.title" = "作業の順序を考慮した分担";

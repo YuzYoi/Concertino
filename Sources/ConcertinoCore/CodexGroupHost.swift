@@ -5,7 +5,34 @@ import os
 
 /// The app owns queued text. A notification only tells this turn to ask for it.
 public final class CodexGroupFollowUp: Sendable {
-    private let pending = OSAllocatedUnfairLock(initialState: false)
+    private typealias Signal = (reader: Int32, writer: Int32)
+    private struct State: Sendable {
+        var pending = false
+        var waiting = false
+        var signal: Signal?
+
+        func wake() {
+            guard let signal else { return }
+            var byte: UInt8 = 1
+            while Darwin.write(signal.writer, &byte, 1) < 0 && errno == EINTR {}
+        }
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    // The flag owns the notification. The pipe only interrupts a silent
+    // app-server read, so a missing pipe can use the original timed check.
+    private static func makeSignal() -> Signal? {
+        var ends = [Int32](repeating: -1, count: 2)
+        guard Darwin.pipe(&ends) == 0 else { return nil }
+        for fd in ends {
+            guard fcntl(fd, F_SETFD, FD_CLOEXEC) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
+                for end in ends { Darwin.close(end) }
+                return nil
+            }
+        }
+        return (ends[0], ends[1])
+    }
+    var wakeDescriptor: Int32? { state.withLock { $0.signal?.reader } }
     let maximumSupplements: Int
     let prepare: @Sendable () async throws -> String?
     let rejected: @Sendable () async throws -> Void
@@ -19,12 +46,45 @@ public final class CodexGroupFollowUp: Sendable {
         self.rejected = rejected
     }
 
-    public func notify() { pending.withLock { $0 = true } }
+    // Queued posts hold no descriptors. Arm before the first check, and
+    // detach under the same lock as notify before closing either end.
+    func withWakeSignal<T>(_ wait: () throws -> T) throws -> T {
+        try state.withLock { value in
+            guard !value.waiting else { throw CodexGroupHost.Failure.invalid }
+            value.waiting = true
+            value.signal = Self.makeSignal()
+            if value.pending { value.wake() }
+        }
+        defer {
+            state.withLock { value in
+                value.waiting = false
+                if let signal = value.signal {
+                    value.signal = nil
+                    Darwin.close(signal.reader)
+                    Darwin.close(signal.writer)
+                }
+            }
+        }
+        return try wait()
+    }
+
+    public func notify() {
+        state.withLock { value in
+            guard !value.pending else { return }
+            value.pending = true
+            value.wake()
+        }
+    }
 
     func takeNotification() -> Bool {
-        pending.withLock { value in
-            defer { value = false }
-            return value
+        state.withLock { value in
+            guard value.pending else { return false }
+            value.pending = false
+            if let signal = value.signal {
+                var byte: UInt8 = 0
+                while Darwin.read(signal.reader, &byte, 1) < 0 && errno == EINTR {}
+            }
+            return true
         }
     }
 }
@@ -274,8 +334,19 @@ public enum CodexGroupHost {
             do { try GroupHostInput.wait(cancellation, followUp.rejected) }
             catch { throw PreparationError(cause: error) }
         }
-        let finished = try server.waitForTurn(thread: thread, turn: id,
-                                              whileWaiting: followUp != nil && canSteer ? checkFollowUp : nil) { nil }
+        func waitForSupplement() throws -> Int32? {
+            try checkFollowUp()
+            // Never poll an undrainable signal once the answer has started.
+            return remaining > 0 && !responding.contains(id) ? followUp?.wakeDescriptor : nil
+        }
+        let finished: Object
+        if let followUp, canSteer, remaining > 0, !responding.contains(id) {
+            finished = try followUp.withWakeSignal {
+                try server.waitForTurn(thread: thread, turn: id, whileWaiting: waitForSupplement) { nil }
+            }
+        } else {
+            finished = try server.waitForTurn(thread: thread, turn: id) { nil }
+        }
         guard finished["status"] as? String == "completed",
               let text = (finished["items"] as? [Object])?.compactMap(finalText).last ?? answers[id],
               text.utf8.count <= 16_384, let value = GroupArrangement.hostObject(Data(text.utf8)),

@@ -14,6 +14,7 @@ import Foundation
         var opens = 0
         var approve = false
         var onApprove: (() -> Void)?
+        var proposal = false
 
         func run(_ input: String, lookup: GroupHostLookup) async throws -> String {
             inputs.append(input)
@@ -23,6 +24,7 @@ import Foundation
                 guard let result = try await lookup(request) else { throw GroupIssue.invalid }
                 observations.append(result)
             }
+            if proposal { return #"{"reply":"Do this","assignments":[{"member":1,"task":"Start","after":[]}],"calls":[]}"# }
             return #"{"reply":"Checked.","assignments":[],"calls":[]}"#
         }
     }
@@ -74,11 +76,11 @@ import Foundation
         await shelf.load()
         try await shelf.save(profile, revision: 0)
 
-        func post(_ text: String, _ checks: [[GroupArrangement.HostCall]]) async throws -> [String] {
+        func post(_ text: String, _ checks: [[GroupArrangement.HostCall]], quote: UUID? = nil) async throws -> [String] {
             fixture.steps = checks
             fixture.observations.removeAll()
             guard let room = shelf.room(profile.id) else { throw GroupIssue.stale }
-            let draft = GroupDraft(text: text)
+            let draft = GroupDraft(text: text, quoting: quote)
             let choice = GroupChoice.choose(draft, in: room, available: [member.id], discussion: true)
             let plan = try await GroupPlan.prepare(room: room, draft: draft, choice: choice, topic: nil,
                                                    language: "zh-Hans", store: store)
@@ -99,6 +101,32 @@ import Foundation
             guard let observations = dict?["observations"] as? [[String: String]] else { throw GroupIssue.invalid }
             return observations
         }
+        try checkFacts(store)
+        let question = "Codex 现在还剩多少额度？"
+        _ = try await post(question, [])
+        guard let answer = shelf.room(profile.id)?.messages.last, let input = fixture.inputs.last else {
+            throw GroupIssue.storage
+        }
+        try expect(answer.host == host && answer.hostRecall == .excluded && answer.text == "Checked." &&
+                   input.contains(question) && input.contains("remaining_quota") && input.contains("window_minutes") &&
+                   !input.contains("hourly") && !input.contains("Claude") && !input.contains("colors"),
+                   "One ordinary model turn, only the requested reading, excluded from subsequent recall")
+        await shelf.load(retry: true)
+        _ = try await post("What about now?", [])
+        try expect(fixture.inputs.last?.contains(question) == false && shelf.room(profile.id)?.message(answer.id) != nil,
+                   "Keep the visible answer but never silently replay old readings after reopening")
+        _ = try await post(question, [], quote: answer.id)
+        try expect(fixture.inputs.last?.contains("remaining_quota") == false && fixture.inputs.last?.contains("Checked.") == true,
+                   "A quoted request stays on the normal route")
+        fixture.proposal = true
+        _ = try await post(question, [])
+        fixture.proposal = false
+        try expect(shelf.room(profile.id)?.messages.last?.receipts.first?.phase == .failed &&
+                   shelf.room(profile.id)?.messages.last?.proposal == nil, "An unsolicited proposal cannot escape a read-only turn")
+        _ = try await post("What language is Concertino using?", [[call("settings.appearance", #"{"value":"dark"}"#)]])
+        try expect(fixture.approvals.isEmpty && store.appearance == .light && fixture.observations.isEmpty &&
+                   shelf.room(profile.id)?.messages.last?.receipts.first?.phase == .failed,
+                   "No tool calls or changes can follow a complete read-only answer request")
         let observed = try await post("Check usage, status, members and settings", [[
             call("usage"), call("status"), call("members"), call("settings")
         ]])
@@ -162,5 +190,62 @@ import Foundation
             !$0.text.contains("apple-712") && !$0.text.contains("internal draft") && !$0.text.contains("checked=1")
         } && fixture.inputs.allSatisfy { !$0.contains("apple-712") },
                    "No partial tool output or private result in the group, history, member requests or future host input")
+    }
+
+    private static func checkFacts(_ store: AppStore) throws {
+        typealias Question = GroupHostFacts.Question
+        for (post, expected): (String, Question) in [
+            ("Codex 现在还剩多少额度？", .quota(.codex)),
+            ("請幫我查一下 Antigravity 的額度還剩多少？", .quota(.antigravity)),
+            ("Gemini の残り枠はどれくらいですか？", .quota(.gemini)),
+            ("  How much CLAUDE quota is left? ", .quota(.claude)),
+            ("What's my remaining Codex quota?", .quota(.codex)),
+            ("Concertino 现在用的是什么语言？", .language),
+            ("Concertino の外観モードは？", .appearance)
+        ] {
+            try expect(Question(post) == expected, "An exact snapshot request: " + post)
+        }
+        for other in ["", "还剩多少额度？", "那它还剩多少？", "流量还剩多少？", "Codex 今日用了多少 token？",
+                      "Codex 还剩多少额度，顺便安排一下", "Gemini 额度还剩多少？\n算了", "请刷新 Codex 再答",
+                      "告诉我昨天 Codex 还剩多少额度", "翻译：Codex 还剩多少额度？", "> Codex 还剩多少额度？",
+                      "‘How much Codex quota is left?’", "Don't check how much Codex quota is left",
+                      "@All Codex 还剩多少额度", "Codex 还剩多少额度？\u{200B}", "What language is my app using?",
+                      "Change Concertino's appearance mode", "Claude の残り枠は？答えないで"] {
+            try expect(Question(other) == nil, "Never infer a snapshot from " + other)
+        }
+        let now = Date()
+        func sample(_ minutes: Int, _ used: Double, _ age: Double = 0, _ until: Double = 2400, _ group: String = "") -> Quota {
+            Quota(minutes: minutes, usedPercent: used, resets: now.addingTimeInterval(until),
+                  observed: now.addingTimeInterval(-age), group: group)
+        }
+        var usage = Profile()
+        usage.available = true
+        usage.quotas = [sample(300, 33), sample(10080, 79, 3601), sample(1440, 50, 1), sample(1440, 62, 0, 0)]
+        store.library.profiles[.codex] = usage
+        func balances(_ pool: GroupHostFacts.Pool) throws -> [String: [LocalCommand.Object]] {
+            guard let encoded = GroupHostFacts.observation(.quota(pool), store: store, now: now),
+                  let value = try JSONSerialization.jsonObject(with: Data(encoded.utf8)) as? LocalCommand.Object,
+                  let pools = value["remaining_quota"] as? [String: [LocalCommand.Object]] else { throw GroupIssue.invalid }
+            return pools
+        }
+        let codex = try balances(.codex)
+        let rows = codex["Codex"] ?? []
+        try expect(codex.count == 1 && rows.count == 2 && rows[0]["remaining_percent"] as? Double == 67 &&
+                   rows[1]["remaining_percent"] as? Double == 21 && rows[1]["last_known"] as? Bool == true &&
+                   rows[1]["observed"] != nil, "Never restore an older reset window or misstate stale data as live")
+        let live = AntigravityCLI.QuotaReport(gemini: [sample(300, 99.5, 0, 600, "Gemini")],
+                                                 claude: [sample(300, 4, 0, 300, "Claude + GPT")])
+        store.acceptAntigravityReport(live, manual: false) { nil }
+        let gemini = try balances(.gemini), claude = try balances(.claude)
+        try expect(gemini.count == 1 && gemini["Gemini"]?.first?["remaining_percent"] as? Double == 0.5 &&
+                   claude.count == 1 && claude["Claude"]?.first?["remaining_percent"] as? Double == 96 &&
+                   claude["Claude"]?.first?["last_known"] as? Bool == false, "Keep live pools and partial balances distinct")
+        store.acceptAntigravityReport(nil, manual: true) { nil }
+        let fallback = try balances(.antigravity)
+        try expect(fallback.count == 2 && fallback.values.allSatisfy { $0.first?["last_known"] as? Bool == true },
+                   "A failed refresh changes freshness, never the last observed balance")
+        let boundary = GroupHostTurn.Prepared(instructions: "", payload: String(repeating: "x", count: 63_999))
+        try expect(boundary.text.utf8.count == 64_000 && boundary.answering(with: "{}", language: "en") == nil,
+                   "Discard optional evidence instead of rejecting an otherwise valid question")
     }
 }

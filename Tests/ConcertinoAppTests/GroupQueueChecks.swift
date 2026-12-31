@@ -5,6 +5,40 @@ import Foundation
 #endif
 
 @MainActor enum GroupQueueChecks {
+    @MainActor private final class Host {
+        var prepared = 0
+        var inputs = [String]()
+        var holding = false
+        var holdStartup = false
+        var closing: CheckedContinuation<Void, Never>?
+        var closingCancelled = false
+        var active = 0
+        var peak = 0
+
+        func reply(_ input: GroupShelf.PrepareHostInput, after wait: GroupHostPreparation.WaitForPost? = nil) async throws -> String {
+            active += 1
+            peak = max(active, peak)
+            defer { active -= 1 }
+            if holdStartup {
+                holdStartup = false
+                closingCancelled = false
+                await withTaskCancellationHandler {
+                    await withCheckedContinuation { closing = $0 }
+                } onCancel: {
+                    Task { @MainActor in self.closingCancelled = true }
+                }
+                try Task.checkCancellation()
+            }
+            if let wait {
+                try await wait()
+                prepared += 1
+            }
+            inputs.append(try await input())
+            try await GroupQueueChecks.wait("Host reply did not resume") { !self.holding }
+            return #"{"reply":"已选青色。","assignments":[],"calls":[]}"#
+        }
+    }
+
     // A deadline only bounds a broken test. Every transition waits for an
     // observed receipt or lease, never for a guessed response time.
     private static func wait(_ reason: String, until condition: () -> Bool) async throws {
@@ -43,7 +77,12 @@ import Foundation
         defer { held = nil }
         var calls: [(session: String, request: UUID)] = []
         var collision = false
-        let shelf = GroupShelf(file: file) { session, path, _, request, _, store in
+        let host = Host()
+        let shelf = GroupShelf(file: file, hostClient: { _, input, _, _ in
+            try await host.reply(input)
+        }, prepareClient: { _, wait, input, _ in
+            try await host.reply(input, after: wait)
+        }) { session, path, _, request, _, store in
             let outbox = store.conversationOutbox
             calls.append((session.id, request))
             guard path == home.path, outbox.reserveGroupTurn(session.id, request: request) else {
@@ -185,6 +224,135 @@ import Foundation
         try expect(receipts(both).map(\.phase) == [.replied, .skipped] &&
                    calls.suffix(2).map(\.request) == [both.targets[0].id, independent.targets[0].id],
                    "Only unsent recipients of the stopped post are skipped")
+
+        guard let current = shelf.room(group) else { throw GroupIssue.storage }
+        var hosted = current.profile
+        hosted.setHost(GroupHost(agent: .antigravity, model: "batch-test", effort: "medium"))
+        try await shelf.save(hosted, revision: current.revision)
+        let member = try await hold(a)
+        let key = GroupDraftKey(group: group, topic: nil)
+        let draft = GroupDraft(text: "把会议改到周三。")
+        host.holding = true
+        defer { host.holding = false }
+        shelf.edit(draft, at: key)
+        shelf.prepareHostWhileTyping(at: key, store: store, language: "zh-Hans")
+        guard let id = shelf.draftID(key), shelf.takeDraft(key, id: id, enqueue: true) == draft else {
+            throw GroupIssue.stale
+        }
+        try expect(!shelf.canPrepareHost(at: key), "An uncommitted draft owns its preparation")
+        let post = try await prepare(draft.text)
+        try await shelf.submit(post, store: store, draftID: id)
+        shelf.finishDraft(key, id: id)
+        try await wait("The host never received its post") { !host.inputs.isEmpty }
+        try expect(shelf.canPrepareHost(at: key), "A sealed batch can overlap the next sign-in")
+        host.holding = false
+        try await wait("A busy member blocked a host reply") {
+            receipts(post).first?.phase == .replied && shelf.canPrepareHost(at: key)
+        }
+        try expect(host.prepared == 1 && host.inputs.count == 1 && host.inputs[0].contains(draft.text) &&
+                   receipts(member).first?.phase == .sending, "A member turn must not force a cold host startup")
+        let paste = GroupDraft(text: String(repeating: "A", count: GroupLongRequest.threshold))
+        shelf.edit(paste, at: key)
+        guard let updated = shelf.room(group), let request = GroupLongRequest(paste, in: updated, available: []),
+              let choice = await request.resolve(in: updated, discussion: true) else { throw GroupIssue.invalid }
+        shelf.prepareHostWhileTyping(at: key, store: store, language: "zh-Hans", resolved: (request, choice))
+        guard let pasteID = shelf.draftID(key), shelf.takeDraft(key, id: pasteID, enqueue: true) == paste else {
+            throw GroupIssue.stale
+        }
+        let pasted = try await prepare(paste.text)
+        try await shelf.submit(pasted, store: store, draftID: pasteID)
+        shelf.finishDraft(key, id: pasteID)
+        try await wait("The long post never settled") { receipts(pasted).first?.phase == .replied }
+        try expect(host.prepared == 2 && host.inputs.count == 2 && host.inputs[1].contains(paste.text),
+                   "A resolved paste and a typed post use the same idle host eligibility")
+        try await drain()
+
+        // Simulate a client still exiting after a cancelled speculative login.
+        // Draining the last post must not reset the two-client budget.
+        host.holding = true
+        defer { host.closing?.resume() }
+        _ = try await send("周二见。")
+        try await wait("First host never started") { host.inputs.count == 3 }
+        host.holdStartup = true
+        let cancelled = try await send("这条先取消。")
+        try await wait("Follow-up did not start signing in") { host.closing != nil }
+        shelf.stopAfterCurrent(group, plan: cancelled.id)
+        host.holding = false
+        try await drain()
+        try expect(host.active == 1 && !shelf.canPrepareHost(at: key),
+                   "An exiting client still occupies its slot after the final post")
+        host.holding = true
+        _ = try await send("改在下周。")
+        try await wait("One remaining slot must stay usable") { host.inputs.count == 4 }
+        _ = try await send("这里换个标题。", topic: topic.id)
+        host.closing?.resume()
+        host.closing = nil
+        try await wait("A separate topic must resume after exit") { host.inputs.count == 5 }
+        host.holding = false
+        try await drain()
+        try expect(host.peak == 2 && host.active == 0 && shelf.canPrepareHost(at: key) &&
+                   receipts(cancelled).first?.phase == .skipped, "No overbooking or delivery of a cancelled post")
+
+        func follow(_ text: String) async throws -> GroupPlan {
+            let draft = GroupDraft(text: text)
+            let count = host.inputs.count
+            shelf.edit(draft, at: key)
+            shelf.prepareHostWhileTyping(at: key, store: store, language: "zh-Hans")
+            try await wait("A sealed reply should allow one empty sign-in") { host.active == 2 }
+            guard let id = shelf.draftID(key), shelf.takeDraft(key, id: id, enqueue: true) == draft else {
+                throw GroupIssue.stale
+            }
+            let follow = try await prepare(text)
+            try await shelf.submit(follow, store: store, draftID: id)
+            shelf.finishDraft(key, id: id)
+            try expect(!shelf.canPrepareHost(at: key) && host.inputs.count == count && receipts(follow).first?.phase == .queued,
+                       "A queued post owns the spare client and cannot read input before the previous answer")
+            return follow
+        }
+        let otherKey = GroupDraftKey(group: group, topic: topic.id)
+        host.holding = true
+        let firstColor = try await send("选个颜色。")
+        try await wait("Host did not read the first question") { host.inputs.count == 6 }
+        try expect(!shelf.canPrepareHost(at: otherKey), "A conversation cannot borrow a different topic's in-flight turn")
+        let secondColor = try await follow("这个颜色适合标题吗？")
+        host.holding = false
+        try await drain()
+        try expect(host.peak == 2 && host.active == 0 && host.prepared == 3 && host.inputs.count == 7 &&
+                   host.inputs[6].contains("已选青色。") && host.inputs[6].contains(secondColor.message.text) &&
+                   [firstColor, secondColor].allSatisfy { receipts($0).first?.phase == .replied },
+                   "The follow-up must use the signed-in client once and see its predecessor's committed reply")
+
+        // Independent work gets the spare slot. If the first answer arrives
+        // during teardown, do not make the independent topic wait behind it.
+        host.holding = true
+        let parent = try await send("说说字体。")
+        try await wait("Did not start answering") { host.inputs.count == 8 }
+        host.holdStartup = true
+        let displaced = try await follow("字号加一合适吗？")
+        let unrelated = try await send("换个开头。", topic: topic.id)
+        try await wait("An independent topic should evict an empty sign-in") { host.closingCancelled }
+        host.holding = false
+        try await wait("A free slot must serve the independent topic") { receipts(unrelated).first?.phase == .replied }
+        try expect(host.active == 1 && receipts(parent).first?.phase == .replied &&
+                   host.inputs.count == 9 && !host.inputs[8].contains(displaced.message.text),
+                   "Keep a cancelled client out of the scheduler until it exits")
+        host.closing?.resume()
+        host.closing = nil
+        try await drain()
+        try expect(host.peak == 2 && host.active == 0 && host.prepared == 3 && host.inputs.count == 10 &&
+                   host.inputs[9].contains(displaced.message.text) && !host.inputs[9].contains(unrelated.message.text) &&
+                   receipts(displaced).first?.phase == .replied, "An interrupted empty sign-in cannot lose or replay a post")
+
+        host.holding = true
+        _ = try await send("继续看字体。")
+        try await wait("The last topic did not start") { host.inputs.count == 11 }
+        let cancelledDraft = try await follow("这一条撤回。")
+        shelf.stopAfterCurrent(group, plan: cancelledDraft.id)
+        try await wait("A cancelled draft still owns a client") { host.active == 1 }
+        host.holding = false
+        try await drain()
+        try expect(host.active == 0 && host.inputs.count == 11 && receipts(cancelledDraft).first?.phase == .skipped,
+                   "Stopping the next message must discard the sign-in without sending anything")
 
         let previous = calls.count
         _ = try await hold(a)

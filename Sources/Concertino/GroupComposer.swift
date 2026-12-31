@@ -348,7 +348,7 @@ struct GroupComposer: View {
             shelf.edit(draft, at: key)
             if editingCurrentDraft {
                 if (GroupLongRequest.threshold...64_000).contains(draft.text.utf8.count),
-                   !shelf.running.contains(key.group), let id = shelf.draftID(key),
+                   shelf.canPrepareHost(at: key), let id = shelf.draftID(key),
                    let host = room.profile.host(in: topic), host.agent == .antigravity {
                     typedLongDraft = TypedPaste(id: id, generation: store.sourceGeneration, host: host)
                 } else if typedLongDraft != nil { typedLongDraft = nil }

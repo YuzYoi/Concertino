@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 #if !CONCERTINO_PORTABLE_TEST
 import XCTest
@@ -7,7 +8,27 @@ import XCTest
 enum CodexGroupHostChecks {
     struct Failure: Error { let reason: String }
 
+    private static func queuedNotifications() throws {
+        let queued = (0..<32).map { _ in CodexGroupFollowUp(prepare: { nil }, rejected: {}) }
+        for post in queued { post.notify(); post.notify() }
+        let head = queued[0]
+        guard queued.allSatisfy({ $0.wakeDescriptor == nil }) else { throw Failure(reason: "queued pipes") }
+        do {
+            try head.withWakeSignal {
+                guard let fd = head.wakeDescriptor else { throw Failure(reason: "missing wake descriptor") }
+                var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+                guard poll(&event, 1, 0) == 1, head.takeNotification(), !head.takeNotification(),
+                      poll(&event, 1, 0) == 0 else { throw Failure(reason: "queued wake") }
+                head.notify()
+                throw CancellationError()
+            }
+        } catch is CancellationError {}
+        guard queued.allSatisfy({ $0.wakeDescriptor == nil && $0.takeNotification() && !$0.takeNotification() })
+        else { throw Failure(reason: "detached wake") }
+    }
+
     static func run() async throws {
+        try queuedNotifications()
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -177,6 +198,7 @@ enum CodexGroupHostChecks {
             if mode == "accept" {
                 try await waitForMarker(home.appendingPathComponent("ready"))
                 follow.notify()
+                try Data().write(to: home.appendingPathComponent("notified"))
                 try await waitForMarker(steered)
                 follow.notify()
                 try Data().write(to: home.appendingPathComponent("again"))
@@ -201,7 +223,8 @@ enum CodexGroupHostChecks {
             default: throw Failure(reason: mode)
             }
             try checkSingleRequest(home.appendingPathComponent("called"))
-            guard fm.fileExists(atPath: prepared.path) == !early.contains(mode),
+            guard follow.wakeDescriptor == nil,
+                  fm.fileExists(atPath: prepared.path) == !early.contains(mode),
                   fm.fileExists(atPath: rejected.path) == ["reject", "busy", "during-prepare", "second-refused"].contains(mode),
                   fm.fileExists(atPath: steered.path) == !noSend.contains(mode) else { throw Failure(reason: "delivery " + mode) }
             if !noSend.contains(mode) { try checkSingleRequest(steered) }
@@ -219,7 +242,7 @@ enum CodexGroupHostChecks {
 
     private static let fixture = #"""
     #!/usr/bin/python3 -B
-    import json, os, sys, uuid, time
+    import json, os, select, sys, uuid, time
     home, cwd = os.environ['CODEX_HOME'], os.getcwd()
     mode = os.path.basename(home)
     assert cwd == os.environ["HOME"] and cwd != home and not os.listdir(cwd)
@@ -336,7 +359,13 @@ enum CodexGroupHostChecks {
                     send(dict(method='item/agentMessage/delta',params=dict(threadId=thread,turnId=turn,delta='{')))
                 if mode == 'steer-early-end': answer()
                 send(dict(id=request['id'],result=dict(turn=snapshot)))
-                if mode == 'steer-accept': called('ready')
+                if mode == 'steer-accept':
+                    # Go silent after the acknowledgement. The original answer
+                    # wins if no supplement arrives before the next 250 ms tick.
+                    time.sleep(.02)
+                    called('ready')
+                    wait_for('notified')
+                    if not select.select([sys.stdin], [], [], .17)[0]: answer()
                 if mode.startswith('steer-early-') and mode != 'steer-early-end': answer()
                 if mode in ('steer-during-prepare','steer-empty'):
                     wait_for('prepared')
