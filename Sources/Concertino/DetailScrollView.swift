@@ -23,7 +23,34 @@ struct DetailLoadingIndicator: View {
 /// painting a shorter thumb inside the stock one leaves its travel too short.
 final class CompactScrollBar: NSScroller {
     override class var isCompatibleWithOverlayScrollers: Bool { true }
+    override var isOpaque: Bool { false }
     nonisolated private static let thumbLength: CGFloat = 28
+    private var pointer: CGPoint?
+    private lazy var hoverArea = NSTrackingArea(
+        rect: .zero, options: [.inVisibleRect, .activeAlways, .mouseEnteredAndExited, .mouseMoved],
+        owner: self, userInfo: nil
+    )
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        pointer = nil
+        if window != nil, !trackingAreas.contains(hoverArea) { addTrackingArea(hoverArea) }
+    }
+
+    private var hoveringKnob: Bool {
+        guard let pointer else { return false }
+        return rect(for: .knob).contains(convert(pointer, from: nil))
+    }
+
+    private func trackPointer(_ point: CGPoint?) {
+        let wasHovering = hoveringKnob
+        pointer = point
+        if wasHovering != hoveringKnob { needsDisplay = true }
+    }
+
+    override func mouseEntered(with event: NSEvent) { trackPointer(event.locationInWindow) }
+    override func mouseMoved(with event: NSEvent) { trackPointer(event.locationInWindow) }
+    override func mouseExited(with event: NSEvent) { trackPointer(nil) }
 
     // Limit the knob's travel to the distance the conversation can scroll.
     // Mini scrollers leave 3 pt at either end of their slot.
@@ -42,17 +69,22 @@ final class CompactScrollBar: NSScroller {
         }
     }
 
+    // Keep native tracking and fading, but never paint the slot behind the knob.
+    override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
+
     override func drawKnob() {
-        if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
-            super.drawKnob()
-            return
-        }
         let knob = rect(for: .knob)
         guard !knob.isEmpty else { return }
         let width = min(3, knob.width)
-        let thumb = knob.insetBy(dx: (knob.width - width) / 2, dy: 0)
+        // AppKit widens an overlay knob toward the content on hover. Keep
+        // its painted center at the resting mini scroller's trailing inset.
+        let center = scrollerStyle == .overlay ? bounds.maxX - 5 : knob.midX
+        let thumb = NSRect(x: center - width / 2, y: knob.minY, width: width, height: knob.height)
         let ink: NSColor = knobStyle == .light ? .white : knobStyle == .dark ? .black : .labelColor
-        ink.withAlphaComponent(hitPart == .knob ? 0.38 : 0.20).setFill()
+        let active = hoveringKnob || hitPart == .knob
+        let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let opacity: CGFloat = highContrast ? (active ? 0.76 : 0.55) : (active ? 0.38 : 0.20)
+        ink.withAlphaComponent(opacity).setFill()
         NSBezierPath(roundedRect: thumb, xRadius: width / 2, yRadius: width / 2).fill()
     }
 }

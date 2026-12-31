@@ -207,15 +207,17 @@ private struct GroupConversationView: View {
     private var conversation: some View {
         GeometryReader { space in
             let width = max(260, min(1060, space.size.width) - 48)
+            let inset = max(0, (space.size.width - width) / 2)
             VStack(spacing: 0) {
-                header(width: width)
-                GroupStream(room: room, topic: topic, jump: $jump, quote: $quote, quoteBlocked: quoteBlocked)
+                header(width: width).frame(width: width)
+                GroupStream(room: room, topic: topic, jump: $jump, quote: $quote,
+                            quoteBlocked: quoteBlocked, horizontalInset: inset)
                     .id(topic).frame(maxWidth: .infinity, maxHeight: .infinity)
                 GroupComposer(shelf: shelf, outbox: store.conversationOutbox,
                               room: room, topic: topic, quoteBlocked: $quoteBlocked, quote: $quote, jump: $jump).id(topic)
-                    .padding(.bottom, 18)
+                    .frame(width: width).padding(.bottom, 18)
             }
-            .frame(width: width).frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity)
         }
     }
 

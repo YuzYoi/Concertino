@@ -1595,6 +1595,8 @@
 "WhatsNew.UsageHome.detail" = "Concertino opens on Usage. Enable Network in Settings to show its controls, Tools entry and menu bar panel.";
 "WhatsNew.GroupReading.title" = "Reading group chats";
 "WhatsNew.GroupReading.detail" = "Short chats start at the top. Longer chats open at the latest message. When you scroll back, new replies won’t move you from your place.";
+"WhatsNew.ConversationThumb.title" = "Right-aligned scrollbars";
+"WhatsNew.ConversationThumb.detail" = "Group chats and sessions now place the scrollbar at the right edge. Hovering changes only the thumb’s contrast, keeping its size and position steady.";
 "WhatsNew.UsageWidth.title" = "More room for usage";
 "WhatsNew.UsageWidth.detail" = "Headings, cards and charts on both Codex and Antigravity usage pages now fill the available width as you resize the window.";
 "WhatsNew.HourlyBars.title" = "Today’s hourly usage";

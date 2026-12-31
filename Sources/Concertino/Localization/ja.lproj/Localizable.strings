@@ -1595,6 +1595,8 @@
 "WhatsNew.UsageHome.detail" = "起動時に使用状況を表示します。ネットワーク機能を有効にすると、詳細設定と「ツール」、メニューバーにネットワーク項目が表示されます。";
 "WhatsNew.GroupReading.title" = "グループでの閲覧位置";
 "WhatsNew.GroupReading.detail" = "短い会話は上から並び、長い会話は最新のメッセージから開きます。過去のやり取りを読んでいる間に返信が届いても、表示位置は変わりません。";
+"WhatsNew.ConversationThumb.title" = "右端に揃えたスクロールバー";
+"WhatsNew.ConversationThumb.detail" = "グループとセッションのスクロールバーを会話の右端に揃えました。ポインタを重ねても、つまみの色だけが変わり、大きさと位置は変わりません。";
 "WhatsNew.UsageWidth.title" = "ウインドウ幅に合わせた使用状況の表示";
 "WhatsNew.UsageWidth.detail" = "Codex と Antigravity の使用状況ページで、見出し、カード、グラフが右側の表示領域いっぱいに広がります。";
 "WhatsNew.HourlyBars.title" = "今日の時間別使用量";

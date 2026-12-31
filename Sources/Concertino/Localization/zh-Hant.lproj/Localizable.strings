@@ -1595,6 +1595,8 @@
 "WhatsNew.UsageHome.detail" = "啟動時顯示用量。在設定中啟用網路功能後，網路選項、工具中的網路入口及選單列網路面板會一併顯示。";
 "WhatsNew.GroupReading.title" = "群組對話的閱讀位置";
 "WhatsNew.GroupReading.detail" = "短對話從頂端開始排列，長對話開啟時顯示最新訊息。往上翻閱時，收到新回覆也會保留閱讀位置。";
+"WhatsNew.ConversationThumb.title" = "靠右的捲動條";
+"WhatsNew.ConversationThumb.detail" = "群組與一般對話的捲動條都貼近對話區右緣。滑鼠移上時只加深滑塊顏色，大小和位置維持不變。";
 "WhatsNew.UsageWidth.title" = "用量頁隨視窗展開";
 "WhatsNew.UsageWidth.detail" = "拉寬視窗時，Codex 和 Antigravity 用量頁的標題、卡片和圖表會一起填滿右側。";
 "WhatsNew.HourlyBars.title" = "今日每小時用量";

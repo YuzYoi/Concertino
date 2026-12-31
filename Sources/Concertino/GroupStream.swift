@@ -45,6 +45,7 @@ struct GroupStream: View {
     @Binding var jump: UUID?
     @Binding var quote: UUID?
     let quoteBlocked: Bool
+    let horizontalInset: CGFloat
     @ViewState private var documents = MessageDocuments()
     @ViewState private var limit = 100
     @ViewState private var following = true
@@ -73,7 +74,7 @@ struct GroupStream: View {
                     generation: store.sourceGeneration, language: lang)
         }
         if messages.isEmpty {
-            rest.frame(maxWidth: .infinity, maxHeight: .infinity)
+            rest.padding(.horizontal, horizontalInset).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollViewReader { proxy in
                 ConversationScrollView(following: $following, revision: room.revision) { _ in
@@ -103,7 +104,8 @@ struct GroupStream: View {
                                 }
                         }
                     }
-                    .padding(.top, 8).padding(.bottom, 25).padding(.horizontal, 6)
+                    // Keep the gutter inside the scroller so its thumb tracks the pane edge.
+                    .padding(.top, 8).padding(.bottom, 25).padding(.horizontal, horizontalInset + 6)
                 }
                 .onChange(of: following ? nil : messages.first?.id) { _, first in
                     readingStart = first

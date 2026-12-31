@@ -113,7 +113,7 @@ import SwiftUI
     }
 
     /// NSScroller's hit rectangle can be wider than the actual ink. Measure
-    /// the drawing at 2× on a transparent canvas, independently of the track.
+    /// both the slot and knob at 2×, including AppKit's highlighted slot pass.
     private static func checkInk(_ bar: NSScroller, knob: NSRect) throws {
         guard !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast else { return }
         guard let canvas = CGContext(data: nil, width: 80, height: 80, bitsPerComponent: 8, bytesPerRow: 320,
@@ -122,18 +122,35 @@ import SwiftUI
               let bytes = canvas.data?.assumingMemoryBound(to: UInt8.self) else {
             throw AppCheckFailure("Cannot render scroll thumb")
         }
-        canvas.clear(CGRect(x: 0, y: 0, width: 80, height: 80))
         canvas.translateBy(x: 40, y: 40)
         canvas.scaleBy(x: 2, y: 2)
         canvas.translateBy(x: -knob.midX, y: -knob.midY)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: canvas, flipped: false)
-        bar.drawKnob()
-        NSGraphicsContext.restoreGraphicsState()
-        let row = (0..<80).map { bytes[40 * 320 + $0 * 4 + 3] }.filter { $0 != 0 }
-        let column = (0..<80).filter { bytes[$0 * 320 + 40 * 4 + 3] != 0 }
+        func paint(highlight: Bool) -> [UInt8] {
+            canvas.clear(bar.bounds)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: canvas, flipped: false)
+            bar.drawKnobSlot(in: bar.rect(for: .knobSlot), highlight: highlight)
+            bar.drawKnob()
+            NSGraphicsContext.restoreGraphicsState()
+            return (0..<(80 * 80)).map { bytes[$0 * 4 + 3] }
+        }
+        let idle = paint(highlight: false)
+        let row = (0..<80).map { idle[40 * 80 + $0] }.filter { $0 != 0 }
+        let column = (0..<80).filter { idle[$0 * 80 + 40] != 0 }
         try expect(row.count == 6 && row.allSatisfy { (50...52).contains($0) } && column.count == 56,
                    "The default thumb should paint at 3 × 28 pt with 20 percent opacity")
+        let point = bar.convert(NSPoint(x: knob.midX, y: knob.midY), to: nil)
+        func event(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.enterExitEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                                   windowNumber: bar.window!.windowNumber, context: nil, eventNumber: 1,
+                                   trackingNumber: 0, userData: nil)!
+        }
+        bar.mouseEntered(with: event(.mouseEntered))
+        let hover = paint(highlight: true)
+        try expect(hover.max()! > idle.max()! && idle.indices.allSatisfy { (idle[$0] == 0) == (hover[$0] == 0) },
+                   "Hover may only deepen the knob color, never paint the track or move the ink")
+        bar.mouseExited(with: event(.mouseExited))
+        try expect(paint(highlight: false) == idle, "Leaving the knob should restore its original ink")
         withExtendedLifetime(canvas) {}
     }
 }

@@ -1595,6 +1595,8 @@
 "WhatsNew.UsageHome.detail" = "启动时显示用量。在设置中启用网络功能后，网络选项、工具中的网络入口和菜单栏网络面板会同时显示。";
 "WhatsNew.GroupReading.title" = "群聊阅读位置";
 "WhatsNew.GroupReading.detail" = "短群聊从顶部排起，长群聊打开时显示最新消息。向上翻看时，收到新回复也不会跳到底部。";
+"WhatsNew.ConversationThumb.title" = "靠右的滚动条";
+"WhatsNew.ConversationThumb.detail" = "群聊和会话的滚动条都贴近对话区右边缘。鼠标移上时只加深滑块颜色，大小和位置保持不变。";
 "WhatsNew.UsageWidth.title" = "用量页随窗口展开";
 "WhatsNew.UsageWidth.detail" = "窗口拉宽时，Codex 和 Antigravity 用量页的标题、卡片和图表一起铺满右侧。";
 "WhatsNew.HourlyBars.title" = "今日分时用量";
