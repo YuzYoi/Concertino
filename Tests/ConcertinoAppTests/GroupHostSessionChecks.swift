@@ -28,7 +28,7 @@ enum GroupHostSessionChecks {
         func resolve(_ reference: String, _ posts: [String], extra: [Session] = [],
                      opening: Bool = false) -> String? {
             let match = try? GroupHostSession.resolve(reference, posts: posts, sessions: sessions + extra,
-                                                      members: roster, opening: opening)
+                                                      members: roster, theme: .mystery, opening: opening)
             return match?.id
         }
         for (ref, text) in [
@@ -50,7 +50,7 @@ enum GroupHostSessionChecks {
                         role: "", motif: offset, participation: .smart, joinedAfter: 0)
         }
         func shortAlias(_ ref: String, _ text: String) -> String? {
-            let match = try? GroupHostSession.resolve(ref, posts: [text], sessions: sessions, members: short)
+            let match = try? GroupHostSession.resolve(ref, posts: [text], sessions: sessions, members: short, theme: .music)
             return match?.id
         }
         try expect(shortAlias("A", "只读 A，不读 B") == dev.id && shortAlias("B", "只读 A，不读 B") == nil &&
@@ -59,6 +59,12 @@ enum GroupHostSessionChecks {
         try expect(resolve("Alpha Dev", ["读取 Alpha Dev 的私聊"], extra: [make(dev.title)]) == nil &&
                    resolve("开发", ["读取 开发 的私聊"], extra: [make("开发")]) == nil,
                    "A matching title or member alias must not conceal another match")
+        let collision = make("江户川柯南")
+        let link = collision.link.absoluteString
+        try expect(resolve(collision.title, ["读取会话「江户川柯南」"], extra: [collision]) == nil &&
+                   resolve("开发", ["读取会话「江户川柯南」"], extra: [collision]) == nil &&
+                   resolve(link, ["请读 \(link)"], extra: [collision]) == collision.id,
+                   "A title matching another member's portrait is ambiguous, its explicit link still works")
         for (ref, text) in [
             ("开发", "开发目前忙吗？"), ("UI Review", "UI Review 忙吗？"), ("UI Review", "打开 UI Review"),
             ("开发", "在开发里找问题"), ("开发", "查看开发进度"), ("开发", "搜索开发"),

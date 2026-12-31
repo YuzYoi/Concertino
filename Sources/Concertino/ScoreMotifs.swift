@@ -9,6 +9,31 @@ enum ScoreTheme: String, CaseIterable, Sendable {
 
     var rooms: ScoreDrawing.Collection { self == .music ? .instruments : .clues }
 
+    // Same slot order as the two PlayerFace collections, in both ink and color.
+    // The label describes the artwork, never a native session or its owner.
+    private static let band = [
+        "后藤一里 / Hitori Gotoh", "伊地知虹夏 / Nijika Ijichi", "山田凉 / 山田リョウ / Ryo Yamada",
+        "喜多郁代 / Ikuyo Kita", "伊地知星歌 / Seika Ijichi", "PA 小姐 / PAさん / PA-san",
+        "广井菊理 / 廣井きくり / Kikuri Hiroi", "井芹仁菜 / Nina Iseri", "河原木桃香 / Momoka Kawaragi",
+        "安和昴 / Subaru Awa", "海老塚智 / Tomo Ebizuka", "鲁帕 / ルパ / Rupa"
+    ]
+    private static let detectives = [
+        "江户川柯南 / 江戸川コナン / Conan Edogawa", "灰原哀 / Ai Haibara", "毛利兰 / 毛利蘭 / Ran Mori",
+        "怪盗基德 / 怪盗キッド / Kaito Kid", "工藤新一 / Shinichi Kudo", "服部平次 / Heiji Hattori",
+        "远山和叶 / 遠山和葉 / Kazuha Toyama", "铃木园子 / 鈴木園子 / Sonoko Suzuki", "赤井秀一 / Shuichi Akai",
+        "安室透 / Toru Amuro", "毛利小五郎 / Kogoro Mori", "阿笠博士 / Hiroshi Agasa"
+    ]
+    static let longestPortrait = (band + detectives).max { $0.utf8.count < $1.utf8.count }!
+
+    func portraitName(_ motif: Int) -> String {
+        let names = self == .mystery ? Self.detectives : Self.band
+        return names[Self.slot(motif)]
+    }
+
+    func portraitLabels(_ motif: Int) -> [String] {
+        portraitName(motif).components(separatedBy: " / ")
+    }
+
     static func slot(_ index: Int) -> Int {
         let remainder = index % count
         return remainder < 0 ? remainder + count : remainder

@@ -10,6 +10,7 @@ struct GroupRecall: Equatable, Sendable {
             let name: String
             let state: String
             let reply: String?
+            let truncated: Bool?
         }
         let user: String
         var host: String?
@@ -124,9 +125,65 @@ struct GroupRecall: Equatable, Sendable {
         }
     }
 
+    static let historyBytes = 12_000
+
+    /// This affects excerpt length only. It grants no new source, tool or audience.
+    /// Check the latest clause first so "summarize both, don't start work"
+    /// and "summarize both, never mind" have different costs.
+    static func requestsReports(_ posts: [String]) -> Bool {
+        for post in posts.reversed() {
+            let text = GroupMentions.excludingReferences(in: post)
+            for clause in text.split(whereSeparator: { ",，.。！？!?;；\n".contains($0) }).reversed() {
+                let range = NSRange(clause.startIndex..<clause.endIndex, in: text)
+                if withdrawal.firstMatch(in: text, range: range) != nil { return false }
+                guard reportAction.firstMatch(in: text, range: range) != nil else { continue }
+                if negated.firstMatch(in: text, range: range) != nil { return false }
+                if reportSubject.firstMatch(in: text, range: range) != nil { return true }
+            }
+        }
+        return false
+    }
+
+    private static let reportSubject = try! NSRegularExpression(
+        pattern: #"报告|報告|回复|回覆|回答|答复|答覆|审查|審查|复核|複核|[两兩]次的?(?:问题|問題)|レポート|レビュー|返答|\b(?:reports?|reply|replies|responses?|reviews|findings)\b"#,
+        options: [.caseInsensitive])
+    private static let reportAction = try! NSRegularExpression(
+        pattern: #"读|讀|查看|看完|完整|全文|总结|總結|汇总|彙總|整理|归纳|歸納|合并|合併|对比|對比|比较|比較|分析|読み|読ん|まとめ|要約|比較|\b(?:read|review|compare|combine|merge|summari[sz]e|recap|synthesi[sz]e|full)\b"#,
+        options: [.caseInsensitive])
+    private static let withdrawal = try! NSRegularExpression(
+        pattern: #"算了|取消|撤回|[只仅僅]看摘要|(?:不用|不必|不要|不需要|不看|^\s*[别別])了?\s*$|読まない|不要です|やめて|キャンセル|\b(?:cancel|skip|stop|never\s?mind|no need)\b"#,
+        options: [.caseInsensitive])
+    private static let negated = try! NSRegularExpression(
+        pattern: #"不[需用必再要读讀看]|(?:^|[\s请請先暂暫就也你是万萬])[别別]|勿|[无無]需|しない|ないで|\b(?:don['’]t|not|avoid|never)\b"#,
+        options: [.caseInsensitive])
+
+    private static let narrowerScope = try! NSRegularExpression(
+        pattern: #"只(?:要|需|看|读|讀|总结|總結|整理|分析|归纳|歸納|汇总|彙總)|仅限|僅限|改[成为為]|[换換]成|[^\n，。]{1,24}(?:だけ|のみ)|\b(?:only|instead|just)\b"#,
+        options: [.caseInsensitive])
+
+    /// nil keeps ordinary excerpts. An empty set requests detailed reports
+    /// without restricting the speaker. Neither case grants access to a source.
+    static func reportAuthors(_ turn: GroupHostTurn, posts: [String]) -> Set<UUID>? {
+        guard requestsReports(posts) else { return nil }
+        var prose = posts.map { GroupMentions.excludingReferences(in: $0) }.joined(separator: "\n")
+        if let change = narrowerScope.matches(in: prose, range: NSRange(prose.startIndex..., in: prose)).last,
+           let range = Range(change.range, in: prose) {
+            prose = String(prose[range.lowerBound...])
+        }
+        return Set(turn.roster.compactMap { member in
+            let names = [member.alias] + turn.theme.portraitLabels(member.motif)
+            let found = names.contains { name in
+                let literal = NSRegularExpression.escapedPattern(for: name)
+                let pattern = #"(?<![a-z0-9_])"# + literal + #"(?![a-z0-9_])"#
+                return prose.range(of: pattern, options: [.caseInsensitive, .regularExpression]) != nil
+            }
+            return found ? member.id : nil
+        })
+    }
+
     /// Use the question's position, not completion order. A member may
     /// finish after the follow-up was posted but before its input is ready.
-    func exchanges(in room: GroupRoom, for turn: GroupHostTurn) -> [Exchange] {
+    func exchanges(in room: GroupRoom, for turn: GroupHostTurn, reportBytes: Int = 0, authors: Set<UUID> = []) -> [Exchange] {
         let scope = Scope(host: turn.host.id, topic: turn.post.topic)
         guard room.profile.host(in: scope.topic) == turn.host, let entries = questions[scope],
               let boundary = room.position(turn.preceding.first?.id ?? turn.post.id) else { return [] }
@@ -146,15 +203,37 @@ struct GroupRecall: Equatable, Sendable {
         let revised = Corrections(current, before: boundary, after: floor, entries: entries, room: room)
         var recent = [(Int, Exchange)]()
         var reports = [(Int, Exchange)]()
+        var remainingDetail = reportBytes
+        var requested = Set<Int>()
         var decisions = [(offset: Int, exchange: Exchange, score: Int)]()
         var executed = Set<UUID>()
         for entry in entries.reversed() where entry.offset < boundary {
             guard entry.offset > floor else { break }
             let post = room.messages[entry.offset]
             if entry.signal == .report {
-                guard reports.count < 2,
-                      let exchange = report(for: post, at: entry.offset, host: turn.host, in: room,
-                                            after: floor, revised: revised) else { continue }
+                var detail = requested.count < 2 ? remainingDetail : 0
+                // Short acknowledgements shouldn't occupy the two older report
+                // slots when the user explicitly asks for the original text.
+                if reports.count == 2 {
+                    guard detail > 0, !post.receipts.isEmpty else { continue }
+                    let limit = Self.replyLimit(for: post)
+                    guard answers[post.id]?.contains(where: { offset in
+                        let answer = room.messages[offset]
+                        guard let author = answer.author, authors.isEmpty || authors.contains(author.id) else { return false }
+                        return answer.text.utf8.count > limit && answer.text.utf8.count <= detail
+                    }) == true else { continue }
+                }
+                let initial = detail
+                guard let exchange = report(for: post, at: entry.offset, host: turn.host, in: room,
+                                          after: floor, revised: revised, authors: authors, detail: &detail) else { continue }
+                if reports.count == 2 {
+                    guard detail < initial, let other = reports.lastIndex(where: { !requested.contains($0.0) }) else { continue }
+                    reports.remove(at: other)
+                }
+                if detail < initial {
+                    requested.insert(entry.offset)
+                    remainingDetail = detail
+                }
                 if let original = post.replyTo.flatMap(room.message)?.replyTo {
                     executed.insert(original)
                 }
@@ -222,8 +301,10 @@ struct GroupRecall: Equatable, Sendable {
         // Reserve space for the last exchange and older commitments before
         // filling in small talk. A large paste cannot evict everything before it.
         let retained = decisions.map { ($0.offset, $0.exchange) } + reports
-        let priorities = recent.prefix(1) + retained + recent.dropFirst()
-        var remaining = 12_000 - 2 // JSON array brackets
+        let ranked = recent.prefix(1) + retained + recent.dropFirst()
+        let priorities = requested.isEmpty ? ranked :
+            ranked.filter { requested.contains($0.0) } + ranked.filter { !requested.contains($0.0) }
+        var remaining = Self.historyBytes - 2 + (reportBytes - remainingDetail) // JSON array brackets
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes
         return priorities.filter { _, exchange in
@@ -233,8 +314,13 @@ struct GroupRecall: Equatable, Sendable {
         }.sorted { $0.0 < $1.0 }.map(\.1)
     }
 
+    private static func replyLimit(for post: GroupMessage) -> Int {
+        min(1_536, 4_096 / max(1, post.receipts.count))
+    }
+
     private func report(for post: GroupMessage, at index: Int, host: GroupHost,
-                        in room: GroupRoom, after floor: Int, revised: Corrections) -> Exchange? {
+                        in room: GroupRoom, after floor: Int, revised: Corrections,
+                        authors: Set<UUID>, detail: inout Int) -> Exchange? {
         guard post.sharedWithHost == host.id, !post.receipts.isEmpty else { return nil }
         func superseded(_ text: String) -> Bool {
             revised.affects(Self.excerpt(text), at: index)
@@ -252,12 +338,13 @@ struct GroupRecall: Equatable, Sendable {
             }
             if !tasks.parts.contains(where: { superseded($0.task) }) { exchange.approved = tasks.summary }
         }
-        let limit = min(1_536, 4_096 / post.receipts.count)
+        let limit = Self.replyLimit(for: post)
         let reports = post.receipts.compactMap { receipt -> Exchange.Report? in
             guard let member = room.profile.member(receipt.memberID), member.joinedAfter <= index,
                   member.participation == .smart, !room.profile.usesAnotherProject(member),
                   member.alias == receipt.alias else { return nil }
             var response: String?
+            var truncated: Bool?
             if receipt.phase == .replied && receipt.quiet != true {
                 guard let answer = results.first(where: { $0.author?.id == member.id }),
                       let speaker = answer.author, speaker.sessionID == member.sessionID,
@@ -265,10 +352,25 @@ struct GroupRecall: Equatable, Sendable {
                 // Old reports can outlive a corrected decision. Keep the
                 // other members' evidence, not the obsolete answer.
                 let visible = Self.excerpt(answer.text, bytes: limit)
-                if !revised.affects(visible, at: index) { response = visible }
+                if !revised.affects(visible, at: index) {
+                    response = visible
+                    truncated = answer.text.utf8.count > limit
+                    // Apply the same corrections to the middle. Do not squeeze out a
+                    // second report on account of quotes or other JSON escaping.
+                    if truncated == true, answer.text.utf8.count <= detail, authors.isEmpty || authors.contains(member.id),
+                       !revised.affects(answer.text, at: index) {
+                        let encoder = JSONEncoder()
+                        encoder.outputFormatting = .withoutEscapingSlashes
+                        if let cost = try? encoder.encode(answer.text).count, cost <= detail {
+                            response = answer.text
+                            truncated = false
+                            detail -= cost
+                        }
+                    }
+                }
             }
             return .init(name: receipt.alias, state: receipt.quiet == true ? "quiet" : receipt.phase.rawValue,
-                         reply: response)
+                         reply: response, truncated: truncated)
         }
         guard !reports.isEmpty else { return nil }
         exchange.reports = reports

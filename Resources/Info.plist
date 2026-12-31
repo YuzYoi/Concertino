@@ -12,12 +12,21 @@
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.3.0</string>
-    <key>ConcertinoPrerelease</key><string>alpha.8</string>
-    <key>CFBundleVersion</key><string>135</string>
+    <key>ConcertinoPrerelease</key><string>alpha.9</string>
+    <key>CFBundleVersion</key><string>136</string>
     <key>ConcertinoPublicUpdates</key><false/>
     <key>ConcertinoUpdatePublicKey</key><string>pfHbBJwmAuphn1gy7TN21GX430JnrGEYCyyCVsubGRU=</string>
     <key>ConcertinoReleaseNotes</key>
     <dict>
+        <key>0.3.0-alpha.9</key>
+        <array>
+            <string>WhatsNew.SharedReports</string>
+            <string>WhatsNew.PortraitNames</string>
+            <string>WhatsNew.HostLookups</string>
+            <string>WhatsNew.LongFollowUps</string>
+            <string>WhatsNew.AfterGroupDeletion</string>
+            <string>WhatsNew.GroupComposerPaper</string>
+        </array>
         <key>0.3.0-alpha.8</key>
         <array>
             <string>WhatsNew.GroupReading</string>

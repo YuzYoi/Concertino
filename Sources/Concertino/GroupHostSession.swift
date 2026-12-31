@@ -8,7 +8,7 @@ enum GroupHostSession {
     private enum Failure: Error { case unavailable }
 
     static func resolve(_ reference: String, posts: [String], sessions: [Session],
-                        members: [GroupMember], opening: Bool = false) throws -> Session {
+                        members: [GroupMember], theme: ScoreTheme, opening: Bool = false) throws -> Session {
         let key = normalized(reference)
         guard !key.isEmpty, reference.utf8.count <= 1024, posts.count <= GroupHostTurn.batchLimit,
               !key.contains(where: { $0.isNewline }), !key.contains("§"), !key.contains("¤")
@@ -36,6 +36,15 @@ enum GroupHostSession {
             }
         }
         guard matches.count == 1, let session = matches.first, visible(session) else { throw Failure.unavailable }
+
+        // A portrait can make a private title ambiguous, never authorize one.
+        // Keep explicit IDs and links available as unambiguous alternatives.
+        if !explicit {
+            let name = key.hasPrefix("@") ? String(key.dropFirst()) : key
+            guard !members.contains(where: { member in
+                member.sessionID != session.id && theme.portraitLabels(member.motif).contains { normalized($0) == name }
+            }) else { throw Failure.unavailable }
+        }
 
         let uniqueUUID = sessions.lazy.filter { $0.uuid == session.uuid }.prefix(2).count == 1
         let ids = identifiers(session).filter { $0 != session.uuid || uniqueUUID }

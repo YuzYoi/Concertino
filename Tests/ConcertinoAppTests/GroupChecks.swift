@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 @testable import ConcertinoCore
 #if !CONCERTINO_PORTABLE_TEST
 @testable import Concertino
@@ -53,7 +54,9 @@ import Foundation
         let suite = "GroupChecks." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
+        try composerSurface()
         try hostPortraits(in: home)
+        try await groupNavigation(in: home, defaults: defaults)
         try await archiving(in: home, defaults: defaults)
         let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home))
         let a = conversation(.codex, in: home), b = conversation(.antigravity, in: home)
@@ -84,6 +87,66 @@ import Foundation
         try await send(group, store: store, home: home)
         try await recovery(group, store: store, file: home.appendingPathComponent("Interrupted/archive.sqlite3"))
         try await modelAvailability(group, store: store)
+    }
+
+    private static func composerSurface() throws {
+        var environment = EnvironmentValues()
+        for scheme in [ColorScheme.light, .dark] {
+            environment.colorScheme = scheme
+            for ivory in [false, true, false] {
+                environment.pageIvory = ivory
+                let expected = ivory ? Surface.page.resolve(in: environment) : Surface.card.original
+                try expect(Surface.card.resolve(in: environment) == expected,
+                           "The group composer must follow ivory and restore the original fill on exit")
+            }
+        }
+    }
+
+    private static func groupNavigation(in home: URL, defaults: UserDefaults) async throws {
+        let shelf = GroupShelf(file: home.appendingPathComponent("Navigation/archive.sqlite3"))
+        let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home), groupShelf: shelf)
+        await shelf.load()
+        let topic = GroupTopic("Review")
+        let draft = GroupDraft(text: "Keep this draft")
+        for title in ["First", "Middle", "Last"] {
+            var profile = GroupProfile(title: title, motif: 0)
+            profile.repairHostMotif()
+            if title == "Last" { profile.topics = [topic] }
+            try await shelf.save(profile, revision: 0)
+        }
+        let first = shelf.rooms[0], middle = shelf.rooms[1], last = shelf.rooms[2]
+        let key = GroupDraftKey(group: last.id, topic: topic.id)
+        shelf.lastTopic[last.id] = topic.id
+        shelf.edit(draft, at: key)
+        store.select(.groups(middle.id))
+        try await rejects(.stale) { try await shelf.delete(middle.id, revision: middle.revision - 1) }
+        try expect(store.route == .groups(middle.id) && shelf.rooms.count == 3,
+                   "A rejected deletion must leave the selection intact")
+        try await shelf.delete(middle.id, revision: middle.revision)
+        try expect(store.route == .groups(last.id) && shelf.selectedTopic(in: last) == topic.id &&
+                   shelf.draft(key).text == draft.text, "Select the next group with its own topic and draft")
+        var prepared = false
+        store.select(.groups(middle.id))
+        store.openDetail(.groups(middle.id)) { _ in prepared = true }
+        try expect(store.route == .groups(last.id) && !prepared, "Ignore stale links to a deleted group")
+        try await shelf.delete(last.id, revision: last.revision)
+        try expect(store.route == .groups(first.id), "Deleting the last row selects the previous row")
+        store.openDetail(.insights)
+        try expect(store.routeHistory.last == .groups(first.id), "A valid group can be a back destination")
+        try await shelf.delete(first.id, revision: first.revision)
+        store.back()
+        try expect(store.route == .insights && store.routeHistory.isEmpty && !store.usesHomeRoute,
+                   "Deleting a background group must not switch pages or leave a stale back destination")
+        var only = GroupProfile(title: "Only", motif: 0)
+        only.repairHostMotif()
+        try await shelf.save(only, revision: 0)
+        store.select(.groups(only.id))
+        guard let current = shelf.room(only.id) else { throw AppCheckFailure("Missing newly created group") }
+        try await shelf.delete(only.id, revision: current.revision)
+        try expect(store.usesHomeRoute && store.route == store.homeRoute && shelf.rooms.isEmpty,
+                   "Deleting the only selected group returns to the normal starting page")
+        await shelf.load(retry: true)
+        try expect(shelf.ready && shelf.rooms.isEmpty && store.usesHomeRoute, "Reload cannot resurrect a deleted group")
     }
 
     private static func hostPortraits(in home: URL) throws {

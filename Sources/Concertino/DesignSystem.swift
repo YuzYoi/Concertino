@@ -160,7 +160,8 @@ extension Surface {
         if ivory { return NSColor(PagePalette.color(.panel, dark: dark)) }
         return dark ? NSColor(srgbRed: 0.125, green: 0.130, blue: 0.148, alpha: 1) : .white
     }
-    static let card = Color(nsColor: NSColor(name: nil) { cardColor(for: $0) })
+    // The group composer and cards share the canvas in ivory, even on a live theme change.
+    static let card = PagePaint(.canvas, over: Color(nsColor: NSColor(name: nil) { cardColor(for: $0) }))
     static let cardBorder = Color.primary.opacity(0.08)
     static let innerTile = Color(nsColor: NSColor(name: nil) {
         $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -267,7 +268,7 @@ struct CardSurface: View {
         let shape = RoundedRectangle(cornerRadius: nested ? 10 : DesignTokens.cardRadius, style: .continuous)
         let ink: Color = scheme == .dark ? .white : .black
         let opacity = contrast == .increased ? 0.35 : (nested ? 0.09 : 0.14)
-        shape.fill(PagePaint(.canvas, over: Surface.card))
+        shape.fill(Surface.card)
             .overlay { shape.strokeBorder(ink.opacity(opacity), lineWidth: pixel) }
     }
 }

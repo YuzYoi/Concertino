@@ -2,44 +2,57 @@ import ConcertinoCore
 import SwiftUI
 
 struct GroupWorkspace: View {
-    @EnvironmentObject private var store: AppStore
-    @Environment(\.appLanguage) private var lang
     @ObservedObject var shelf: GroupShelf
-    let id: UUID?
+    let id: UUID
 
     var body: some View {
         VStack(spacing: 0) {
-            if let issue = shelf.issue {
-                HStack(spacing: 12) {
-                    Image(systemName: "exclamationmark.triangle")
-                    Text(lang.text(issue.rawValue)).fixedSize(horizontal: false, vertical: true)
-                    Button(lang.text("Reload")) { Task { await shelf.load(retry: true) } }
-                        .disabled(!shelf.running.isEmpty)
-                }.padding()
-            }
+            if shelf.issue != nil { GroupLoadIssue(shelf: shelf).padding() }
             if !shelf.ready {
                 if shelf.issue == nil { ProgressView().controlSize(.small) }
-            } else if let id, let room = shelf.room(id) {
+            } else if let room = shelf.room(id) {
                 GroupConversationView(shelf: shelf, room: room)
                     .modifier(GroupDrop(group: room.id))
-            } else {
-                GroupLanding(shelf: shelf).modifier(GroupDrop(group: nil))
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
-/// Five fine curves tie the identities together only on the cover.
+struct GroupLoadIssue: View {
+    @ObservedObject var shelf: GroupShelf
+    @Environment(\.appLanguage) private var lang
+
+    var body: some View {
+        if let issue = shelf.issue {
+            let message = Text(lang.text(issue.rawValue)).fixedSize(horizontal: false, vertical: true)
+            let reload = Button(lang.text("Reload")) { Task { await shelf.load(retry: true) } }
+                .fixedSize()
+                .disabled(!shelf.running.isEmpty || !shelf.locked.isEmpty)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle")
+                    message
+                    reload
+                }.fixedSize()
+                VStack(alignment: .leading, spacing: 6) {
+                    message.font(.system(size: 12.5))
+                    reload
+                }
+            }
+        }
+    }
+}
+
+/// Five fine curves behind the artwork in an empty conversation.
 struct GroupOverture: View {
     var icons: [Int] = []
     var role: GroupIconRole = .room
-    var compact = false
 
     var body: some View {
         ZStack {
             Canvas { context, size in
                 for line in 0..<5 {
-                    let y = size.height / 2 + CGFloat(line - 2) * (compact ? 4.5 : 6)
+                    let y = size.height / 2 + CGFloat(line - 2) * 6
                     var curve = Path()
                     curve.move(to: CGPoint(x: 0, y: y + 6))
                     curve.addCurve(to: CGPoint(x: size.width, y: y - 8),
@@ -52,141 +65,16 @@ struct GroupOverture: View {
                                    lineWidth: 0.8)
                 }
             }.accessibilityHidden(true)
-            HStack(spacing: compact ? 5 : 12) {
+            HStack(spacing: 12) {
                 ForEach(icons.indices, id: \.self) { i in
                     let lead = icons.count == 1 || (icons.count == 3 && i == 1)
-                    role.mark(icons[i], size: lead ? (compact ? 66 : 89) : (compact ? 45 : 63))
+                    role.mark(icons[i], size: lead ? 89 : 63)
                         .padding(5).background(Surface.page, in: Circle())
                         .offset(y: lead ? -7 : (i == 0 ? 5 : 13))
                 }
             }
-        }.frame(maxWidth: compact ? 278 : 432).frame(height: compact ? 96 : 124)
+        }.frame(maxWidth: 432).frame(height: 124)
             .accessibilityHidden(true)
-    }
-}
-
-private struct GroupLanding: View {
-    @ObservedObject var shelf: GroupShelf
-    @EnvironmentObject private var store: AppStore
-    @Environment(\.appLanguage) private var lang
-
-    private var recent: [GroupRoom] {
-        shelf.rooms.sorted { ($0.messages.last?.date ?? .distantPast) > ($1.messages.last?.date ?? .distantPast) }
-    }
-
-    var body: some View {
-        GeometryReader { space in
-            let rooms = recent
-            DetailScrollView {
-                if let latest = rooms.first {
-                    VStack(alignment: .leading, spacing: 0) {
-                        create.frame(maxWidth: .infinity, alignment: .trailing)
-                            .padding(.horizontal, 10)
-                        cover(latest, featured: true, wide: space.size.width >= 700).id(latest.id)
-                        if rooms.count > 1 {
-                            let columns = space.size.width >= 684 && rooms.count >= 3 ? 2 : 1
-                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 26), count: columns),
-                                      alignment: .leading, spacing: 22) {
-                                ForEach(rooms.dropFirst()) { room in
-                                    cover(room, featured: false, wide: columns == 1)
-                                }
-                            }.padding(.top, 32)
-                        }
-                        if rooms.count < 4 { recentTopics(rooms) }
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 22).frame(maxWidth: 970)
-                    .frame(maxWidth: .infinity)
-                } else {
-                    VStack(spacing: 17) {
-                        GroupOverture(icons: [2, 8, 4])
-                        create
-                    }
-                    .padding(26).frame(maxWidth: .infinity, minHeight: space.size.height)
-                }
-            }
-        }
-    }
-
-    private var create: some View {
-        Button { store.groupEditor = .create(nil) } label: {
-            Label(lang.text("New group"), systemImage: "plus").padding(.horizontal, 3)
-        }.buttonStyle(InlineActionStyle(appearance: shelf.rooms.isEmpty ? .primary : .tinted, inset: 12, minimumHeight: 31))
-    }
-
-    private func open(_ room: GroupRoom, topic: UUID?) {
-        shelf.lastTopic[room.id] = room.profile.contains(topic: topic) ? topic : shelf.selectedTopic(in: room)
-        store.select(.groups(room.id))
-    }
-
-    private func cover(_ room: GroupRoom, featured: Bool, wide: Bool) -> some View {
-        let latest = room.messages.last { $0.isExchange }
-        let members = room.profile.members
-        let selected = latest?.topic.flatMap { id in room.profile.topics.first { $0.id == id } }
-        return Button { open(room, topic: selected?.id) } label: {
-            HStack(spacing: featured ? 18 : 8) {
-                VStack(alignment: .leading, spacing: featured ? 11 : 8) {
-                    HStack(spacing: 9) {
-                        Text(verbatim: room.profile.title)
-                            .font(.system(size: featured ? 27 : 18)).lineLimit(1)
-                        Image(systemName: "chevron.forward").font(.system(size: 11, weight: .medium)).foregroundStyle(.tertiary)
-                    }
-                    if let latest {
-                        Text(verbatim: latest.preview)
-                            .font(.system(size: featured ? 15 : 13.5)).lineSpacing(4).lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                        HStack(spacing: 7) {
-                            if let selected {
-                                Text(verbatim: selected.title).lineLimit(1)
-                                Text("·")
-                            }
-                            Text(verbatim: latest.author?.alias ?? lang.text(latest.host == nil ? "You" : "Group host"))
-                                .lineLimit(1)
-                            Text("·")
-                            Text(verbatim: lang.timestamp(latest.date)).lineLimit(1)
-                        }.font(.system(size: 12)).foregroundStyle(.secondary)
-                    } else {
-                        Text(verbatim: members.isEmpty ? lang.text("Add member") : members.map(\.alias).joined(separator: " · "))
-                            .font(.callout).foregroundStyle(.secondary).lineLimit(2)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .multilineTextAlignment(.leading)
-                if featured {
-                    GroupOverture(icons: [room.profile.motif], compact: !wide).frame(width: wide ? 303 : 218)
-                } else {
-                    GroupIconRole.room.mark(room.profile.motif, size: wide ? 54 : 42).accessibilityHidden(true)
-                }
-            }
-            .padding(.horizontal, 10).padding(.vertical, featured ? 16 : 10)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(DetailRowStyle())
-        .modifier(GroupDrop(group: room.id))
-    }
-
-    // Bring inactive topics forward without exposing any private notes or
-    // the original conversations in the list of groups.
-    @ViewBuilder private func recentTopics(_ rooms: [GroupRoom]) -> some View {
-        let links = rooms.flatMap { room in
-            let last = room.messages.last { $0.isExchange }
-            return room.profile.topics.filter { $0.id != last?.topic }.map { (room, $0) }
-        }
-        if !links.isEmpty {
-            VStack(alignment: .leading, spacing: 7) {
-                Text(lang.text("Topics")).font(.system(size: 13)).foregroundStyle(.secondary)
-                    .padding(.leading, 10)
-                ForEach(links.prefix(6), id: \.1.id) { room, topic in
-                    Button { open(room, topic: topic.id) } label: {
-                        HStack(spacing: 10) {
-                            Text(verbatim: topic.title).font(.system(size: 14)).lineLimit(1)
-                            Spacer()
-                            Text(verbatim: room.profile.title).foregroundStyle(.secondary).lineLimit(1)
-                            Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.tertiary)
-                        }.padding(10).contentShape(Rectangle())
-                    }.buttonStyle(DetailRowStyle())
-                }
-            }.padding(.top, 36)
-        }
     }
 }
 

@@ -1499,7 +1499,6 @@
 "New group" = "新規グループ";
 "New group…" = "新規グループ…";
 "Start a group" = "グループを作成";
-"Open groups" = "グループを開く";
 "Open group · %@" = "グループを開く · %@";
 "Add to group" = "グループに追加";
 "Edit group…" = "グループを編集…";
@@ -1528,7 +1527,6 @@
 "Different project. Mention this member explicitly. Only this request and your selected quote will be shared." = "別のプロジェクトのメンバーです。@ で直接指定してください。今回の依頼と選んだ引用だけを共有します。";
 "Use up to 80 characters." = "80 文字以内で入力してください。";
 "Use up to 120 characters for the role." = "役割は 120 文字以内で入力してください。";
-"Topics" = "トピック";
 "New topic" = "新規トピック";
 "New topic…" = "新規トピック…";
 "Topic name" = "トピック名";
@@ -1593,6 +1591,18 @@
 "WhatsNew.RemotePaused.detail" = "このバージョンでは iPhone からの接続を一時停止しています。ペアリング情報は保持されます。";
 "WhatsNew.UsageHome.title" = "起動時に使用状況を表示";
 "WhatsNew.UsageHome.detail" = "起動時に使用状況を表示します。ネットワーク機能を有効にすると、詳細設定と「ツール」、メニューバーにネットワーク項目が表示されます。";
+"WhatsNew.SharedReports.title" = "グループ内の報告を振り返る";
+"WhatsNew.SharedReports.detail" = "同じ会話で質問を続けると、ホストはメンバーが共有した報告の原文を優先して確認します。メンバーの指定や、2 件の報告の比較もできます。";
+"WhatsNew.PortraitNames.title" = "アバターでメンバーを指定";
+"WhatsNew.PortraitNames.detail" = "アバターのキャラクター名を伝えると、ホストが該当するメンバーを特定します。";
+"WhatsNew.HostLookups.title" = "ホストに確認を依頼";
+"WhatsNew.HostLookups.detail" = "ホストはメンバーの状態、使用量、プロジェクト、ネットワークを確認できます。個人の会話やファイルを読むには、その都度対象を明示する必要があります。";
+"WhatsNew.LongFollowUps.title" = "長いメッセージの連続送信";
+"WhatsNew.LongFollowUps.detail" = "続けて送ったメッセージが一度に扱える長さを超えると、すべてのメッセージを残したまま、ホストが複数回に分けて処理します。";
+"WhatsNew.AfterGroupDeletion.title" = "グループの削除後";
+"WhatsNew.AfterGroupDeletion.detail" = "表示中のグループを削除すると、隣のグループが開きます。最後のグループを削除すると、使用量の画面に戻ります。";
+"WhatsNew.GroupComposerPaper.title" = "アイボリーのメッセージ欄";
+"WhatsNew.GroupComposerPaper.detail" = "グループの入力欄をページと同じ背景色にしました。入力時は枠線だけが濃くなります。";
 "WhatsNew.GroupReading.title" = "グループでの閲覧位置";
 "WhatsNew.GroupReading.detail" = "短い会話は上から並び、長い会話は最新のメッセージから開きます。過去のやり取りを読んでいる間に返信が届いても、表示位置は変わりません。";
 "WhatsNew.ConversationThumb.title" = "右端に揃えたスクロールバー";

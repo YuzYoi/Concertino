@@ -75,6 +75,7 @@ struct GroupJoinMenu: View {
     var body: some View {
         if let owner = shelf.owner(of: session.id) {
             Button(lang.text("Open group · %@", owner.profile.title)) {
+                guard shelf.owner(of: session.id)?.id == owner.id else { return }
                 close()
                 store.select(.groups(owner.id))
             }
@@ -120,50 +121,53 @@ struct GroupRail: View {
     }
 
     private var selection: GroupDraftKey? {
-        guard store.trail.isEmpty, case .groups(let id?) = store.route, let room = shelf.room(id) else { return nil }
+        guard store.trail.isEmpty, case .groups(let id) = store.route, let room = shelf.room(id) else { return nil }
         return GroupDraftKey(group: id, topic: shelf.selectedTopic(in: room))
     }
 
     @ViewState private var hoveringHeader = false
-    private enum HeaderAction { case groups, disclosure, create }
+    private enum HeaderAction { case disclosure, create }
     @FocusState private var focusedHeader: HeaderAction?
+
+    private var canCreate: Bool { shelf.ready && shelf.issue == nil && store.groupEditor == nil }
+
+    private func createGroup() {
+        guard canCreate else { return }
+        close()
+        folded = false
+        store.groupEditor = .create(nil)
+    }
 
     private var header: some View {
         let title = lang.text("Groups")
         let showActions = hoveringHeader || focusedHeader != nil || voiceOver
         return HStack(spacing: 0) {
-            Button {
-                if compact { close() }
-                store.select(.groups(nil))
-            } label: {
-                Text(verbatim: title).font(.system(size: compact ? 13 : 11, weight: .regular)).lineLimit(1)
-                    .foregroundStyle(compact ? .primary : .secondary)
-            }
-            .buttonStyle(.plain)
-            .focused($focusedHeader, equals: .groups)
-            if !compact && !shelf.rooms.isEmpty {
+            if compact {
+                Text(verbatim: title).font(.system(size: 13)).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
                 let label = lang.text(folded ? "Expand %@" : "Collapse %@", title)
                 Button { folded.toggle() } label: {
-                    RailSectionChevron(folded: folded, reveal: showActions)
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 0) {
+                        Text(verbatim: title).font(.system(size: 11)).lineLimit(1)
+                        RailSectionChevron(folded: folded, reveal: showActions)
+                    }
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .focused($focusedHeader, equals: .disclosure)
                 .accessibilityLabel(label).help(label)
                 .accessibilityValue(lang.text(folded ? "Collapsed" : "Expanded"))
             }
-            Spacer(minLength: 0)
-            Button {
-                close()
-                folded = false
-                store.groupEditor = .create(nil)
-            } label: {
+            Button(action: createGroup) {
                 Image(systemName: "plus").font(.system(size: RailActionStyle.symbolSize, weight: .medium))
             }
             .buttonStyle(RailActionStyle())
             .focused($focusedHeader, equals: .create)
             .help(lang.text("New group")).accessibilityLabel(lang.text("New group"))
-            .disabled(!shelf.ready || shelf.issue != nil)
+            .disabled(!canCreate)
             .opacity(showActions ? 1 : 0)
             .allowsHitTesting(showActions)
         }
@@ -175,16 +179,17 @@ struct GroupRail: View {
 
     private func entries(selected: GroupDraftKey?) -> some View {
         LazyVStack(alignment: .leading, spacing: ProjectTreeLayout.gap) {
-            if shelf.rooms.isEmpty || shelf.issue != nil {
-                Button { close(); store.select(.groups(nil)) } label: {
+            if shelf.rooms.isEmpty && shelf.issue == nil {
+                Button(action: createGroup) {
                     HStack(spacing: 8) {
                         RailGlyph(icon: .groups).frame(width: 18)
-                        Text(lang.text(shelf.issue == nil ? "Start a group" : "Open groups"))
+                        Text(lang.text("Start a group"))
                             .font(.system(size: 12.5)).lineLimit(1)
                         Spacer(minLength: 0)
                     }.padding(.horizontal, 10).frame(height: 31).contentShape(Rectangle())
                 }
-                .buttonStyle(DetailRowStyle()).modifier(GroupDrop(group: nil, close: close))
+                .buttonStyle(DetailRowStyle()).disabled(!canCreate)
+                .modifier(GroupDrop(group: nil, close: close))
             }
             ForEach(shelf.rooms) { room in
                 let profile = room.profile
@@ -200,16 +205,19 @@ struct GroupRail: View {
                     }
                 } options: {
                     Button(lang.text("New conversation")) {
+                        guard shelf.room(room.id) != nil else { return }
                         close()
                         store.groupEditor = .topic(room.id)
                     }.disabled(!editable)
                     if !profile.isFull {
                         Button(lang.text("Add member…")) {
+                            guard shelf.room(room.id)?.profile.isFull == false else { return }
                             close()
                             store.groupEditor = .join(room.id, nil)
                         }.disabled(!editable)
                     }
                     Button(lang.text("Edit group…")) {
+                        guard shelf.room(room.id) != nil else { return }
                         close()
                         store.select(.groups(room.id))
                         if store.route == .groups(room.id) { store.groupEditor = .settings(room.id) }
@@ -254,6 +262,9 @@ struct GroupRail: View {
         let selected = selection
         return VStack(alignment: .leading, spacing: ProjectTreeLayout.gap) {
             header.padding(.top, compact ? 0 : 9)
+            if shelf.issue != nil && selected == nil && (compact || !folded) {
+                GroupLoadIssue(shelf: shelf).padding(.horizontal, 10)
+            }
             if compact {
                 DetailScrollView { entries(selected: selected) }
                     .scrollBounceBehavior(.basedOnSize)
@@ -291,7 +302,7 @@ struct GroupRail: View {
 
     private var compactHeight: CGFloat {
         let gap = ProjectTreeLayout.gap
-        var height: CGFloat = shelf.rooms.isEmpty || shelf.issue != nil ? 31 + gap : 0
+        var height: CGFloat = shelf.rooms.isEmpty && shelf.issue == nil ? 31 + gap : 0
         for room in shelf.rooms {
             height += ProjectTreeLayout.folder + gap
             if expanded.contains(room.id) {
@@ -299,7 +310,7 @@ struct GroupRail: View {
                 height += CGFloat(count) * (ProjectTreeLayout.session + gap)
             }
         }
-        return min(ProjectTreeLayout.popoverLimit, height - gap)
+        return min(ProjectTreeLayout.popoverLimit, max(0, height - gap))
     }
 
     var body: some View {

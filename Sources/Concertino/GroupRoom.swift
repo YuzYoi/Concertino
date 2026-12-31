@@ -328,7 +328,6 @@ struct GroupMessage: Identifiable, Codable, Equatable, Sendable {
     var precedingPosts: [UUID]?
     var isAnswer: Bool { author != nil || host != nil }
     var isNote: Bool { departure == nil && !isAnswer && receipts.isEmpty }
-    var isExchange: Bool { isAnswer || !receipts.isEmpty }
     var isGroupCheckIn: Bool {
         receipts.count > 1 && replyTo == nil && GroupRouter.isAvailabilityQuestion(text)
     }

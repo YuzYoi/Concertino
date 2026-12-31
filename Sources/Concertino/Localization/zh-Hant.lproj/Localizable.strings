@@ -1499,7 +1499,6 @@
 "New group" = "新增群組";
 "New group…" = "新增群組…";
 "Start a group" = "建立群組";
-"Open groups" = "開啟群組";
 "Open group · %@" = "開啟群組 · %@";
 "Add to group" = "加入群組";
 "Edit group…" = "編輯群組…";
@@ -1528,7 +1527,6 @@
 "Different project. Mention this member explicitly. Only this request and your selected quote will be shared." = "這位成員來自其他專案，請直接 @ 對方。只會分享這次請求和你選取的引文。";
 "Use up to 80 characters." = "最多輸入 80 個字元。";
 "Use up to 120 characters for the role." = "職責說明最多輸入 120 個字元。";
-"Topics" = "話題";
 "New topic" = "新增話題";
 "New topic…" = "新增話題…";
 "Topic name" = "話題名稱";
@@ -1593,6 +1591,18 @@
 "WhatsNew.RemotePaused.detail" = "此版本暫不支援 iPhone 遠端存取，已配對的裝置記錄會保留。";
 "WhatsNew.UsageHome.title" = "啟動時查看用量";
 "WhatsNew.UsageHome.detail" = "啟動時顯示用量。在設定中啟用網路功能後，網路選項、工具中的網路入口及選單列網路面板會一併顯示。";
+"WhatsNew.SharedReports.title" = "回顧群組報告";
+"WhatsNew.SharedReports.detail" = "追問同一話題時，管家會優先查看成員分享的報告原文。你可以指定成員，也可以請管家比較兩份報告。";
+"WhatsNew.PortraitNames.title" = "依頭像找人";
+"WhatsNew.PortraitNames.detail" = "直接說出頭像中的角色名稱，管家就能找到對應的群組成員。";
+"WhatsNew.HostLookups.title" = "請管家查證";
+"WhatsNew.HostLookups.detail" = "管家可以依需要查詢成員狀態、用量、專案和網路。讀取私訊或檔案前，需要你在目前的訊息中明確指定。";
+"WhatsNew.LongFollowUps.title" = "連續傳送長訊息";
+"WhatsNew.LongFollowUps.detail" = "連續傳送的訊息合起來太長時，管家會分批處理，保留每則訊息。";
+"WhatsNew.AfterGroupDeletion.title" = "刪除群組後";
+"WhatsNew.AfterGroupDeletion.detail" = "刪除目前的群組後會開啟相鄰的群組。刪除最後一個群組時，會回到用量頁面。";
+"WhatsNew.GroupComposerPaper.title" = "米白主題的群組輸入框";
+"WhatsNew.GroupComposerPaper.detail" = "輸入框底色與米白頁面一致，取得焦點時只有外框顏色加深。";
 "WhatsNew.GroupReading.title" = "群組對話的閱讀位置";
 "WhatsNew.GroupReading.detail" = "短對話從頂端開始排列，長對話開啟時顯示最新訊息。往上翻閱時，收到新回覆也會保留閱讀位置。";
 "WhatsNew.ConversationThumb.title" = "靠右的捲動條";

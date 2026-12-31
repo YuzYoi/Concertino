@@ -406,7 +406,6 @@ struct GroupField: View {
                 if deleting, case .settings = editor {
                     try await shelf.delete(profile.id, revision: revision)
                     dismiss()
-                    if store.route == .groups(profile.id) { store.select(.groups(nil)) }
                     return
                 }
                 if !deleting, editsHost, host.changed, let agent = host.selection?.agent {

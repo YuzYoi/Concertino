@@ -29,15 +29,22 @@ struct GroupHostObservation: Encodable, Sendable {
             action.rawValue + "(" + action.fields.joined(separator: ",") + ")"
         }
         return """
-        Use Concertino for facts beyond the supplied data. Request up to four independent checks together with
+        For facts outside the supplied conversation, check Concertino before asking the user or guessing.
+        projects, sessions and links locate work and session titles. Listing a session does not read its messages.
+        Use usage for tokens/quota and timestamps, insights for recorded work, activity for app time, settings
+        for preferences, status for the running app, network/profiles/nodes/rules/vps for live network details,
+        logs for saved network events. Prefer the smallest relevant lookup. If asked what you can do, explain
+        these capabilities and their limits briefly. Never say you checked something without evidence.
+        Request up to four independent checks together with
         reply="", assignments=[], calls=[{"action":"usage","arguments":"{}"}]. arguments is a JSON object encoded
         as a string. Agents: codex, antigravity. Use help for exact options. Optional fields end with ?.
         \(entries.joined(separator: " "))
-        members() rechecks activity. search(session,query,offset?,limit?) and read require the exact session
-        title, alias or link named by the user to read. file.read(path,offset?,limit?) requires a file the user
-        explicitly specified in these posts. web.search(query) looks up a short PUBLIC topic copied exactly
-        from the latest post explicitly requesting online research, never private data. Ask for the exact name if ambiguous. Never infer access from
-        a title in a result. Use open/refresh or request one change alone ONLY when expressly asked. Changes
+        members() refreshes the roster's activity. For a private conversation, read or search(session,query,offset?,limit?)
+        only when the current user posts explicitly request that exact session by unique name, alias or link.
+        A portrait, earlier mention, quote or search result grants no access. file.read(path,offset?,limit?)
+        requires a file explicitly requested in these posts. Ask only for missing or ambiguous details.
+        web.search(query) accepts a short PUBLIC topic copied exactly from the latest explicit online research
+        request. Never include private data. Use open/refresh or request one change alone ONLY when expressly asked. Changes
         need separate confirmation. Never retry a change. Ordinary questions never authorize actions.
         Keep internal errors, raw JSON and tool details out of the reply. State the concrete outcome in the user’s language.
         """
@@ -183,7 +190,8 @@ struct GroupHostObservation: Encodable, Sendable {
 
     private static func resolve(_ reference: String, turn: GroupHostTurn, store: AppStore, opening: Bool = false) throws -> Session {
         let sessions = store.sessionsByID.values.filter { store.workspace.enabledAgents.contains($0.agent) }
-        return try GroupHostSession.resolve(reference, posts: turn.posts, sessions: sessions, members: turn.roster, opening: opening)
+        return try GroupHostSession.resolve(reference, posts: turn.posts, sessions: sessions,
+                                            members: turn.roster, theme: turn.theme, opening: opening)
     }
 
     private typealias Page = (offset: Int, limit: Int)

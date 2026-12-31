@@ -1499,7 +1499,6 @@
 "New group" = "New group";
 "New group…" = "New group…";
 "Start a group" = "Start a group";
-"Open groups" = "Open groups";
 "Open group · %@" = "Open group · %@";
 "Add to group" = "Add to group";
 "Edit group…" = "Edit group…";
@@ -1528,7 +1527,6 @@
 "Different project. Mention this member explicitly. Only this request and your selected quote will be shared." = "This member works in a different project. Mention them directly to share only this request and the quote you select.";
 "Use up to 80 characters." = "Use up to 80 characters.";
 "Use up to 120 characters for the role." = "Use up to 120 characters for the role.";
-"Topics" = "Topics";
 "New topic" = "New topic";
 "New topic…" = "New topic…";
 "Topic name" = "Topic name";
@@ -1593,6 +1591,18 @@
 "WhatsNew.RemotePaused.detail" = "iPhone access is paused in this build. Your saved pairings are preserved.";
 "WhatsNew.UsageHome.title" = "Usage at launch";
 "WhatsNew.UsageHome.detail" = "Concertino opens on Usage. Enable Network in Settings to show its controls, Tools entry and menu bar panel.";
+"WhatsNew.SharedReports.title" = "Revisit shared reports";
+"WhatsNew.SharedReports.detail" = "The host checks original reports in the current conversation first. Ask about a specific member’s report or compare two reports.";
+"WhatsNew.PortraitNames.title" = "Find members by avatar";
+"WhatsNew.PortraitNames.detail" = "Use the name of the character in a member’s avatar to tell the host who you mean.";
+"WhatsNew.HostLookups.title" = "Ask the host to check";
+"WhatsNew.HostLookups.detail" = "The host can check member activity, usage, projects and network status. To read a private chat or file, it needs you to specify it in your current request.";
+"WhatsNew.LongFollowUps.title" = "Long follow-ups";
+"WhatsNew.LongFollowUps.detail" = "When several messages are too long to answer together, the host handles them in batches and keeps every message.";
+"WhatsNew.AfterGroupDeletion.title" = "After you delete a group";
+"WhatsNew.AfterGroupDeletion.detail" = "Deleting the current group opens a neighboring group. Deleting the last group takes you back to Usage.";
+"WhatsNew.GroupComposerPaper.title" = "Ivory group chats";
+"WhatsNew.GroupComposerPaper.detail" = "The message box now matches the ivory page. Focusing it darkens only the outline.";
 "WhatsNew.GroupReading.title" = "Reading group chats";
 "WhatsNew.GroupReading.detail" = "Short chats start at the top. Longer chats open at the latest message. When you scroll back, new replies won’t move you from your place.";
 "WhatsNew.ConversationThumb.title" = "Right-aligned scrollbars";

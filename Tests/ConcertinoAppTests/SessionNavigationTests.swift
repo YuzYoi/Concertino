@@ -214,7 +214,7 @@ import SwiftUI
     private static func checkWideLayout() throws {
         let reader = LibraryView.Page.session("s", depth: 1)
         let profiles = [LibraryView.Page.root(.profile(.codex)), .root(.profile(.antigravity))]
-        let groups = LibraryView.Page.root(.groups(nil))
+        let groups = LibraryView.Page.root(.groups(UUID()))
         try expect(!groups.isReader && profiles.allSatisfy { !$0.isReader } && !LibraryView.Page.root(.insights).isReader &&
                    LibraryView.Page.root(.project("/A")).isReader &&
                    LibraryView.Page.root(.chats).isReader && reader.isReader,
@@ -728,7 +728,7 @@ import SwiftUI
         try expect(store.searchSessions("Source").rows.isEmpty && store.sessionList(for: route).rows.isEmpty,
                    "A replacement library must invalidate lists and search even at the same timestamp")
         store.library = library
-        try expect(LibraryView.Page.root(.groups(nil)).quotaAgents == Set(Agent.allCases)
+        try expect(LibraryView.Page.root(.groups(UUID())).quotaAgents == Set(Agent.allCases)
                    && LibraryView.Page.root(.profile(.codex)).quotaAgents == [.codex]
                    && LibraryView.Page.root(.profile(.antigravity)).quotaAgents == [.antigravity]
                    && LibraryView.Page.root(route).quotaAgents.isEmpty

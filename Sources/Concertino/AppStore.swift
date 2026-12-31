@@ -4,7 +4,7 @@ import ConcertinoCore
 
 enum Route: Hashable {
     case insights
-    case groups(UUID?)
+    case groups(UUID)
     case profile(Agent)
     case project(String)
     case chats
@@ -739,14 +739,17 @@ final class AppStore: ObservableObject {
             .eraseToAnyPublisher()
     }
 
+    var scoreTheme: ScoreTheme {
+        defaults.string(forKey: ScoreTheme.preferenceKey).flatMap(ScoreTheme.init(rawValue:)) ?? .music
+    }
+
     var remoteDesign: RemoteDesign {
         let mode: RemoteDesign.Appearance = switch appearance {
         case .light: .light
         case .dark: .dark
         case .system: .system
         }
-        let theme = defaults.string(forKey: ScoreTheme.preferenceKey)
-        return RemoteDesign(appearance: mode, theme: theme == ScoreTheme.mystery.rawValue ? .mystery : .music,
+        return RemoteDesign(appearance: mode, theme: scoreTheme == .mystery ? .mystery : .music,
                             colored: colorAgentIcons, chart: activityChartStyle == .score ? .score : .grid,
                             combined: profileAccent(for: .combinedActivity).rgb,
                             codex: profileAccent(for: .agent(.codex)).rgb,
@@ -1053,6 +1056,21 @@ final class AppStore: ObservableObject {
         }
     }
 
+    /// The Groups section has no page of its own. Only a missing selection
+    /// moves, so an archive write finishing later cannot take over another page.
+    func reconcileGroupRoutes(afterRemovalAt index: Int = 0) {
+        let remaining = Set(groups.rooms.map(\.id))
+        func removed(_ route: Route) -> Bool {
+            guard case .groups(let id) = route else { return false }
+            return !remaining.contains(id)
+        }
+        if routeHistory.contains(where: removed) { routeHistory.removeAll(where: removed) }
+        trailOwners = trailOwners.filter { !removed($0.value) }
+        guard let current = selectedRoute, removed(current) else { return }
+        let neighbor = groups.rooms.dropFirst(index).first ?? groups.rooms.last
+        selectedRoute = neighbor.map { .groups($0.id) }
+    }
+
     func applyLayout(_ layout: WorkspaceLayout) {
         keepRoutes(layout.hasEntry(for:))
     }
@@ -1072,9 +1090,18 @@ final class AppStore: ObservableObject {
         }
     }
 
+    private func canOpen(_ destination: Route?) -> Bool {
+        switch destination {
+        case .groups(let id): groups.room(id) != nil
+        case .network: workspace.networkEnabled
+        default: true
+        }
+    }
+
     func openDetail(_ destination: Route, prepare: @escaping @MainActor (AppStore) -> Void = { _ in }) {
+        guard canOpen(destination) else { return }
         navigate { store in
-            guard destination != .network || store.workspace.networkEnabled else { return }
+            guard store.canOpen(destination) else { return }
             prepare(store)
             if store.usesHomeRoute || store.route != destination || !store.trail.isEmpty {
                 store.setRoute(destination, recordHistory: true)
@@ -1089,11 +1116,12 @@ final class AppStore: ObservableObject {
     func openHome() { select(nil) }
 
     func select(_ new: Route?, recordHistory: Bool = false) {
+        guard canOpen(new) else { return }
         navigate { $0.setRoute(new, recordHistory: recordHistory) }
     }
 
     private func setRoute(_ requested: Route?, recordHistory: Bool = false, revealInSidebar: Bool = true) {
-        guard requested != .network || workspace.networkEnabled else { return }
+        guard canOpen(requested) else { return }
         let new = requested.map(treeRoute)
         if revealInSidebar, let path = new?.folderPath { revealFolder(path) }
         pendingInsightReply = nil

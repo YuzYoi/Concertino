@@ -341,6 +341,7 @@ import Foundation
         let first = profile.members[0], second = profile.members[1]
         try await shelf.save(profile, revision: current().revision)
         let actual = try current()
+        try await GroupRecallChecks.sharedReports(in: actual, topic: topic.id, defaults: defaults, store: store, shelf: shelf)
         func choice(_ text: String, in room: GroupRoom) -> GroupChoice {
             GroupChoice.choose(GroupDraft(text: text), in: room, available: Set(room.profile.members.map(\.id)), discussion: true)
         }

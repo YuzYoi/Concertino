@@ -353,8 +353,10 @@ import Foundation
         let prompt = try await turn.prompt(in: room, language: language)
         let seats = try await turn.checkedSeats()
         let reserve = seats.reduce(0) { total, seat in
-            total + "no_known_turn".utf8.count - seat.status.utf8.count
-                + "waitingForApproval".utf8.count - seat.activity.rawValue.utf8.count
+            let status = "no_known_turn".utf8.count - seat.status.utf8.count
+            let activity = "waitingForApproval".utf8.count - seat.activity.rawValue.utf8.count
+            let portrait = ScoreTheme.longestPortrait.utf8.count - (seat.avatar?.utf8.count ?? 0)
+            return total + status + activity + portrait
         }
         let budget = 64_000 - prompt.utf8.count + source.text.utf8.count - reserve
         try expect(budget > 50_000 && !seats.isEmpty, "Host quotes use the host envelope, not a member's quote limit")
@@ -968,6 +970,28 @@ import Foundation
         try await correctiveTurn.prepare([cancelRead])
         correctiveTurn.answer()
         try await drain()
+
+        // Both messages fit separately. Their escaped JSON with this legal,
+        // combining-mark-heavy role cannot fit in a single host input.
+        let normal = try room().profile
+        var heavy = normal
+        heavy.members[0].role = String(repeating: "a" + String(repeating: "\u{034F}", count: 150), count: 110)
+        try await shelf.save(heavy, revision: room().revision)
+        let escaped = String(repeating: "\u{1}", count: 2_900)
+        let one = try await post("one" + escaped + ".")
+        let oneCall = try await client.next()
+        let two = try await post("two" + escaped + ".")
+        try await oneCall.prepare([one])
+        try expect(try room().message(two.id)?.receipts.first?.phase == .queued, "Keep the non-fitting post queued")
+        oneCall.answer()
+        let twoCall = try await client.next()
+        try await twoCall.prepare([two])
+        twoCall.answer()
+        try await drain()
+        let split = try room()
+        try expect([one, two].allSatisfy { split.message($0.id)?.receipts.first?.phase == .replied },
+                   "An oversized batch still answers both posts exactly once")
+        try await shelf.save(normal, revision: split.revision)
 
         let last = try await post("把页码交给校对。")
         let late = try await client.next()

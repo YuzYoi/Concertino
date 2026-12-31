@@ -6,6 +6,132 @@ import Foundation
 /// Exercise the same journal index that is recreated when a group reopens.
 /// Use unique, synthetic markers so assertions cover the entire outgoing history.
 @MainActor enum GroupRecallChecks {
+    static func sharedReports(in original: GroupRoom, topic: UUID, defaults: UserDefaults,
+                              store: AppStore, shelf: GroupShelf) async throws {
+        guard let host = original.profile.groupHost else { throw GroupIssue.stale }
+        var room = original
+        let members = room.profile.members
+        func publish(_ text: String, by index: Int, thread: UUID? = nil, shared: Bool = true) {
+            let author = members[index]
+            let receipt = GroupReceipt(id: UUID(), memberID: author.id, alias: author.alias, context: [], phase: .replied)
+            var question = GroupMessage(topic: thread, text: "Review", receipts: [receipt])
+            if shared { question.sharedWithHost = host.id }
+            room.append(question)
+            room.append(GroupMessage(topic: thread, text: text, author: author, replyTo: question.id))
+        }
+        func question(_ text: String) -> GroupMessage {
+            let receipt = GroupReceipt(id: UUID(), memberID: host.id, alias: "Host", context: [], phase: .replied)
+            var message = GroupMessage(topic: nil, text: text, receipts: [receipt])
+            message.addressedHost = host.id
+            return message
+        }
+        func prepare(_ text: String) async throws -> GroupHostTurn.Prepared {
+            var copy = room
+            let post = question(text)
+            copy.append(post)
+            let turn = GroupHostTurn(host: host, post: post, room: copy, store: store, shelf: shelf)
+            let prepared = try await turn.prepare(in: copy, language: "zh-Hans")
+            try expect(prepared.text.utf8.count <= 64_000 && prepared.payload.contains(text), "Protect the current post")
+            return prepared
+        }
+        func fullReplies(_ payload: String) throws -> [String] {
+            let object = try JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
+            let history = object?["recent"] as? [[String: Any]] ?? []
+            return history.flatMap { $0["reports"] as? [[String: Any]] ?? [] }
+                .filter { $0["truncated"] as? Bool == false }.compactMap { $0["reply"] as? String }
+        }
+        let key = ScoreTheme.preferenceKey
+        let originalTheme = defaults.string(forKey: key)
+        defer { defaults.set(originalTheme, forKey: key) }
+        defaults.set(ScoreTheme.mystery.rawValue, forKey: key)
+        let filler = String(repeating: "描述", count: 900)
+        let a = filler + "验收代号 MOON98\n\"item\" / A" + filler
+        let b = filler + "MIDDLE49\n\\ B" + filler
+        publish(a, by: 0)
+        publish(b, by: 1)
+        publish("DIRECT01", by: 0, shared: false)
+        publish("NAMED02", by: 2)
+        publish("THREAD03", by: 1, thread: topic)
+        let casual = try await prepare("灰原哀是哪一位？")
+        try expect(casual.payload.contains("灰原哀") && casual.payload.contains("江户川柯南") &&
+                   casual.payload.contains(#""truncated":true"#) && !casual.payload.contains("MOON98") &&
+                   !casual.payload.contains("MIDDLE49"), "A roster question only needs the current portrait labels and excerpts")
+        defaults.set(ScoreTheme.music.rawValue, forKey: key)
+        let music = try await prepare("换个主题")
+        try expect(music.payload.contains("伊地知虹夏") && !music.payload.contains("灰原哀"), "Respect the live avatar theme")
+        let request = "读取两个完整报告吧"
+        for query in [request, "把两次的回答总结一下", "把两次的问题总结一下吧", "分別總結兩份報告",
+                      "分别总结两份报告", "对比两份报告的区别",
+                      "Compare both reviews", "両方のレポートを要約して", "总结两份报告，不要执行"] {
+            let payload = try await prepare(query).payload
+            try expect(try fullReplies(payload) == [a, b], "Retain original reports in order including escaped text")
+            try expect(!["DIRECT01", "NAMED02", "THREAD03"].contains(where: payload.contains),
+                       "Longer excerpts cannot admit directed, ineligible or cross-topic messages")
+        }
+        let named = try await prepare("总结 Allen 的报告").payload
+        let portrait = try await prepare("总结伊地知虹夏的报告").payload
+        try expect(try fullReplies(named) == [a] && fullReplies(portrait) == [b],
+                   "Prioritize the named author's full report whether referenced by alias or current portrait")
+        for posts in [[request, "算了"], [request, "不用了"], [request, "不需要了"], ["不要读取完整报告"],
+                      ["不要汇总两份报告"], ["不要对比两份报告"], ["Don't combine both reports"], ["请先别总结两份报告"],
+                      ["分析两次网络延迟"], ["Review UI"], ["`read both reports`"]] {
+            try expect(!GroupRecall.requestsReports(posts), "No expensive recall from cancellations, unrelated requests or code")
+        }
+        let unchanged = room
+        publish("Thanks", by: 0)
+        publish("OK", by: 1)
+        let interrupted = try await prepare(request).payload
+        try expect(try fullReplies(interrupted).prefix(2) == [a, b], "Short replies must not use the two long report slots")
+        for index in 0..<6 {
+            let post = question("Follow-up \(index)")
+            var reply = GroupMessage(topic: nil, text: "OK", replyTo: post.id)
+            reply.host = host
+            reply.hostRecall = .exchange
+            room.append(post)
+            room.append(reply)
+        }
+        let earlier = try await prepare(request).payload
+        try expect(try fullReplies(earlier) == [a, b], "Prefer earlier reports over acknowledgements beyond recent chat")
+        room = unchanged
+        let originalRequest = question("总结 Allen 的报告")
+        let correction = question("只总结设计的")
+        room.append(originalRequest)
+        room.append(correction)
+        let revised = GroupHostTurn(host: host, post: correction, room: room, store: store, shelf: shelf,
+                                    preceding: [originalRequest])
+        let combined = try await revised.prepare(in: room, language: "zh-Hans")
+        let amended = try await revised.supplement([correction], in: room)
+        try expect(try fullReplies(combined.payload) == [b] && fullReplies(String(amended.split(separator: "\n").last ?? "")) == [b],
+                   "An explicit change of author applies both at initial send and when a prompt is already in flight")
+        room = unchanged
+        let first = question("稍等")
+        let followUp = question(request)
+        room.append(first)
+        room.append(followUp)
+        let turn = GroupHostTurn(host: host, post: followUp, room: room, store: store, shelf: shelf, preceding: [first])
+        let alias = members[1].alias
+        let allowed = try GroupHostSession.resolve(alias, posts: ["请查看\(alias)的私聊"], sessions: turn.sessions,
+                                                   members: turn.roster, theme: turn.theme)
+        let byAvatar = try? GroupHostSession.resolve(alias, posts: ["请查看伊地知虹夏的私聊"], sessions: turn.sessions,
+                                                     members: turn.roster, theme: turn.theme)
+        try expect(allowed.id == members[1].sessionID && byAvatar == nil, "An avatar label cannot authorize a private read")
+        let supplement = try await turn.supplement([followUp], in: room)
+        let json = String(supplement.split(separator: "\n").last ?? "")
+        try expect(try fullReplies(json) == [a, b], "A follow-up to a live turn can also request original reports")
+        room = unchanged
+        room.append(question("更正：验收代号改为 SUN43。"))
+        let corrected = try await prepare(request).payload
+        try expect(try fullReplies(corrected) == [b] && !corrected.contains("MOON98"), "Never recover a corrected middle")
+        room.append(question("忘记之前的决定。"))
+        let reset = try await prepare(request).payload
+        try expect(!reset.contains("MIDDLE49"), "A recall reset applies to entire reports")
+        room = unchanged
+        publish(String(repeating: "\"", count: 25_000) + "HUGE53" + filler, by: 0)
+        let oversized = try await prepare(request).payload
+        try expect(try fullReplies(oversized) == [a, b] && !oversized.contains("HUGE53"),
+                   "An oversized escaped report cannot crowd out another that fits")
+    }
+
     static func run(_ profile: GroupProfile, host: GroupHost, store: AppStore, shelf: GroupShelf) throws {
         var room = GroupRoom(profile)
         func post(_ text: String, quote: UUID? = nil) -> GroupMessage {

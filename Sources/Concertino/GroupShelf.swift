@@ -157,6 +157,7 @@ private enum RoomArchive {
                 selectedTopic(in: room).map { (room.id, $0) }
             })
             ready = true
+            libraryStore?.reconcileGroupRoutes()
             collectDepartures()
             await departureTask?.value
         } catch GroupArchive.Failure.inUse {
@@ -474,7 +475,8 @@ private enum RoomArchive {
     }
 
     func delete(_ id: UUID, revision: Int) async throws {
-        guard ready, issue == nil, room(id)?.revision == revision else { throw GroupIssue.stale }
+        guard ready, issue == nil, let index = rooms.firstIndex(where: { $0.id == id }),
+              rooms[index].revision == revision else { throw GroupIssue.stale }
         guard !editingRoster, !running.contains(id), locked.insert(id).inserted else { throw GroupIssue.busy }
         editingRoster = true
         defer { unlock(id); editingRoster = false }
@@ -485,6 +487,7 @@ private enum RoomArchive {
             drafts = drafts.filter { $0.key.group != id }
             unsaved = unsaved.filter { $0.key.group != id }
             lastTopic[id] = nil
+            libraryStore?.reconcileGroupRoutes(afterRemovalAt: index)
         } catch {
             issue = .storage
             throw GroupIssue.storage
@@ -698,7 +701,7 @@ private enum RoomArchive {
         }
     }
 
-    private func adjacentPosts(to batch: HostBatch, in room: GroupRoom, host: GroupHost) -> [GroupMessage] {
+    private func adjacentPosts(to batch: HostBatch, in room: GroupRoom, host: GroupHost, language: String) -> [GroupMessage] {
         guard let last = batch.posts.last, last.replyTo == nil, let start = room.position(last.id) else { return [] }
         var bytes = batch.posts.reduce(0) { $0 + $1.text.utf8.count }
         var additions = [GroupMessage]()
@@ -709,6 +712,13 @@ private enum RoomArchive {
                   room.profile.discussionMembers.isEmpty || !GroupQuickReply.supports(post.text),
                   post.receipts.first?.phase == .queued, pendingHosts[post.id]?() == true else { break }
             additions.append(post)
+        }
+        // JSON escaping and member metadata can overflow even a small batch.
+        // Leave the first non-fitting post and its successors queued, untouched.
+        while let last = additions.last {
+            let preceding = batch.posts.map(\.text) + additions.dropLast().map(\.text)
+            if GroupHostTurn.accepts(last.text, quoting: nil, in: room.profile, language: language, preceding: preceding) { break }
+            additions.removeLast()
         }
         return additions
     }
@@ -748,11 +758,12 @@ private enum RoomArchive {
                   batch.posts.allSatisfy({ pendingHosts[$0.id]?() == true }) else { throw CancellationError() }
             return text
         }
-        var prepared = try await compose(adding: adjacentPosts(to: batch, in: room, host: host), in: room)
+        let initial = adjacentPosts(to: batch, in: room, host: host, language: plan.language)
+        var prepared = try await compose(adding: initial, in: room)
         // A correction can commit while we check native activity. Take one
         // last snapshot without waiting for the next post or an active write.
         if !locked.contains(id), let latest = self.room(id), latest.messages.count > room.messages.count {
-            let late = adjacentPosts(to: batch, in: latest, host: host)
+            let late = adjacentPosts(to: batch, in: latest, host: host, language: plan.language)
             if !late.isEmpty { prepared = try await compose(adding: late, in: latest) }
         }
         // Sample only after login, persistence and the last opportunity to merge
@@ -788,7 +799,7 @@ private enum RoomArchive {
               let first = batch.turn, let task = hostTurns[plan.id], !task.isCancelled,
               batch.posts.allSatisfy({ pendingHosts[$0.id]?() == true }), let room = room(id),
               GroupQuota.decision(for: first.host.agent, store: store, model: first.host.model) != true else { return nil }
-        let additions = adjacentPosts(to: batch, in: room, host: first.host)
+        let additions = adjacentPosts(to: batch, in: room, host: first.host, language: plan.language)
         guard let last = additions.last else { return nil }
         let revised = GroupHostTurn(host: first.host, post: last, room: room, store: store, shelf: self,
                                     preceding: batch.posts + additions.dropLast())
@@ -800,7 +811,7 @@ private enum RoomArchive {
         batch.posts += additions
         for post in additions { hostTurns[post.id] = task }
         try await setHostPhase(.sending, for: additions, in: room)
-        let input = try await revised.supplement(additions)
+        let input = try await revised.supplement(additions, in: room)
         guard !Task.isCancelled, !task.isCancelled, issue == nil,
               batch.posts.allSatisfy({ pendingHosts[$0.id]?() == true }) else { throw CancellationError() }
         if let request = plan.message.receipts.first?.id {
