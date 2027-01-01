@@ -38,6 +38,7 @@ import SystemConfiguration
                    NetworkVPSView.diagramWidth(in: split) == 360 &&
                    (NetworkVPSView.diagramWidth(in: 1500) ?? 0) > 500,
                    "Stack the VPS results below the graph until both columns fit, then use the full pane")
+        try proxyColumns()
         let marks = CardIcon.Kind.allCases.map(\.symbolName)
         try expect(Set(marks).count == marks.count &&
                    marks.allSatisfy { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil },
@@ -55,6 +56,32 @@ import SystemConfiguration
         try allAppTime(home)
         try installedSources(home, defaults)
         try await vpn(home)
+    }
+
+    private static func proxyColumns() throws {
+        let gap: CGFloat = 18
+        let threshold = 420 + 660 + gap + 2 * DetailLayout.pageInset
+        let compact = ProxyPageLayout(pane: threshold - 1, gap: gap, showsTraffic: true)
+        let split = ProxyPageLayout(pane: threshold, gap: gap, showsTraffic: true)
+        let full = ProxyPageLayout(pane: 2400, gap: gap, showsTraffic: true)
+        let quiet = ProxyPageLayout(pane: 1500, gap: gap, showsTraffic: false)
+        try expect(compact.controlsWidth == nil && compact.vpsPane == compact.pane &&
+                   split.controlsWidth == 420 && full.controlsWidth == 570 &&
+                   full.dashboardPane == full.vpsPane && NetworkVPSView.diagramWidth(in: full.vpsPane) == nil &&
+                   DetailLayout.contentWidth(in: quiet.dashboardPane) + gap + quiet.vpsPane == quiet.pane,
+                   "Stack small panes, keep the controls together on large displays and reuse an empty traffic column")
+        func height(_ layout: ProxyPageLayout) -> CGFloat {
+            let board = layout {
+                Color.clear.frame(height: 300)
+                Color.clear.frame(minHeight: 210, idealHeight: 210, maxHeight: .infinity)
+                Color.clear.frame(height: 280)
+                Color.clear.frame(height: 200)
+            }
+            .frame(width: DetailLayout.contentWidth(in: layout.pane))
+            return NSHostingView(rootView: board).fittingSize.height
+        }
+        try expect(height(compact) == 990 + 3 * gap && height(split) == 580 + gap,
+                   "The plot and controls share a baseline only in the wide layout. All cards must remain reachable")
     }
 
     // Equal SwiftUI frames can hide different amounts of padding in the vector artwork.

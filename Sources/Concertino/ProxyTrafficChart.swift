@@ -27,14 +27,17 @@ struct ProxyTrafficPanel: View {
             if week || hasTrace {
                 // Give both tabs one footprint. On narrow windows the live
                 // plot yields room to its second line of values inside it.
-                let extraHeight = 6 * pageLayout.extra
+                let minimum = plotHeight + 6 * pageLayout.extra
                 Group {
                     if week ? history.days.isEmpty : history.samples.isEmpty {
                         Text(lang.text("No readings")).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-                    } else if week { ProxyTrafficWeek(days: history.days, extraHeight: extraHeight) }
-                    else { ProxyTrafficChart(history: history) }
+                    } else if week {
+                        GeometryReader { plot in
+                            ProxyTrafficWeek(days: history.days, extraHeight: max(0, plot.size.height - plotHeight))
+                        }
+                    } else { ProxyTrafficChart(history: history) }
                 }
-                .frame(height: plotHeight + extraHeight)
+                .frame(minHeight: minimum, idealHeight: minimum, maxHeight: .infinity)
             }
         }
         .font(.callout)

@@ -125,7 +125,8 @@ struct ProxyDashboard: View {
                     subscriptionBalance(profile)
                     if proxy.trafficMonitor.saving {
                         ProfileTrafficTile(monitor: proxy.trafficMonitor, scope: profile.trafficScope)
-                            .frame(maxWidth: 156, alignment: .leading)
+                            .frame(maxWidth: 156)
+                            .frame(maxWidth: .infinity)
                     }
                 }
             }

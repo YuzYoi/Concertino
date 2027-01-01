@@ -1,6 +1,65 @@
 import SwiftUI
 import ConcertinoCore
 
+/// Keep the cards mounted when the window crosses the split. A second copy of
+/// the VPS card would restart its live readings and lose an open editor.
+struct ProxyPageLayout: Layout {
+    let pane: CGFloat
+    let gap: CGFloat
+    let showsTraffic: Bool
+
+    // The controls need room for all three modes, and the traffic chart needs
+    // both sets of selectors plus the two sets of transfer readings.
+    var controlsWidth: CGFloat? {
+        let usable = DetailLayout.contentWidth(in: pane) - gap
+        guard usable >= 420 + 660 else { return nil }
+        return min(570, usable - 660, (usable * 0.39).rounded())
+    }
+
+    var dashboardPane: CGFloat {
+        controlsWidth.map { $0 + 2 * DetailLayout.pageInset } ?? pane
+    }
+
+    var vpsPane: CGFloat {
+        guard let controlsWidth else { return pane }
+        return showsTraffic ? dashboardPane : pane - controlsWidth - gap
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? DetailLayout.contentWidth(in: pane)
+        return arrange(width: width, subviews: subviews)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        _ = arrange(width: bounds.width, subviews: subviews, origin: bounds.origin)
+    }
+
+    private func arrange(width: CGFloat, subviews: Subviews, origin: CGPoint? = nil) -> CGSize {
+        let side = controlsWidth.flatMap { width >= $0 + gap ? $0 : nil }
+        var leading: CGFloat = 0, trailing: CGFloat = 0
+        for (index, card) in subviews.enumerated() {
+            // In a single column VPS follows the rules. With no traffic to
+            // display, it can use the space beside the connection controls.
+            let left = index == 0 || (showsTraffic && index == subviews.count - 1)
+            let right = side != nil && !left
+            let x = right ? (side ?? 0) + gap : 0
+            // Let the plot use the height of both controls. Its minimum still
+            // wins if the connection has no profile or diagnostics wrap.
+            let plot = right && index == 1 && showsTraffic && leading > gap
+            let proposal = ProposedViewSize(width: right ? width - x : side ?? width,
+                                            height: plot ? leading - gap : nil)
+            let height = card.sizeThatFits(proposal).height
+            let y = right ? trailing : leading
+            if let origin {
+                card.place(at: CGPoint(x: origin.x + x, y: origin.y + y), anchor: .topLeading, proposal: proposal)
+            }
+            guard height > 0 else { continue }
+            if right { trailing = y + height + gap } else { leading = y + height + gap }
+        }
+        return CGSize(width: width, height: max(0, max(leading, trailing) - gap))
+    }
+}
+
 struct NetworkVPNView: View {
     @Environment(\.detailLayout) private var pageLayout
     @Environment(\.appLanguage) private var lang
@@ -78,22 +137,25 @@ struct NetworkVPNView: View {
             } else if tab == .rules {
                 ProxyRulesView(proxy: proxy)
             } else {
-                ProxyDashboard(proxy: proxy, status: status, availableWidth: availableWidth)
-                if showsTraffic {
-                    SectionCard(padding: 13) {
-                        ProxyTrafficPanel(monitor: proxy.trafficMonitor)
-                            .padding(.bottom, 10)
-                        diagnostics
+                let layout = ProxyPageLayout(pane: availableWidth, gap: pageLayout.gap, showsTraffic: showsTraffic)
+                layout {
+                    ProxyDashboard(proxy: proxy, status: status, availableWidth: layout.dashboardPane)
+                    if showsTraffic {
+                        SectionCard(padding: 13) {
+                            ProxyTrafficPanel(monitor: proxy.trafficMonitor)
+                                .padding(.bottom, 10)
+                            diagnostics
+                        }
+                        if visible, !showingConnections, let ruleSample {
+                            LiveRuleConnections(sample: ruleSample)
+                        }
+                    } else if showsSystemVPN {
+                        SectionCard(padding: 13) { diagnostics }
                     }
-                    if visible, !showingConnections, let ruleSample {
-                        LiveRuleConnections(sample: ruleSample)
-                    }
-                } else if showsSystemVPN {
-                    SectionCard(padding: 13) { diagnostics }
+                    NetworkVPSView(store: store, traffic: store.traffic, visible: visible && !showingConnections,
+                                   availableWidth: layout.vpsPane)
+                        .id(NetworkAnchor.vps)
                 }
-                NetworkVPSView(store: store, traffic: store.traffic, visible: visible && !showingConnections,
-                               availableWidth: availableWidth)
-                    .id(NetworkAnchor.vps)
             }
         }
         .sheet(isPresented: $showingConnections, onDismiss: {

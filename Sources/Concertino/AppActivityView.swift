@@ -15,12 +15,12 @@ struct PersonalAppIcon: View {
 
 private extension AppActivityPeriod {
     static let tints: [Color] = [
-        AppPalette.dynamic(light: (76, 117, 202), dark: (110, 149, 226)),
-        AppPalette.dynamic(light: (119, 180, 224), dark: (130, 193, 233)),
-        AppPalette.dynamic(light: (110, 184, 171), dark: (127, 201, 180)),
-        AppPalette.dynamic(light: (169, 157, 207), dark: (189, 175, 225)),
-        AppPalette.dynamic(light: (222, 177, 114), dark: (234, 197, 143)),
-        AppPalette.dynamic(light: (144, 157, 176), dark: (165, 180, 203))
+        AppPalette.dynamic(light: (35, 116, 255), dark: (69, 144, 255)),
+        AppPalette.dynamic(light: (0, 154, 222), dark: (30, 200, 255)),
+        AppPalette.dynamic(light: (0, 165, 121), dark: (13, 217, 160)),
+        AppPalette.dynamic(light: (142, 77, 255), dark: (170, 113, 255)),
+        AppPalette.dynamic(light: (238, 107, 0), dark: (255, 153, 45)),
+        AppPalette.dynamic(light: (243, 67, 106), dark: (255, 94, 132))
     ]
 
     func tint(_ app: PersonalApp?) -> Color {
