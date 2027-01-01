@@ -76,9 +76,9 @@ Moving or deleting a session keeps its usage and estimated cost on this Mac. The
 
 Click the menu bar note to see each quota window (such as 5h or 7d), the percentage left, time until reset and available plan names. Select an agent for usage details.
 
-Use **Network** below the quotas to switch profiles, routing modes and nodes. The profile and node menus open in place and preserve the names in your profile. Click the displayed latency to retest the selected node, or choose **Test all** from the node menu. Timeouts and other errors appear separately. **Auto-switch** monitors the selected group. The menu beside **Auto-switch** shows the current proxy status. Check **System proxy** and **TUN** independently. Both can run together. Choose **Off** to turn off both while keeping Mihomo running. Enabling TUN and turning off both paths together require confirmation. Click the heading for the full page or click outside the panel to dismiss it. Hide this section in **Settings → Layout → Network → Menu bar**. Press **⌘,** to open Settings.
+Use **Network** below the quotas to switch profiles, routing modes and nodes. The profile and node menus open in place and preserve the names in your profile. Click the displayed latency to retest the selected node, or choose **Test all** from the node menu. Timeouts and other errors appear separately. The menu beside **Network** shows the current proxy status. Check **System proxy** and **TUN** independently. Both can run together. Choose **Off** to turn off both while keeping Mihomo running. Enabling TUN and turning off both paths together require confirmation. Click the heading for the full page or click outside the panel to dismiss it.
 
-**Open** (⌘1) shows Overview. **Refresh** (⌘R) checks only the agents in the menu. **Quit** (⌘Q) exits Concertino.
+**Open** (⌘1) opens the main window. **Refresh** (⌘R) checks only the agents in the menu. **Quit** (⌘Q) exits Concertino.
 
 If Antigravity omits the plan from its usage report, Concertino checks the signed-in CLI’s startup banner in the background. It sends no prompt and keeps only a recognized plan name in memory.
 
@@ -144,7 +144,7 @@ With Concertino MCP and its prompt hook configured, either assistant can use `re
 <details>
 <summary><strong>Configure Network, optional Mihomo and diagnostics</strong></summary>
 
-**Network** is optional and visible by default. Use **Settings → Layout → Network → Hide Network** to remove it from the sidebar, Overview and the menu bar together. You can bring back each location separately. Hiding these controls preserves your profiles and leaves a running proxy connected. The public IP check on Overview runs only when the card is visible and the check is enabled.
+**Network** is on by default. To hide it in both **Tools** and the menu bar, turn off **Enable Network** in **Settings → Network**. This keeps your profiles and leaves a running proxy connected.
 
 Open **Network** below Insights. It opens on **Proxy**, with **IP** alongside it. Select **Profiles** or **Rules** in the current profile card for details.
 
@@ -166,7 +166,7 @@ The menu bar icon shows **S** for the system proxy alone and **T** whenever TUN 
 - To reconnect after signing in, enable the background service and the system proxy, then choose **Resume proxy on this network** and close the panel. Concertino checks the network service and inactive endpoints recorded on quit. Turning off the system proxy cancels resumption. If you have a second local port configured, both addresses use the same core. To remove the extra port, stop the core and clear the additional port field.
 - In **Rules**, search by domain, type or policy. Use **+** to add a rule or select a rule and use **−** to remove it. You can restore subscription rules from the More menu. Concertino tests the configuration before applying it.
 
-The **Network** card checks your public IPv4 address while Overview is open. Turn this lookup off separately in **Settings → Layout → Network → Check exit IP on Overview**. Open **IP** to inspect your exit and website response times. Filter the list to affected sites or select a site to inspect DNS, connection, TLS and first-byte timings. Concertino distinguishes a slow first request from persistent delays, an HTTP error or a connection failure. It suggests what to check next.
+Open **IP** to inspect your exit and website response times. Filter the list to affected sites or select a site to inspect DNS, connection, TLS and first-byte timings. Concertino distinguishes a slow first request from persistent delays, an HTTP error or a connection failure. It suggests what to check next.
 
 Two checks within 15 minutes on the same verified exit can show a trend. Concertino compares each site’s median follow-up time with its own previous result. It needs at least five comparable sites and a consistent shift across at least two thirds of them, beyond normal variation.
 
@@ -180,17 +180,9 @@ The subscription card counts uploads and downloads routed through the proxy. The
 
 Choose the source in **Settings → Data sources**. Automatic detection uses only Concertino’s own running core. You can also select a local Mihomo Unix socket. **System only** skips app traffic queries.
 
-Use **Compare nodes** on the Proxy page to compare the current node and a candidate on two sites. Choose the primary site under **Settings → Network** while auto-switch is off. With automatic switching off, applying a faster route requires confirmation.
+Switch **Network traffic** between the last five minutes and seven days. **Rule connections** lists current connections by rule and policy, with separate filters for active, idle and disabled rules.
 
-**Auto-switch to a faster route** affects all apps using the selected group. It runs a comparison when enabled and normally repeats it every five minutes. Large groups rotate through batches of up to 16 candidates, testing up to four at once.
-
-- **Faster routes.** Each comparison pairs nine readings on the selected site with five on a reference site. Two comparisons at least 30 seconds apart must show a sustained improvement of at least 20% and 12 ms without timeouts, large spikes or a material slowdown on the reference site. Concertino verifies the gain after switching and tries to restore the previous route if the gain disappears. Manual choices and verified switches pause further speed-based changes for 15 minutes.
-- **Outages.** With Concertino’s own core, a lightweight check between comparisons can trigger an earlier test. If the current node repeatedly fails on both sites and a backup works on both, Concertino tests the same pair again after five seconds. A confirmed outage can override the speed cooldown. Concertino verifies the backup after switching and waits at least a minute before another emergency switch.
-- **Local history.** On a managed profile, Concertino remembers your choice to enable Auto-switch. It checks the group again after restarting or changing networks and requires fresh evidence before switching. Turning it off clears that preference. Monitoring a custom socket lasts only for the session.
-
-Concertino keeps recent success rates, latency and aggregate transfer measurements under hashed keys specific to the profile, network, group and test site. Scores decay over time and expire after seven days. Recent traffic can help rank similar candidates. A large drop in upload or download speed in the same manual VPS test can block a speed-based switch. Auto-switch never starts a bulk transfer test. The score history excludes connection IDs, destination addresses and node names.
-
-Scroll to **VPS** at the bottom of **Proxy**. Use **+** to add a server or **Test** to measure ping loss and compare download and upload speeds across routes. Recommendations account for timeouts and variation across samples. With an active Concertino profile, the diagram shows one branch per app using the server and excludes direct connections. **History** keeps up to five tests per server.
+Find **VPS** on **Proxy**. In wide windows, the card sits below the node controls. In narrow windows, scroll past the traffic and rule cards. Use **+** to add a server or **Test** to measure ping loss and compare download and upload speeds across routes. Recommendations account for timeouts and variation across samples. With an active Concertino profile, the diagram shows one branch per app using the server and excludes direct connections. **History** keeps up to five tests per server.
 
 </details>
 
