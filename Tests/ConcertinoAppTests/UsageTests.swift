@@ -526,10 +526,17 @@ enum UsageChecks {
         let store = AppStore(defaults: defaults, localIndex: LocalIndex(home: home),
                              fetchAntigravityQuota: { recovered }, fetchCodexQuota: { nil })
         store.acceptAntigravityReport(recovered, manual: false)
+        store.select(.profile(.antigravity))
         store.acceptAntigravityReport(nil, manual: true)
         try expect(store.usesCachedQuota(for: .antigravity) && store.menuAgents == [.antigravity] &&
-                   store.readings(for: .antigravity, at: now) == [week],
-                   "A failed Gemini-only refresh removed the last reading or its manual retry")
+                   store.readings(for: .antigravity, at: now) == [week] && !store.geminiReportIsLive &&
+                   store.detectedAgents == [.antigravity] && store.combinedUsage.entries.map(\.id) == [.antigravity] &&
+                   store.route == .profile(.antigravity),
+                   "A failed Gemini-only refresh removed the selected page, last reading or retry")
+        let reopened = AppStore(defaults: defaults, localIndex: LocalIndex(home: home),
+                                fetchAntigravityQuota: { nil }, fetchCodexQuota: { nil })
+        try expect(reopened.detectedAgents.isEmpty && reopened.menuAgents == [.antigravity],
+                   "A disk cache alone should not register a client")
         store.refreshGeminiQuotaIfStale(maxAge: 300)
         try expect(!store.refreshingGeminiQuota, "Unprompted retry bypassed the failure cooldown")
         let refresh = MenuRefresh(agents: [.antigravity], network: nil)
@@ -548,6 +555,22 @@ enum UsageChecks {
         try expect(store.geminiReportIsLive && !store.refreshingGeminiQuota, "Automatic retry did not recover")
         store.refreshMenuIfNeeded()
         try expect(!store.refreshingGeminiQuota, "A fresh menu triggered duplicate provider work")
+        var library = Library(), codex = Profile()
+        codex.available = true
+        library.profiles[.codex] = codex
+        library.profiles[.antigravity] = Profile()
+        store.loadTestLibrary(library)
+        store.select(.profile(.antigravity))
+        store.acceptAntigravityReport(nil, manual: false)
+        try expect(store.route == .profile(.antigravity) && store.detectedAgents == [.codex, .antigravity] &&
+                   store.usesCachedQuota(for: .antigravity), "A failed lookup switched the user back to Codex")
+        store.acceptAntigravityReport(.init(gemini: [], claude: []), manual: true)
+        try expect(store.detectedAgents == [.codex] && store.route == .profile(.codex),
+                   "A confirmed empty report should clear the CLI-only profile")
+        store.acceptAntigravityReport(recovered, manual: false)
+        store.workspace.disabledAgents.insert(.antigravity)
+        store.workspace.disabledAgents.remove(.antigravity)
+        try expect(!store.detectedAgents.contains(.antigravity), "Re-enabling a source reused stale CLI detection")
     }
 
     @MainActor static func menuPlans() async throws {

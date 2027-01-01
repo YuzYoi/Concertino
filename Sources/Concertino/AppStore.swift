@@ -231,6 +231,9 @@ final class AppStore: ObservableObject {
     private let savedAntigravityQuotas: [Quota]
     private static let geminiReportKey = "antigravityGeminiCLIQuota"
     @Published private var geminiReport: [Quota]?
+    // A failed refresh affects freshness, not whether this run has seen the
+    // client. A disk cache or a Claude-only report cannot establish a profile.
+    private var detectedGeminiCLI = false
     @Published private(set) var geminiReportIsLive = false
     @Published private(set) var claudeMenuQuotas: [Quota] = []
     @Published private(set) var antigravityMenuPlan: String?
@@ -482,7 +485,7 @@ final class AppStore: ObservableObject {
                 if profile.available || profile.sessions > 0 || !profile.quotas.isEmpty || !profile.issues.isEmpty { return true }
             }
             return startupUsage?.entries.contains { $0.id == agent } == true
-                || (agent == .antigravity && geminiReportIsLive && geminiReport?.isEmpty == false)
+                || (agent == .antigravity && detectedGeminiCLI)
         }
     }
 
@@ -581,6 +584,7 @@ final class AppStore: ObservableObject {
         if workspace.disabledAgents.contains(.antigravity) {
             clearMenuPlan()
             claudeMenuQuotas = []
+            detectedGeminiCLI = false
             geminiReportIsLive = false
             geminiGeneration &+= 1
             geminiRequest = .idle
@@ -1026,6 +1030,7 @@ final class AppStore: ObservableObject {
         geminiRefresh.record(report.map { $0.gemini + $0.claude })
         geminiReportIsLive = report != nil
         if let report {
+            detectedGeminiCLI = !report.gemini.isEmpty
             // The extra pool lives only in the menu for this app session.
             claudeMenuQuotas = report.claude
             geminiReport = report.gemini
