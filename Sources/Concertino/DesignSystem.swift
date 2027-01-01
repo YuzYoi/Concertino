@@ -300,7 +300,7 @@ struct TimeGlyph: View {
 struct CardIcon: View {
     enum Kind: CaseIterable {
         case network, vpn, connection, profiles, nodes, subagents
-        case windows, breakdown, rhythm, traffic, latency, ruleConnections
+        case windows, breakdown, rhythm, traffic, latency, ruleConnections, vps
 
         var symbolName: String {
             switch self {
@@ -315,6 +315,7 @@ struct CardIcon: View {
             case .rhythm: "chart.bar.xaxis"
             case .traffic: "waveform"
             case .ruleConnections: "arrow.triangle.branch"
+            case .vps: "server.rack"
             case .latency: "stopwatch"
             }
         }

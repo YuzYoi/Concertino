@@ -78,7 +78,10 @@ struct VPSRouteDiagram: View {
     var body: some View {
         let branches = inlets
         let outlets = applicationRates.map { VPSOutletOrder.arrange($0, previous: outletOrder) }
-        let rowCount = max(branches.count, testing ? 1 : (showsApplicationOutlets ? (outlets?.count ?? 0) : 0))
+        let hasApps = showsApplicationOutlets && outlets?.isEmpty == false
+        let rowCount = max(branches.count, !testing && hasApps ? (outlets?.count ?? 0) : 0)
+        let appStatus = !testing && showsApplicationOutlets && !hasApps
+            ? "\n" + lang.text(outlets == nil ? "App activity unavailable" : "No apps observed") : ""
         let ports = branches.map { $0.port.flatMap(UInt16.init) }
         let live: [VPSActivity?] = branches.indices.map { index in
             guard branches[index].title != "SSH", let port = ports[index],
@@ -94,7 +97,7 @@ struct VPSRouteDiagram: View {
             loss.map { lang.text("Ping loss") + "  " + lang.percent($0) }
         ].compactMap { $0 }.joined(separator: "\n")
         GeometryReader { geo in
-            let graph = RouteLayout(size: geo.size, count: branches.count)
+            let graph = RouteLayout(size: geo.size, count: branches.count, hasDestination: testing || hasApps)
             let https = graph.https.path
             let tracks = branches.enumerated().map { index, branch in
                 graph.track(index, badgeWidth: inletWidths[branch.id] ?? 64)
@@ -193,7 +196,7 @@ struct VPSRouteDiagram: View {
                             Image(systemName: "laptopcomputer").foregroundStyle(.indigo)
                         }
                     }
-                    device("VPS", detail: lang.text("Relay") + " · " + server.name + "\n" + server.id,
+                    device("VPS", detail: lang.text("Relay") + " · " + server.name + "\n" + server.id + appStatus,
                            center: graph.vps, width: graph.labelWidth, scale: arrivalScale(at: .vps, test: frame, live: liveFrames)) {
                         if let rack = Self.rack {
                             Image(nsImage: rack).resizable().interpolation(.high).scaledToFit().frame(width: 22, height: 22)
@@ -223,8 +226,8 @@ struct VPSRouteDiagram: View {
                 }
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             }
-            if !testing && showsApplicationOutlets {
-                ApplicationOutlets(apps: outlets, graph: graph)
+            if !testing, hasApps, let outlets {
+                ApplicationOutlets(outlets: outlets, graph: graph)
                     .transition(reduceMotion ? .identity : .opacity)
             }
         }
@@ -274,23 +277,22 @@ struct VPSRouteDiagram: View {
 }
 
 private struct RouteLayout {
-    static let branchFraction = 0.34
-    static let relayFraction = 0.67
     static let pitch: CGFloat = 54
     let size: CGSize
     let count: Int
+    let hasDestination: Bool
 
     var labelWidth: CGFloat { min(88, size.width * 0.192) }
     private var span: CGFloat { size.width - labelWidth }
     private var midY: CGFloat { (size.height - 9) / 2 }
     private func x(_ fraction: CGFloat) -> CGFloat { labelWidth / 2 + span * fraction }
     var mac: CGPoint { CGPoint(x: x(0), y: midY) }
-    var vps: CGPoint { CGPoint(x: x(Self.relayFraction), y: midY) }
+    var vps: CGPoint { CGPoint(x: x(hasDestination ? 0.67 : 1), y: midY) }
     var target: CGPoint { CGPoint(x: x(1), y: midY) }
 
     func inlet(_ index: Int) -> CGPoint {
         let offset = (CGFloat(index) - CGFloat(count - 1) / 2) * Self.pitch
-        return CGPoint(x: x(Self.branchFraction), y: midY + offset)
+        return CGPoint(x: x(hasDestination ? 0.34 : 0.5), y: midY + offset)
     }
 
     // Each bend is visible between the edges of the two controls.
@@ -299,7 +301,7 @@ private struct RouteLayout {
         let half = badgeWidth / 2 - 0.5
         let incoming = RouteEdge(from: port(mac, 14.5), to: port(middle, -half))
         let outgoing = RouteEdge(from: port(middle, half), to: port(vps, -14.5))
-        return RouteTrack(edges: [incoming, outgoing, https])
+        return RouteTrack(edges: hasDestination ? [incoming, outgoing, https] : [incoming, outgoing])
     }
 
     func outlet(_ index: Int, count: Int) -> CGPoint {
@@ -444,15 +446,13 @@ private struct ApplicationOutlets: View {
         let direction: VPSTransferFlow.Direction
     }
 
-    let apps: [VPSApplicationRate]?
+    let outlets: [VPSApplicationRate]
     let graph: RouteLayout
-    @Environment(\.appLanguage) private var lang
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var starts: [ActiveKey: Date] = [:]
 
     var body: some View {
-        let outlets = apps ?? []
         let activeKeys: [ActiveKey] = outlets.flatMap { app -> [ActiveKey] in
             let activity = app.rate.activity
             var keys: [ActiveKey] = []
@@ -466,55 +466,46 @@ private struct ApplicationOutlets: View {
             return (app, point, edge, RouteTrack(edges: [edge], origin: .vps))
         }
         ZStack(alignment: .topLeading) {
-            if outlets.isEmpty {
-                let label = lang.text(apps == nil ? "App activity unavailable" : "No apps observed")
-                Image(systemName: "app.dashed").foregroundStyle(.tertiary)
-                    .accessibilityLabel(label).help(label)
-                    .position(graph.target)
-                Text(verbatim: lang.text(apps == nil ? "Unidentified" : "No apps")).font(.caption).foregroundStyle(.secondary)
-                    .position(x: graph.target.x, y: graph.target.y + 21)
-            } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: activeKeys.isEmpty || reduceMotion)) { clock in
-                    let phase = reduceMotion ? 0 : (clock.date.timeIntervalSinceReferenceDate * 10).truncatingRemainder(dividingBy: 7)
-                    Canvas { context, _ in
-                        for item in geometry {
-                            let direction = item.app.rate.activity
-                            context.stroke(item.edge.path, with: .color(direction.isEmpty ? Color.secondary : Color.primary),
-                                           style: StrokeStyle(lineWidth: 1, lineCap: .round,
-                                                              dash: direction.isEmpty ? [] : [3, 4],
-                                                              dashPhase: direction == .sending ? phase : -phase))
-                            guard !reduceMotion else { continue }
-                            for way in [VPSTransferFlow.Direction.download, .upload] {
-                                let moving = direction.contains(way == .upload ? .sending : .receiving)
-                                guard moving, let start = starts[ActiveKey(appID: item.app.id, direction: way)] else { continue }
-                                let frame = item.track.frame(at: max(0, clock.date.timeIntervalSince(start)),
-                                                             forward: way == .download, through: .target)
-                                if let location = frame.point {
-                                    RouteNote.draw(frame.note, direction: way, at: location, opacity: frame.opacity,
-                                                   dark: colorScheme == .dark, in: &context)
-                                }
-                            }
-                        }
-                    }
-                }
-                .allowsHitTesting(false).accessibilityHidden(true)
-                if reduceMotion {
-                    ForEach(geometry, id: \.app.id) { item in
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: activeKeys.isEmpty || reduceMotion)) { clock in
+                let phase = reduceMotion ? 0 : (clock.date.timeIntervalSinceReferenceDate * 10).truncatingRemainder(dividingBy: 7)
+                Canvas { context, _ in
+                    for item in geometry {
                         let direction = item.app.rate.activity
-                        ForEach([VPSTransferFlow.Direction.download, .upload], id: \.self) { way in
-                            if direction.contains(way == .upload ? .sending : .receiving) {
-                                Image(systemName: way == .upload ? "chevron.left" : "chevron.right")
-                                    .font(.system(size: 8, weight: .bold)).foregroundStyle(TransferColor(direction: way))
-                                    .position(item.edge.point(at: way == .upload ? 0.4 : 0.6))
-                                    .allowsHitTesting(false).accessibilityHidden(true)
+                        context.stroke(item.edge.path, with: .color(direction.isEmpty ? Color.secondary : Color.primary),
+                                       style: StrokeStyle(lineWidth: 1, lineCap: .round,
+                                                          dash: direction.isEmpty ? [] : [3, 4],
+                                                          dashPhase: direction == .sending ? phase : -phase))
+                        guard !reduceMotion else { continue }
+                        for way in [VPSTransferFlow.Direction.download, .upload] {
+                            let moving = direction.contains(way == .upload ? .sending : .receiving)
+                            guard moving, let start = starts[ActiveKey(appID: item.app.id, direction: way)] else { continue }
+                            let frame = item.track.frame(at: max(0, clock.date.timeIntervalSince(start)),
+                                                         forward: way == .download, through: .target)
+                            if let location = frame.point {
+                                RouteNote.draw(frame.note, direction: way, at: location, opacity: frame.opacity,
+                                               dark: colorScheme == .dark, in: &context)
                             }
                         }
                     }
                 }
+            }
+            .allowsHitTesting(false).accessibilityHidden(true)
+            if reduceMotion {
                 ForEach(geometry, id: \.app.id) { item in
-                    ApplicationOutletButton(app: item.app, point: item.point, width: graph.labelWidth)
-                        .transition(reduceMotion ? .identity : .opacity)
+                    let direction = item.app.rate.activity
+                    ForEach([VPSTransferFlow.Direction.download, .upload], id: \.self) { way in
+                        if direction.contains(way == .upload ? .sending : .receiving) {
+                            Image(systemName: way == .upload ? "chevron.left" : "chevron.right")
+                                .font(.system(size: 8, weight: .bold)).foregroundStyle(TransferColor(direction: way))
+                                .position(item.edge.point(at: way == .upload ? 0.4 : 0.6))
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
                 }
+            }
+            ForEach(geometry, id: \.app.id) { item in
+                ApplicationOutletButton(app: item.app, point: item.point, width: graph.labelWidth)
+                    .transition(reduceMotion ? .identity : .opacity)
             }
         }
         .frame(width: graph.size.width, height: graph.size.height, alignment: .topLeading)

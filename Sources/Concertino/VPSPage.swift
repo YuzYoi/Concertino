@@ -4,13 +4,12 @@ import ConcertinoCore
 private struct VPSEditor: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.dismiss) private var dismiss
-    let store: VPSStore
+    @ObservedObject var store: VPSStore
     let existing: VPSEndpoint?
     @ViewState private var name: String
     @ViewState private var host: String
     @ViewState private var port: String
     @ViewState private var login: String
-    @ViewState private var error: String?
 
     init(store: VPSStore, existing: VPSEndpoint?) {
         self.store = store
@@ -30,7 +29,6 @@ private struct VPSEditor: View {
                 field("SSH user", $login, lang.text("SSH configuration"))
                 field("Port", $port, lang.text("SSH configuration or 22"))
             }
-            if let error { Text(lang.text(error)).foregroundStyle(.red).font(.caption) }
             HStack {
                 Spacer()
                 Button(lang.text("Cancel")) { dismiss() }
@@ -39,6 +37,7 @@ private struct VPSEditor: View {
                 Button(lang.text(existing == nil ? "Add VPS" : "Save")) { save() }
                     .buttonStyle(InlineActionStyle(appearance: .primary, inset: 16))
                     .keyboardShortcut(.defaultAction)
+                    .disabled(candidate == nil)
             }
         }.padding(22).frame(width: 400)
     }
@@ -51,19 +50,21 @@ private struct VPSEditor: View {
         }
     }
 
+    private var candidate: VPSEndpoint? {
+        let trimmedPort = port.trimmingCharacters(in: .whitespacesAndNewlines)
+        let number = UInt16(trimmedPort)
+        guard trimmedPort.isEmpty || number != nil,
+              let server = try? VPSEndpoint(name: name, host: host, port: number, user: login),
+              store.canSave(server, replacing: existing) else { return nil }
+        return server
+    }
+
     private func save() {
-        do {
-            let trimmedPort = port.trimmingCharacters(in: .whitespacesAndNewlines)
-            let number = UInt16(trimmedPort)
-            guard trimmedPort.isEmpty || number != nil else { throw VPSEndpoint.Validation.invalidEndpoint }
-            let target = try VPSEndpoint(name: name, host: host, port: number, user: login)
-            if store.save(target, replacing: existing) { dismiss() }
-            else { error = "This server already exists." }
-        } catch { self.error = "Check the host, SSH user and port (1–65535)." }
+        if let candidate, store.save(candidate, replacing: existing) { dismiss() }
     }
 }
 
-struct AddVPSButton: View {
+private struct AddVPSButton: View {
     @Environment(\.appLanguage) private var lang
     let store: VPSStore
     @ViewState private var adding = false
@@ -74,43 +75,58 @@ struct AddVPSButton: View {
     }
 }
 
+private struct VPSTitle: View {
+    @Environment(\.appLanguage) private var lang
+
+    var body: some View {
+        HStack(spacing: 8) {
+            CardIcon(kind: .vps, color: AppPalette.cobalt)
+            Text(lang.text("VPS")).font(AppTypography.sectionTitle)
+        }.fixedSize().accessibilityAddTraits(.isHeader)
+    }
+}
+
 struct NetworkVPSView: View {
-    @Environment(\.detailLayout) private var pageLayout
+    fileprivate static let columnSpacing: CGFloat = 18
     @Environment(\.appLanguage) private var lang
     @ObservedObject var store: VPSStore
     @ObservedObject var traffic: VPSLiveTraffic
-    var visible: Bool
-    var availableWidth: CGFloat = 0
+    let visible: Bool
+    let availableWidth: CGFloat
+    @ViewState private var inViewport = false
     @ViewState private var editor: VPSEndpoint?
     @ViewState private var removing: VPSEndpoint?
     @ViewState private var failedRemoval: VPSEndpoint?
 
-    private var columns: [GridItem] {
-        availableWidth >= 860 && store.servers.count > 1
-            ? [GridItem(.flexible(), spacing: pageLayout.gap, alignment: .top), GridItem(.flexible(), spacing: pageLayout.gap, alignment: .top)]
-            : [GridItem(.flexible(), alignment: .top)]
+    // Keep enough space for the route labels and both transfer columns.
+    static func diagramWidth(in pane: CGFloat) -> CGFloat? {
+        let usable = DetailLayout.cardContentWidth(in: pane) - 2 * columnSpacing
+        return usable >= 800 ? (usable * 0.45).rounded(.down) : nil
     }
 
     var body: some View {
-        let lookups = visible && store.testing == nil ? store.routeLookups : []
-        VStack(alignment: .leading, spacing: pageLayout.gap) {
-            if store.servers.isEmpty {
-                SectionCard {
-                    Text(lang.text("No VPS configured"))
+        let active = visible && inViewport
+        let lookups = active && store.testing == nil ? store.routeLookups : []
+        let single = store.servers.count == 1
+        SectionCard {
+            VStack(alignment: .leading, spacing: 12) {
+                if !single {
+                    NetworkHeading { VPSTitle() } actions: { AddVPSButton(store: store) }
                 }
-            } else {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: pageLayout.gap) {
-                    ForEach(store.servers) { server in
-                        SectionCard {
-                            VPSPanel(server: server, store: store, traffic: traffic, visible: visible,
-                                     edit: { editor = server }, remove: { removing = server })
-                        }
-                    }
+                ForEach(store.servers) { server in
+                    if server.id != store.servers.first?.id { Hairline() }
+                    VPSPanel(server: server, store: store, traffic: traffic, visible: active,
+                             single: single, diagramWidth: Self.diagramWidth(in: availableWidth),
+                             edit: { editor = server }, remove: { removing = server })
                 }
             }
         }
         .sheet(item: $editor) { item in VPSEditor(store: store, existing: item) }
-        .onChange(of: visible, initial: true) { _, visible in store.setPageVisible(visible) }
+        .onGeometryChange(for: Bool.self) { geometry in
+            guard let viewport = geometry.bounds(of: .scrollView) else { return false }
+            return viewport.intersects(CGRect(origin: .zero, size: geometry.size))
+        } action: { inViewport = $0 }
+        .onChange(of: active, initial: true) { _, active in store.setPageVisible(active) }
         .task(id: lookups) {
             guard !lookups.isEmpty else { return }
             while !Task.isCancelled {
@@ -122,16 +138,16 @@ struct NetworkVPSView: View {
         .confirmationDialog(lang.text("Remove VPS and its test history?"), isPresented: Binding(get: { removing != nil },
                             set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { server in
             Button(lang.text("Remove"), role: .destructive) {
-                if !store.remove(server) { failedRemoval = server }
+                if store.canModify(server), !store.remove(server) { failedRemoval = server }
             }
-            .disabled(store.testing == server.id)
+            .disabled(!store.canModify(server))
         }
         .alert(lang.text("Could not remove the VPS and its test history."),
                isPresented: Binding(get: { failedRemoval != nil }, set: { if !$0 { failedRemoval = nil } }),
                presenting: failedRemoval) { server in
             Button(lang.text("Remove Configuration Only"), role: .destructive) {
                 store.remove(server, includingHistory: false)
-            }.disabled(store.testing == server.id)
+            }.disabled(!store.canModify(server))
             Button(lang.text("Cancel"), role: .cancel) {}
         } message: { _ in
             Text(lang.text("You can remove the server from this list and keep its test history."))
@@ -157,6 +173,8 @@ private struct VPSPanel: View {
     @ObservedObject var store: VPSStore
     @ObservedObject var traffic: VPSLiveTraffic
     let visible: Bool
+    let single: Bool
+    let diagramWidth: CGFloat?
     private var source: VPSRouteSource? { traffic.source(for: server) }
     let edit: () -> Void
     let remove: () -> Void
@@ -173,6 +191,10 @@ private struct VPSPanel: View {
         let loss = testing ? ping?.loss : run?.measuredPingLoss
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 9) {
+                if single {
+                    VPSTitle()
+                    Hairline(axis: .vertical).frame(height: 14)
+                }
                 let name = Text(verbatim: server.name).font(AppTypography.sectionTitle).lineLimit(1).help(server.name)
                 let status = testStatus(testing: testing, imported: imported, apps: apps).fixedSize()
                 ViewThatFits(in: .horizontal) {
@@ -195,28 +217,40 @@ private struct VPSPanel: View {
                     } label: {
                         Image(systemName: "ellipsis")
                     }
-                    .disabled(testing).help(lang.text("Server options"))
+                    .disabled(!store.canModify(server)).help(lang.text("Server options"))
                     .accessibilityLabel(lang.text("Server options"))
+                    if single {
+                        Hairline(axis: .vertical).frame(height: 14)
+                        AddVPSButton(store: store)
+                    }
                 }.fixedSize()
             }
-            .frame(minHeight: 34)
-            VPSRouteDiagram(server: server, plan: diagramPlan,
-                            serverRoutes: imported, connections: visible && store.testing == nil ? traffic.connections[server.id] : nil,
-                            applicationRates: apps,
-                            showsApplicationOutlets: { if case .ssh = diagramPlan { return false }; return true }(),
-                            lastTest: run, testing: testing, loss: loss, flow: visible && testing ? store.flow : nil)
-                .frame(maxWidth: 500)
-                .frame(maxWidth: .infinity, alignment: .center)
-            if case .unavailable = diagramPlan {
-                Text(lang.text("Could not read the proxy route configuration.")).font(.caption).foregroundStyle(.secondary)
+            .frame(minHeight: DetailLayout.networkControlSize)
+            let layout = diagramWidth == nil
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                : AnyLayout(HStackLayout(alignment: .center, spacing: NetworkVPSView.columnSpacing))
+            layout {
+                VStack(alignment: .leading, spacing: 6) {
+                    VPSRouteDiagram(server: server, plan: diagramPlan, serverRoutes: imported,
+                                    connections: visible && store.testing == nil ? traffic.connections[server.id] : nil,
+                                    applicationRates: apps,
+                                    showsApplicationOutlets: { if case .ssh = diagramPlan { return false }; return true }(),
+                                    lastTest: run, testing: testing, loss: loss, flow: visible && testing ? store.flow : nil)
+                    if case .unavailable = diagramPlan {
+                        Text(lang.text("Could not read the proxy route configuration.")).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: diagramWidth)
+                Hairline(axis: diagramWidth == nil ? .horizontal : .vertical)
+                if testing || run != nil {
+                    VPSResults(plan: testing ? store.currentRoutes : run?.routePlan, run: run, ping: ping, loss: loss,
+                               server: server, history: history)
+                } else {
+                    Text(lang.text("No tests yet")).font(.callout).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: diagramWidth == nil ? .leading : .center)
+                }
             }
-            if testing || run != nil {
-                Hairline()
-                VPSResults(plan: testing ? store.currentRoutes : run?.routePlan, run: run, ping: ping, loss: loss,
-                           server: server, history: history)
-            } else {
-                Text(lang.text("No tests yet")).font(.callout).foregroundStyle(.secondary)
-            }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -348,51 +382,24 @@ struct VPSResults: View {
     var body: some View {
         let summary = VPSTestSummary(run)
         VStack(alignment: .leading, spacing: 10) {
-            if case .unavailable = plan {
-                header
+            header
+            switch (plan, summary) {
+            case (.unavailable, _):
                 Text(lang.text("The route configuration was unavailable during this test."))
                     .font(.callout).foregroundStyle(.secondary)
-            } else if case .pingLoss = summary {
-                header
-            } else if plan != nil {
-                ViewThatFits(in: .horizontal) {
-                    if !historical, let run {
-                        HStack(alignment: .top, spacing: 20) {
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    Text(lang.text("Last test")).font(.callout)
-                                    Spacer(minLength: 8)
-                                    historyAction
-                                }
-                                .frame(minHeight: 24)
-                                Text(lang.timestamp(run.id)).font(.callout).foregroundStyle(.secondary).monospacedDigit()
-                                ViewThatFits(in: .horizontal) {
-                                    pingResult().fixedSize()
-                                    pingResult(stacked: true)
-                                }
-                            }
-                            .frame(minWidth: 178, maxWidth: 204, alignment: .leading)
-                            transferTable(summary).frame(minWidth: 344, maxWidth: 408).layoutPriority(1)
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-                    VStack(alignment: .leading, spacing: 10) {
-                        header
-                        transferTable(summary)
-                    }
-                }
+            case (nil, _), (_, .pingLoss):
+                EmptyView()
+            default:
+                transferTable(summary)
                 if case .proxy(_, true) = plan {
                     Text(lang.text("Some routes could not be identified.")).font(.caption).foregroundStyle(.secondary)
                 }
-            } else {
-                header
             }
             if !historical, let issue = run?.transferIssue {
                 Text(lang.text(issue)).font(.caption).foregroundStyle(.secondary)
             }
         }
-        .frame(maxWidth: historical ? .infinity : 654, alignment: .leading)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: run?.id) { _, _ in showingHistory = false }
     }
 
@@ -438,11 +445,8 @@ struct VPSResults: View {
         }
     }
 
-    private func pingResult(stacked: Bool = false) -> some View {
-        let layout = stacked
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 7))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 5))
-        return layout {
+    private func pingResult() -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(lang.text("Ping loss")).foregroundStyle(.secondary)
                 Text(verbatim: loss.map(lang.percent) ?? "–")
@@ -474,7 +478,7 @@ struct VPSResults: View {
     private func transferTable(_ summary: VPSTestSummary?) -> some View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: historical ? 7 : 10) {
             GridRow {
-                Text(lang.text("Route")).frame(minWidth: 88, minHeight: historical ? nil : 24, alignment: .leading)
+                Text(lang.text("Route")).frame(minWidth: 88, maxWidth: .infinity, alignment: .leading)
                 column(.download, summary: summary)
                 column(.upload, summary: summary)
             }.font(historical ? .subheadline : .callout).foregroundStyle(.secondary).lineLimit(1)

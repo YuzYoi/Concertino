@@ -129,6 +129,8 @@ struct VPSRouteSource: Equatable {
             if pageVisible && vpn != oldValue { restartMonitor() }
         }
     }
+    typealias PeerLookup = @Sendable (VPSEndpoint) async -> (host: String, addresses: Set<String>)
+    private let peerLookup: PeerLookup
     private var pageVisible = false
     private var monitor: Task<Void, Never>?
     private struct Saved: Codable {
@@ -178,7 +180,9 @@ struct VPSRouteSource: Equatable {
         return servers.max { (history[$0.id]?.first?.id ?? .distantPast) < (history[$1.id]?.first?.id ?? .distantPast) }
     }
 
-    init(defaults: UserDefaults = .standard, logURL: URL? = nil) {
+    init(defaults: UserDefaults = .standard, logURL: URL? = nil,
+         peerLookup: @escaping PeerLookup = { await VPSDiagnostics.livePeer(for: $0) }) {
+        self.peerLookup = peerLookup
         self.defaults = defaults
         self.logURL = logURL ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/Concertino/VPS-tests.json")
@@ -280,8 +284,7 @@ struct VPSRouteSource: Equatable {
         }
     }
 
-    // A lazy grid may never instantiate offscreen panels. Resolve their routes
-    // too, without blocking traffic sampling or starting a process per server at once.
+    // Bound concurrent route lookups independently of connection sampling.
     func resolveRoutes(_ lookups: [RouteLookup], using routeProbe: VPSRouteProbe? = nil) async -> Bool {
         await withTaskGroup(of: Bool.self) { group in
             var retry = false
@@ -297,59 +300,68 @@ struct VPSRouteSource: Equatable {
         }
     }
 
+    // DNS changes independently of the proxy's connection samples. A new set
+    // invalidates any in-flight read, even when an edited host resolves to the same IP.
+    struct LiveTargets {
+        let id = UUID()
+        let addresses: [String: Set<String>]
+        let peers: Set<String>
+
+        init(addresses: [String: Set<String>]) {
+            self.addresses = addresses
+            peers = Set(addresses.values.joined())
+        }
+    }
+
+    @Published private(set) var liveTargets: LiveTargets?
+
     private func restartMonitor() {
         monitor?.cancel()
+        if liveTargets != nil { liveTargets = nil }
         traffic.resetApplications()
         traffic.resetConnections()
         if testing == nil || !pageVisible { traffic.updateHosts([:]) }
         guard pageVisible, !servers.isEmpty, testing == nil else { monitor = nil; return }
-        monitor = Task { await sampleTraffic(servers) }
+        monitor = Task { await resolvePeers(servers) }
     }
 
-    private func sampleTraffic(_ servers: [VPSEndpoint]) async {
-        let probe = probe
-        var addresses: [String: Set<String>] = [:]
-        var resolveAfter = Date.distantPast
+    private func resolvePeers(_ servers: [VPSEndpoint]) async {
+        let lookup = peerLookup
         while !Task.isCancelled {
-            if Date() >= resolveAfter {
-                let lastAddresses = addresses
-                let resolved = await withTaskGroup(of: (String, String, Set<String>).self) { group in
-                    for server in servers {
-                        group.addTask {
-                            let peer = await VPSDiagnostics.livePeer(for: server)
-                            return (server.id, peer.host, peer.addresses)
-                        }
+            let (hosts, addresses) = await withTaskGroup(of: (String, String, Set<String>).self) { group in
+                for server in servers {
+                    group.addTask {
+                        let peer = await lookup(server)
+                        return (server.id, peer.host, peer.addresses)
                     }
-                    var hosts: [String: String] = [:], peers: [String: Set<String>] = [:]
-                    for await (id, host, ips) in group {
-                        hosts[id] = host
-                        peers[id] = ips
-                    }
-                    return (hosts, peers)
                 }
-                guard !Task.isCancelled else { return }
-                traffic.updateHosts(resolved.0)
-                addresses = resolved.1
-                if addresses != lastAddresses { traffic.resetConnections() }
-                resolveAfter = Date().addingTimeInterval(60)
+                var hosts: [String: String] = [:], peers: [String: Set<String>] = [:]
+                for await (id, host, ips) in group {
+                    hosts[id] = host
+                    peers[id] = ips
+                }
+                return (hosts, peers)
             }
-            let peers = Set(addresses.values.joined())
-            let revision = await VPSDiagnostics.routeProfileRevision(probe, after: traffic.profileRevision)
             guard !Task.isCancelled else { return }
-            traffic.updateProfile(revision)
-            let snapshot: VPSSocketSnapshot? = peers.isEmpty ? nil : await VPSDiagnostics.connections(to: peers)
-            guard !Task.isCancelled else { return }
-            // A custom controller can reuse a route name for a different server.
-            // Only attribute app traffic to VPS routes from their own profile.
-            let apps = vpn.source == .automatic && managed
-                ? await vpn.applications(sockets: snapshot, controller: revision.controllerSocket, managed: managed,
-                                         outbounds: network.trafficMonitor.outbounds) : nil
-            guard !Task.isCancelled else { return }
-            traffic.observeSockets(snapshot, addresses: addresses)
-            traffic.observeApplications(apps)
-            traffic.expireAfterMissedPolls()
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            if hosts != traffic.effectiveHosts || addresses != liveTargets?.addresses {
+                traffic.updateHosts(hosts)
+                traffic.resetConnections()
+                liveTargets = LiveTargets(addresses: addresses)
+            }
+            do { try await Task.sleep(for: .seconds(60)) } catch { return }
         }
+    }
+
+    func observe(_ targets: LiveTargets, profile: VPSRouteProfileRevision,
+                 sockets: VPSSocketSnapshot?, applications: VPSApplicationSnapshot?) {
+        guard targets.id == liveTargets?.id else { return }
+        traffic.updateProfile(profile)
+        traffic.observeSockets(targets.peers.isEmpty ? nil : sockets, addresses: targets.addresses)
+        // A custom controller may reuse a route name. The Connections sheet's
+        // destination details must not become the next traffic baseline either.
+        let ownProfile = vpn.source == .automatic && managed && applications?.details == nil
+        traffic.observeApplications(ownProfile ? applications : nil)
+        traffic.expireAfterMissedPolls()
     }
 
     @discardableResult private func updateLog(_ edit: (inout [String: [VPSSample]]) -> Void) -> Bool {
@@ -359,10 +371,19 @@ struct VPSRouteSource: Equatable {
         } catch { return false }
     }
 
+    func canModify(_ server: VPSEndpoint) -> Bool {
+        testing != server.id && servers.contains(server)
+    }
+
+    func canSave(_ server: VPSEndpoint, replacing old: VPSEndpoint?) -> Bool {
+        if let old, !canModify(old) { return false }
+        return !servers.contains { $0.id == server.id && $0.id != old?.id }
+    }
+
     func save(_ server: VPSEndpoint, replacing old: VPSEndpoint? = nil) -> Bool {
-        guard !saved.servers.contains(where: { $0.id == server.id && $0.id != old?.id }) else { return false }
+        guard canSave(server, replacing: old) else { return false }
         if let old {
-            guard testing != old.id, let index = saved.servers.firstIndex(of: old) else { return false }
+            guard let index = saved.servers.firstIndex(of: old) else { return false }
             saved.servers[index] = server
             if old.id != server.id {
                 routePlanCache[old.id] = nil
@@ -380,7 +401,7 @@ struct VPSRouteSource: Equatable {
     }
 
     @discardableResult func remove(_ server: VPSEndpoint, includingHistory: Bool = true) -> Bool {
-        guard testing != server.id else { return false }
+        guard canModify(server) else { return false }
         if includingHistory {
             do {
                 try VPSHistoryFile.update(at: logURL) { $0.removeValue(forKey: server.id) != nil }
@@ -428,8 +449,8 @@ struct VPSRouteSource: Equatable {
     }
 
     @discardableResult
-    func refresh(_ selected: VPSEndpoint, using measure: (@MainActor (VPSEndpoint) async -> VPSSample)? = nil) -> Task<Void, Never>? {
-        guard testing == nil, let server = servers.first(where: { $0.id == selected.id }) else { return nil }
+    func refresh(_ server: VPSEndpoint, using measure: (@MainActor (VPSEndpoint) async -> VPSSample)? = nil) -> Task<Void, Never>? {
+        guard testing == nil, servers.contains(server) else { return nil }
         testing = server.id
         return Task {
             defer { flow = nil; currentPing = nil; currentRoutes = nil; testing = nil }

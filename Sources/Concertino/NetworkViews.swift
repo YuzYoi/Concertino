@@ -2,12 +2,37 @@ import SwiftUI
 import ConcertinoCore
 
 enum NetworkTab: String, CaseIterable {
-    case proxy = "Proxy", ip = "IP", vps = "VPS", profiles = "Profiles", rules = "Rules"
+    case proxy = "Proxy", ip = "IP", profiles = "Profiles", rules = "Rules"
 
-    static let sections: [Self] = [.proxy, .ip, .vps]
-    var section: Self { self == .profiles || self == .rules ? .proxy : self }
+    static let sections: [Self] = [.proxy, .ip]
+    var section: Self { self == .ip ? .ip : .proxy }
 
     static let symbol = "network"
+}
+
+enum NetworkAnchor: Hashable { case vps }
+
+/// Only a gesture in the proxy page cancels a pending reveal. The sidebar and
+/// popovers have separate scroll views, even when they share the same window.
+private struct NetworkScrollObserver: NSViewRepresentable {
+    let onScroll: () -> Void
+
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ view: Marker, context: Context) { view.onScroll = onScroll }
+
+    final class Marker: NSView {
+        var onScroll: (() -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let event = NSScrollView.willStartLiveScrollNotification
+            NotificationCenter.default.removeObserver(self, name: event, object: nil)
+            guard window != nil, let scroll = enclosingScrollView else { return }
+            NotificationCenter.default.addObserver(self, selector: #selector(started(_:)), name: event, object: scroll)
+        }
+
+        @objc private func started(_ notification: Notification) { onScroll?() }
+    }
 }
 
 struct NetworkHeading<Title: View, Actions: View>: View {
@@ -29,7 +54,7 @@ struct NetworkPage<Content: View>: View {
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let loading: Bool
-    @ViewBuilder let content: () -> Content
+    @ViewBuilder let content: (NetworkTab) -> Content
 
     var body: some View {
         let tab = store.networkTab
@@ -46,11 +71,30 @@ struct NetworkPage<Content: View>: View {
                 .padding(.top, pageLayout.topInset)
             }
             ZStack(alignment: .top) {
-                DetailScrollView {
-                    VStack(alignment: .leading, spacing: pageLayout.gap) { content() }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, DetailLayout.pageInset)
-                        .padding(.top, tab == tab.section ? pageLayout.topInset : pageLayout.gap).padding(.bottom, 28)
+                ScrollViewReader { reader in
+                    DetailScrollView {
+                        // An outgoing detail view must keep its own tab until its transition finishes.
+                        VStack(alignment: .leading, spacing: pageLayout.gap) { content(tab) }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, DetailLayout.pageInset)
+                            .padding(.top, tab == tab.section ? pageLayout.topInset : pageLayout.gap).padding(.bottom, 28)
+                            .background {
+                                if tab == .proxy, store.revealVPS {
+                                    NetworkScrollObserver { store.revealVPS = false }
+                                        .allowsHitTesting(false).accessibilityHidden(true)
+                                }
+                            }
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                                // The live rules above VPS can arrive after the first layout.
+                                if tab == .proxy, store.revealVPS { reader.scrollTo(NetworkAnchor.vps, anchor: .top) }
+                            }
+                    }
+                    .task(id: store.revealVPS) {
+                        guard tab == .proxy, store.revealVPS else { return }
+                        await Task.yield()
+                        guard !Task.isCancelled, store.route == .network, store.networkTab == .proxy, store.revealVPS else { return }
+                        reader.scrollTo(NetworkAnchor.vps, anchor: .top)
+                    }
                 }
                 .id(tab)
                 .transition(reduceMotion ? .identity : AppMotion.replacement)

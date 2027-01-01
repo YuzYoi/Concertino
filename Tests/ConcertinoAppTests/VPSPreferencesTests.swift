@@ -103,6 +103,17 @@ enum VPSPreferencesChecks {
         let expected = runs[3...7].reversed().map(\.id)
         try expect(store.history[second.id]?.map(\.id) == expected, "History must retain the latest five tests")
         try expect(try VPSHistoryFile.read(at: log)[second.id]?.map(\.id) == expected, "In-memory and persisted history diverged")
+        let renamed = try VPSEndpoint(name: "Renamed", host: second.host)
+        try expect(!store.canSave(renamed, replacing: nil) && !store.save(renamed),
+                   "A second name must not create a duplicate endpoint")
+        try expect(store.canSave(renamed, replacing: second) && store.save(renamed, replacing: second),
+                   "Editing a server should retain its identity")
+        try expect(!store.canModify(second) && !store.remove(second) && !store.remove(second, includingHistory: false) &&
+                   !store.save(first, replacing: second) && store.refresh(second, using: probe) == nil &&
+                   store.history[renamed.id]?.map(\.id) == expected && store.servers == [first, renamed],
+                   "Stale actions after a rename must not run tests or remove the current server or its history")
+        try expect(store.save(second, replacing: renamed), "Editing the current selection must remain available")
+        try expect(try VPSHistoryFile.read(at: log)[second.id]?.map(\.id) == expected, "A stale removal changed saved history")
         try VPSHistoryFile.update(at: log) { log in
             log[second.id] = [runs[8], runs[5], runs[5]] + Array(runs[3...7])
             return true

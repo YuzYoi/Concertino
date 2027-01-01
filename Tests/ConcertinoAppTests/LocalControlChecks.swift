@@ -124,6 +124,12 @@ import AppKit
         try await send(["open", "--target", "project", "--project", other])
         try expect(state.route == .project(other) && state.expandedFolders.contains(other) && choices.opens == 3,
                    "A single-client project opens its session list")
+        try await send(["open", "--target", "vps"])
+        try expect(state.route == .network && state.networkTab == .proxy && state.revealVPS && choices.opens == 4,
+                   "The existing VPS target should reveal the card on Proxy")
+        try await send(["open", "--target", "proxy"])
+        try expect(state.networkTab == .proxy && !state.revealVPS, "Ordinary Proxy navigation clears the old scroll target")
+        state.select(.project(other))
         let request = ["project.rename", "--project", path, "--value", "Alpha", "--request-id", UUID().uuidString]
         choices.accept = false
         try await send(request, succeeds: false)

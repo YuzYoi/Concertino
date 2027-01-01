@@ -146,7 +146,7 @@ With Concertino MCP and its prompt hook configured, either assistant can use `re
 
 **Network** is optional and visible by default. Use **Settings → Layout → Network → Hide Network** to remove it from the sidebar, Overview and the menu bar together. You can bring back each location separately. Hiding these controls preserves your profiles and leaves a running proxy connected. The public IP check on Overview runs only when the card is visible and the check is enabled.
 
-Open **Network** below Insights. It opens on **Proxy**, with **IP** and **VPS** alongside it. Select **Profiles** or **Rules** in the current profile card for details.
+Open **Network** below Insights. It opens on **Proxy**, with **IP** alongside it. Select **Profiles** or **Rules** in the current profile card for details.
 
 Concertino does not bundle Mihomo or download it at first launch. To install it separately, go to **Settings → Network → Mihomo → Download**. You can also add a proxy profile and confirm the download when needed. Concertino verifies the official archive and the extracted executable before installation. A verified local copy is reused, including offline. Startup and automatic subscription refresh never prompt for a download. Installing the core alone requires no administrator access and does not turn on the system proxy or TUN.
 
@@ -190,7 +190,7 @@ Use **Compare nodes** on the Proxy page to compare the current node and a candid
 
 Concertino keeps recent success rates, latency and aggregate transfer measurements under hashed keys specific to the profile, network, group and test site. Scores decay over time and expire after seven days. Recent traffic can help rank similar candidates. A large drop in upload or download speed in the same manual VPS test can block a speed-based switch. Auto-switch never starts a bulk transfer test. The score history excludes connection IDs, destination addresses and node names.
 
-**VPS** shows the last measured ping loss on Overview. Open a server to compare upload and download speeds across routes. Recommendations account for timeouts and variation across samples. With an active Concertino profile, the diagram shows one branch per app using the server and excludes direct connections. **History** keeps up to five tests per server.
+Scroll to **VPS** at the bottom of **Proxy**. Use **+** to add a server or **Test** to measure ping loss and compare download and upload speeds across routes. Recommendations account for timeouts and variation across samples. With an active Concertino profile, the diagram shows one branch per app using the server and excludes direct connections. **History** keeps up to five tests per server.
 
 </details>
 

@@ -231,11 +231,11 @@ extension AppStore {
 }
 
 private extension NetworkMoment.Kind {
-    var destination: NetworkTab {
+    @MainActor func open(in store: AppStore) {
         switch self {
-        case .check(.sites), .check(.load): .ip
-        case .check: .proxy
-        case .server: .vps
+        case .check(.sites), .check(.load): store.openNetwork(.ip)
+        case .check: store.openNetwork(.proxy)
+        case .server: store.openVPS()
         }
     }
 
@@ -446,7 +446,7 @@ private struct InsightEventRow: View {
             } label: { row }
         } else if case .network(let kind) = event.detail, store.layout(hasServers: hasServers).hasEntry(for: .network) {
             Button {
-                store.openNetwork(kind.destination)
+                kind.open(in: store)
             } label: {
                 row
             }

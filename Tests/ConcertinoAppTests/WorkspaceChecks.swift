@@ -28,11 +28,16 @@ import SystemConfiguration
         try layout(defaults)
         try windowSurfaces()
         try pageColors()
-        try expect(NetworkTab.sections == [.proxy, .ip, .vps] &&
+        try expect(NetworkTab.sections == [.proxy, .ip] &&
                    NetworkTab.profiles.section == .proxy && NetworkTab.rules.section == .proxy &&
                    NetworkTab.sections.allSatisfy { $0 == $0.section } &&
                    CardIcon.Kind.network.symbolName == NetworkTab.symbol,
                    "The single Network destination should open on proxy controls")
+        let split = 800 + 36 + 2 * (DetailLayout.pageInset + DesignTokens.cardPadding)
+        try expect(NetworkVPSView.diagramWidth(in: split - 1) == nil &&
+                   NetworkVPSView.diagramWidth(in: split) == 360 &&
+                   (NetworkVPSView.diagramWidth(in: 1500) ?? 0) > 500,
+                   "Stack the VPS results below the graph until both columns fit, then use the full pane")
         let marks = CardIcon.Kind.allCases.map(\.symbolName)
         try expect(Set(marks).count == marks.count &&
                    marks.allSatisfy { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil },
@@ -648,15 +653,21 @@ import SystemConfiguration
         try expect(store.route == .profile(.codex) && store.routeHistory.isEmpty,
                    "Home prefers Codex when both clients are available")
 
-        store.openNetwork(.vps)
+        store.openVPS()
+        try expect(store.networkTab == .proxy && store.revealVPS, "Server links should scroll to the VPS card in Proxy")
+        store.openNetwork(.ip)
+        try expect(!store.revealVPS, "Switching to IP cancels a pending scroll")
+        store.openVPS()
         store.select(.insights, recordHistory: true)
+        try expect(!store.revealVPS, "Leaving Network cancels a pending scroll")
         try expect(store.routeHistory == [.profile(.codex), .network], "Record both destinations before hiding Network")
         store.workspace.networkEnabled = false
         try expect(store.route == .insights && store.routeHistory == [.profile(.codex)],
                    "Network must leave the back stack without disturbing an unrelated page")
         store.back()
         store.select(.network, recordHistory: true)
-        try expect(store.route == .profile(.codex) && store.routeHistory.isEmpty,
+        store.openVPS()
+        try expect(store.route == .profile(.codex) && store.routeHistory.isEmpty && !store.revealVPS,
                    "Back and stale selections cannot reopen a hidden tool")
         store.workspace.networkEnabled = true
         store.openNetwork(.ip)

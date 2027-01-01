@@ -729,7 +729,7 @@ import Darwin
                    "Opening and closing the panel must have no side effects")
         let home = store.homeRoute
         store.select(home)
-        store.openNetwork(.vps)
+        store.openVPS()
         store.openProductPage(.settings)
         store.openSettings(.network)
         try expect(store.settingsTab == .network && visits == 2 && store.proxySettings === draft,
@@ -756,7 +756,7 @@ import Darwin
         store.library.sessions = [session]
         store.openInLibrary(session.id)
         store.openSearchResult(session)
-        try expect(store.productPage == .settings && store.settingsTab == .network && store.route == .network && store.networkTab == .vps &&
+        try expect(store.productPage == .settings && store.settingsTab == .network && store.route == .network && store.networkTab == .proxy && store.revealVPS &&
                    store.routeHistory == [home] && store.trail.isEmpty && writes == 0,
                    "Menus, links and searches cannot change the reader or back stack behind an invalid draft")
         draft.port = String(proxy.library.port)
@@ -792,9 +792,9 @@ import Darwin
                    "Keep a rejected system operation visible and retryable")
         reject = false
         store.openNetwork(.rules)
-        try expect(draft.saving && store.networkTab == .vps, "Wait for the settings write before changing tabs")
+        try expect(draft.saving && store.networkTab == .proxy && store.revealVPS, "Wait for the settings write before changing tabs")
         _ = await draft.saveTask?.value
-        try expect(login == .notRegistered && store.contentVisible && writes == 4 && store.networkTab == .rules &&
+        try expect(login == .notRegistered && store.contentVisible && writes == 4 && store.networkTab == .rules && !store.revealVPS &&
                    store.routeHistory == [home], "After retrying only the rejected change, follow the new destination")
         store.openSettings(.network)
         draft.startup = .manual
@@ -1821,7 +1821,7 @@ import Darwin
         try expect(rows.count == 5 && separated && rows[2].height == card.frame.height &&
                    rows.last!.maxY <= content.bounds.height && card.superview?.frame == rows[2],
                    "A separate menu row keeps the footer from intercepting profile and node clicks")
-        store.networkTab = .vps
+        store.networkTab = .ip
         panel.selecting = true
         let resign = Notification(name: NSWindow.didResignKeyNotification, object: panel)
         menu.windowDidResignKey(resign)
@@ -1911,7 +1911,7 @@ import Darwin
         try expect(store.route == store.homeRoute && store.route == .profile(.codex) &&
                    !store.routeHistory.contains(.network) && !store.layout(hasServers: true).hasEntry(for: .network),
                    "Hiding Network leaves the active tool for the first available client")
-        card.rootView.command(.open(.vps))
+        card.rootView.command(.open(.ip))
         try expect(destinations == [.proxy] && store.route == store.homeRoute && store.networkTab == visibleTab,
                    "A stale menu destination cannot reopen a hidden tool or change its tab")
         let quotas = menu.makeMenu()

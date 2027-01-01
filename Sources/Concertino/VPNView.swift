@@ -4,7 +4,7 @@ import ConcertinoCore
 struct NetworkVPNView: View {
     @Environment(\.detailLayout) private var pageLayout
     @Environment(\.appLanguage) private var lang
-    @EnvironmentObject private var app: AppStore
+    let tab: NetworkTab
     @ObservedObject var store: VPSStore
     private var proxy: NetworkProxy { store.network }
     let preferences: VPNPreferences
@@ -37,10 +37,12 @@ struct NetworkVPNView: View {
         let showsTraffic: Bool
         let details: Bool
         let paused: Bool
+        let targets: UUID?
     }
 
     var body: some View {
-        let visible = visible && app.networkTab == .proxy
+        let visible = visible && tab == .proxy
+        let targets = visible && !showingConnections ? store.liveTargets : nil
         VStack(alignment: .leading, spacing: pageLayout.gap) {
             if let phase = proxy.corePhase {
                 SectionCard { MihomoDownload.progress(phase, in: lang, cancel: proxy.cancelCoreDownload) }
@@ -71,9 +73,9 @@ struct NetworkVPNView: View {
                     }.font(.callout)
                 }
             }
-            if app.networkTab == .profiles {
+            if tab == .profiles {
                 ProxyProfilesView(proxy: proxy, availableWidth: availableWidth)
-            } else if app.networkTab == .rules {
+            } else if tab == .rules {
                 ProxyRulesView(proxy: proxy)
             } else {
                 ProxyDashboard(proxy: proxy, status: status, availableWidth: availableWidth)
@@ -89,6 +91,9 @@ struct NetworkVPNView: View {
                 } else if showsSystemVPN {
                     SectionCard(padding: 13) { diagnostics }
                 }
+                NetworkVPSView(store: store, traffic: store.traffic, visible: visible && !showingConnections,
+                               availableWidth: availableWidth)
+                    .id(NetworkAnchor.vps)
             }
         }
         .sheet(isPresented: $showingConnections, onDismiss: {
@@ -111,29 +116,35 @@ struct NetworkVPNView: View {
         }
         .onChange(of: preferences) { _, _ in
             connections = nil
+            routes = nil
+            connectionCount = nil
             ruleSample = nil
             paused = false
         }
         .onChange(of: proxy.revision) { _, _ in
             // A frozen sample must never carry over to a different route.
             connections = nil
+            routes = nil
+            connectionCount = nil
             ruleSample = nil
             paused = false
         }
         .task(id: Poll(visible: visible, preferences: preferences, revision: proxy.revision,
                        managed: store.managed, showsTraffic: showsTraffic, details: showingConnections,
-                       paused: paused && showingConnections)) {
+                       paused: paused && showingConnections, targets: targets?.id)) {
             let details = visible && showingConnections && showsTraffic
             guard !Task.isCancelled else { return }
-            ruleSample = nil
+            if !visible || details || !showsTraffic { ruleSample = nil }
             guard !(details && paused) else { return }
             if !details {
                 paused = false
                 connections = nil
-                connectionCount = nil
-                routes = nil
+                if !visible || !showsTraffic {
+                    connectionCount = nil
+                    routes = nil
+                }
             }
-            checking = true
+            checking = routes == nil || details
             guard visible else { return }
             var profile: VPSRouteProfileRevision?
             if preferences.source == .mihomo {
@@ -143,21 +154,23 @@ struct NetworkVPNView: View {
                 let network = await Task.detached(priority: .utility) { VPNStatus.read() }.value
                 guard !Task.isCancelled else { return }
                 if status != network { status = network }
-                if preferences.source == .automatic && store.managed {
+                if targets != nil || (preferences.source == .automatic && store.managed) {
                     profile = await VPSDiagnostics.routeProfileRevision(store.probe, after: profile)
                 }
                 guard !Task.isCancelled else { return }
-                var receivedSnapshot = false
+                // One socket table serves both app ownership and the visible VPS routes.
+                let peers = targets?.peers ?? []
+                let readApps = showsTraffic && (preferences.source != .automatic || store.managed)
+                let sockets = readApps || !peers.isEmpty ? await VPSDiagnostics.connections(to: peers) : nil
+                guard !Task.isCancelled else { return }
+                var sample: VPSApplicationSnapshot?
                 if showsTraffic {
-                    let inactive = preferences.source == .automatic && !store.managed
-                    let sockets = inactive ? nil : await VPSDiagnostics.connections(to: [])
-                    guard !Task.isCancelled else { return }
                     let path = preferences.trafficSocket(controller: profile?.controllerSocket, managed: store.managed)
                     let controller = details ? nil : MihomoController.local(configured: path)
-                    let sample = await preferences.applications(sockets: sockets, controller: profile?.controllerSocket,
-                                                               managed: store.managed, includeDetails: details,
-                                                               includeRuleMatches: controller != nil,
-                                                               outbounds: proxy.trafficMonitor.outbounds)
+                    sample = await preferences.applications(sockets: sockets, controller: profile?.controllerSocket,
+                                                           managed: store.managed, includeDetails: details,
+                                                           includeRuleMatches: controller != nil,
+                                                           outbounds: proxy.trafficMonitor.outbounds)
                     guard !Task.isCancelled else { return }
                     if let sample, let controller, controller.isCurrent {
                         let next = RuleConnectionSample(controller: controller, matches: sample.ruleMatches)
@@ -171,12 +184,14 @@ struct NetworkVPNView: View {
                         sampledAt = Date()
                         connections = sample?.details
                     }
-                    receivedSnapshot = sample != nil
                     let next = sample.map { VPNRoute.group($0.applicationsByRoute) }
                     if routes != next { routes = next }
                 }
+                if let targets, let profile {
+                    store.observe(targets, profile: profile, sockets: sockets, applications: sample)
+                }
                 checking = false
-                do { try await Task.sleep(for: .seconds(receivedSnapshot ? 2 : 5)) } catch { return }
+                do { try await Task.sleep(for: .seconds(sample != nil || targets != nil ? 2 : 5)) } catch { return }
             }
         }
     }

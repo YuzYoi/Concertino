@@ -100,10 +100,16 @@ final class AppStore: ObservableObject {
     var homeRoute: Route { detectedAgents.first.map(Route.profile) ?? .insights }
     var route: Route? {
         get { selectedRoute ?? homeRoute }
-        set { selectedRoute = newValue }
+        set {
+            if newValue != .network, revealVPS { revealVPS = false }
+            selectedRoute = newValue
+        }
     }
 
-    @Published var networkTab: NetworkTab = .proxy
+    @Published var networkTab: NetworkTab = .proxy {
+        didSet { if revealVPS { revealVPS = false } }
+    }
+    @Published var revealVPS = false
     @Published private var selectedInsightTab: InsightTab?
     var insightTabs: [InsightTab] {
         var tabs: [InsightTab] = []
@@ -1111,6 +1117,13 @@ final class AppStore: ObservableObject {
 
     func openNetwork(_ tab: NetworkTab) {
         openDetail(.network) { $0.networkTab = tab }
+    }
+
+    func openVPS() {
+        openDetail(.network) {
+            $0.networkTab = .proxy
+            $0.revealVPS = true
+        }
     }
 
     func openHome() { select(nil) }

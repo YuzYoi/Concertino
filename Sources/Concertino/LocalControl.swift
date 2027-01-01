@@ -117,6 +117,9 @@ import ConcertinoCore
             return
         }
         switch command.target {
+        case "vps":
+            guard store.workspace.networkEnabled else { throw Failure("Network is hidden.") }
+            store.openVPS()
         case "overview": store.openHome()
         case "insights": store.select(.insights)
         case "settings": store.openSettings(.general)

@@ -417,6 +417,7 @@ enum VPSTrafficChecks {
         let probe = VPSRouteProbe(script: root.appendingPathComponent("Sources/Concertino/Probe/vps_routes.rb"),
                                   engine: dir.appendingPathComponent("no-engine"), profile: profile)
         let revision = await VPSDiagnostics.routeProfileRevision(probe, after: nil)
+        try await embeddedCardSamples(defaults: defaults, log: dir.appendingPathComponent("samples.json"), revision: revision)
         let store = VPSStore(defaults: defaults, logURL: dir.appendingPathComponent("log.json"))
         let server = try VPSEndpoint(host: "MyBox")
         try expect(store.save(server), "Failed to save test server")
@@ -450,5 +451,43 @@ enum VPSTrafficChecks {
         let groups = VPNRoute.group(applications)
         try expect(groups.map(\.name) == ["A", "B", "subscription"] && groups.last?.apps == ["ChatGPT", "Safari"],
                    "Keep active routes and their apps in a stable order independently of saved servers")
+    }
+
+    @MainActor private static func embeddedCardSamples(defaults: UserDefaults, log: URL,
+                                                       revision: VPSRouteProfileRevision) async throws {
+        let address = "192.0.2.11"
+        let server = try VPSEndpoint(host: "Sample")
+        let store = VPSStore(defaults: defaults, logURL: log, peerLookup: { _ in (address, [address]) })
+        defer { store.setPageVisible(false) }
+        try expect(store.save(server) && store.liveTargets == nil, "A hidden VPS must not sample traffic")
+        func targets() async throws -> VPSStore.LiveTargets {
+            for _ in 0..<100 {
+                if let value = store.liveTargets { return value }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            throw AppCheckFailure("Missing visible VPS targets")
+        }
+        store.setPageVisible(true)
+        let first = try await targets()
+        try expect(first.peers == [address], "Proxy should request just the resolved VPS peer")
+        let row = ",state,bytes_in,bytes_out,\ntcp4 192.0.2.1:50000<->\(address):9443,Established,0,10,\n"
+        guard let sockets = VPSSocketSnapshot(table: row, addresses: first.peers) else {
+            throw AppCheckFailure("Invalid shared connection fixture")
+        }
+        store.observe(first, profile: revision, sockets: sockets, applications: nil)
+        try expect(store.traffic.connections[server.id]?[9443] != nil, "The route diagram must receive shared socket samples")
+        store.setPageVisible(false)
+        try expect(store.liveTargets == nil && store.traffic.connections.isEmpty && store.routeLookups.isEmpty,
+                   "Moving the VPS card out of view must end live monitoring")
+        store.setPageVisible(true)
+        let next = try await targets()
+        store.observe(first, profile: revision, sockets: sockets, applications: nil)
+        try expect(first.id != next.id && store.traffic.connections.isEmpty, "A previous page's result crossed a visibility change")
+        store.observe(next, profile: revision, sockets: sockets, applications: nil)
+        try expect(store.traffic.connections[server.id]?[9443] != nil && store.remove(server),
+                   "A fresh sample and removal must still work")
+        store.observe(next, profile: revision, sockets: sockets, applications: nil)
+        try expect(store.liveTargets == nil && store.traffic.connections.isEmpty && store.servers.isEmpty,
+                   "Removing the last server must discard pending readings")
     }
 }

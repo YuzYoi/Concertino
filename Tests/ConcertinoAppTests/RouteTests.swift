@@ -386,6 +386,7 @@ enum RouteChecks {
 
     @MainActor private static func testResultsLayout() throws {
         let server = try VPSEndpoint(name: "Test", host: "192.0.2.1")
+        let date = Date(timeIntervalSince1970: 1_798_559_220)
         let ping = VPSPing(summary: "25 packets transmitted, 25 packets received, 0.0% packet loss")
         let routes = ["AnyTLS", "VLESS", "Shadowsocks"].enumerated().map { i, name in
             VPSRouteReading(name: name, kind: name, port: UInt16(443 + i), downloads: [10, 11, 11, 12],
@@ -393,17 +394,23 @@ enum RouteChecks {
         }
         for lang in AppLanguage.allCases {
             func height(_ count: Int, width: CGFloat) -> CGFloat {
-                let sample = VPSSample(id: Date(), pingLoss: 0, tcpMilliseconds: [], downloadMbps: nil, uploadMbps: nil,
+                let sample = VPSSample(id: date, pingLoss: 0, tcpMilliseconds: [], downloadMbps: nil, uploadMbps: nil,
                                        transferIssue: nil, ping: ping, routes: Array(routes.prefix(count)))
                 let view = VPSResults(plan: sample.routePlan, run: sample, ping: ping, loss: 0, server: server)
                     .environment(\.appLanguage, lang).environment(\.locale, lang.locale)
                     .frame(width: width)
                 return NSHostingView(rootView: view).fittingSize.height
             }
-            let two = height(2, width: 654)
-            try expect(two > 0 && two == height(1, width: 654) && height(3, width: 654) > two,
-                       "The summary and first two routes share rows. Extra routes must remain visible in \(lang)")
-            try expect(height(2, width: 390) > two, "Stack the summary above the route table in narrow windows")
+            // The summary sits above the table, including when the table is beside the diagram.
+            for width: CGFloat in [390, 440, 654] {
+                let one = height(1, width: width)
+                let two = height(2, width: width)
+                let three = height(3, width: width)
+                try expect(one > 0 && two > one && three > two,
+                           "Every VPS route needs a visible row at \(width) pt in \(lang)")
+            }
+            try expect(height(2, width: 320) > height(2, width: 654),
+                       "Wrap the test date, ping and history controls when the header is narrow in \(lang)")
         }
     }
 }

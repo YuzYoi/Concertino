@@ -1022,7 +1022,6 @@ struct LibraryView: View {
             }
         } else if page == .root(.network), store.networkTab != .ip {
             switch store.networkTab {
-            case .vps: AddVPSButton(store: vps)
             case .profiles: AddProfileMenu(proxy: vps.network)
             default: Color.clear.frame(width: DesignTokens.iconButtonSize, height: DesignTokens.iconButtonSize)
             }
@@ -1255,16 +1254,14 @@ struct LibraryView: View {
         case .project(let path):
             LibraryReader(route: .project(path)).frame(width: sizes.detailWidth)
         case .network:
-            NetworkPage(loading: networkLoading) {
-                switch store.networkTab {
+            NetworkPage(loading: networkLoading) { tab in
+                switch tab {
                 case .ip:
                     NetworkIPView(measurements: ipMeasurements, journal: store.networkJournal,
                                   revision: ipRevision, visible: store.contentVisible,
                                   servers: vps.servers, availableWidth: sizes.detailWidth)
-                case .vps:
-                    NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.contentVisible, availableWidth: sizes.detailWidth)
                 case .proxy, .profiles, .rules:
-                    NetworkVPNView(store: vps, preferences: store.workspace.vpn,
+                    NetworkVPNView(tab: tab, store: vps, preferences: store.workspace.vpn,
                                    visible: store.contentVisible, availableWidth: sizes.detailWidth)
                 }
             }
