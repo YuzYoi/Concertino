@@ -289,7 +289,7 @@ private struct ProxyNodePicker: View {
                     let pending = proxy.pendingTests.contains(node)
                     Button { proxy.testNodes(only: node) } label: {
                         // Reserve the same trailing slot while a new result is pending.
-                        ZStack {
+                        ZStack(alignment: .trailing) {
                             NodeLatency(result: .milliseconds(9999), lang: lang).hidden().accessibilityHidden(true)
                             if let delay = proxy.delays[node] {
                                 NodeLatency(result: delay, lang: lang, pending: pending)
@@ -302,9 +302,6 @@ private struct ProxyNodePicker: View {
                         .frame(minHeight: 24).fixedSize().contentShape(Rectangle())
                     }
                     .buttonStyle(TextActionStyle()).disabled(!proxy.canTestNodes)
-                    // Center the whole reading over the last routing segment,
-                    // including the picker's 3 pt inset on each side.
-                    .frame(width: space.size.width / 3 + 4)
                     .help(lang.text(pending ? "Testing…" : "Test latency")).accessibilityLabel(lang.text("Test latency"))
                     .accessibilityValue(proxy.delays[node]?.label(lang) ?? "")
                 }

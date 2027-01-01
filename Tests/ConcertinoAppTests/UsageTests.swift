@@ -799,7 +799,7 @@ enum UsageChecks {
         }
 
         let widths = [DesignTokens.profileTwoColumnBreakpoint, DesignTokens.profileThreeColumnBreakpoint,
-                      DesignTokens.contentMaxWidth, 1512, 2200]
+                      1240, 1512, 2200]
         var baseline: [CGFloat: CGFloat] = [:]
         for width in widths {
             let heights = [nil, 0, 25, 85, 100].map { height(width: width, used: $0) }

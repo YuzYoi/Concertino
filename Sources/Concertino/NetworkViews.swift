@@ -42,17 +42,15 @@ struct NetworkPage<Content: View>: View {
                     Spacer()
                     DetailLoadingIndicator(active: loading).accessibilityLabel(lang.text("Checking network"))
                 }
-                .frame(maxWidth: pageLayout.dashboardWidth)
                 .padding(.horizontal, DetailLayout.pageInset)
                 .padding(.top, pageLayout.topInset)
             }
             ZStack(alignment: .top) {
                 DetailScrollView {
                     VStack(alignment: .leading, spacing: pageLayout.gap) { content() }
-                        .frame(maxWidth: pageLayout.dashboardWidth, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, DetailLayout.pageInset)
                         .padding(.top, tab == tab.section ? pageLayout.topInset : pageLayout.gap).padding(.bottom, 28)
-                        .frame(maxWidth: .infinity)
                 }
                 .id(tab)
                 .transition(reduceMotion ? .identity : AppMotion.replacement)

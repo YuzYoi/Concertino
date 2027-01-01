@@ -213,9 +213,9 @@ import SwiftUI
 
     private static func checkWideLayout() throws {
         let reader = LibraryView.Page.session("s", depth: 1)
-        let profiles = [LibraryView.Page.root(.profile(.codex)), .root(.profile(.antigravity))]
+        let dashboards = [LibraryView.Page.root(.profile(.codex)), .root(.profile(.antigravity)), .root(.insights), .root(.network)]
         let groups = LibraryView.Page.root(.groups(UUID()))
-        try expect(!groups.isReader && profiles.allSatisfy { !$0.isReader } && !LibraryView.Page.root(.insights).isReader &&
+        try expect(!groups.isReader && dashboards.allSatisfy { !$0.isReader && !$0.usesConversationActions } &&
                    LibraryView.Page.root(.project("/A")).isReader &&
                    LibraryView.Page.root(.chats).isReader && reader.isReader,
                    "The top bar must use the width of its current page")
@@ -228,25 +228,15 @@ import SwiftUI
                     try expect(inset >= DetailLayout.pageInset && transcript >= pane.detailWidth * 0.8 &&
                                (pane.detailWidth > 900 || inset == DetailLayout.pageInset),
                                "Wide sessions should use the pane while compact sessions keep normal page margins")
-                    let usageWidth = pane.detailWidth - 2 * DetailLayout.pageInset
-                    try expect(DetailLayout.contentWidth(in: pane.detailWidth) == usageWidth &&
-                               DetailLayout.cardContentWidth(in: pane.detailWidth) == usageWidth - 2 * DesignTokens.cardPadding,
-                               "Usage rankings and activity must use the full pane at every sidebar width")
-                    for page in profiles + [reader, .root(.insights), .root(.network)] {
-                        let used = profiles.contains(page) ? pane.detailWidth :
-                            (page.isReader ? transcript + 2 * DetailLayout.pageInset : pane.dashboardPageWidth)
-                        let margin = pane.gutter(for: page)
-                        try expect(!profiles.contains(page) || margin == 0,
-                                   "The usage title and refresh button must follow the card edges")
-                        try expect(margin.truncatingRemainder(dividingBy: pixel) == 0 &&
-                                   abs(used + 2 * margin - pane.detailWidth) <= pixel,
-                                   "Center the page within the space remaining beside the sidebar")
-                        let toggle = pane.toggleLeading
-                        let origin = pane.titleLeading(back: false, toggleLeading: toggle, gutter: margin)
-                        let afterToggle = toggle + DesignTokens.iconButtonSize + 12 - pane.railWidth - pixel
-                        try expect(origin == max(afterToggle, margin + DetailLayout.pageInset),
-                                   "The toolbar title must line up with the card edge and clear the sidebar control")
-                    }
+                    let content = width - pane.railWidth - pixel - 2 * DetailLayout.pageInset
+                    try expect(DetailLayout.contentWidth(in: pane.detailWidth) == content &&
+                               DetailLayout.cardContentWidth(in: pane.detailWidth) == content - 2 * DesignTokens.cardPadding,
+                               "Usage, Insights and Network must occupy the remaining pane between equal insets")
+                    let toggle = pane.toggleLeading
+                    let origin = pane.titleLeading(back: false, toggleLeading: toggle)
+                    let afterToggle = toggle + DesignTokens.iconButtonSize + 12 - pane.railWidth - pixel
+                    try expect(origin == max(afterToggle, DetailLayout.pageInset),
+                               "The toolbar title must line up with the card edge and clear the sidebar control")
                 }
             }
         }
@@ -256,15 +246,15 @@ import SwiftUI
                    short.topInset == 18 && tall.topInset == short.topInset &&
                    tall == DetailLayout(viewport: CGSize(width: 3440, height: 1440)),
                    "Keep the top edge fixed and expand card gaps only when both dimensions allow")
-        for (window, cap) in [(1512, 1080), (1920, 1200), (2560, 1240)] {
-            let open = LibraryColumns(windowWidth: CGFloat(window), rail: 220, pixel: 0.5)
-            let closed = LibraryColumns(windowWidth: CGFloat(window), rail: 54, pixel: 0.5)
-            try expect(open.dashboardPageWidth == CGFloat(cap) + 2 * DetailLayout.pageInset &&
-                       open.dashboardPageWidth == closed.dashboardPageWidth,
-                       "Keep a wide dashboard stable when toggling the sidebar")
+        for window: CGFloat in [1512, 1920, 2560, 3440] {
+            let open = LibraryColumns(windowWidth: window, rail: 220, pixel: 0.5)
+            let closed = LibraryColumns(windowWidth: window, rail: 54, pixel: 0.5)
+            let gain = DetailLayout.contentWidth(in: closed.detailWidth) - DetailLayout.contentWidth(in: open.detailWidth)
+            try expect(gain == open.railWidth - closed.railWidth,
+                       "A wide dashboard gains every point freed by collapsing the sidebar")
             let openReader = open.detailWidth - 2 * DetailLayout.readerInset(in: open.detailWidth)
             let closedReader = closed.detailWidth - 2 * DetailLayout.readerInset(in: closed.detailWidth)
-            try expect(openReader > CGFloat(cap) && closedReader > openReader,
+            try expect(openReader > window / 2 && closedReader > openReader,
                        "The session toolbar and reply editor must gain space when the sidebar closes")
         }
         var previousMeasure: CGFloat = 0

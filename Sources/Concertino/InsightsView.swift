@@ -55,10 +55,9 @@ struct InsightsView: View {
                                     hasServers: !vps.servers.isEmpty, readingReplies: current == nil || readingReplies)
                     }
                 }
-                .frame(maxWidth: pageLayout.dashboardWidth, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, DetailLayout.pageInset)
                 .padding(.top, pageLayout.topInset).padding(.bottom, 28)
-                .frame(maxWidth: .infinity)
             }
             .id(tab)
             .transition(reduceMotion ? .identity : AppMotion.replacement)

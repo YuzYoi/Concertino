@@ -456,9 +456,8 @@ struct SettingsModePicker<Mode: Hashable>: View {
                 .help(name).accessibilityLabel(name)
                 .accessibilityAddTraits(selection == mode ? .isSelected : [])
                 if labeledIcons, mode != modes.last {
-                    // Keep the menu's outer labels flush to the value column.
-                    // The dashboard already includes a 14 pt inset on each option.
-                    Spacer(minLength: mini ? 5 : 0).frame(maxWidth: mini ? .infinity : 22)
+                    // Share the available width equally between the two gaps.
+                    Spacer(minLength: mini ? 5 : 0)
                 }
             }
         }

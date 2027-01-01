@@ -46,14 +46,6 @@ enum DesignTokens {
     // Three cards with at least 330 pt each, two gaps and the page insets.
     static let profileThreeColumnBreakpoint: CGFloat = 1080
     static let networkTwoColumnBreakpoint: CGFloat = 800
-    static let standardDashboardWidth: CGFloat = 1080
-    static let contentMaxWidth: CGFloat = 1240
-
-    // Scale dashboards modestly on large displays. Use the whole window so
-    // collapsing a sidebar on a wide screen doesn't move data between columns.
-    static func dashboardWidth(in windowWidth: CGFloat) -> CGFloat {
-        min(contentMaxWidth, max(standardDashboardWidth, (windowWidth * 5 / 8).rounded(.down)))
-    }
 
     static let cardRadius: CGFloat = 14
     static let cardPadding: CGFloat = 15

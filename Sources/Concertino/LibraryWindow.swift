@@ -33,14 +33,12 @@ struct DetailLayout: EnvironmentKey, Equatable {
     // Use both dimensions. A short, wide display should keep the compact
     // spacing. Only publish changes at whole-point steps during live resizing.
     let extra: CGFloat
-    let dashboardWidth: CGFloat
     let readerTypography: TranscriptTypography
     let breathingRoom: CGFloat
     var topInset: CGFloat { 18 }
     var gap: CGFloat { 14 + (extra / 2).rounded() }
 
     init(viewport: CGSize, windowWidth: CGFloat = 0) {
-        dashboardWidth = DesignTokens.dashboardWidth(in: windowWidth)
         readerTypography = TranscriptTypography(windowWidth: windowWidth)
         breathingRoom = max(0, min(32, ((viewport.height - 640) / 8).rounded()))
         let widthRoom = (viewport.width - 760) / 40
@@ -52,12 +50,7 @@ struct DetailLayout: EnvironmentKey, Equatable {
     static let trailingControlCenter: CGFloat = 28
     static let networkControlSize = DesignTokens.iconButtonSize
 
-    // Resolve any page width limit before sizing its cards. The usage pages
-    // take the full detail pane, including the two standard insets.
-    static func pageWidth(in pane: CGFloat, limit: CGFloat) -> CGFloat {
-        min(pane, limit + 2 * pageInset)
-    }
-
+    // Usage, Insights and Network share the full pane and its two standard insets.
     static func contentWidth(in pane: CGFloat) -> CGFloat {
         max(0, pane - 2 * pageInset)
     }
@@ -457,7 +450,6 @@ struct LibraryColumns {
     let expanded: CGFloat
     let railWidth: CGFloat
     let detailWidth: CGFloat
-    let dashboardWidth: CGFloat
 
     // Change navigation content only after the other layout has faded away.
     // The mark stays outside both layouts, including when a toggle reverses.
@@ -473,23 +465,8 @@ struct LibraryColumns {
         max(84, railWidth - DetailLayout.trailingControlCenter - DesignTokens.iconButtonSize / 2)
     }
 
-    var dashboardPageWidth: CGFloat {
-        DetailLayout.pageWidth(in: detailWidth, limit: dashboardWidth)
-    }
-
-    func gutter(for page: LibraryView.Page) -> CGFloat {
-        if case .root(.profile) = page { return 0 }
-        let margin: CGFloat
-        if page.isReader {
-            margin = DetailLayout.readerInset(in: detailWidth) - DetailLayout.pageInset
-        } else {
-            margin = (detailWidth - dashboardPageWidth) / 2
-        }
-        return (margin / pixel).rounded() * pixel
-    }
-
-    func titleLeading(back: Bool, toggleLeading: CGFloat, gutter: CGFloat = 0) -> CGFloat {
-        let edge = gutter + DetailLayout.pageInset - (back ? DesignTokens.iconButtonSize / 2 - 4 : 0)
+    func titleLeading(back: Bool, toggleLeading: CGFloat) -> CGFloat {
+        let edge = DetailLayout.pageInset - (back ? DesignTokens.iconButtonSize / 2 - 4 : 0)
         let toggleEnd = toggleLeading + DesignTokens.iconButtonSize
         return max(edge, toggleEnd + (back ? 8 : 12) - railWidth - pixel)
     }
@@ -498,7 +475,6 @@ struct LibraryColumns {
         self.expanded = expanded
         func aligned(_ width: CGFloat) -> CGFloat { (width / pixel).rounded() * pixel }
         self.pixel = pixel
-        dashboardWidth = DesignTokens.dashboardWidth(in: windowWidth)
         railWidth = min(expanded, max(DesignTokens.railCompactWidth, aligned(rail)))
         detailWidth = max(0, windowWidth - railWidth - pixel)
     }
@@ -1057,22 +1033,21 @@ struct LibraryView: View {
         }
     }
 
-    private func topHeaderBar(leadingInset: CGFloat, gutter: CGFloat, inspector: InspectorLayout) -> some View {
+    private func topHeaderBar(leadingInset: CGFloat, inspector: InspectorLayout) -> some View {
         HStack(spacing: 6) {
             headerTitle
                 .padding(.leading, leadingInset)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if showsPageSelector { pageSelector }
             headerActions(inspector)
-                .padding(.trailing, gutter + DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
+                .padding(.trailing, DetailLayout.trailingControlCenter - DetailLayout.networkControlSize / 2)
                 .frame(maxWidth: showsPageSelector ? .infinity : nil, alignment: .trailing)
         }
     }
 
     private func columns(_ sizes: LibraryColumns, inspector: InspectorLayout) -> some View {
         let toggleX = sizes.toggleLeading
-        let gutter = page.usesConversationActions ? 0 : sizes.gutter(for: page)
-        let headerLeading = sizes.titleLeading(back: store.canGoBack, toggleLeading: toggleX, gutter: gutter)
+        let headerLeading = sizes.titleLeading(back: store.canGoBack, toggleLeading: toggleX)
 
         return LibraryPanes(railWidth: sizes.railWidth, headerHeight: headerHeight) {
             VStack(alignment: .leading, spacing: 0) {
@@ -1087,7 +1062,7 @@ struct LibraryView: View {
                 .transition(.identity)
             }
         } header: {
-            topHeaderBar(leadingInset: headerLeading, gutter: gutter, inspector: inspector)
+            topHeaderBar(leadingInset: headerLeading, inspector: inspector)
         } detail: {
             detailPane(sizes)
                 .environment(\.conversationInspector, inspector)
@@ -1273,7 +1248,6 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private func rootPage(_ route: Route, sizes: LibraryColumns) -> some View {
-        let layoutWidth = sizes.dashboardPageWidth
         switch route {
         case .groups(let id):
             GroupWorkspace(shelf: store.groups, id: id).id(id).frame(width: sizes.detailWidth)
@@ -1286,12 +1260,12 @@ struct LibraryView: View {
                 case .ip:
                     NetworkIPView(measurements: ipMeasurements, journal: store.networkJournal,
                                   revision: ipRevision, visible: store.contentVisible,
-                                  servers: vps.servers, availableWidth: layoutWidth)
+                                  servers: vps.servers, availableWidth: sizes.detailWidth)
                 case .vps:
-                    NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.contentVisible, availableWidth: layoutWidth)
+                    NetworkVPSView(store: vps, traffic: vps.traffic, visible: store.contentVisible, availableWidth: sizes.detailWidth)
                 case .proxy, .profiles, .rules:
                     NetworkVPNView(store: vps, preferences: store.workspace.vpn,
-                                   visible: store.contentVisible, availableWidth: layoutWidth)
+                                   visible: store.contentVisible, availableWidth: sizes.detailWidth)
                 }
             }
             .frame(width: sizes.detailWidth)
