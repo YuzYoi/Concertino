@@ -79,6 +79,7 @@ enum GroupHostFileChecks {
         try expect(try page("A.md", excluding).text == "one", "A separate negative clause does not revoke A")
         for cancellation in ["算了", "撤回上一条", "不必了", "Cancel.", "Never mind.", "キャンセル", "先暂停一下",
                              "停止", "撤銷", "前一条作废", "不查了", "请忽略上一条", "discard that", "skip it",
+                             "先等等", "等一下", "Please forget that.", "Hold off.", "ちょっと待って",
                              "Please disregard my previous message.", "Scratch that.", "取り消して"] {
             try deny("A.md", ["先读 A.md", cancellation])
             try deny("A.md", ["读 A.md，" + cancellation])
@@ -86,7 +87,8 @@ enum GroupHostFileChecks {
                        "A later explicit request may start a new lookup")
         }
         for introduction in ["他说：", "她這樣寫道。", "客户说：", "原文如下：", "请翻译以下内容。", "请解释下面这条消息：",
-                             "She wrote this.", "Please translate:", "He asked:", "彼はこう言った。"] {
+                             "客户问我：", "客户告诉我：", "他問我：", "She asked me:", "He told us:",
+                             "She wrote this.", "Please translate:", "He asked:", "彼はこう言った。", "彼に言われた："] {
             try deny("A.md", [introduction + "\n\n请读 A.md"])
         }
         for correction in ["改成只读 B.md", "不对，我要看 B.md"] {

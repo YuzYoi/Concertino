@@ -97,6 +97,8 @@ enum GroupHostSessionChecks {
             return match?.id
         }
         for query in [request, combined, "請查看 Codex 的 Alpha Dev 和 UI Review 的審查報告",
+                      "请查看 Codex 的 Alpha Dev 和 UI Review 的最新回复。",
+                      "請查看 Codex 的 Alpha Dev 和 UI Review 的最新回覆。",
                       "Check the latest reports from Codex sessions Alpha Dev and UI Review.",
                       "Codex の Alpha Dev と UI Review のレビューを見て"] {
             try expect(GroupHostSession.requestsLatestReply(in: [query]) && review(dev.title, [query]) == dev.id &&
@@ -124,7 +126,8 @@ enum GroupHostSessionChecks {
                    review(dev.title, [five], extra: [qa, third, make("Another")]) == nil,
                    "Accept four named reports but do not silently take a subset of five")
         for attribution in ["他是这样说的。", "她這樣寫道。", "客户说：", "原文如下：", "请翻译以下内容。", "请解释下面这条消息：",
-                             "She wrote this.", "Please translate:", "He asked:", "彼はこう言った。"] {
+                             "客户问我：", "客户告诉我：", "他問我：", "She asked me:", "He told us:",
+                             "She wrote this.", "Please translate:", "He asked:", "彼はこう言った。", "彼に言われた："] {
             let quoted = attribution + "\n\n" + request
             try expect(!GroupHostSession.requestsLatestReply(in: [quoted]) && review(dev.title, [quoted]) == nil &&
                        resolve(dev.title, [attribution + "\n请读会话 Alpha Dev"]) == nil,
@@ -132,6 +135,7 @@ enum GroupHostSessionChecks {
         }
         for withdrawal in ["先暂停一下", "不对，我要看 QA 的报告", "撤銷", "我说错了，是 QA", "应该是 QA",
                            "前一条作废", "不查了", "请忽略上一条", "discard that", "skip it",
+                             "先等等", "等一下", "Please forget that.", "Hold off.", "ちょっと待って",
                              "Please disregard my previous message.", "Scratch that.", "取り消して"] {
             try expect(review(dev.title, [request, withdrawal]) == nil &&
                        resolve(dev.title, ["请读会话 Alpha Dev", withdrawal]) == nil,
