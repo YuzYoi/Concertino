@@ -698,9 +698,10 @@ struct LibraryView: View {
 
     // Never share the window controls' row, even when they retract in full screen.
     private func sidebarBrand(_ sizes: LibraryColumns) -> some View {
-        HStack(spacing: 4) {
-            Image(nsImage: ScoreMark.sidebarImage)
-                .renderingMode(.template)
+        let mark = store.dockIcon.sidebarImage
+        return HStack(spacing: 4) {
+            Image(nsImage: mark)
+                .renderingMode(mark.isTemplate ? .template : .original)
                 .foregroundStyle(.primary)
                 .accessibilityHidden(true)
             if sizes.showsLabels {

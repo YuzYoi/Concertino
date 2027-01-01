@@ -164,6 +164,14 @@ final class AppStore: ObservableObject {
     @Published var pageIvory: Bool {
         didSet { defaults.set(pageIvory, forKey: "pageIvory") }
     }
+    @Published private(set) var dockIcon: DockIcon
+
+    func selectDockIcon(_ icon: DockIcon) {
+        guard icon != dockIcon, DockIcon.choices.contains(icon) else { return }
+        defaults.set(icon.rawValue, forKey: DockIcon.preferenceKey)
+        dockIcon = icon
+    }
+
     @Published var colorAgentIcons: Bool {
         didSet { defaults.set(colorAgentIcons, forKey: WorkspaceSymbol.colorKey) }
     }
@@ -335,6 +343,7 @@ final class AppStore: ObservableObject {
         reviewDefaults = ProjectReviewDefaults(defaults: defaults)
         appearance = defaults.string(forKey: "interfaceAppearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
         pageIvory = defaults.bool(forKey: "pageIvory")
+        dockIcon = DockIcon.restored(from: defaults)
         let iconColor = defaults.bool(forKey: WorkspaceSymbol.colorKey)
         colorAgentIcons = iconColor
         // These settings used to share a switch. Copy its value only once.

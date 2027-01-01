@@ -162,24 +162,28 @@ struct ScoreMark {
         context.strokePath()
     }
 
+    static let tileFraction: CGFloat = 0.92
+
+    @discardableResult
+    static func drawTile(in rect: CGRect, context: CGContext) -> CGRect {
+        let side = min(rect.width, rect.height)
+        let width = side * tileFraction
+        let box = CGRect(x: rect.midX - width / 2, y: rect.midY - width / 2, width: width, height: width)
+        let background = CGPath(roundedRect: box, cornerWidth: side * 0.21, cornerHeight: side * 0.21, transform: nil)
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.setStrokeColor(CGColor(gray: 0.88, alpha: 1))
+        context.setLineWidth(side * 0.0065)
+        context.addPath(background)
+        context.drawPath(using: .fillStroke)
+        return box
+    }
+
     func draw(in rect: CGRect, context: CGContext, ink: CGColor, placement: Placement = .sidebar, time: TimeInterval = 0) {
         context.saveGState()
         defer { context.restoreGState() }
         // Only the tiny menu bar template needs a stroke. The page title uses the original outlines.
         let compact = placement == .menuBar
-        var canvas = rect
-        if placement == .appIcon {
-            let side = min(rect.width, rect.height)
-            let box = CGRect(x: rect.midX - side * 0.46, y: rect.midY - side * 0.46,
-                             width: side * 0.92, height: side * 0.92)
-            let background = CGPath(roundedRect: box, cornerWidth: side * 0.21, cornerHeight: side * 0.21, transform: nil)
-            context.setFillColor(CGColor(gray: 1, alpha: 1))
-            context.setStrokeColor(CGColor(gray: 0.88, alpha: 1))
-            context.setLineWidth(side * 0.0065)
-            context.addPath(background)
-            context.drawPath(using: .fillStroke)
-            canvas = box
-        }
+        let canvas = placement == .appIcon ? Self.drawTile(in: rect, context: context) : rect
         let viewport = placement.viewport
         let fit = min(canvas.width / viewport.width, canvas.height / viewport.height)
         context.translateBy(x: canvas.midX, y: canvas.midY)

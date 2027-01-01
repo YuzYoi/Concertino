@@ -14,6 +14,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private lazy var lifecycle = LibraryWindowLifecycle(app: NSApp)
     private var languageObserver: AnyCancellable?
     private var appearanceObserver: AnyCancellable?
+    private var dockIconObserver: AnyCancellable?
     private var calendarObserver: AnyCancellable?
     private var trafficObserver: AnyCancellable?
     private var wakeObserver: AnyCancellable?
@@ -76,6 +77,7 @@ final class ConcertinoApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let agentCheck = Task.detached(priority: .utility) { await ProxyBackground.checkForUpdate() }
         vps.network.launchIfRequested(agentCheck: agentCheck, relay: UpdateRelay.fromLaunch())
         appearanceObserver = store.$appearance.removeDuplicates().sink { NSApp.appearance = $0.native }
+        dockIconObserver = store.$dockIcon.removeDuplicates().sink { NSApp.applicationIconImage = $0.overrideImage }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         status = item
         item.button?.imagePosition = .imageOnly

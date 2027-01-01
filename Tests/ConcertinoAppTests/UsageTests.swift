@@ -1225,7 +1225,7 @@ enum UsageChecks {
     // alone did not catch the score applying a second luminance transform.
     @MainActor private static func checkRenderedAccents(_ environment: EnvironmentValues) throws {
         let scheme = environment.colorScheme
-        let tint = Color(profileRGB: 0x76D6FF)
+        let tint = Color(profileRGB: scheme == .light ? 0x76D6FF : 0xF272AC)
         var activity = TokenActivity(asOf: Date())
         var seen = Set<String>()
         activity.add([UsageEvent(date: activity.today, tokens: 1200, requestID: nil)], seen: &seen)
@@ -1276,9 +1276,10 @@ enum UsageChecks {
                     for y in 8..<69 {
                         let p = try read(x, y)
                         guard p.alphaComponent > 0.5 else { continue }
-                        let channels = [p.redComponent, p.greenComponent, p.blueComponent]
-                        try expect(channels.allSatisfy { scheme == .dark ? $0 > 0.8 : $0 < 0.2 },
-                                   "The activity icon must stay monochrome in both appearances")
+                        try expect(abs(p.redComponent - reference.redComponent) < 0.02 &&
+                                   abs(p.greenComponent - reference.greenComponent) < 0.02 &&
+                                   abs(p.blueComponent - reference.blueComponent) < 0.02,
+                                   "The calendar heading notes must use the same client color as the chart")
                         ink += 1
                     }
                 }

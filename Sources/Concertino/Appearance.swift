@@ -55,7 +55,8 @@ struct SettingsMetrics {
     static let controlHeight: CGFloat = 32
     let controlSpacing: CGFloat
     let rowHeight: CGFloat
-    var divider: some View { Hairline().padding(.vertical, controlSpacing) }
+    private let dividerSpacing: CGFloat
+    var divider: some View { Hairline().padding(.vertical, dividerSpacing) }
 
     static func actionStyle(in lang: AppLanguage) -> InlineActionStyle {
         let font = NSFont.preferredFont(forTextStyle: .callout)
@@ -67,7 +68,8 @@ struct SettingsMetrics {
     }
 
     init(tab: SettingsTab) {
-        controlSpacing = tab == .appearance ? 6 : 8
+        controlSpacing = tab == .appearance ? 4 : 8
+        dividerSpacing = tab == .appearance ? 3 : controlSpacing
         rowHeight = tab == .appearance ? 32 : 34
     }
 }
@@ -253,6 +255,18 @@ struct SettingsView: View {
                     .frame(minHeight: metrics.rowHeight)
                 }
             }
+            if DockIcon.choices.count > 1 {
+                metrics.divider
+                HStack {
+                    Text(lang.text("Dock icon"))
+                    Spacer()
+                    SettingsModePicker(
+                        selection: Binding(get: { store.dockIcon }, set: store.selectDockIcon),
+                        modes: DockIcon.choices, label: lang.text("Dock icon"), symbol: SettingsPickerIcon.dock,
+                        presentation: .tiles, title: { $0.title(lang) }
+                    )
+                }
+            }
         }
     }
 }
@@ -324,6 +338,7 @@ private struct PageColorSwatch: View {
 
 enum SettingsPickerIcon: View {
     case system(String)
+    case dock(DockIcon)
     case avatarStyle(Bool)
     case logoStyle(Bool)
     case page(ivory: Bool, selected: Bool)
@@ -335,6 +350,9 @@ enum SettingsPickerIcon: View {
         switch self {
         case .system(let name):
             Image(systemName: name).font(.system(size: 14))
+        case .dock(let icon):
+            Image(nsImage: icon.preview).resizable().renderingMode(.original).interpolation(.high)
+                .scaledToFit().frame(width: 36, height: 36)
         case .routing(let mode):
             let name = switch mode {
             case .rule: "signpost.right.and.left"
@@ -367,7 +385,7 @@ enum SettingsPickerIcon: View {
 }
 
 struct SettingsModePicker<Mode: Hashable>: View {
-    enum Presentation { case segmented, plain }
+    enum Presentation { case segmented, plain, tiles }
 
     @Environment(\.isEnabled) private var enabled
     @Environment(\.font) private var inheritedFont
@@ -388,13 +406,16 @@ struct SettingsModePicker<Mode: Hashable>: View {
     private var mini: Bool { controlSize == .mini && presentation == .plain }
     private var labeledIcons: Bool { presentation == .plain && symbol != nil }
     private var height: CGFloat {
+        if presentation == .tiles { return 44 }
         if mini { return labeledIcons ? 24 : 21 }
         return controlSize == .small && (presentation == .plain || symbol == nil) ? 26 : SettingsMetrics.controlHeight
     }
 
     var body: some View {
         Group {
-            if presentation != .segmented {
+            if presentation == .tiles {
+                options.frame(width: SettingsMenuLabel.columnWidth, height: height)
+            } else if presentation == .plain {
                 options.frame(height: height)
             } else {
                 options
@@ -438,11 +459,16 @@ struct SettingsModePicker<Mode: Hashable>: View {
                            maxHeight: .infinity,
                            alignment: labeledIcons ? .leading : .center)
                     .contentShape(Rectangle())
-                    if labeledIcons {
-                        option.onHover { inside in
-                            if inside { hovered = mode }
-                            else if hovered == mode { hovered = nil }
-                        }
+                    if presentation == .tiles || labeledIcons {
+                        option
+                            .frame(width: presentation == .tiles ? height : nil)
+                            .background {
+                                if presentation == .tiles { iconTile(mode) }
+                            }
+                            .onHover { inside in
+                                if inside { hovered = mode }
+                                else if hovered == mode { hovered = nil }
+                            }
                     } else {
                         option
                     }
@@ -450,12 +476,14 @@ struct SettingsModePicker<Mode: Hashable>: View {
                 .buttonStyle(.plain)
                 // Keep the focus target in place while a mode change is in flight.
                 .disabled(locked)
-                .focusable(interactions: presentation == .segmented ? .activate : .automatic)
-                .focusEffectDisabled(presentation != .segmented && !NSApplication.shared.isFullKeyboardAccessEnabled)
+                .focusable(interactions: presentation == .plain ? .automatic : .activate)
+                .focusEffectDisabled(presentation == .plain && !NSApplication.shared.isFullKeyboardAccessEnabled)
                 .focused($focused, equals: mode)
                 .help(name).accessibilityLabel(name)
                 .accessibilityAddTraits(selection == mode ? .isSelected : [])
-                if labeledIcons, mode != modes.last {
+                if presentation == .tiles, mode != modes.last {
+                    Spacer(minLength: 8)
+                } else if labeledIcons, mode != modes.last {
                     // Share the available width equally between the two gaps.
                     Spacer(minLength: mini ? 5 : 0)
                 }
@@ -475,6 +503,16 @@ struct SettingsModePicker<Mode: Hashable>: View {
             self.focused = mode
             selection = mode
         }
+    }
+
+    private func iconTile(_ mode: Mode) -> some View {
+        let selected = selection == mode
+        let lit = canSelect && hovered == mode
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        return shape.fill(Color.primary.opacity(selected ? 0.06 : lit ? 0.035 : 0))
+            .overlay {
+                shape.strokeBorder(Color.primary.opacity(selected ? 0.9 : lit ? 0.28 : 0.09), lineWidth: 1)
+            }
     }
 
     private var selectionTrack: some View {

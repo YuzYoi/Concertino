@@ -17,6 +17,7 @@ import SystemConfiguration
             try? FileManager.default.removeItem(at: home)
         }
         try clientRows(home, defaults)
+        try dockIcons(home, defaults)
         try systemIcons()
         let mono = try agentIcons(colored: false)
         let color = try agentIcons(colored: true)
@@ -117,6 +118,65 @@ import SystemConfiguration
         ]
         try expect(reference.contains(true) && rows.allSatisfy { $0.starts(with: reference) },
                    "Both client marks should match the sidebar in every settings pane")
+    }
+
+    private static func dockIcons(_ home: URL, _ defaults: UserDefaults) throws {
+        func open() -> AppStore {
+            AppStore(defaults: defaults, localIndex: LocalIndex(home: home), appInstallations: [:])
+        }
+        defer { defaults.removeObject(forKey: DockIcon.preferenceKey) }
+        let store = open()
+        try expect(DockIcon.choices == [.original, .multicolor] && store.dockIcon == .original &&
+                   store.dockIcon.overrideImage == nil && store.dockIcon.sidebarImage === ScoreMark.sidebarImage,
+                   "Start with the bundled icon and the original sidebar mark")
+        store.selectDockIcon(.original)
+        try expect(defaults.object(forKey: DockIcon.preferenceKey) == nil, "Reselecting the default must not write")
+        store.selectDockIcon(.multicolor)
+        let reopened = open()
+        try expect(reopened.dockIcon == .multicolor && reopened.dockIcon.overrideImage?.isValid == true &&
+                   reopened.dockIcon.sidebarImage === store.dockIcon.sidebarImage &&
+                   reopened.colorAgentIcons == store.colorAgentIcons && reopened.colorGroupAvatars == store.colorGroupAvatars,
+                   "Restore the selected Dock icon independently of agent and group artwork")
+        reopened.selectDockIcon(.original)
+        try expect(DockIcon.restored(from: defaults) == .original && reopened.dockIcon.overrideImage == nil &&
+                   reopened.dockIcon.sidebarImage === ScoreMark.sidebarImage,
+                   "Switching back restores both the application icon and the sidebar")
+        defaults.set("retired-icon", forKey: DockIcon.preferenceKey)
+        try expect(DockIcon.restored(from: defaults) == .original, "Fall back for an unavailable icon preference")
+
+        for icon in DockIcon.choices {
+            let mark = icon.sidebarImage
+            try expect(mark.size == NSSize(width: 26, height: 26) && mark.isTemplate == (icon == .original),
+                       "Keep both sidebar marks at the original size and tint only the classic mark")
+            let sidebar = ImageRenderer(content: Image(nsImage: mark)
+                .renderingMode(mark.isTemplate ? .template : .original).environment(\.displayScale, 2))
+            sidebar.scale = 2
+            guard let logo = sidebar.cgImage, logo.width == 52, logo.height == 52 else {
+                throw AppCheckFailure("Missing 2× sidebar mark")
+            }
+            let sample = NSBitmapImageRep(cgImage: logo)
+            let ink = (0..<52).flatMap { x in
+                (0..<52).compactMap { y in sample.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) }
+            }.filter { $0.alphaComponent > 0.25 }
+            try expect((90...400).contains(ink.count) &&
+                       ink.contains { $0.saturationComponent > 0.35 } == (icon == .multicolor),
+                       "The sidebar must show the selected notes without the white Dock tile")
+
+            let renderer = ImageRenderer(content: SettingsPickerIcon.dock(icon).environment(\.displayScale, 2))
+            renderer.scale = 2
+            guard let image = renderer.cgImage, image.width == 72, image.height == 72 else {
+                throw AppCheckFailure("Missing Dock icon preview")
+            }
+            let pixels = NSBitmapImageRep(cgImage: image)
+            let colors = (0..<image.width).flatMap { x in
+                (0..<image.height).compactMap { y in pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) }
+            }
+            let colorful = colors.filter { $0.alphaComponent > 0.95 && $0.saturationComponent > 0.4 }
+            try expect((pixels.colorAt(x: 0, y: 0)?.alphaComponent ?? 1) < 0.01 &&
+                       colors.filter { $0.alphaComponent > 0.95 }.count > 3800 &&
+                       (icon == .original ? colorful.isEmpty : colorful.count > 140),
+                       "Preserve the original tile and show a distinct, full-color alternative")
+        }
     }
 
     private static func usageIcons() throws {

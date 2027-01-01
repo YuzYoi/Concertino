@@ -3,12 +3,14 @@ import SwiftUI
 import ConcertinoCore
 
 struct ActivityIcon: View {
+    let tint: Color
+
     var body: some View {
         ZStack {
             Path(ScoreMark.activity.background).fill(.foreground).opacity(ScoreMark.activity.opacity)
             Path(ScoreMark.activity.foreground).fill(.foreground)
         }
-        .foregroundStyle(Color.primary)
+        .foregroundStyle(tint)
         .frame(width: 18, height: 18).accessibilityHidden(true)
     }
 }
@@ -131,7 +133,7 @@ struct ActivityCalendar: View {
 
     private var heading: some View {
         HStack(spacing: DesignTokens.cardTitleSpacing) {
-            ActivityIcon()
+            ActivityIcon(tint: tint)
             Text(lang.text("Token activity calendar")).font(AppTypography.sectionTitle).fixedSize()
         }
     }
