@@ -1596,7 +1596,7 @@
 "WhatsNew.ActivityTints.title" = "用量日历与配色";
 "WhatsNew.ActivityTints.detail" = "Token 活动日历标题旁的音符跟随智能体配色，米白主题下的色值框也换成了暖灰底。";
 "WhatsNew.ProxyWorkspace.title" = "在代理页查看 VPS";
-"WhatsNew.ProxyWorkspace.detail" = "网络流量、规则连接和 VPS 集中在同一页。宽窗口下可并排查看线路图、测速结果和丢包率，也能打开历史记录。";
+"WhatsNew.ProxyWorkspace.detail" = "网络流量、规则连接和 VPS 集中在同一页，宽窗口下分两栏显示。VPS 卡片保留线路图、测速结果、丢包率和历史记录。";
 "WhatsNew.InsightsPalette.title" = "洞察图表更清晰";
 "WhatsNew.InsightsPalette.detail" = "洞察和网络会随右侧区域的宽度调整布局。洞察统计图和应用排行使用同一组更鲜明的颜色。";
 "WhatsNew.HostFacts.title" = "让管家核对审查意见";

@@ -1596,7 +1596,7 @@
 "WhatsNew.ActivityTints.title" = "Agent colors in the calendar";
 "WhatsNew.ActivityTints.detail" = "The note beside the calendar title matches the agent’s color. Color fields use a warm gray background in ivory.";
 "WhatsNew.ProxyWorkspace.title" = "See VPS details in Proxy";
-"WhatsNew.ProxyWorkspace.detail" = "Traffic, rule connections and VPS now share one page. Wide windows show routes alongside speeds and packet loss, with test history close at hand.";
+"WhatsNew.ProxyWorkspace.detail" = "Proxy brings traffic, rule connections and VPS together in two columns on wide screens. The VPS card shows routes, speeds, packet loss and test history.";
 "WhatsNew.InsightsPalette.title" = "Clearer Insights charts";
 "WhatsNew.InsightsPalette.detail" = "Insights and Network adapt to the full width of the detail pane. Brighter colors match each app in the chart and the ranking.";
 "WhatsNew.HostFacts.title" = "Compare reviews by session";

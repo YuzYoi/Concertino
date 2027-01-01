@@ -1596,7 +1596,7 @@
 "WhatsNew.ActivityTints.title" = "カレンダーにエージェントの色を反映";
 "WhatsNew.ActivityTints.detail" = "カレンダーの見出しの音符にエージェントの色を使います。アイボリーの配色ではカラーコード欄を淡いグレーにしました。";
 "WhatsNew.ProxyWorkspace.title" = "プロキシ画面に VPS を統合";
-"WhatsNew.ProxyWorkspace.detail" = "通信量、ルール別の接続、VPS を同じ画面で確認できます。幅の広いウインドウでは経路図と測定結果が横に並び、測定履歴も開けます。";
+"WhatsNew.ProxyWorkspace.detail" = "通信量、ルール別の接続、VPS を同じ画面にまとめ、幅の広いウインドウでは 2 列で表示します。VPS カードで経路図、速度、パケット損失率、測定履歴を確認できます。";
 "WhatsNew.InsightsPalette.title" = "インサイトを見やすく";
 "WhatsNew.InsightsPalette.detail" = "インサイトとネットワークが右側の表示幅に合わせて広がります。統計グラフとアプリのランキングを同じ鮮やかな配色にしました。";
 "WhatsNew.HostFacts.title" = "会話を指定してレビューを比較";

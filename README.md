@@ -182,7 +182,7 @@ Choose the source in **Settings → Data sources**. Automatic detection uses onl
 
 Switch **Network traffic** between the last five minutes and seven days. **Rule connections** lists current connections by rule and policy, with separate filters for active, idle and disabled rules.
 
-Find **VPS** on **Proxy**. In wide windows, the card sits below the node controls. In narrow windows, scroll past the traffic and rule cards. Use **+** to add a server or **Test** to measure ping loss and compare download and upload speeds across routes. Recommendations account for timeouts and variation across samples. With an active Concertino profile, the diagram shows one branch per app using the server and excludes direct connections. **History** keeps up to five tests per server.
+Find **VPS** on **Proxy**. When traffic is shown, the VPS card sits below the node controls in wide windows and follows the traffic and rule cards in narrow windows. Use **+** to add a server or **Test** to measure ping loss and compare download and upload speeds across routes. Recommendations account for timeouts and variation across samples. With an active Concertino profile, the diagram shows one branch per app using the server and excludes direct connections. **History** keeps up to five tests per server.
 
 </details>
 

@@ -1596,7 +1596,7 @@
 "WhatsNew.ActivityTints.title" = "用量日曆與配色";
 "WhatsNew.ActivityTints.detail" = "Token 活動日曆標題旁的音符會跟著代理程式配色變化。米白主題的色碼欄位改用暖灰底色。";
 "WhatsNew.ProxyWorkspace.title" = "在代理頁面查看 VPS";
-"WhatsNew.ProxyWorkspace.detail" = "網路流量、規則連線和 VPS 集中在同一頁。寬視窗可並排查看路線圖、測速結果和封包遺失率，也能開啟歷史紀錄。";
+"WhatsNew.ProxyWorkspace.detail" = "網路流量、規則連線和 VPS 集中在同一頁，寬視窗下分兩欄顯示。VPS 卡片保留路線圖、測速結果、封包遺失率和歷史紀錄。";
 "WhatsNew.InsightsPalette.title" = "洞察圖表更清楚";
 "WhatsNew.InsightsPalette.detail" = "洞察和網路會依右側區域的寬度調整版面。洞察統計圖和 App 排行使用同一組更鮮明的色彩。";
 "WhatsNew.HostFacts.title" = "請管家核對審查意見";
