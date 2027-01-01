@@ -87,7 +87,8 @@ enum GroupHostFileChecks {
                        "A later explicit request may start a new lookup")
         }
         for introduction in ["他说：", "她這樣寫道。", "客户说：", "原文如下：", "请翻译以下内容。", "请解释下面这条消息：",
-                             "客户问我：", "客户告诉我：", "他問我：", "She asked me:", "He told us:",
+                             "客户问我：", "客户告诉我：", "他問我：", "客户发来以下内容：", "客戶發來這段文字：",
+                             "She asked me:", "He told us:", "They sent me the following message:",
                              "She wrote this.", "Please translate:", "He asked:", "彼はこう言った。", "彼に言われた："] {
             try deny("A.md", [introduction + "\n\n请读 A.md"])
         }

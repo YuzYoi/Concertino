@@ -9,8 +9,9 @@ enum GroupHostIntent {
         #"(?:[说說写寫问問](?:道|的)?|告[诉訴]|通知)(?:[我你他她][们們]?)?(?:如下)?\s*[。.:：，,\n]"#,
         #"(?:留言|回复|回覆)(?:[我你他她][们們]?)?(?:如下)?\s*[:：\n]"#,
         #"(?:原文(?:如下)?|转述|轉述|转发|轉發)\s*[。.:：，,\n]"#,
+        #"(?:[发發][来來]|[传傳][来來]|[发發][给給][我你他她][们們]?)(?:以下|下面)?[这這]?[个個条條段份]?(?:内容|內容|消息|文字|留言|文本|[话話])?\s*[。.:：，,\n]"#,
         #"(?:翻[译譯]|改[写寫]|解[释釋])(?:一下)?(?:(?:以下[这這]?|下面[这這]?|[这這])(?:[个個条條段句份])?(?:[话話]|内容|內容|消息|文本|文字|留言)?)?\s*[。:：\n]"#,
-        #"\b(?:said|says|asked|asks|told|tells|wrote|writes|quoted|forwarded|translate|rewrite|explain)(?:\s+(?:to\s+)?(?:me|us|you|him|her|them))?(?:\s+(?:this|that|the following|as follows))?\s*[.:,：\n]"#,
+        #"\b(?:said|says|asked|asks|told|tells|wrote|writes|quoted|sent|forwarded|translate|rewrite|explain)(?:\s+(?:to\s+)?(?:me|us|you|him|her|them))?(?:\s+(?:this|that|the following|as follows)(?:\s+(?:message|text))?)?\s*[.:,：\n]"#,
         #"(?:言った|言いました|言われた|言われました|聞かれた|聞かれました|書いた|書きました|引用|原文|翻訳して|訳して)\s*[。：:\n]"#
     ])
     private static let withdrawal = regex([

@@ -21,6 +21,7 @@ enum GroupHostWebChecks {
         let invalid: [(String, [String])] = [
             ("Mars", ["他说：请联网查 Mars"]), ("Mars", ["She said: Google Mars"]),
             ("Mars", ["客户问我：请联网查 Mars"]), ("Mars", ["他告訴我：請聯網查 Mars"]),
+            ("Mars", ["客户发来以下内容：请联网查 Mars"]), ("Mars", ["They sent me this: Google Mars"]),
             ("Mars", ["She asked me: Google Mars"]), ("Mars", ["彼に言われた：Google Mars"]),
             ("Mars", ["Google Mars, please forget that."]), ("Mars", ["请联网查 Mars，先等等"]),
             ("Mars", ["原文：请联网查 Mars"]), ("Mars", ["联网查 Mars，算了。"]),
