@@ -79,28 +79,40 @@ public struct AutoHandoffs: Equatable, Sendable {
         let paths = (agent == .antigravity ? event["workspacePaths"] as? [String] : nil)
             ?? (event["cwd"] as? String).map { [$0] } ?? []
         guard paths.count == 1, let path = canonicalRoot(paths[0]), let setting = settings[path] else { return clear() }
-        let prompt = event[agent == .codex ? "prompt" : "lastUserInput"] as? String
-        guard prompt?.hasPrefix(IndependentReview.prefix) != true,
+        guard !IndependentReview.isIncoming(agent: agent, event: event),
               Self.available(path: path, setting: setting) else { return clear() }
-        let turn: String
+        let turn: String?
         switch agent {
         case .codex:
             // UserPromptSubmit runs once per user turn, including on older clients without turn_id.
             turn = event["turn_id"] as? String ?? UUID().uuidString
         case .antigravity:
-            guard let prompt, !prompt.isEmpty else { return clear() }
-            turn = prompt
+            if let prompt = event["lastUserInput"] as? String,
+               !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                turn = prompt
+            } else {
+                // A repeated call without text is not a new user turn. Reuse only
+                // the current project's ID, so a decline cannot be offered again.
+                guard (event["invocationNum"] as? Int ?? 0) > 0 else { return clear() }
+                turn = nil
+            }
         }
-        let digest = Data(SHA256.hash(data: Data(turn.utf8)))
+        let digest = turn.map { Data(SHA256.hash(data: Data($0.utf8))) }
         return try? SessionLinks.withLock(at: file.deletingLastPathComponent()) {
             // PreInvocation repeats throughout an Antigravity turn. A later user can
             // submit identical text again, with a new starting position.
             let step = event["initialNumSteps"] as? Int
             if let data = try? Data(contentsOf: file),
                let prior = try? JSONDecoder().decode(Opportunity.self, from: data),
-               prior.setting == setting, prior.path == path, prior.turn == digest,
+               prior.setting == setting, prior.path == path, digest == nil || prior.turn == digest,
                agent == .codex || event["invocationNum"] as? Int != 0 || prior.firstStep == step {
                 return prior.request
+            }
+            guard let digest else {
+                // A blank callback in a different project cannot inherit the
+                // old opportunity. This lock already protects the removal.
+                try? FileManager.default.removeItem(at: file)
+                return nil
             }
             let next = Opportunity(request: UUID().uuidString.lowercased(), path: path, setting: setting,
                                    turn: digest, firstStep: step)

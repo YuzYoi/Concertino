@@ -2912,6 +2912,28 @@ private enum LibraryChecks {
                   "an unlinked Antigravity conversation receives caller_context without a spurious unlink notice")
         try check(agyText?.contains("create_codex_session") == true && agyText?.contains("reply_ref") == true,
                   "the reverse review must identify the originating tool and stable reply")
+        for agent in Agent.allCases {
+            let id = UUID().uuidString.lowercased()
+            let keyRoot = agent == .codex ? callerDir : callerDir.appendingPathComponent("antigravity")
+            let caller = keyRoot.appendingPathComponent(id)
+            func inject(_ prompt: String) throws -> String? {
+                let event = agent == .codex
+                    ? ["session_id": id, "hook_event_name": "UserPromptSubmit", "prompt": prompt]
+                    : ["conversationId": id, "lastUserInput": prompt]
+                let response = try SessionLinkHook.response(agent: agent, input: JSONEncoder().encode(event),
+                    preferences: defaults, deliveryDirectory: directory, callerDirectory: callerDir, recordWork: true)
+                if agent == .codex { return (response["hookSpecificOutput"] as? [String: String])?["additionalContext"] }
+                return (response["injectSteps"] as? [[String: [String: String]]])?.first?["systemMessage"]?["systemMessage"]
+            }
+            let incoming = try inject(IndependentReview.prompt(for: "Check the last change"))
+            try check(incoming?.contains("read-only review") == true && incoming?.contains("caller_context") == false &&
+                      !FileManager.default.fileExists(atPath: caller.path),
+                      "a new incoming review needs no outbound caller context")
+            let next = try inject("Summarize the result")
+            try check(next?.contains("caller_context ") == true && next?.contains("record_work_summary") == true &&
+                      next?.contains("No Auto proposal this turn") == true && FileManager.default.fileExists(atPath: caller.path),
+                      "a later user turn restores normal guidance without reviving an expired Auto proposal")
+        }
         let cliUUID = UUID().uuidString.lowercased()
         let cliSession = Session(agent: .antigravity, uuid: cliUUID, title: "CLI follow-up",
                                  roots: ["/tmp/demo"], created: Date(), updated: Date(),

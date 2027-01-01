@@ -5,19 +5,24 @@ import Foundation
 enum IndependentReview {
     static let prefix = "Independent review · "
 
+    static func isIncoming(agent: Agent, event: [String: Any]) -> Bool {
+        (event[agent == .codex ? "prompt" : "lastUserInput"] as? String)?.hasPrefix(prefix) == true
+    }
+
     static func guidance(for agent: Agent, proposal: String? = nil) -> String {
         let create = agent == .codex ? "create_antigravity_session" : "create_codex_session"
         let manual = """
-        Only if the current user explicitly requests independent review or multi-agent testing, use \(create) for one desktop review in the shared project. Send only the necessary scope, without secrets. Set independent_review=true if offered. Otherwise ask in the prompt for evidence, no edits and no further delegation. Never delegate a received review. Poll running/syncing with the same tool, request_id and arguments. Read the completed reply with read_session(uri, reply_ref), following next_offset. Respect approvals. Check the findings and report disagreements or blocked reads in the original chat.
+        Only if the current user explicitly requests independent review or multi-agent testing, use \(create) for one shared-project desktop review with a fresh request_id. Minimize scope, omit secrets, respect approvals. Set independent_review=true if offered, else request evidence, no edits or delegation. Never delegate received reviews. Poll running/syncing with identical tool and arguments including request_id. Read completed replies via read_session(uri, reply_ref) and next_offset. Verify findings and report disagreements or blocked reads here.
         """
-        guard let proposal else { return manual + "\nManual mode. Disregard any earlier automatic review proposals." }
+        guard let proposal else { return "No Auto proposal this turn. Ignore earlier proposals.\n" + manual }
         let target = agent == .codex ? "Antigravity" : "Codex"
         let selector = agent == .antigravity ? "ask_question" : "the native question picker"
         return """
-        Auto is on for this project. This replaces previous mode instructions. If the user requested a review, follow the manual flow below. Otherwise, propose one read-only \(target) review for a regression, conflicting test results, or changes to permissions, data integrity or cross-client sync. Skip routine work, opt-outs, incoming reviews and tasks already reviewed.
-        Use propose_review with request_id \(proposal), current caller_context and a brief scope without secrets. It asks here before sending. On decline, cancellation, timeout or error, stop. Never bypass the decision.
-        Only if propose_review is absent, ask here via \(selector) if available, otherwise in chat. Show the scope, destination and quota use. Offer Approve once or Skip. Wait for an explicit user request before using the manual review flow with a fresh ID.
-        """ + "\n" + manual
+        Auto is on. Ignore earlier proposals. Explicit review requests use manual below. Otherwise propose one read-only \(target) review for regressions, conflicting tests or changes to permissions, data integrity or cross-client sync. Skip routine work, opt-outs, incoming reviews and reviewed tasks.
+        Use propose_review with request_id \(proposal), current caller_context and a brief scope without secrets. It asks here before sending. Stop on decline, cancellation, timeout or error. Never bypass.
+        Only if propose_review is absent, ask here via \(selector) or chat if unavailable. Show scope, destination and quota use. Offer Approve once or Skip. Require explicit user approval before manual review.
+        \(manual)
+        """
     }
 
     // Keep this deterministic. The workflow binds the exact prompt to the request ID.

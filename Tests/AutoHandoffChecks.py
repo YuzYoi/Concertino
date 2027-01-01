@@ -29,6 +29,8 @@ def check(bundle, home):
     (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": domain, "CFBundleExecutable": "Concertino"}))
     project = home / "project"
     project.mkdir()
+    other_root = home / "other-root"
+    other_root.mkdir()
     owner, peer, group = uid(), uid(), uid()
     rollouts = home / ".codex/sessions"
     rollouts.mkdir(parents=True)
@@ -62,10 +64,12 @@ def check(bundle, home):
 
     def enable(on):
         # Foundation normalizes the OS temporary directory to /var or /tmp.
-        path = str(project)
-        if path.startswith(("/private/var/", "/private/tmp/")):
-            path = path[len("/private"):]
-        preferences = {path: {"project": group, "generation": uid()}} if on else {}
+        preferences = {}
+        for directory in (project, other_root) if on else ():
+            path = str(directory)
+            if path.startswith(("/private/var/", "/private/tmp/")):
+                path = path[len("/private"):]
+            preferences[path] = {"project": group, "generation": uid()}
         subprocess.run(["/usr/bin/defaults", "write", domain, "autoHandoffs.v1", "-data",
                         json.dumps(preferences).encode().hex()], env=env, check=True)
 
@@ -106,8 +110,8 @@ def check(bundle, home):
             return {"conversationId": caller, "workspacePaths": [str(project)], "lastUserInput": uid(),
                     "hookEventName": "PreInvocation", "invocationNum": 0, "initialNumSteps": 1}
 
-        def proposal():
-            task = event()
+        def proposal(task=None):
+            task = task or event()
             context = hook(agent, task)
             if forward:
                 text = context["hookSpecificOutput"]["additionalContext"]
@@ -115,6 +119,9 @@ def check(bundle, home):
                 text = context["injectSteps"][0]["systemMessage"]["systemMessage"]
                 assert not hook(agent, dict(task, invocationNum=1, initialNumSteps=6)), "repeated proposal"
             assert "Auto is on" in text and "propose_review" in text, text
+            assert "Only if propose_review is absent" in text and "Approve once or Skip" in text
+            assert "decline, cancellation, timeout or error" in text and "Never bypass" in text
+            assert ("native question picker" if forward else "ask_question") in text
             return {"caller_context": text.split("caller_context ")[1].split()[0].rstrip("."),
                     "prompt": "Check the changed retry path", "request_id": text.split("with request_id ")[1].split(",")[0]}
 
@@ -184,7 +191,16 @@ def check(bundle, home):
             args = proposal()
             incoming = event()
             incoming["prompt" if forward else "lastUserInput"] = "Independent review · Do not delegate."
-            assert "propose_review" not in str(hook(agent, incoming))
+            review = str(hook(agent, incoming))
+            assert "Incoming read-only review" in review and "No edits" in review
+            assert not any(word in review for word in ("propose_review", "caller_context", "create_codex_session",
+                                                        "create_antigravity_session", "record_work_summary"))
+            if not forward:
+                for text in (None, "", "   ", incoming["lastUserInput"]):
+                    again = dict(incoming, invocationNum=1, initialNumSteps=6, lastUserInput=text)
+                    if text is None:
+                        del again["lastUserInput"]
+                    assert not hook(agent, again), "a repeated invocation replaced read-only guidance"
             assert call(args)["result"]["isError"], "an incoming review revived the previous proposal"
             other = event()
             other.update({"cwd": str(home)} if forward else {"workspacePaths": [str(project), str(home)]})
@@ -193,8 +209,26 @@ def check(bundle, home):
             assert call(dict(args, request_id=uid()))["result"]["isError"]
             assert call(dict(args, caller_context=caller + "." + uid()))["result"]["isError"]
             assert call(dict(args, approved=True))["error"]["code"] == -32602
+            if not forward:
+                # A continuation can have no text but a different, equally enabled workspace.
+                definition = config / "projects" / (group + ".json")
+                original = definition.read_bytes()
+                extended = json.loads(original)
+                extended["projectResources"]["resources"].append({"folderUri": other_root.as_uri()})
+                try:
+                    definition.write_text(json.dumps(extended))
+                    assert "Auto is on" in str(hook(agent, dict(event(), workspacePaths=[str(other_root)])))
+                    task = event()
+                    pending = proposal(task)
+                    moved = dict(task, invocationNum=2, initialNumSteps=7,
+                                 workspacePaths=[str(other_root)], lastUserInput="")
+                    assert "Auto is on" not in str(hook(agent, moved))
+                finally:
+                    definition.write_bytes(original)
+                assert call(pending)["result"]["isError"] and not sends(), "revived the old workspace proposal"
             for action in ["decline", "cancel", "skip", "revoke", "supersede", "disabled", "offline", "parent", "approve"]:
-                args = proposal()
+                task = event()
+                args = proposal(task)
                 heartbeat = action == "decline" and forward
                 form = call(args, heartbeat=heartbeat)
                 assert form.get("method") == "elicitation/create", form
@@ -232,6 +266,14 @@ def check(bundle, home):
                 elif action == "approve":
                     break
                 assert result["isError"] and call(args)["result"]["isError"] and not sends(), result
+                if not forward and action in ("decline", "cancel", "skip"):
+                    again = dict(task, invocationNum=2, initialNumSteps=7)
+                    for text in (None, "", "   "):
+                        partial = dict(again, lastUserInput=text)
+                        if text is None:
+                            del partial["lastUserInput"]
+                        assert not hook(agent, partial) and not hook(agent, again), "reopened a closed proposal"
+                    assert call(args)["result"]["isError"] and not sends()
                 manual = "create_" + target.lower() + "_session"
                 assert call(dict(args, independent_review=True), manual)["result"]["isError"]
                 assert not (requests / args["request_id"] / "input").exists()
