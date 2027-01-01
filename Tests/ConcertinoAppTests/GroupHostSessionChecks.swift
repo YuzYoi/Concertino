@@ -92,8 +92,9 @@ enum GroupHostSessionChecks {
         let request = "然后你再看一下 Codex 的 Alpha Dev 和 UI Review 的审查意见。"
         let combined = "谁的头像换了？\n按需查询，不需要询问用户。\n换了主题名字会变吗？\n\n" + request
         func review(_ id: String, _ posts: [String], extra: [Session] = []) -> String? {
-            try? GroupHostSession.resolve(id, posts: posts, sessions: sessions + extra,
-                                           members: roster, theme: .mystery, latestReply: true).id
+            let match = try? GroupHostSession.resolve(id, posts: posts, sessions: sessions + extra,
+                                                      members: roster, theme: .mystery, latestReply: true)
+            return match?.id
         }
         for query in [request, combined, "請查看 Codex 的 Alpha Dev 和 UI Review 的審查報告",
                       "Check the latest reports from Codex sessions Alpha Dev and UI Review.",
