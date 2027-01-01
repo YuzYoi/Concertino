@@ -127,7 +127,7 @@ struct ProxyProfilesView: View {
                 if current {
                     Text(lang.text("Selected")).foregroundStyle(.secondary)
                 } else {
-                    Button(lang.text("Select")) { proxy.use(profile.id) }
+                    Button(lang.text("Select")) { [source = proxy.current] in proxy.use(profile, from: source) }
                         .buttonStyle(InlineActionStyle(appearance: .tinted, inset: 12))
                 }
             }

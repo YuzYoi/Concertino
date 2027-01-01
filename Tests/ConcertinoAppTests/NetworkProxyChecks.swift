@@ -457,11 +457,11 @@ import Darwin
         await proxy.edit(id, name: item.name, subscription: url, interval: 90, keepRules: false)?.value
         try expect(proxy.usagePhase(for: id) == .idle && proxy.current?.quota == nil,
                    "Do not show the success notice for an old feed after changing its address")
-        guard let group = proxy.selectors.first(where: { $0.name == "Routes" }) else {
+        guard let source = proxy.current, let group = proxy.selectors.first(where: { $0.name == "Routes" }) else {
             throw AppCheckFailure("Missing adjustable group")
         }
         let concurrent = proxy.refreshUsage(id, timeout: MenuRefresh.subscriptionTimeout) { _ in
-            try expect(proxy.choose("Alpha", in: group) != nil && proxy.busy,
+            try expect(proxy.choose("Alpha", in: group, from: source) != nil && proxy.busy,
                        "A user choice can start while the usage response is in flight")
             return fresh
         }
@@ -1773,12 +1773,34 @@ import Darwin
                    "Skip a fixed forwarding group until the user chooses it")
         try expect(proxy.measuredNode(for: "Linked") == "Beta" && proxy.measuredNode(for: "DIRECT") == nil,
                    "Report latency only for an actual node, following the selected group")
-        await proxy.choose("Alpha", in: group)?.value
+        var stale = first
+        let hosts = ["Alpha", "Beta"].map {
+            ["name": $0, "server": "previous.example.org", "port": 8080, "type": "http"] as [String: Any]
+        }
+        try stale.refresh(from: profile("Old feed", changes: ["proxies": hosts]))
+        try expect(stale.id == first.id && stale.nodes == first.nodes && stale.subscription == first.subscription &&
+                   stale.manual == first.manual && stale.selected == first.selected && !stale.sameNodes(as: first),
+                   "A refreshed feed can keep the same identity, node names and policy groups")
+        try expect(proxy.choose("Alpha", in: group, from: stale) == nil &&
+                   proxy.change(mode: .global, in: stale) == nil && proxy.testNodes(only: "Alpha", from: stale) == nil &&
+                   proxy.use(lib.profiles[1], from: stale) == nil && proxy.use(first, from: first) == nil &&
+                   proxy.use(try profile("Deleted"), from: first) == nil &&
+                   !proxy.testing && !proxy.busy && proxy.failure == nil && proxy.library == lib,
+                   "Stale or redundant actions must not start a write, a measurement or a warning")
+        var staleTarget = lib.profiles[1]
+        staleTarget.subscription = try ProxyProfile.subscriptionURL("https://example.org/replaced")
+        try expect(proxy.use(staleTarget, from: first) == nil && !proxy.busy && proxy.failure == nil,
+                   "A stale destination may still have the same ID")
+        var oldUsage = first
+        oldUsage.usageRefreshedAt = first.updated.addingTimeInterval(-10)
+        await proxy.choose("Alpha", in: group, from: oldUsage)?.value
         try expect(try files.load().current?.selected["Routes"] == "Alpha" && !proxy.active,
                    "A menu selection while stopped is a local edit")
-        await proxy.choose("Gone", in: group)?.value
-        try expect(proxy.failure == .changed && proxy.choice(group) == "Alpha", "A stale menu must not change selection")
-        proxy.clearFailure()
+        guard let selected = proxy.current else { throw AppCheckFailure("Lost manual selection") }
+        try expect(proxy.choose("Gone", in: group, from: selected) == nil &&
+                   proxy.choose("Beta", in: group, from: first) == nil &&
+                   proxy.failure == nil && !proxy.busy && proxy.choice(group) == "Alpha",
+                   "A stale menu must not change selection or generate a warning")
 
         try expect(!proxy.active && proxy.measuredNode(for: proxy.choice(group)) == "Alpha",
                    "A manual choice preserves the selected node without starting the stopped core")
@@ -1810,7 +1832,17 @@ import Darwin
                    card.rootView.presentation?.isOpen == false && visible[2].submenu == nil,
                    "Reserve a usage row for a subscription without observing traffic in a closed menu")
         let raw = ["日本 | AnyTLS", "Tokyo 01｜VLESS", "A | B", "Tokyo | 01 | VLESS", "🇭🇰 Hong Kong · 02", "日本 |"]
-        let options = card.rootView.nodeMenu(ProxyGroup(name: "Routes", type: "select", proxies: raw))
+        let labels = MihomoFiles(root: files.root.appendingPathComponent("menu-labels"))
+        var named = ProxyLibrary()
+        named.update(try profile("Names", imported: false, changes: [
+            "proxies": raw.map { ["name": $0, "server": "example.org", "port": 8080, "type": "http"] as [String: Any] },
+            "proxy-groups": [["name": "Routes", "type": "select", "proxies": raw]]
+        ]))
+        try labels.save(named)
+        let labelProxy = NetworkProxy(files: labels, script: labels.root, changed: { _ in })
+        guard let names = labelProxy.selector(named: "Routes") else { throw AppCheckFailure("Missing label fixture") }
+        try expect(card.rootView.nodeMenu(names).items.isEmpty, "Do not offer a selector from a different source")
+        let options = MenuNetworkCard(proxy: labelProxy, lang: .english, command: { _ in }).nodeMenu(names)
         try expect(options.items.filter { $0.representedObject is String }.map(\.title) == raw,
                    "Preserve user names and punctuation in every dropdown option")
         let panel = try UsageChecks.panel(menu, popup)
@@ -1889,12 +1921,24 @@ import Darwin
         try expect(!proxy.delays.isEmpty, "Renaming a profile preserves its measurements")
         try expect(proxy.current?.quota == first.quota && proxy.current?.quotaUpdated == first.updated,
                    "Renaming a profile preserves its balance")
+        guard let before = proxy.current else { throw AppCheckFailure("Missing renamed profile") }
+        let oldProfiles = card.rootView.profileMenu(before)
+        let oldRoutes = card.rootView.nodeMenu(group)
         let newURL = try ProxyProfile.subscriptionURL("https://example.org/another")
         await proxy.edit(first.id, name: "Renamed", subscription: newURL, interval: nil, keepRules: true)?.value
         try expect(proxy.delays.isEmpty, "Same-named nodes from a new source cannot inherit old measurements")
         try expect(proxy.current?.subscription == newURL && proxy.current?.quota == nil && proxy.current?.quotaUpdated == nil,
                    "A new subscription address cannot inherit another account's balance")
         let saved = try Data(contentsOf: files.library)
+        guard let previous = oldRoutes.items.firstIndex(where: { $0.title == "Alpha" }) else {
+            throw AppCheckFailure("Missing route before the feed changed")
+        }
+        oldRoutes.performActionForItem(at: previous)
+        oldRoutes.performActionForItem(at: oldRoutes.items.count - 1)
+        oldProfiles.performActionForItem(at: 1)
+        try expect(!proxy.busy && !proxy.testing && proxy.failure == nil && proxy.choice(group) == "Beta" &&
+                   proxy.current?.id == first.id && (try Data(contentsOf: files.library)) == saved,
+                   "Open native menus must ignore a replaced feed without starting work or changing the selection")
         let visibleTab = store.networkTab
         let staleMenu = card.rootView.nodeMenu(group)
         let oldNode = proxy.choice(group)

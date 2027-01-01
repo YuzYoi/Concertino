@@ -317,6 +317,12 @@ struct ProxyProfile: Codable, Equatable, Identifiable, Sendable {
         id == other.id && nodes == other.nodes && subscription == other.subscription && payload == other.payload
     }
 
+    // A refresh can keep the UUID and every display name but change where a
+    // node connects. Usage-only updates don't invalidate an open picker.
+    func sameSelection(as other: Self) -> Bool {
+        name == other.name && mode == other.mode && selected == other.selected && sameNodes(as: other)
+    }
+
     func sameRouting(as other: Self) -> Bool {
         id == other.id && mode == other.mode && selected == other.selected &&
             overrides == other.overrides && personalRules == other.personalRules &&

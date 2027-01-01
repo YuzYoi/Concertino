@@ -128,7 +128,7 @@ extension LocalControl {
         case .measure:
             guard network.canTestNodes, target.isEmpty || current.nodes.contains(target) else { throw invalid }
             return change([label, target.isEmpty ? store.language.text("All") : target], using: {
-                network.testNodes(only: target.isEmpty ? nil : target)
+                network.testNodes(only: target.isEmpty ? nil : target, from: current)
             }, check: { target.isEmpty ? !network.delays.isEmpty : network.delays[target] != nil })
         case .use, .update:
             guard let id = UUID(uuidString: target), let item = network.library.profiles.first(where: { $0.id == id }) else {
@@ -137,7 +137,9 @@ extension LocalControl {
             let name = Self.safeLabel(item.name)
             if command.action == .use {
                 guard id != current.id else { throw invalid }
-                return change([label + " → " + name, target], using: { network.use(id) }, check: { network.current?.id == id })
+                return change([label + " → " + name, target], using: {
+                    network.use(item, from: current)
+                }, check: { network.current?.id == id })
             }
             guard item.subscription != nil, network.refreshingUsage == nil else { throw invalid }
             return change([name, target], using: { network.refresh(id) }, check: {
@@ -146,7 +148,7 @@ extension LocalControl {
         case .mode:
             guard let mode = ProxyMode(rawValue: value), UUID(uuidString: target) == current.id, mode != current.mode else { throw invalid }
             return change([label, current.mode.title + " → " + mode.title], using: {
-                network.change(mode: mode, profileID: current.id)
+                network.change(mode: mode, in: current)
             }, check: { network.current?.mode == mode })
         case .addRule, .removeRule:
             guard UUID(uuidString: target) == current.id, Self.safeLabel(value) == value else { throw invalid }
@@ -171,7 +173,7 @@ extension LocalControl {
             guard let group = network.selectors.first(where: { $0.name == target }), group.proxies.contains(value),
                   Self.safeLabel(value) == value, network.choice(group) != value else { throw invalid }
             return change([label, target, Self.safeLabel(network.choice(group)) + " → " + value], using: {
-                network.choose(value, in: group)
+                network.choose(value, in: group, from: current)
             }, check: { network.choice(group) == value })
         case .system:
             guard enable != network.ownsSystemProxy else { throw invalid }

@@ -216,7 +216,7 @@ struct ProxyModeControl: View {
 
     var body: some View {
         SettingsModePicker(selection: Binding(get: { profile.mode }, set: {
-            if $0 != profile.mode { proxy.change(mode: $0, profileID: profile.id) }
+            if $0 != profile.mode { proxy.change(mode: $0, in: profile) }
         }), modes: ProxyMode.allCases, label: lang.text("Routing mode"),
            symbol: SettingsPickerIcon.routing,
            presentation: .plain, locked: proxy.locked) { lang.text($0.title) }
@@ -363,7 +363,7 @@ struct MenuNetworkCard: View {
             HStack(spacing: 0) {
                 label("Node")
                 if let group {
-                    nodeField(group)
+                    nodeField(group, profile: profile)
                 } else {
                     Text(lang.text(profile.mode == .direct ? "Direct" : "Automatic"))
                         .foregroundStyle(ink.secondary).frame(maxWidth: .infinity, alignment: .leading)
@@ -465,7 +465,7 @@ struct MenuNetworkCard: View {
         .fixedSize()
     }
 
-    private func nodeField(_ group: ProxyGroup) -> some View {
+    private func nodeField(_ group: ProxyGroup, profile: ProxyProfile) -> some View {
         let choice = proxy.choice(group)
         let name = choice.isEmpty ? "—" : lang.proxyLabel(choice)
         return HStack(spacing: 4) {
@@ -487,7 +487,7 @@ struct MenuNetworkCard: View {
             } else if let node = proxy.measuredNode(for: choice) {
                 let pending = proxy.pendingTests.contains(node)
                 let result = proxy.delays[node]
-                latencyButton(action: { proxy.testNodes(only: node) }) {
+                latencyButton(action: { proxy.testNodes(only: node, from: profile) }) {
                     HStack(spacing: 4) {
                         if pending { ProgressView().controlSize(.mini) }
                         if let result {
@@ -511,10 +511,9 @@ struct MenuNetworkCard: View {
         let menu = NSMenu(title: lang.text("Profiles"))
         menu.autoenablesItems = false
         for profile in proxy.library.profiles {
-            let id = profile.id
-            menu.addItem(NetworkOption(profile.name, selected: id == current.id) {
-                guard networkEnabled(), !proxy.locked, proxy.current?.id == current.id, id != current.id else { return }
-                proxy.use(id)
+            menu.addItem(NetworkOption(profile.name, selected: profile.id == current.id) {
+                guard networkEnabled() else { return }
+                proxy.use(profile, from: current)
             })
         }
         return menu
@@ -524,14 +523,14 @@ struct MenuNetworkCard: View {
         let menu = NSMenu(title: lang.text("Node"))
         menu.autoenablesItems = false
         menu.minimumWidth = 172
-        let profileID = proxy.current?.id
+        guard let source = proxy.current, proxy.offers(group, from: source) else { return menu }
         let selectors = proxy.selectors
         if selectors.count > 1 {
             let groups = NSMenu(title: lang.text("Policy group"))
             groups.autoenablesItems = false
             for selector in selectors {
                 groups.addItem(NetworkOption(selector.name, selected: selector == group) {
-                    guard networkEnabled(), proxy.current?.id == profileID, proxy.selectors.contains(selector) else { return }
+                    guard networkEnabled(), !proxy.locked, proxy.offers(selector, from: source) else { return }
                     groupName = selector.name
                 })
             }
@@ -546,8 +545,8 @@ struct MenuNetworkCard: View {
         for name in group.proxies {
             let label = lang.proxyLabel(name)
             let option = NetworkOption(label, selected: selected == name) {
-                guard networkEnabled(), !proxy.locked, proxy.current?.id == profileID, proxy.choice(group) != name else { return }
-                proxy.choose(name, in: group)
+                guard networkEnabled() else { return }
+                proxy.choose(name, in: group, from: source)
             }
             option.toolTip = label
             option.representedObject = name
@@ -555,9 +554,9 @@ struct MenuNetworkCard: View {
         }
         menu.addItem(.separator())
         let test = NetworkOption(lang.text("Test all")) {
-            guard networkEnabled(), proxy.current?.id == profileID else { return }
+            guard networkEnabled(), proxy.offers(group, from: source) else { return }
             if proxy.testing { proxy.cancelTests() }
-            else { proxy.testNodes() }
+            else { proxy.testNodes(from: source) }
         }
         menu.addItem(test)
         Self.refreshMeasurements(in: menu, proxy: proxy, lang: lang)

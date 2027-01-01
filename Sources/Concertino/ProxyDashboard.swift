@@ -94,8 +94,11 @@ struct ProxyDashboard: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 8) {
                     Menu {
-                        Picker(lang.text("Profiles"), selection: Binding(get: { profile.id }, set: { proxy.use($0) })) {
-                            ForEach(proxy.library.profiles) { item in Text(verbatim: item.name).tag(item.id) }
+                        let profiles = proxy.library.profiles
+                        Picker(lang.text("Profiles"), selection: Binding(get: { profile.id }, set: { id in
+                            if let target = profiles.first(where: { $0.id == id }) { proxy.use(target, from: profile) }
+                        })) {
+                            ForEach(profiles) { item in Text(verbatim: item.name).tag(item.id) }
                         }.labelsHidden().pickerStyle(.inline).disabled(proxy.locked)
                         Divider()
                         Button(lang.text("Manage profiles") + " · " + lang.number(proxy.library.profiles.count)) {
@@ -251,7 +254,9 @@ private struct NodeTestControl: View {
             .buttonStyle(InlineActionStyle()).fixedSize()
             .help(lang.text("Cancel")).accessibilityLabel(lang.text("Cancel"))
         } else {
-            Button { proxy.testNodes() } label: {
+            Button { [source = proxy.current] in
+                if let source { proxy.testNodes(from: source) }
+            } label: {
                 Text(lang.text("Test all nodes")).font(.callout)
             }
             .buttonStyle(InlineActionStyle()).fixedSize()
@@ -288,7 +293,7 @@ private struct ProxyNodePicker: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let node = name.flatMap(proxy.measuredNode) {
                     let pending = proxy.pendingTests.contains(node)
-                    Button { proxy.testNodes(only: node) } label: {
+                    Button { proxy.testNodes(only: node, from: profile) } label: {
                         // Reserve the same trailing slot while a new result is pending.
                         ZStack(alignment: .trailing) {
                             NodeLatency(result: .milliseconds(9999), lang: lang).hidden().accessibilityHidden(true)
@@ -385,7 +390,7 @@ struct ProxyNodes: View {
             InlineValueMenu(title: lang.text("Routing policy"), value: policy) {
                 ForEach(policies, id: \.self) { item in
                     Button {
-                        if item != active { proxy.choose(item, in: group) }
+                        if item != active, proxy.choose(item, in: group, from: profile) == nil { return }
                         presented = false
                     } label: {
                         if item == active { Label(lang.proxyLabel(item), systemImage: "checkmark") }
@@ -408,8 +413,13 @@ struct ProxyNodes: View {
             Spacer(minLength: 4)
             if proxy.selectors.count > 1, let group {
                 InlineValueMenu(title: lang.text("Policy group"), value: group.name) {
-                    Picker(lang.text("Policy group"), selection: Binding(get: { group.name }, set: { picked = $0 })) {
-                        ForEach(proxy.selectors) { Text(verbatim: $0.name).tag($0.name) }
+                    let selectors = proxy.selectors
+                    Picker(lang.text("Policy group"), selection: Binding(get: { group.name }, set: { name in
+                        guard let choice = selectors.first(where: { $0.name == name }),
+                              proxy.offers(choice, from: profile) else { return }
+                        picked = name
+                    })) {
+                        ForEach(selectors) { Text(verbatim: $0.name).tag($0.name) }
                     }.labelsHidden().pickerStyle(.inline)
                 }
             }
@@ -420,7 +430,7 @@ struct ProxyNodes: View {
     private func row(_ name: String, in group: ProxyGroup?, selected: Bool) -> some View {
         HStack(spacing: 6) {
             Button {
-                if let group, !selected { proxy.choose(name, in: group) }
+                if let group, !selected, proxy.choose(name, in: group, from: profile) == nil { return }
                 presented = false
             } label: {
                 HStack(spacing: 8) {
@@ -435,7 +445,7 @@ struct ProxyNodes: View {
             }
             .buttonStyle(.plain).help(name).disabled(proxy.locked || group == nil)
             .accessibilityAddTraits(selected ? [.isSelected] : [])
-            Button { proxy.testNodes(only: name) } label: {
+            Button { proxy.testNodes(only: name, from: profile) } label: {
                 Group {
                     if let delay = proxy.delays[name] {
                         NodeLatency(result: delay, lang: lang)

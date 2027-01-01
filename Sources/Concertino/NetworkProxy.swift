@@ -751,12 +751,19 @@ struct ManagedSelectors: Equatable, Sendable {
         }
     }
 
+    private func selectable(_ target: ProxyProfile, from source: ProxyProfile?) -> ProxyProfile? {
+        guard target.id != current?.id,
+              source.map({ current?.sameSelection(as: $0) == true }) ?? (current == nil) else { return nil }
+        return library.profiles.first { $0.id == target.id && $0.sameSelection(as: target) }
+    }
+
     @discardableResult
-    func use(_ id: UUID) -> Task<Void, Never>? {
-        perform {
-            guard let profile = self.library.profiles.first(where: { $0.id == id }) else { throw ProxyFailure.missingProfile }
+    func use(_ target: ProxyProfile, from source: ProxyProfile?) -> Task<Void, Never>? {
+        guard !locked, selectable(target, from: source) != nil else { return nil }
+        return perform {
+            guard let profile = self.selectable(target, from: source) else { return }
             var next = self.library
-            next.currentID = id
+            next.currentID = profile.id
             try await self.commit(next, validate: profile, interactive: true)
         }
     }
@@ -917,10 +924,11 @@ struct ManagedSelectors: Equatable, Sendable {
     }
 
     @discardableResult
-    func change(mode: ProxyMode, profileID: UUID) -> Task<Void, Never>? {
-        perform {
+    func change(mode: ProxyMode, in source: ProxyProfile) -> Task<Void, Never>? {
+        guard !locked, mode != source.mode, current?.sameSelection(as: source) == true else { return nil }
+        return perform {
             var next = self.library
-            guard var current = next.current, current.id == profileID else { throw ProxyFailure.changed }
+            guard var current = next.current, current.sameSelection(as: source) else { return }
             current.mode = mode
             next.update(current)
             try await self.commit(next, validate: current, interactive: true)
@@ -941,12 +949,16 @@ struct ManagedSelectors: Equatable, Sendable {
         }
     }
 
+    func offers(_ group: ProxyGroup, from source: ProxyProfile) -> Bool {
+        current?.sameSelection(as: source) == true && selectors.contains(group)
+    }
+
     @discardableResult
-    func choose(_ name: String, in group: ProxyGroup) -> Task<Void, Never>? {
-        perform {
+    func choose(_ name: String, in group: ProxyGroup, from source: ProxyProfile) -> Task<Void, Never>? {
+        guard !locked, group.proxies.contains(name), offers(group, from: source), choice(group) != name else { return nil }
+        return perform {
             var next = self.library
-            guard var profile = next.current, group.proxies.contains(name),
-                  self.selectors.contains(group) else { throw ProxyFailure.changed }
+            guard var profile = next.current, self.offers(group, from: source), self.choice(group) != name else { return }
             profile.selected[group.name] = name
             next.update(profile)
             if self.running {
@@ -1012,8 +1024,8 @@ struct ManagedSelectors: Equatable, Sendable {
     /// The full profile is measured once, independent of the currently visible
     /// group. Automatic groups, DIRECT and REJECT are policies, not extra nodes.
     @discardableResult
-    func testNodes(only node: String? = nil) -> Task<Void, Never>? {
-        guard canTestNodes, let current else { return nil }
+    func testNodes(only node: String? = nil, from source: ProxyProfile? = nil) -> Task<Void, Never>? {
+        guard canTestNodes, let current, source.map({ current.sameSelection(as: $0) }) ?? true else { return nil }
         let names: [String]
         if let node {
             guard current.nodes.contains(node) else { return nil }
@@ -1028,6 +1040,8 @@ struct ManagedSelectors: Equatable, Sendable {
         measurements.begin(names)
         latency = Task {
             do {
+                guard token == testID, self.current?.sameSelection(as: current) == true else { throw CancellationError() }
+                try Task.checkCancellation()
                 // The temporary listener is never published as the active core.
                 // No profile is saved and no system or tunnel access is requested.
                 if temporary {
