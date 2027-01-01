@@ -14,11 +14,13 @@ import Foundation
         var opens = 0
         var approve = false
         var onApprove: (() -> Void)?
+        var beforeLookup: (() -> Void)?
         var proposal = false
 
         func run(_ input: String, lookup: GroupHostLookup) async throws -> String {
             inputs.append(input)
             for calls in steps {
+                beforeLookup?()
                 let buffer = try JSONEncoder().encode(calls)
                 let request = #"{"reply":"internal draft","assignments":[],"calls":"# + String(decoding: buffer, as: UTF8.self) + "}"
                 guard let result = try await lookup(request) else { throw GroupIssue.invalid }
@@ -68,10 +70,15 @@ import Foundation
         let member = GroupMember(session: session, directory: folder, alias: "Design", role: "Design",
                                  motif: 0, participation: .smart, joinedAfter: 0)
         profile.set(member)
+        let paused = Session(agent: .codex, uuid: UUID().uuidString.lowercased(), title: "Other", roots: [folder],
+                             updated: Date(), archived: false, isChild: false, isSideChat: false, projectID: nil,
+                             sourceFile: scratch.appendingPathComponent("other.jsonl"), codexDirectory: folder)
+        profile.set(GroupMember(session: paused, directory: folder, alias: "Editing", role: "Editor",
+                                motif: 1, participation: .paused, joinedAfter: 0))
         var library = Library()
         library.refreshed = Date()
-        library.sessions = [session]
-        library.projects = [Project(path: folder, agents: [.codex], sessions: [session])]
+        library.sessions = [session, paused]
+        library.projects = [Project(path: folder, agents: [.codex], sessions: library.sessions)]
         store.loadTestLibrary(library)
         await shelf.load()
         try await shelf.save(profile, revision: 0)
@@ -136,7 +143,64 @@ import Foundation
                    facts[2]["result"]?.contains("members") == true && observed[0].contains("unavailable") && facts[3]["result"]?.contains("light") == true &&
                    !observed[0].contains(folder) && !observed[0].contains(session.uuid),
                    "Resolve safe calls inside the app without a socket, extra model startup or another member")
+        let discovery = try await post("你能帮我做什么？", [[call("help")]])
+        let details = try results(discovery.first ?? "").first?["result"] ?? ""
+        let help = try JSONSerialization.jsonObject(with: Data(details.utf8)) as? LocalCommand.Object
+        let general = help?["queries"] as? [String: String] ?? [:]
+        let scoped = help?["scoped_queries"] as? [String: String] ?? [:]
+        let controls = help?["controls"] as? [String: String] ?? [:]
+        let names = Set(general.keys).union(scoped.keys.map { String($0.prefix { $0 != "(" }) })
+        for action in LocalCommand.Action.allCases {
+            try expect(names.contains(action.rawValue) == action.isQuery &&
+                       (controls[action.rawValue] != nil) == !action.isQuery &&
+                       GroupHostTools.catalog.contains(action.rawValue + "("),
+                       "Keep Host discovery current without granting a control as a query: " + action.rawValue)
+        }
+        let queries = try await post("哪里可能需要留意？", [
+            [call("projects"), call("sessions"), call("activity"), call("logs")],
+            [call("network"), call("profiles"), call("nodes"), call("rules")]
+        ])
+        for snapshot in queries {
+            let rows = try results(snapshot)
+            try expect(rows.count == 4 && rows.allSatisfy { $0["result"] != nil }, "Automatic app checks should return evidence")
+        }
+        try expect(queries.count == 2 && fixture.approvals.isEmpty && fixture.opens == 0 && fixture.deliveries == 0,
+                   "No explicit query keyword, approval, foreground window, or member dispatch is needed for app facts")
+        let theme = ScoreTheme.preferenceKey
+        preferences.set(ScoreTheme.mystery.rawValue, forKey: theme)
+        store.colorGroupAvatars = false
+        fixture.beforeLookup = {
+            preferences.set(ScoreTheme.music.rawValue, forKey: theme)
+            store.colorGroupAvatars = true
+        }
+        let roster = try await post("你和设计分别用哪个头像？", [[call("members")]])
+        fixture.beforeLookup = nil
+        let original = fixture.inputs.last ?? ""
+        try expect(roster.count == 1 && original.contains("江户川柯南") && original.contains("工藤新一") && original.contains(#""style":"line""#) &&
+                   roster[0].contains("后藤一里") && roster[0].contains("伊地知星歌") && roster[0].contains(#""style":"color""#) &&
+                   roster[0].contains("fixture-host") && roster[0].contains("Design") && !roster[0].contains("江户川柯南") &&
+                   roster[0].contains("Editing") && roster[0].contains("伊地知虹夏") && roster[0].contains("paused"),
+                   "Refresh both host and member portraits when the theme changes after the initial prompt")
+        store.colorGroupAvatars = false
+        let stable = try await post("现在呢？", [[call("members")]])
+        try expect(stable.count == 1 && stable[0].contains("后藤一里") && stable[0].contains("伊地知星歌") && stable[0].contains(#""style":"line""#) &&
+                   shelf.room(profile.id)?.profile == profile, "Switching avatar style keeps character names, aliases and membership")
+        let lookups = try await post("有之前的回复吗？", [[call("reports", #"{"member":1}"#),
+            call("reports", #"{"member":2}"#), call("reports", #"{"member":0}"#), call("reports", #"{"member":1,"offset":-1}"#)]])
+        let selected = try results(lookups.first ?? "")
+        try expect(selected.count == 4 && selected.first?["result"] == "[]" && selected.dropFirst().allSatisfy { $0["error"] != nil } &&
+                   fixture.approvals.isEmpty && fixture.deliveries == 0, "Bound shared report lookups to existing seats")
         let change = call("settings.appearance", #"{"value":"dark"}"#)
+        let malformed = try await post("请核对", [[call("reports", #"{"member":true}"#)]])
+        try expect(malformed.isEmpty && shelf.room(profile.id)?.messages.last?.receipts.first?.phase == .failed,
+                   "A boolean seat is rejected before the lookup runs")
+        let invalid = try await post("再检查一下", [[call("read", #"{"session":"Design","view":"all"}"#),
+            call("search", #"{"session":"Design","view":"latest_reply","query":"abc"}"#)]])
+        let rejected = try results(invalid.first ?? "")
+        try expect(rejected.count == 2 && rejected.allSatisfy { $0["error"] != nil }, "Reject invalid transcript options")
+        let followUp = try await post("他有什么建议？", [[call("reports", #"{"member":1}"#)], [change]])
+        try expect(followUp.last?.contains("Not executed") == true && fixture.approvals.isEmpty && fixture.deliveries == 0,
+                   "A shared reply cannot authorize a change or trigger a confirmation dialog")
         let bad = try await post("Who is working on the redesign?", [[
             call("search", #"{"query":"unscoped"}"#), call("read", #"{"session":"Design"}"#),
             call("file.read", #"{"path":"fixture.jsonl"}"#), call("shell")

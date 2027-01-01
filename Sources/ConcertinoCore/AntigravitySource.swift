@@ -611,6 +611,7 @@ enum AntigravitySource {
 
     struct Transcript {
         var messages: [Message] = []
+        var incomplete = false
         var settings = RecordedReplySettings()
         var replyModels: [Int: RecordedReplySettings] = [:]
         var sidecarInputs: Set<Int> = []
@@ -646,9 +647,35 @@ enum AntigravitySource {
         return requests.compactMapValues { matched[$0] }
     }
 
+    // A database may mostly contain model metadata, media or unused pages. Count
+    // the steps we actually decode, newest first, on one read-only SQLite cursor.
+    private static func recentSteps(in db: ReadDatabase, visit: (Row) throws -> Void) throws -> Bool {
+        enum Window: Error { case full }
+        let byteLimit = 8 << 20, stepLimit = 16_384
+        var bytes = byteLimit, steps = stepLimit
+        do {
+            // SQLite can measure a BLOB without first loading it into memory.
+            try db.rows("""
+                SELECT idx, CASE WHEN length(step_payload) <= \(byteLimit) THEN step_payload END,
+                       CASE WHEN typeof(step_payload) = 'blob' THEN length(step_payload) ELSE -1 END
+                FROM steps WHERE step_payload IS NOT NULL ORDER BY idx DESC LIMIT \(stepLimit + 1)
+                """) { row in
+                try Task.checkCancellation()
+                let size = row.number(2)
+                guard steps > 0, size >= 0, size <= bytes else { throw Window.full }
+                steps -= 1
+                bytes -= Int(size)
+                try visit(row)
+            }
+            return false
+        } catch Window.full {
+            return true
+        }
+    }
+
     static func transcript(in session: Session, checkTermination: Bool = false, forSearch: Bool = false,
                            includeSettings: Bool = false, includeAssignments: Bool = false,
-                           includeActivity: Bool = false) throws -> Transcript {
+                           includeActivity: Bool = false, recentOnly: Bool = false) throws -> Transcript {
         if includeActivity { try Task.checkCancellation() }
         let db = try ReadDatabase(session.sourceFile)
         if includeActivity { try db.rows("BEGIN") { _ in } }
@@ -663,7 +690,7 @@ enum AntigravitySource {
         else if includeActivity && columns.contains("metadata") {
             metadata = ", CASE WHEN length(metadata) BETWEEN 1 AND 4194304 THEN metadata END"
         } else { metadata = "" }
-        try db.rows("SELECT idx, step_payload, \(statusColumns)\(metadata) FROM steps ORDER BY idx") { r in
+        func consume(_ r: Row) throws {
             if forSearch || includeSettings || includeActivity { try Task.checkCancellation() }
             let id = Int(r.number(0))
             let step = WireMessage(r.bytes(1))
@@ -731,6 +758,14 @@ enum AntigravitySource {
                 transcript.messages.append(message)
             }
         }
+        if recentOnly {
+            guard !checkTermination, !forSearch, !includeSettings, !includeAssignments, !includeActivity
+            else { throw SourceError.unavailable("Unsupported transcript window.") }
+            transcript.incomplete = try recentSteps(in: db, visit: consume)
+            transcript.messages.reverse()
+        } else {
+            try db.rows("SELECT idx, step_payload, \(statusColumns)\(metadata) FROM steps ORDER BY idx", consume)
+        }
         if includeSettings, let reply = transcript.messages.last(where: { !$0.isUser }),
            let model = try? GenerationModel.read(in: db, reply: reply.id, recentOnly: true) {
             transcript.settings = model.replySettings
@@ -744,6 +779,16 @@ enum AntigravitySource {
 }
 
 extension Session {
+    /// Read a bounded window of an explicitly selected conversation, in display order.
+    public func antigravityMessageSlice() throws -> (messages: [Message], incomplete: Bool) {
+        try Task.checkCancellation()
+        guard agent == .antigravity, SessionFilter(includesAntigravityCLI: true).matches(self) else {
+            throw SourceError.unavailable("The original session could not be verified.")
+        }
+        let window = try AntigravitySource.transcript(in: self, recentOnly: true)
+        return (window.messages, window.incomplete)
+    }
+
     /// Read only the last completed planner's model metadata, never message
     /// bodies. A tool or summary can have a newer, unrelated generation.
     public func lastAntigravityReplySettings() -> RecordedReplySettings? {

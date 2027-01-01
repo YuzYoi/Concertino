@@ -8,7 +8,8 @@ enum GroupHostSession {
     private enum Failure: Error { case unavailable }
 
     static func resolve(_ reference: String, posts: [String], sessions: [Session],
-                        members: [GroupMember], theme: ScoreTheme, opening: Bool = false) throws -> Session {
+                        members: [GroupMember], theme: ScoreTheme, opening: Bool = false,
+                        latestReply: Bool = false, reservedLabels: [String] = []) throws -> Session {
         let key = normalized(reference)
         guard !key.isEmpty, reference.utf8.count <= 1024, posts.count <= GroupHostTurn.batchLimit,
               !key.contains(where: { $0.isNewline }), !key.contains("§"), !key.contains("¤")
@@ -41,7 +42,8 @@ enum GroupHostSession {
         // Keep explicit IDs and links available as unambiguous alternatives.
         if !explicit {
             let name = key.hasPrefix("@") ? String(key.dropFirst()) : key
-            guard !members.contains(where: { member in
+            guard !reservedLabels.contains(where: { normalized($0) == name }),
+                  !members.contains(where: { member in
                 member.sessionID != session.id && theme.portraitLabels(member.motif).contains { normalized($0) == name }
             }) else { throw Failure.unavailable }
         }
@@ -65,6 +67,21 @@ enum GroupHostSession {
             }
             var text = raw
             let hasLink = found(#"://|(?:codex|antigravity)/|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"#, raw)
+            // A request for the reviews of named client sessions grants only
+            // their latest replies. It cannot be used to scan or open a chat.
+            if !opening, !hasLink, let requested = replyTitles(in: raw) {
+                let title = normalized(session.title)
+                granted = latestReply && requested.agent == session.agent && requested.names.contains(title) &&
+                    title != normalized(Session.untitledTitle) &&
+                    !reservedLabels.contains(where: { normalized($0) == title }) &&
+                    !sessions.contains { $0.id != session.id &&
+                        (normalized($0.title) == title || normalized($0.title) == requested.list) } &&
+                    !members.contains { member in
+                        member.sessionID != session.id && (normalized(member.alias) == title ||
+                            theme.portraitLabels(member.motif).contains { normalized($0) == title })
+                    }
+                continue
+            }
             let targets = hasLink ? ids : names
             for target in targets.sorted(by: { $0.count > $1.count }) {
                 let start = found(#"^[a-z0-9_]"#, target) ? #"(?<![a-z0-9_])"# : ""
@@ -97,6 +114,49 @@ enum GroupHostSession {
         }
         guard granted else { throw Failure.unavailable }
         return session
+    }
+
+    // Require a complete request, an explicit client, and exact title boundaries.
+    // Never split a loose mention, an attributed quotation, or a search result.
+    private static let replyRequests = [
+        #"^(?:然后|然後)?(?:你|请|請|帮我|幫我|麻烦|麻煩|再|也){0,5} *(?:看看|看|查看|查阅|查閱|读|讀|对比|對比|总结|總結|汇总|彙總)(?:一下|下)? *(codex|antigravity) *(?:里|裡|中)?的? *(?:会话|會話)? *(.+?) *的 *(?:最新|最后|最後)?(?:一条|一條)?(?:审查意见|審查意見|审查报告|審查報告|回复|回覆|报告|報告)[。.!！?？]?$"#,
+        #"^(?:please )?(?:read|check|compare|summari[sz]e|look at) (?:the )?(?:latest |last )?(?:reviews?|replies|reply|reports?) (?:from|in) (codex|antigravity) (?:sessions? )?(.+?)[.!?]?$"#,
+        #"^(codex|antigravity) *の *(?:セッション *)?(.+?) *の(?:最新の)?(?:レビュー|返信|報告)を(?:見て|読んで|比較して|まとめて)(?:ください)?[。！？]?$"#
+    ].map { try! NSRegularExpression(pattern: $0) }
+
+    /// Choose a narrower default for a bare read call. This never authorizes the source.
+    static func requestsLatestReply(in posts: [String]) -> Bool {
+        posts.contains { replyTitles(in: normalized($0)) != nil }
+    }
+
+    private static func replyTitles(in post: String) -> (agent: Agent, names: Set<String>, list: String)? {
+        // A separate final paragraph may follow unrelated questions. Do not
+        // interpret quoted instructions or a continuation of an earlier refusal.
+        let text: String
+        if let boundary = post.range(of: "\n\n", options: .backwards) {
+            let prefix = String(post[..<boundary.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let last = prefix.last, "。？！?!.".contains(last),
+                  !found(#"["“”「」『』《》<>]|转述|轉述|示例|例如|引用|\b(?:example|quote|transcript)\b"#, prefix),
+                  !found(negative, prefix.replacingOccurrences(of: #"(?:不需要|无需|無需|不用)(?:再)?(?:询问|詢問|征求|徵求)(?:用户|用戶|我)"#,
+                                                               with: "", options: .regularExpression))
+            else { return nil }
+            text = normalized(String(post[boundary.upperBound...]))
+        } else {
+            text = post
+        }
+        guard text.utf8.count <= 2048, !text.contains(where: \.isNewline), !found(negative, text) else { return nil }
+        for pattern in replyRequests {
+            guard let result = pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let client = Range(result.range(at: 1), in: text), let list = Range(result.range(at: 2), in: text),
+                  let agent = Agent(rawValue: String(text[client])) else { continue }
+            let names = text[list].replacingOccurrences(of: #" +(?:and|和|与|與|と) +|、"#, with: "§",
+                                                        options: .regularExpression).components(separatedBy: "§").map(normalized)
+            guard (1...4).contains(names.count), names.allSatisfy({ name in
+                name.count > 1 && !found(#"[^\p{L}\p{N}_. -]"#, name)
+            }) else { return nil }
+            return (agent, Set(names), normalized(String(text[list])))
+        }
+        return nil
     }
 
     private static func visible(_ session: Session) -> Bool {
@@ -168,10 +228,11 @@ enum GroupHostSession {
         let messages: [Passage]
     }
 
-    nonisolated static func read(_ session: Session, search: String?, offset: Int, limit: Int) async throws -> Data {
+    nonisolated static func read(_ session: Session, search: String?, offset: Int, limit: Int,
+                                 latestReply: Bool = false) async throws -> Data {
         let defaults = SessionLinks.preferences
         func enabled() -> Set<Agent> { WorkspacePreferences.load(from: defaults).enabledAgents }
-        let data = try await read(session, search: search, offset: offset, limit: limit,
+        let data = try await read(session, search: search, offset: offset, limit: limit, latestReply: latestReply,
                                   home: FileManager.default.homeDirectoryForCurrentUser,
                                   codexHome: LocalIndex.codexDirectory(), enabled: enabled())
         guard enabled().contains(session.agent) else { throw Failure.unavailable }
@@ -180,12 +241,13 @@ enum GroupHostSession {
 
     // Tests supply isolated homes. Never discover a replacement transcript
     // by searching the library when the selected source is missing.
-    nonisolated static func read(_ session: Session, search: String?, offset: Int, limit: Int,
+    nonisolated static func read(_ session: Session, search: String?, offset: Int, limit: Int, latestReply: Bool = false,
                                  home: URL, codexHome: URL, enabled: Set<Agent>) async throws -> Data {
         do {
             try Task.checkCancellation()
             guard enabled.contains(session.agent), visible(session), !session.isCodexCLI, (0...10_000_000).contains(offset),
-                  (1...4096).contains(limit), search.map({ $0.utf8.count <= 512 &&
+                  !latestReply || search == nil, (1...(latestReply ? 16_000 : 4096)).contains(limit),
+                  search.map({ $0.utf8.count <= 512 &&
                       !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) ?? true,
                   validSource(session, home: home, codexHome: codexHome),
                   let before = TranscriptVersion(session) else { throw Failure.unavailable }
@@ -199,12 +261,18 @@ enum GroupHostSession {
             case .codex:
                 (messages, incomplete) = try source.codexMessageSlice()
             case .antigravity:
-                messages = try LocalIndex.messages(for: source)
-                incomplete = false
+                (messages, incomplete) = try source.antigravityMessageSlice()
             }
-            guard before == TranscriptVersion(source), validSource(source, home: home, codexHome: codexHome)
+            let result = try page(messages, search: search, offset: offset, limit: limit, incomplete: incomplete,
+                                  latestReply: latestReply)
+            // Archive and rename events can land in the catalog without
+            // touching the transcript itself. Check both before returning.
+            try Task.checkCancellation()
+            guard validSource(source, home: home, codexHome: codexHome),
+                  try SessionLinkReader.currentSource(for: source, home: home, codexHome: codexHome) == source,
+                  before == TranscriptVersion(source)
             else { throw Failure.unavailable }
-            return try page(messages, search: search, offset: offset, limit: limit, incomplete: incomplete)
+            return result
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -230,8 +298,7 @@ enum GroupHostSession {
             let expected = anchor.resolvingSymlinksInPath().path + file.path.dropFirst(anchor.path.count)
             return file.resolvingSymlinksInPath().path == expected
         }) else { return false }
-        var size: Int64 = 0
-        for suffix in session.agent == .codex ? [""] : ["", "-wal", "-shm"] {
+        for suffix in session.agent == .codex ? [""] : ["", "-wal", "-shm", "-journal"] {
             var info = stat()
             if lstat(file.path + suffix, &info) != 0 {
                 guard !suffix.isEmpty, errno == ENOENT else { return false }
@@ -239,10 +306,6 @@ enum GroupHostSession {
             }
             guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1, info.st_uid == geteuid(),
                   info.st_flags & UInt32(SF_DATALESS) == 0 else { return false }
-            if session.agent == .antigravity {
-                size += info.st_size
-                guard size <= 8 * 1024 * 1024 else { return false }
-            }
         }
         return true
     }
@@ -250,13 +313,19 @@ enum GroupHostSession {
     // Character offsets refer to the same concatenated visible messages as
     // read_session. Search narrows that stream to matching messages only.
     private static func page(_ messages: [Message], search: String?, offset: Int, limit: Int,
-                             incomplete: Bool) throws -> Data {
+                             incomplete: Bool, latestReply: Bool) throws -> Data {
         let terms = search.map { Set(MessageQuery($0).terms) } ?? []
         guard search == nil || (1...32).contains(terms.count) else { throw Failure.unavailable }
         var rows: [Passage] = []
         var position = 0, copied = 0, bytes = 0, more = false
-        for (index, message) in messages.enumerated() {
+        // For a requested answer, spend the page on that one reply, never the
+        // preceding prompts. Offsets in this view are relative to the reply.
+        let selected = latestReply ? messages.lastIndex(where: { !$0.isUser && !$0.isDelegatedTask }) : nil
+        let indices = latestReply ? (selected.map { $0..<($0 + 1) } ?? 0..<0) : messages.indices
+        let byteLimit = latestReply ? 15_872 : 12_288
+        for index in indices {
             try Task.checkCancellation()
+            let message = messages[index]
             let text = ResponseAnnotations.removingMemoryFooter(message.displayText) ?? message.displayText
             guard !text.isEmpty, !message.isDelegatedTask, !text.hasPrefix("<environment_context>"),
                   !text.hasPrefix("# AGENTS.md instructions"), !text.hasPrefix("<subagent_notification>"),
@@ -272,7 +341,7 @@ enum GroupHostSession {
             while copied < limit, end < text.endIndex {
                 let next = text.index(after: end)
                 let cost = text[end..<next].utf8.reduce(0) { $0 + ($1 < 32 ? 6 : ($1 == 34 || $1 == 92 ? 2 : 1)) }
-                guard bytes + cost <= 12_288 else { break }
+                guard bytes + cost <= byteLimit else { break }
                 bytes += cost
                 copied += 1
                 end = next

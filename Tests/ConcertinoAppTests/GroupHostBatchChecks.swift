@@ -352,7 +352,10 @@ import Foundation
         // This synthetic post is outside the journal, so its prompt has no optional history.
         let prompt = try await turn.prompt(in: room, language: language)
         let seats = try await turn.checkedSeats()
-        let reserve = seats.reduce(0) { total, seat in
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let portraits = try encoder.encode(GroupHostTurn.Portraits.reserve).count - encoder.encode(turn.portraits).count
+        let reserve = seats.reduce(portraits) { total, seat in
             let status = "no_known_turn".utf8.count - seat.status.utf8.count
             let activity = "waitingForApproval".utf8.count - seat.activity.rawValue.utf8.count
             let portrait = ScoreTheme.longestPortrait.utf8.count - (seat.avatar?.utf8.count ?? 0)

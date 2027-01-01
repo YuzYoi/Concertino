@@ -34,6 +34,13 @@ import Foundation
             try expect(prepared.text.utf8.count <= 64_000 && prepared.payload.contains(text), "Protect the current post")
             return prepared
         }
+        func lookup(_ index: Int, offset: Int = 0) -> GroupRecall.Exchange.Report? {
+            var copy = room
+            let post = question("还有哪些信息？")
+            copy.append(post)
+            let turn = GroupHostTurn(host: host, post: post, room: copy, store: store, shelf: shelf)
+            return copy.recall.sharedReport(in: copy, for: turn, by: members[index], offset: offset)
+        }
         func fullReplies(_ payload: String) throws -> [String] {
             let object = try JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
             let history = object?["recent"] as? [[String: Any]] ?? []
@@ -56,11 +63,19 @@ import Foundation
         try expect(casual.payload.contains("灰原哀") && casual.payload.contains("江户川柯南") &&
                    casual.payload.contains(#""truncated":true"#) && !casual.payload.contains("MOON98") &&
                    !casual.payload.contains("MIDDLE49"), "A roster question only needs the current portrait labels and excerpts")
+        try expect(lookup(0)?.reply == a && lookup(1)?.reply == b && lookup(2) == nil && lookup(1, offset: 1) == nil,
+                   "A lookup without a report keyword still finds shared originals, never directed or cross-topic replies")
+        var renamed = original.profile
+        renamed.members[0].alias = "Build Team"
+        let byAlias = GroupHostTurn(host: host, post: question("看看 Build-Team 的审查意见"),
+                                    room: GroupRoom(renamed), store: store, shelf: shelf)
+        try expect(GroupRecall.reportAuthors(byAlias, posts: byAlias.posts) == [members[0].id],
+                   "Differences in word separators only affect shared report ranking")
         defaults.set(ScoreTheme.music.rawValue, forKey: key)
         let music = try await prepare("换个主题")
         try expect(music.payload.contains("伊地知虹夏") && !music.payload.contains("灰原哀"), "Respect the live avatar theme")
         let request = "读取两个完整报告吧"
-        for query in [request, "把两次的回答总结一下", "把两次的问题总结一下吧", "分別總結兩份報告",
+        for query in [request, "然后你再看一下这两份审查意见。", "把两次的回答总结一下", "把两次的问题总结一下吧", "分別總結兩份報告",
                       "分别总结两份报告", "对比两份报告的区别",
                       "Compare both reviews", "両方のレポートを要約して", "总结两份报告，不要执行"] {
             let payload = try await prepare(query).payload
@@ -82,6 +97,8 @@ import Foundation
         publish("OK", by: 1)
         let interrupted = try await prepare(request).payload
         try expect(try fullReplies(interrupted).prefix(2) == [a, b], "Short replies must not use the two long report slots")
+        try expect(lookup(0)?.reply == "Thanks" && lookup(0, offset: 1)?.reply == a && lookup(0, offset: 2) == nil,
+                   "Request earlier shared results without exposing an intervening private exchange")
         for index in 0..<6 {
             let post = question("Follow-up \(index)")
             var reply = GroupMessage(topic: nil, text: "OK", replyTo: post.id)
@@ -122,9 +139,12 @@ import Foundation
         room.append(question("更正：验收代号改为 SUN43。"))
         let corrected = try await prepare(request).payload
         try expect(try fullReplies(corrected) == [b] && !corrected.contains("MOON98"), "Never recover a corrected middle")
+        try expect(lookup(0)?.reply?.contains("MOON98") != true && lookup(1)?.reply == b,
+                   "On-demand lookups respect corrections inside a long report")
         room.append(question("忘记之前的决定。"))
         let reset = try await prepare(request).payload
         try expect(!reset.contains("MIDDLE49"), "A recall reset applies to entire reports")
+        try expect(lookup(0) == nil && lookup(1) == nil, "A lookup must not undo a recall reset")
         room = unchanged
         publish(String(repeating: "\"", count: 25_000) + "HUGE53" + filler, by: 0)
         let oversized = try await prepare(request).payload

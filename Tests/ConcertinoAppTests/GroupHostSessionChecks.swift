@@ -89,6 +89,34 @@ enum GroupHostSessionChecks {
             try expect(resolve("开发", ["读取私聊 开发", revoked]) == nil, "Revocation must win: \(revoked)")
         }
 
+        let request = "然后你再看一下 Codex 的 Alpha Dev 和 UI Review 的审查意见。"
+        let combined = "谁的头像换了？\n按需查询，不需要询问用户。\n换了主题名字会变吗？\n\n" + request
+        func review(_ id: String, _ posts: [String], extra: [Session] = []) -> String? {
+            try? GroupHostSession.resolve(id, posts: posts, sessions: sessions + extra,
+                                           members: roster, theme: .mystery, latestReply: true).id
+        }
+        for query in [request, combined, "請查看 Codex 的 Alpha Dev 和 UI Review 的審查報告",
+                      "Check the latest reports from Codex sessions Alpha Dev and UI Review.",
+                      "Codex の Alpha Dev と UI Review のレビューを見て"] {
+            try expect(GroupHostSession.requestsLatestReply(in: [query]) && review(dev.title, [query]) == dev.id &&
+                       review(other.link.absoluteString, [query]) == other.id,
+                       "Read both requested answers by name or resolved link")
+        }
+        try expect(resolve(dev.title, [request]) == nil && resolve(other.title, [request], opening: true) == nil &&
+                   review(dev.title, [request], extra: [make(dev.title)]) == nil && review("进度", [request]) == nil &&
+                   review(dev.title, [request], extra: [make("Alpha Dev 和 UI Review")]) == nil,
+                   "A review request allows neither a full transcript, navigation, an ambiguous name nor an unrelated session")
+        let hostName = try? GroupHostSession.resolve(dev.link.absoluteString, posts: [request], sessions: sessions,
+                                                    members: roster, theme: .mystery, latestReply: true, reservedLabels: [dev.title])
+        try expect(hostName == nil, "A resolved URI cannot disambiguate a title that is also a host portrait")
+        for posts in [[request, "算了"], [request, "只看 UI Review 的私聊"], ["引用：" + request], ["“" + request + "”"],
+                      ["引用一段话。\n\n" + request], ["请不要读。\n\n" + request], ["示例：\n\n" + request],
+                      [request + "\n\n撤回"], [combined, "取消"], ["请问用户说的是不是这句话：\n\n" + request],
+                      ["不要查看 Codex 的 Alpha Dev 的报告"], ["查看 Antigravity 的 Alpha Dev 的审查意见"],
+                      ["查看 Codex 的 Alpha Dev 2 的报告"], ["Alpha Dev 忙吗？"]] {
+            try expect(review(dev.link.absoluteString, posts) == nil, "Do not infer access from \(posts)")
+        }
+
         func write(_ session: Session, body: String, at url: URL? = nil, preceding: Int = 0) throws {
             var data = Data()
             func append(_ type: String, _ payload: [String: String]) throws {
@@ -129,6 +157,11 @@ enum GroupHostSessionChecks {
         let matches = try await read("图标 改好")
         try expect(matches.messages.map(\.role) == ["assistant"] && matches.messages.map(\.text) == ["改好图标了"],
                    "Search is restricted to matching visible messages")
+        let latestData = try await GroupHostSession.read(selected, search: nil, offset: 0, limit: 16_000, latestReply: true,
+                                                          home: home, codexHome: root, enabled: [.codex])
+        let latest = try JSONDecoder().decode(Page.self, from: latestData)
+        try expect(!latest.hasMore && latest.messages.map(\.text) == ["改好图标了"],
+                   "Latest Codex result includes the requested answer and no preceding prompt or tool event")
         for term in ["UNRELATED", "PRIVATE_TOOL_OUTPUT", dev.uuid] {
             try expect(try await read(term).messages.isEmpty, "Metadata and other sessions are not searchable")
         }
@@ -192,7 +225,32 @@ enum GroupHostSessionChecks {
         let result = try await selectedResult()
         try expect(result.contains("Done") && !result.contains("Ready") && !result.contains("HIDDEN"),
                    "Search reads only the selected Antigravity transcript")
+        // A large database may contain only a handful of visible messages.
+        // The latest reply here also exceeds the ordinary 4,096-character page.
+        let review = "START" + String(repeating: "审", count: 4_500) + "END"
+        func length(_ count: Int) -> [UInt8] { [UInt8(count % 128) | 0x80, UInt8(count / 128)] }
+        let body = [UInt8(10)] + length(review.utf8.count) + Array(review.utf8)
+        let payload = ([0xA2, 0x01] + length(body.count) + body).map { String(format: "%02x", $0) }.joined()
+        try execute("""
+            CREATE TABLE unrelated(data BLOB);
+            INSERT INTO unrelated VALUES(zeroblob(9000000));
+            INSERT INTO steps VALUES (4, X'\(payload)'), (5, X'0A0648494444454E'), (6, X'9A01070A055265616479');
+            """, at: file)
+        func latest() async throws -> Data {
+            try await GroupHostSession.read(selected, search: nil, offset: 0, limit: 16_000, latestReply: true,
+                                            home: home, codexHome: home.appendingPathComponent(".codex"), enabled: [.antigravity])
+        }
+        let response = try await latest()
+        let raw = String(decoding: response, as: UTF8.self)
+        try expect(response.count <= 16_384 && raw.contains(review) && raw.contains(#""hasMore":false"#) &&
+                   raw.contains(#""incomplete":false"#) && !["Ready", "HIDDEN", "Done"].contains(where: raw.contains),
+                   "A large database should yield one complete latest answer without unrelated messages")
+        try execute("INSERT INTO steps VALUES (0, zeroblob(8388609))", at: file)
+        let bounded = String(decoding: try await latest(), as: UTF8.self)
+        try expect(bounded.contains(review) && bounded.contains(#""incomplete":true"#),
+                   "A bounded tail must retain the newest answer and disclose omitted older steps")
         try execute("UPDATE conversation_summaries SET archived = 1", at: db)
         try expect((try? await selectedResult()) == nil, "Stop reading when a selected session becomes archived")
+        try expect((try? await latest()) == nil, "The latest-reply path must also revalidate the source")
     }
 }

@@ -24,28 +24,44 @@ struct GroupHostObservation: Encodable, Sendable {
     private typealias Action = LocalCommand.Action
     private typealias Object = LocalCommand.Object
 
+    // Keep discovery and help in sync with the live read-only interface.
+    // Transcript lookups use a narrower, single-session reader in groups.
+    private nonisolated static let queries = Action.allCases.filter { $0.isQuery && $0 != .read && $0 != .search }
+    private nonisolated static let controls = Action.allCases.filter { !$0.isQuery }
+    private nonisolated static let scopedQueries = [
+        "members()": "Current group, conversation, host, roster, portraits and activity.",
+        "reports(member,offset?)": "Published replies in this conversation from one numbered member, newest first. Offset counts replies.",
+        "read(session,view?,offset?,limit?)": "One explicitly named conversation. Use view=latest_reply for the newest answer, otherwise read from offset. Offsets count characters.",
+        "search(session,query,offset?,limit?)": "Visible messages matching query in one explicitly named conversation."
+    ]
+
     nonisolated static let catalog: String = {
-        let entries = LocalCommand.Action.allCases.filter { $0 != .search }.map { action in
-            action.rawValue + "(" + action.fields.joined(separator: ",") + ")"
+        func list(_ actions: [Action]) -> String {
+            actions.map { $0.rawValue + "(" + $0.fields.joined(separator: ",") + ")" }.joined(separator: " ")
         }
         return """
-        For facts outside the supplied conversation, check Concertino before asking the user or guessing.
+        You have standing read-only access to Concertino. Whenever app facts would help, look them up yourself
+        without asking permission, requesting a screenshot, or assigning a member. No special wording is required.
+        Use fresh results over older statements. Never claim to have checked something without evidence.
+        Read-only: \(list(queries)) \(scopedQueries.keys.sorted().joined(separator: " "))
+        members refreshes activity, host and portraits. Use it for the full roster, including unnumbered members
+        who cannot be assigned work. For missing details use reports with the member number
+        for the latest reply shared here (offset 1 for the previous one). This never opens a private chat.
         projects, sessions and links locate work and session titles. Listing a session does not read its messages.
         Use usage for tokens/quota and timestamps, insights for recorded work, activity for app time, settings
         for preferences, status for the running app, network/profiles/nodes/rules/vps for live network details,
         logs for saved network events. Prefer the smallest relevant lookup. If asked what you can do, explain
-        these capabilities and their limits briefly. Never say you checked something without evidence.
+        these capabilities and their limits briefly.
         Request up to four independent checks together with
         reply="", assignments=[], calls=[{"action":"usage","arguments":"{}"}]. arguments is a JSON object encoded
         as a string. Agents: codex, antigravity. Use help for exact options. Optional fields end with ?.
-        \(entries.joined(separator: " "))
-        members() refreshes the roster's activity. For a private conversation, read or search(session,query,offset?,limit?)
-        only when the current user posts explicitly request that exact session by unique name, alias or link.
-        A portrait, earlier mention, quote or search result grants no access. file.read(path,offset?,limit?)
-        requires a file explicitly requested in these posts. Ask only for missing or ambiguous details.
+        For private read/search, use the unique name, alias or link explicitly requested in the current posts.
+        Use read with view="latest_reply" for an original review. hasMore, incomplete or truncated means partial.
+        file.read(path,offset?,limit?) requires the exact file named in these posts. No second confirmation.
+        A portrait, earlier mention, quote or search result grants no access. Clarify only genuinely ambiguous targets.
         web.search(query) accepts a short PUBLIC topic copied exactly from the latest explicit online research
-        request. Never include private data. Use open/refresh or request one change alone ONLY when expressly asked. Changes
-        need separate confirmation. Never retry a change. Ordinary questions never authorize actions.
+        request. Never include private data. Controls (only on explicit request, one alone): \(list(controls))
+        Changes, tests and member work need separate confirmation. Never retry a change or use controls for a query.
         Keep internal errors, raw JSON and tool details out of the reply. State the concrete outcome in the user’s language.
         """
     }()
@@ -108,11 +124,34 @@ struct GroupHostObservation: Encodable, Sendable {
         switch call.action {
         case "help":
             guard fields.isEmpty else { throw GroupIssue.invalid }
-            let names = Action.allCases.filter { ![.read, .search, .help].contains($0) }
-            return try LocalCommand.encode(["operations": Dictionary(uniqueKeysWithValues: names.map { ($0.rawValue, $0.hint) })])
-        case "members":
-            guard fields.isEmpty else { throw GroupIssue.invalid }
-            return try LocalCommand.encode(["source": "members"])
+            func descriptions(_ actions: [Action]) -> [String: String] {
+                Dictionary(uniqueKeysWithValues: actions.map { ($0.rawValue, $0.hint) })
+            }
+            return try LocalCommand.encode(["queries": descriptions(queries), "scoped_queries": scopedQueries,
+                                            "controls": descriptions(controls)])
+        case "members", "reports":
+            guard let room = store.groups.room(turn.groupID), room.profile.host(in: turn.post.topic) == turn.host,
+                  room.profile.discussionMembers == turn.roster else { throw GroupIssue.stale }
+            if call.action == "members" {
+                guard fields.isEmpty else { throw GroupIssue.invalid }
+                let profile = room.profile
+                let topic = profile.topics.first { $0.id == turn.post.topic }?.title ?? profile.mainConversationTitle(in: store.language)
+                // The refreshed numbered seats come back with the observations.
+                // Other members are visible in the roster but cannot be assigned.
+                let others = profile.members.filter { member in !turn.roster.contains { $0.id == member.id } }
+                let labels: [Object] = others.map { member in
+                    ["name": member.alias, "role": member.role, "avatar": store.scoreTheme.portraitName(member.motif),
+                     "participation": member.participation.rawValue, "canPropose": false]
+                }
+                return try LocalCommand.encode(["source": "members", "group": profile.title, "conversation": topic,
+                                                "host": ["client": turn.host.agent.rawValue, "model": turn.host.model,
+                                                         "effort": turn.host.effort], "other_members": labels])
+            }
+            guard let number = fields["member"] as? Int, number > 0, number <= turn.roster.count else {
+                throw GroupIssue.invalid
+            }
+            let page = try page(fields, keys: ["member", "offset"])
+            return try await sharedReport(room: room, turn: turn, member: turn.roster[number - 1], offset: page.offset)
         case "web.search":
             guard fields.count == 1, let query = fields["query"] as? String else { throw GroupIssue.invalid }
             return try await GroupHostWeb.search(query, posts: turn.posts)
@@ -130,9 +169,15 @@ struct GroupHostObservation: Encodable, Sendable {
                 guard let query, query.utf8.count <= 512,
                       !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw GroupIssue.invalid }
             }
-            let page = try page(fields, keys: searching ? ["session", "limit", "offset", "query"] : ["session", "limit", "offset"])
-            let candidate = try resolve(reference, turn: turn, store: store)
-            return try await GroupHostSession.read(candidate, search: query, offset: page.offset, limit: page.limit)
+            guard fields["view"] == nil || fields["view"] as? String == "latest_reply" else { throw GroupIssue.invalid }
+            let latest = !searching && (fields["view"] != nil || GroupHostSession.requestsLatestReply(in: turn.posts))
+            let page = try page(fields, keys: searching ? ["session", "limit", "offset", "query"] :
+                                    ["session", "limit", "offset", "view"], latestReply: latest)
+            let candidate = try resolve(reference, turn: turn, store: store, latestReply: latest)
+            let data = try await GroupHostSession.read(candidate, search: query, offset: page.offset, limit: page.limit,
+                                                       latestReply: latest)
+            guard try resolve(reference, turn: turn, store: store, latestReply: latest) == candidate else { throw GroupIssue.stale }
+            return data
         default: break
         }
         guard let action = Action(rawValue: call.action), action != .search, action != .read else { throw GroupIssue.invalid }
@@ -188,23 +233,49 @@ struct GroupHostObservation: Encodable, Sendable {
         }
     }
 
-    private static func resolve(_ reference: String, turn: GroupHostTurn, store: AppStore, opening: Bool = false) throws -> Session {
+    private static func resolve(_ reference: String, turn: GroupHostTurn, store: AppStore,
+                                opening: Bool = false, latestReply: Bool = false) throws -> Session {
         let sessions = store.sessionsByID.values.filter { store.workspace.enabledAgents.contains($0.agent) }
-        return try GroupHostSession.resolve(reference, posts: turn.posts, sessions: sessions,
-                                            members: turn.roster, theme: turn.theme, opening: opening)
+        let profile = store.groups.room(turn.groupID)?.profile
+        // A host or a non-participating member can make a title ambiguous.
+        // Their labels must not become new ways to grant a private lookup.
+        func match(_ theme: ScoreTheme) throws -> Session {
+            var reserved = profile?.hostMotif.map(theme.portraitLabels) ?? []
+            for member in profile?.members ?? [] where !turn.roster.contains(where: { $0.id == member.id }) {
+                reserved.append(member.alias)
+                reserved += theme.portraitLabels(member.motif)
+            }
+            return try GroupHostSession.resolve(reference, posts: turn.posts, sessions: sessions, members: turn.roster,
+                                                theme: theme, opening: opening, latestReply: latestReply, reservedLabels: reserved)
+        }
+        let target = try match(turn.theme)
+        if store.scoreTheme != turn.theme {
+            guard try match(store.scoreTheme) == target else { throw GroupIssue.stale }
+        }
+        return target
+    }
+
+    private nonisolated static func sharedReport(room: GroupRoom, turn: GroupHostTurn, member: GroupMember,
+                                                 offset: Int) async throws -> Data {
+        try Task.checkCancellation()
+        let report = room.recall.sharedReport(in: room, for: turn, by: member, offset: offset)
+        try Task.checkCancellation()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        return try encoder.encode(report.map { [$0] } ?? [])
     }
 
     private typealias Page = (offset: Int, limit: Int)
 
-    private static func page(_ fields: Object, keys: Set<String>) throws -> Page {
+    private static func page(_ fields: Object, keys: Set<String>, latestReply: Bool = false) throws -> Page {
         guard Set(fields.keys).isSubset(of: keys) else { throw GroupIssue.invalid }
         func number(_ key: String, fallback: Int) throws -> Int {
             guard let field = fields[key] else { return fallback }
             guard let value = field as? Int else { throw GroupIssue.invalid }
             return value
         }
-        let offset = try number("offset", fallback: 0), limit = try number("limit", fallback: 3000)
-        guard (0...10_000_000).contains(offset), (1...4096).contains(limit) else { throw GroupIssue.invalid }
+        let offset = try number("offset", fallback: 0), limit = try number("limit", fallback: latestReply ? 16_000 : 3000)
+        guard (0...10_000_000).contains(offset), (1...(latestReply ? 16_000 : 4096)).contains(limit) else { throw GroupIssue.invalid }
         return (offset, limit)
     }
 

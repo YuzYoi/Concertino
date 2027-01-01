@@ -864,7 +864,9 @@ private enum RoomArchive {
         }
         // A profile lookup may supply an ID for a visibly approved change.
         // External or private content must never initiate another call.
+        // Shared member answers may inform a further lookup, never a change.
         let blocked = action && calls.count != 1 || repeatCall ||
+            (action && batch.requested.contains { $0.action == "reports" }) ||
             (second && calls.contains { ["web.search", "open", "refresh"].contains($0.action) })
         batch.finishedChecks = true
         batch.requested += calls

@@ -148,7 +148,7 @@ struct GroupRecall: Equatable, Sendable {
         pattern: #"报告|報告|回复|回覆|回答|答复|答覆|审查|審查|复核|複核|[两兩]次的?(?:问题|問題)|レポート|レビュー|返答|\b(?:reports?|reply|replies|responses?|reviews|findings)\b"#,
         options: [.caseInsensitive])
     private static let reportAction = try! NSRegularExpression(
-        pattern: #"读|讀|查看|看完|完整|全文|总结|總結|汇总|彙總|整理|归纳|歸納|合并|合併|对比|對比|比较|比較|分析|読み|読ん|まとめ|要約|比較|\b(?:read|review|compare|combine|merge|summari[sz]e|recap|synthesi[sz]e|full)\b"#,
+        pattern: #"读|讀|查看|看完|看一下|看看|看下|查一下|完整|全文|总结|總結|汇总|彙總|整理|归纳|歸納|合并|合併|对比|對比|比较|比較|分析|読み|読ん|見て|まとめ|要約|比較|\b(?:read|review|check|look at|compare|combine|merge|summari[sz]e|recap|synthesi[sz]e|full)\b"#,
         options: [.caseInsensitive])
     private static let withdrawal = try! NSRegularExpression(
         pattern: #"算了|取消|撤回|[只仅僅]看摘要|(?:不用|不必|不要|不需要|不看|^\s*[别別])了?\s*$|読まない|不要です|やめて|キャンセル|\b(?:cancel|skip|stop|never\s?mind|no need)\b"#,
@@ -173,7 +173,11 @@ struct GroupRecall: Equatable, Sendable {
         return Set(turn.roster.compactMap { member in
             let names = [member.alias] + turn.theme.portraitLabels(member.motif)
             let found = names.contains { name in
-                let literal = NSRegularExpression.escapedPattern(for: name)
+                // A client may replace hyphens with spaces in the display alias.
+                // This only ranks already shared replies, never private sources.
+                let literal = name.split { $0.isWhitespace || $0 == "_" || $0 == "-" }
+                    .map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: #"[\s_\p{Pd}]+"#)
+                guard !literal.isEmpty else { return false }
                 let pattern = #"(?<![a-z0-9_])"# + literal + #"(?![a-z0-9_])"#
                 return prose.range(of: pattern, options: [.caseInsensitive, .regularExpression]) != nil
             }
@@ -181,18 +185,26 @@ struct GroupRecall: Equatable, Sendable {
         })
     }
 
-    /// Use the question's position, not completion order. A member may
-    /// finish after the follow-up was posted but before its input is ready.
-    func exchanges(in room: GroupRoom, for turn: GroupHostTurn, reportBytes: Int = 0, authors: Set<UUID> = []) -> [Exchange] {
+    private struct History {
+        let entries: [Post]
+        let boundary: Int
+        let floor: Int
+        let revised: Corrections
+        let query: Set<String>
+    }
+
+    // The automatic prompt and an on-demand check must honor the same
+    // conversation, host identity, withdrawals and corrections.
+    private func history(in room: GroupRoom, for turn: GroupHostTurn) -> History? {
         let scope = Scope(host: turn.host.id, topic: turn.post.topic)
-        guard room.profile.host(in: scope.topic) == turn.host, let entries = questions[scope],
-              let boundary = room.position(turn.preceding.first?.id ?? turn.post.id) else { return [] }
+        guard room.id == turn.groupID, room.profile.host(in: scope.topic) == turn.host, let entries = questions[scope],
+              let boundary = room.position(turn.preceding.first?.id ?? turn.post.id) else { return nil }
         var query = Set<String>(), current = [Set<String>]()
         for post in turn.posts {
             let words = Self.subject(post)
             query.formUnion(words)
             switch Signal(post) {
-            case .forget: return []
+            case .forget: return nil
             case .revision: current += Self.changes(post, words)
             default: break
             }
@@ -201,6 +213,36 @@ struct GroupRecall: Equatable, Sendable {
         // single turn. Never reintroduce its text via a later approval.
         let floor = entries.last { $0.offset < boundary && $0.signal == .forget }?.offset ?? -1
         let revised = Corrections(current, before: boundary, after: floor, entries: entries, room: room)
+        return History(entries: entries, boundary: boundary, floor: floor, revised: revised, query: query)
+    }
+
+    /// Published reports only, most recent first. Never open a member's native session.
+    func sharedReport(in room: GroupRoom, for turn: GroupHostTurn, by member: GroupMember,
+                      offset: Int) -> Exchange.Report? {
+        guard offset >= 0, room.profile.member(member.id) == member,
+              let history = history(in: room, for: turn) else { return nil }
+        var skip = offset
+        for entry in history.entries.reversed() where entry.offset < history.boundary {
+            guard entry.offset > history.floor else { break }
+            guard entry.signal == .report else { continue }
+            let post = room.messages[entry.offset]
+            guard post.receipts.contains(where: { $0.memberID == member.id && $0.phase == .replied }) else { continue }
+            var detail = skip == 0 ? 15_872 : 0
+            let exchange = report(for: post, at: entry.offset, host: turn.host, in: room,
+                                  after: history.floor, revised: history.revised, authors: [member.id], detail: &detail)
+            guard let published = exchange?.reports?.first(where: { $0.name == member.alias && $0.reply != nil }) else { continue }
+            if skip == 0 { return published }
+            skip -= 1
+        }
+        return nil
+    }
+
+    /// Use the question's position, not completion order. A member may
+    /// finish after the follow-up was posted but before its input is ready.
+    func exchanges(in room: GroupRoom, for turn: GroupHostTurn, reportBytes: Int = 0, authors: Set<UUID> = []) -> [Exchange] {
+        guard let history = history(in: room, for: turn) else { return [] }
+        let entries = history.entries, boundary = history.boundary, floor = history.floor
+        let revised = history.revised, query = history.query
         var recent = [(Int, Exchange)]()
         var reports = [(Int, Exchange)]()
         var remainingDetail = reportBytes
