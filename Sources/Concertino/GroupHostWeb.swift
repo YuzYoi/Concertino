@@ -99,6 +99,7 @@ enum GroupHostWeb {
 
     private static func authorizedPost(_ query: String, posts: [String]) -> String? {
         guard let post = posts.last, post.utf8.count <= 1_024,
+              !GroupHostIntent.isReported(post), !GroupHostIntent.isWithdrawn(post),
               (2...144).contains(query.utf8.count), (2...64).contains(query.count),
               query.split(separator: " ").count <= 8,
               query.range(of: #"\A[\p{L}0-9]+(?:[ -][\p{L}0-9]+)*\z"#, options: .regularExpression) != nil,
@@ -125,6 +126,7 @@ enum GroupHostWeb {
         else { return nil }
         let prefix = String(post[..<range.lowerBound])
         let suffix = String(post[range.upperBound...])
+        guard !GroupHostIntent.isCorrection(suffix) else { return nil }
         let publicSource = #"(?i)\b(?:online|web|internet|google)\b|github|wikipedia|联网|聯網|网上|網上|上网|上網|网搜|網搜|网页|網頁|公开资料|公開資料|维基|維基|ウェブ|ネットで|ウィキペディア"#
         let lookup = #"(?i)(?:\b(?:search|look up|google|research)(?: (?:the|web|internet|online|github|repos?|wikipedia|for|about)){0,4}|查(?:找|询|詢|一下|一查|查)?|搜(?:索|一下|一搜|搜)?|检索|檢索|調べて|検索)(?:一下|有關|有关|关于|關於|公开资料|公開資料)?[\s:：]*\z"#
         let boundary = #"^(?:$|[\s，。！？、.,;?!'"’”」』》]|的|相关|相關|是什么|是什麼|について|を検索|を調べ)"#

@@ -88,7 +88,7 @@ enum GroupHostFile {
         options: .caseInsensitive
     )
     private static let verb = try! NSRegularExpression(
-        pattern: #"^(?:请|請|你|先|再|帮我|幫我|麻烦|麻煩|只|仅|僅|改){0,4}(?:读取|讀取|阅读|閱讀|查看|查阅|查閱|看看|打开|打開|参考|參考|改成|改为|换成|核对|总结|讀|读|看)(?:一下|下)?(?:(?:这份文件|这个文件|本地文件|文件|檔案|文档|路径)$)?"#
+        pattern: #"^(?:请|請|你|先|再|帮我|幫我|麻烦|麻煩|只|仅|僅|改成|改为|改為|我要|改){0,4}(?:读取|讀取|阅读|閱讀|查看|查阅|查閱|看看|打开|打開|参考|參考|改成|改为|换成|核对|总结|讀|读|看)(?:一下|下)?(?:(?:这份文件|这个文件|本地文件|文件|檔案|文档|路径)$)?"#
     )
     private static let englishVerb = try! NSRegularExpression(
         pattern: #"^(?:please\s+)?(?:read|review|check|inspect|show|open|summarize|use|consult|see|look at)(?:\s|$)"#,
@@ -119,7 +119,7 @@ enum GroupHostFile {
         }
         var grant = false
         for post in posts {
-            if matches(quotedExample, post) {
+            if matches(quotedExample, post) || GroupHostIntent.isReported(post) {
                 grant = false
                 continue
             }
@@ -138,6 +138,11 @@ enum GroupHostFile {
                     }
                     words = String(words[..<range.lowerBound])
                 }
+                if GroupHostIntent.isWithdrawn(words) {
+                    revoked = true
+                    grant = false
+                    return
+                }
                 if matches(denied, words) {
                     negativeList = true
                 } else if matches(verb, words) || matches(englishVerb, words) {
@@ -151,7 +156,7 @@ enum GroupHostFile {
                     revoked = true
                     grant = false
                 }
-                if matches(replacement, words) { grant = false }
+                if matches(replacement, words) || GroupHostIntent.isCorrection(words) { grant = false }
                 // A chat title, a public search term and a file can share
                 // exactly the same spelling. Never infer one from the other.
                 if !revoked, !otherSection, mentions(path, in: words),

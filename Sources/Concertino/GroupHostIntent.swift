@@ -1,0 +1,36 @@
+import Foundation
+
+/// Shared negative signals for the host's three user-directed lookups. None of
+/// these checks grants a name, file or query. Each reader still needs its own
+/// exact, affirmative request after a correction.
+enum GroupHostIntent {
+    // Detect the introductory clause rather than guessing the speaker's name.
+    private static let attribution = regex([
+        #"(?:[说說写寫](?:道|的)?|[问問]道|[问問](?=[：:])|原文(?:如下)?|转述|轉述|转发|轉發)\s*[。.:：，,\n]"#,
+        #"(?:翻[译譯]|改[写寫]|解[释釋])(?:一下)?(?:(?:以下[这這]?|下面[这這]?|[这這])(?:[个個条條段句份])?(?:[话話]|内容|內容|消息|文本|文字|留言)?)?\s*[。:：\n]"#,
+        #"\b(?:said|says|asked|wrote|writes|quoted|forwarded|translate|rewrite|explain)(?:\s+(?:this|that|the following|as follows))?\s*[.:,\n]"#,
+        #"(?:言った|言いました|書いた|書きました|引用|原文|翻訳して|訳して)\s*[。：:\n]"#
+    ])
+    private static let withdrawal = regex([
+        #"撤[销銷回]|作[废廢]|算了|暂[停缓]|暫[停緩]|停(?:一下|止|下)|先停|不(?:查|读|讀|搜|看)了|不想(?:让|讓)?你?(?:读|讀|看|查|搜)"#,
+        #"忽略(?:我的?)?(?:上|前|刚才|剛才|之前)|\b(?:ignore|discard|skip)\s+(?:(?:my|the)\s+)?(?:last|previous|that|it|this)\b"#,
+        #"\b(?:disregard|scratch that|hold on|pause|stop|cancel|revoke|never ?mind|withdraw)\b"#,
+        #"取り消[しすせ]|やめて|中止|キャンセル"#
+    ])
+    private static let correction = regex([
+        #"(?:^|[，,。；;！？\s])(?:不[对對]|(?:我)?[说說写寫][错錯]了|[应應][该該]是|更正|改[为為成看查读讀搜]|[换換]成)"#,
+        #"\b(?:correction|actually|instead|I meant|I was wrong)\b|訂正|ではなく"#
+    ])
+
+    private static func regex(_ alternatives: [String]) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: alternatives.joined(separator: "|"), options: .caseInsensitive)
+    }
+
+    private static func matches(_ pattern: NSRegularExpression, _ text: String) -> Bool {
+        pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
+    static func isReported(_ text: String) -> Bool { matches(attribution, text) }
+    static func isWithdrawn(_ text: String) -> Bool { matches(withdrawal, text) }
+    static func isCorrection(_ text: String) -> Bool { matches(correction, text) }
+}

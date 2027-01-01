@@ -59,7 +59,11 @@ enum GroupHostSession {
                   !post.unicodeScalars.contains(where: { $0.properties.isBidiControl || $0.value == 0x200b })
             else { throw Failure.unavailable }
             let raw = normalized(post)
-            if found(negative, raw) { granted = false }
+            if GroupHostIntent.isReported(raw) || GroupHostIntent.isWithdrawn(raw) {
+                granted = false
+                continue
+            }
+            if found(negative, raw) || GroupHostIntent.isCorrection(raw) { granted = false }
             // Do not interpret commands inside a transcript, example or code block.
             if found(#"(?:\x60{3}|~~~|(?:^|\n)\s*>|(?:引用|示例|转发|轉發|原文|转述|example|quote|transcript|forwarded message)[:：\s]|<[/!a-z])"#, raw) {
                 granted = false
@@ -71,14 +75,16 @@ enum GroupHostSession {
             // their latest replies. It cannot be used to scan or open a chat.
             if !opening, !hasLink, let requested = replyTitles(in: raw) {
                 let title = normalized(session.title)
-                granted = latestReply && requested.agent == session.agent && requested.names.contains(title) &&
-                    title != normalized(Session.untitledTitle) &&
-                    !reservedLabels.contains(where: { normalized($0) == title }) &&
-                    !sessions.contains { $0.id != session.id &&
-                        (normalized($0.title) == title || normalized($0.title) == requested.list) } &&
+                guard latestReply, requested.agent == session.agent, title != normalized(Session.untitledTitle),
+                      let alternatives = requested.names[title] else {
+                    granted = false
+                    continue
+                }
+                granted = !reservedLabels.contains(where: { alternatives.contains(normalized($0)) }) &&
+                    !sessions.contains { $0.id != session.id && alternatives.contains(normalized($0.title)) } &&
                     !members.contains { member in
-                        member.sessionID != session.id && (normalized(member.alias) == title ||
-                            theme.portraitLabels(member.motif).contains { normalized($0) == title })
+                        member.sessionID != session.id && (alternatives.contains(normalized(member.alias)) ||
+                            theme.portraitLabels(member.motif).contains { alternatives.contains(normalized($0)) })
                     }
                 continue
             }
@@ -103,7 +109,7 @@ enum GroupHostSession {
                     if clause.contains("§") || found(revocation, clause) { granted = false }
                     continue
                 }
-                if found(replacement, clause) { granted = false }
+                if found(replacement, clause) || GroupHostIntent.isCorrection(clause) { granted = false }
                 guard clause.contains("§"), clause.utf8.count <= 4096 else { continue }
                 let tagged = memberName && (clause.contains("@§") || key.hasPrefix("@"))
                 let standalone = hasLink || (!fileName && (clause.contains("¤§¤") || tagged))
@@ -119,7 +125,7 @@ enum GroupHostSession {
     // Require a complete request, an explicit client, and exact title boundaries.
     // Never split a loose mention, an attributed quotation, or a search result.
     private static let replyRequests = [
-        #"^(?:然后|然後)?(?:你|请|請|帮我|幫我|麻烦|麻煩|再|也){0,5} *(?:看看|看|查看|查阅|查閱|读|讀|对比|對比|总结|總結|汇总|彙總)(?:一下|下)? *(codex|antigravity) *(?:里|裡|中)?的? *(?:会话|會話)? *(.+?) *的 *(?:最新|最后|最後)?(?:一条|一條)?(?:审查意见|審查意見|审查报告|審查報告|回复|回覆|报告|報告)[。.!！?？]?$"#,
+        #"^(?:不[对對][，,] *)?(?:然后|然後)?(?:你|请|請|帮我|幫我|麻烦|麻煩|再|也|改为|改為|改成|改|只){0,5} *(?:看看|看|查看|查阅|查閱|读|讀|对比|對比|总结|總結|汇总|彙總)(?:一下|下)? *(codex|antigravity) *(?:里|裡|中)?的? *(?:会话|會話)? *(.+?) *的 *(?:最新|最后|最後)?(?:一条|一條)?(?:审查意见|審查意見|审查报告|審查報告|回复|回覆|报告|報告)[。.!！?？]?$"#,
         #"^(?:please )?(?:read|check|compare|summari[sz]e|look at) (?:the )?(?:latest |last )?(?:reviews?|replies|reply|reports?) (?:from|in) (codex|antigravity) (?:sessions? )?(.+?)[.!?]?$"#,
         #"^(codex|antigravity) *の *(?:セッション *)?(.+?) *の(?:最新の)?(?:レビュー|返信|報告)を(?:見て|読んで|比較して|まとめて)(?:ください)?[。！？]?$"#
     ].map { try! NSRegularExpression(pattern: $0) }
@@ -129,7 +135,8 @@ enum GroupHostSession {
         posts.contains { replyTitles(in: normalized($0)) != nil }
     }
 
-    private static func replyTitles(in post: String) -> (agent: Agent, names: Set<String>, list: String)? {
+    private static func replyTitles(in post: String) -> (agent: Agent, names: [String: Set<String>])? {
+        guard !GroupHostIntent.isReported(post), !GroupHostIntent.isWithdrawn(post) else { return nil }
         // A separate final paragraph may follow unrelated questions. Do not
         // interpret quoted instructions or a continuation of an earlier refusal.
         let text: String
@@ -149,14 +156,37 @@ enum GroupHostSession {
             guard let result = pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
                   let client = Range(result.range(at: 1), in: text), let list = Range(result.range(at: 2), in: text),
                   let agent = Agent(rawValue: String(text[client])) else { continue }
-            let names = text[list].replacingOccurrences(of: #" +(?:and|和|与|與|と) +|、"#, with: "§",
-                                                        options: .regularExpression).components(separatedBy: "§").map(normalized)
-            guard (1...4).contains(names.count), names.allSatisfy({ name in
-                name.count > 1 && !found(#"[^\p{L}\p{N}_. -]"#, name)
-            }) else { return nil }
-            return (agent, Set(names), normalized(String(text[list])))
+            guard let names = replyNames(normalized(String(text[list]))) else { return nil }
+            return (agent, names)
         }
         return nil
+    }
+
+    private static let separator = try! NSRegularExpression(pattern: #" +(?:and|和|与|與|と) +|、"#)
+
+    // In "A and B and C", "A and B" might itself be a title. Check every
+    // contiguous spelling containing each name, leaving C usable on its own.
+    private static func replyNames(_ list: String) -> [String: Set<String>]? {
+        let separators = separator.matches(in: list, range: NSRange(list.startIndex..., in: list))
+        guard separators.count < 4 else { return nil }
+        var ranges: [Range<String.Index>] = []
+        var start = list.startIndex
+        for match in separators {
+            guard let range = Range(match.range, in: list) else { return nil }
+            ranges.append(start..<range.lowerBound)
+            start = range.upperBound
+        }
+        ranges.append(start..<list.endIndex)
+        let names = ranges.map { normalized(String(list[$0])) }
+        guard names.allSatisfy({ $0.count > 1 && !found(#"[^\p{L}\p{N}_. -]"#, $0) }) else { return nil }
+        var alternatives: [String: Set<String>] = [:]
+        for i in ranges.indices {
+            for j in i..<ranges.count {
+                let span = normalized(String(list[ranges[i].lowerBound..<ranges[j].upperBound]))
+                for key in names[i...j] { alternatives[key, default: []].insert(span) }
+            }
+        }
+        return alternatives
     }
 
     private static func visible(_ session: Session) -> Bool {

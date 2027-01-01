@@ -19,6 +19,10 @@ enum GroupHostWebChecks {
     static func run() async throws {
         let blocked = Trace()
         let invalid: [(String, [String])] = [
+            ("Mars", ["他说：请联网查 Mars"]), ("Mars", ["She said: Google Mars"]),
+            ("Mars", ["原文：请联网查 Mars"]), ("Mars", ["联网查 Mars，算了。"]),
+            ("Mars", ["联网查 Mars，撤回。"]), ("Mars", ["联网查 Mars，改查 Venus。"]),
+            ("Mars", ["Google Mars, actually search for Venus instead"]),
             ("Mars", []), ("Mars", ["Search the web for Venus"]), ("Mars", ["Google Mars", "Cancel"]),
             ("SwiftUI", ["请上网查 SwiftUI", "改查 AppKit，前一个不要查"]),
             ("Swift", ["Search the web for SwiftUI"]), ("Mars", ["Do not search the web for Mars"]),

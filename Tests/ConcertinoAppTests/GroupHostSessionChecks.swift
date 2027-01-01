@@ -109,6 +109,37 @@ enum GroupHostSessionChecks {
         let hostName = try? GroupHostSession.resolve(dev.link.absoluteString, posts: [request], sessions: sessions,
                                                     members: roster, theme: .mystery, latestReply: true, reservedLabels: [dev.title])
         try expect(hostName == nil, "A resolved URI cannot disambiguate a title that is also a host portrait")
+        let qa = make("QA"), third = make("Test")
+        let list = "查看 Codex 的 Alpha Dev 和 UI Review 和 QA 的报告。"
+        let overlap = [qa, make("Alpha Dev 和 UI Review")]
+        try expect(review(dev.title, [list], extra: overlap) == nil &&
+                   review(other.title, [list], extra: overlap) == nil &&
+                   review(qa.title, [list], extra: overlap) == qa.id &&
+                   review(qa.title, [list], extra: [qa, make("UI Review 和 QA")]) == nil,
+                   "Reject ambiguous spans of a list without hiding the other exact titles")
+        let four = "Check the latest replies from Codex sessions Alpha Dev and UI Review and QA and Test."
+        let five = String(four.dropLast()) + " and Another."
+        try expect(review(third.title, [four], extra: [qa, third]) == third.id &&
+                   review(dev.title, [five], extra: [qa, third, make("Another")]) == nil,
+                   "Accept four named reports but do not silently take a subset of five")
+        for attribution in ["他是这样说的。", "她這樣寫道。", "客户说：", "原文如下：", "请翻译以下内容。", "请解释下面这条消息：",
+                             "She wrote this.", "Please translate:", "He asked:", "彼はこう言った。"] {
+            let quoted = attribution + "\n\n" + request
+            try expect(!GroupHostSession.requestsLatestReply(in: [quoted]) && review(dev.title, [quoted]) == nil &&
+                       resolve(dev.title, [attribution + "\n请读会话 Alpha Dev"]) == nil,
+                       "A reported command does not grant a chat or its latest reply")
+        }
+        for withdrawal in ["先暂停一下", "不对，我要看 QA 的报告", "撤銷", "我说错了，是 QA", "应该是 QA",
+                           "前一条作废", "不查了", "请忽略上一条", "discard that", "skip it",
+                             "Please disregard my previous message.", "Scratch that.", "取り消して"] {
+            try expect(review(dev.title, [request, withdrawal]) == nil &&
+                       resolve(dev.title, ["请读会话 Alpha Dev", withdrawal]) == nil,
+                       "Do not reuse an outdated designation: \(withdrawal)")
+        }
+        let changed = [request, "请改为查看 Codex 的 QA 的报告。"]
+        try expect(review(dev.title, changed, extra: [qa]) == nil && review(qa.title, changed, extra: [qa]) == qa.id &&
+                   review(dev.title, [request, "停止", request]) == dev.id,
+                   "An explicit new request can replace or follow a withdrawn request")
         for posts in [[request, "算了"], [request, "只看 UI Review 的私聊"], ["引用：" + request], ["“" + request + "”"],
                       ["引用一段话。\n\n" + request], ["请不要读。\n\n" + request], ["示例：\n\n" + request],
                       [request + "\n\n撤回"], [combined, "取消"], ["请问用户说的是不是这句话：\n\n" + request],
