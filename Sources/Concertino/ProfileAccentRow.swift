@@ -14,6 +14,7 @@ extension Color {
 
 struct ProfileAccentRow: View {
     @Environment(\.appLanguage) private var lang
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let agent: Agent
     @Binding var accent: ProfileAccent
@@ -123,7 +124,7 @@ struct ProfileAccentRow: View {
             }
         }
         .padding(.horizontal, 8).frame(width: Self.hexWidth, height: 30)
-        .background { FieldSurface() }
+        .background { FieldSurface(ivoryFill: scheme == .light ? .track : .field) }
         .overlay {
             if showHexError {
                 Capsule().strokeBorder(Color.red, lineWidth: 1.5)

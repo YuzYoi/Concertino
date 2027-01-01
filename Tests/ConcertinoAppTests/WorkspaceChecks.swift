@@ -162,21 +162,32 @@ import SystemConfiguration
                        ink.contains { $0.saturationComponent > 0.35 } == (icon == .multicolor),
                        "The sidebar must show the selected notes without the white Dock tile")
 
-            let renderer = ImageRenderer(content: SettingsPickerIcon.dock(icon).environment(\.displayScale, 2))
-            renderer.scale = 2
-            guard let image = renderer.cgImage, image.width == 72, image.height == 72 else {
-                throw AppCheckFailure("Missing Dock icon preview")
+            let option = ImageRenderer(content: SettingsPickerIcon.dock(icon).environment(\.displayScale, 2))
+            option.scale = 2
+            guard let image = option.cgImage, image.width == 48, image.height == 48 else {
+                throw AppCheckFailure("Missing Dock icon in appearance controls")
             }
             let pixels = NSBitmapImageRep(cgImage: image)
-            let colors = (0..<image.width).flatMap { x in
-                (0..<image.height).compactMap { y in pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) }
+            let columns = (0..<image.width).filter { x in
+                (0..<image.height).contains { y in (pixels.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.25 }
             }
-            let colorful = colors.filter { $0.alphaComponent > 0.95 && $0.saturationComponent > 0.4 }
-            try expect((pixels.colorAt(x: 0, y: 0)?.alphaComponent ?? 1) < 0.01 &&
-                       colors.filter { $0.alphaComponent > 0.95 }.count > 3800 &&
-                       (icon == .original ? colorful.isEmpty : colorful.count > 140),
-                       "Preserve the original tile and show a distinct, full-color alternative")
+            try expect((25...31).contains(columns.count) &&
+                       abs((columns.first ?? 0) + (columns.last ?? 0) - (image.width - 1)) <= 3,
+                       "Center the transparent notes in each segment without a second tile")
         }
+        guard let art = DockIcon.multicolor.overrideImage else { throw AppCheckFailure("Missing multicolor icon") }
+        let dock = ImageRenderer(content: Image(nsImage: art).resizable().frame(width: 36, height: 36)
+            .environment(\.displayScale, 2))
+        dock.scale = 2
+        guard let image = dock.cgImage else { throw AppCheckFailure("Missing Dock tile") }
+        let pixels = NSBitmapImageRep(cgImage: image)
+        let colors = (0..<image.width).flatMap { x in
+            (0..<image.height).compactMap { y in pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) }
+        }
+        try expect((pixels.colorAt(x: 0, y: 0)?.alphaComponent ?? 1) < 0.01 &&
+                   colors.filter { $0.alphaComponent > 0.95 }.count > 3800 &&
+                   colors.filter { $0.alphaComponent > 0.95 && $0.saturationComponent > 0.4 }.count > 140,
+                   "Keep the white rounded tile and colored notes in the Dock")
     }
 
     private static func usageIcons() throws {
@@ -489,6 +500,9 @@ import SystemConfiguration
                     Rectangle().fill(Surface.row(true, false)).frame(width: 10)
                     FieldSurface().frame(width: 40, height: 30)
                     Rectangle().fill(PagePalette.color(.field, dark: dark)).frame(width: 10)
+                    ProfileAccentRow(agent: .codex, accent: .constant(ProfileAccent()), editingPalette: .constant(nil))
+                        .frame(width: 376)
+                    Rectangle().fill(PagePalette.color(.track, dark: dark)).frame(width: 10)
                 }
                 .frame(height: 200)
                 .environment(\.displayScale, 1)
@@ -532,6 +546,11 @@ import SystemConfiguration
                 }
                 try expect(field == pixels.colorAt(x: 525, y: 100) && field != search,
                            "Keep other ivory text fields unchanged")
+                // Sample inside the rounded end, beyond the last editable digit.
+                let hexFill = pixels.colorAt(x: pixels.pixelsWide - 14, y: 100)
+                let track = pixels.colorAt(x: pixels.pixelsWide - 5, y: 100)
+                try expect(hexFill == (dark ? field : track) && track != nil,
+                           "Match the light ivory color wells to the appearance controls and preserve dark fields")
                 let menu = Surface.cardColor(for: appearance, ivory: true)
                 try expect(menu == NSColor(PagePalette.color(.panel, dark: dark)), "Keep sheets and menus on the same paper")
             }

@@ -42,14 +42,6 @@ enum DockIcon: String, CaseIterable {
         }
     }
 
-    // The live application icon may already be tinted. Use the same mark and
-    // frame as PackageApp for the original option, regardless of selection.
-    @MainActor private static let originalPreview = NSImage(size: NSSize(width: 36, height: 36), flipped: false) { rect in
-        guard let context = NSGraphicsContext.current?.cgContext else { return false }
-        ScoreMark.shared.draw(in: rect, context: context, ink: CGColor(gray: 0.035, alpha: 1), placement: .appIcon)
-        return true
-    }
-
     @MainActor static var choices: [Self] { colorArtwork == nil ? [.original] : allCases }
 
     @MainActor static func restored(from defaults: UserDefaults) -> Self {
@@ -64,5 +56,4 @@ enum DockIcon: String, CaseIterable {
         if self == .multicolor, let image = Self.colorSidebar { return image }
         return ScoreMark.sidebarImage
     }
-    @MainActor var preview: NSImage { overrideImage ?? Self.originalPreview }
 }
