@@ -175,19 +175,56 @@ import SystemConfiguration
                        abs((columns.first ?? 0) + (columns.last ?? 0) - (image.width - 1)) <= 3,
                        "Center the transparent notes in each segment without a second tile")
         }
-        guard let art = DockIcon.multicolor.overrideImage else { throw AppCheckFailure("Missing multicolor icon") }
-        let dock = ImageRenderer(content: Image(nsImage: art).resizable().frame(width: 36, height: 36)
-            .environment(\.displayScale, 2))
-        dock.scale = 2
-        guard let image = dock.cgImage else { throw AppCheckFailure("Missing Dock tile") }
-        let pixels = NSBitmapImageRep(cgImage: image)
-        let colors = (0..<image.width).flatMap { x in
-            (0..<image.height).compactMap { y in pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) }
+        try dockTile()
+    }
+
+    // The test runner has its own icon. Supply the real score at both a fitted
+    // system size and its original ICNS size, with a distinct edge to preserve.
+    private static func dockTile() throws {
+        let side = 128
+        let size = CGSize(width: side, height: side)
+        let bounds = CGRect(origin: .zero, size: size)
+        func raster(_ image: NSImage) throws -> NSBitmapImageRep {
+            guard let pixels = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+                  let context = NSGraphicsContext(bitmapImageRep: pixels) else { throw AppCheckFailure("Missing Dock bitmap") }
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = context
+            image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1)
+            return pixels
         }
-        try expect((pixels.colorAt(x: 0, y: 0)?.alphaComponent ?? 1) < 0.01 &&
-                   colors.filter { $0.alphaComponent > 0.95 }.count > 3800 &&
-                   colors.filter { $0.alphaComponent > 0.95 && $0.saturationComponent > 0.4 }.count > 140,
-                   "Keep the white rounded tile and colored notes in the Dock")
+        for inset: CGFloat in [0, 8] {
+            let template = NSImage(size: size, flipped: false) { rect in
+                guard let context = NSGraphicsContext.current?.cgContext else { return false }
+                ScoreMark.shared.draw(in: rect.insetBy(dx: inset, dy: inset), context: context,
+                                      ink: CGColor(gray: 0.035, alpha: 1), placement: .appIcon)
+                return true
+            }
+            let original = try raster(template)
+            let base = NSImage(size: size)
+            base.addRepresentation(original)
+            guard let colored = DockIcon.multicolorImage(over: base), colored.size == size else {
+                throw AppCheckFailure("Missing multicolor Dock icon at the original size")
+            }
+            let result = try raster(colored)
+            var coloredInk = 0
+            for y in 0..<side {
+                for x in 0..<side {
+                    guard let old = original.colorAt(x: x, y: y), let new = result.colorAt(x: x, y: y) else {
+                        throw AppCheckFailure("Missing Dock pixel")
+                    }
+                    try expect(old.alphaComponent == new.alphaComponent, "The Dock silhouette must not move")
+                    if !(30..<98).contains(x) || !(20..<108).contains(y) {
+                        try expect(old == new, "Keep the original Dock border, corner pixels and shadow")
+                    } else if new.saturationComponent > 0.35 {
+                        coloredInk += 1
+                    }
+                }
+            }
+            try expect(coloredInk > 350, "The sky artwork must actually replace the black notes")
+        }
     }
 
     private static func usageIcons() throws {
