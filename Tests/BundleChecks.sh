@@ -1,9 +1,39 @@
 #!/bin/bash
 set -euo pipefail
 
+check_sdk() {
+    local expected
+    expected=$(xcrun --sdk macosx --show-sdk-version)
+    # Check every architecture. AppKit uses the linked SDK independently of minos.
+    xcrun otool -arch all -l "$1" | awk -v expected="$expected" '
+        /^Load command 0$/ { slices++ }
+        $1 == "cmd" { build = ($2 == "LC_BUILD_VERSION"); commands += build }
+        build && $1 == "sdk" {
+            found++
+            if ("v" $2 != "v" expected) {
+                print "Linked macOS SDK " $2 " differs from active SDK " expected
+                failed = 1
+            }
+        }
+        END {
+            if (!found || found != commands || commands != slices) {
+                print "Missing LC_BUILD_VERSION SDK"
+                failed = 1
+            }
+            exit failed
+        }
+    ' >&2
+}
+
+if [[ $1 == --check-sdk ]]; then
+    check_sdk "$2"
+    exit 0
+fi
+
 app=$1
 info="$app/Contents/Info.plist"
 resources="$app/Contents/Resources"
+check_sdk "$app/Contents/MacOS/Concertino"
 cmp Resources/Info.plist "$info"
 cmp Sources/ConcertinoCore/api-prices.json "$resources/api-prices.json"
 cmp docs/mihomo.json "$resources/mihomo.json"
